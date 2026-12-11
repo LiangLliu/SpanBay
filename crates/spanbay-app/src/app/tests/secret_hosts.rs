@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::{HistoryOrigin, HistorySource, KeyValue, Request, RequestBody};
 use spanbay_store::{workspace, write};
@@ -14,7 +15,7 @@ use super::support::{
 };
 use crate::app::secret_hosts::{HostSource, ensure_secret_hosts_declared};
 use crate::app::{
-    AppState, ExecutionMeta, Persistence, SaveEnvironmentInput, environment_save_impl,
+    ExecutionMeta, Persistence, SaveEnvironmentInput, environment_save_impl,
     execute_request_pipeline, execution_context,
 };
 

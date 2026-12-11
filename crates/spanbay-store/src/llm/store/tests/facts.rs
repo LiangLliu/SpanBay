@@ -2,22 +2,24 @@
 
 use rusqlite::{Connection, params};
 
-use super::{connection, key, model, provider, seeded};
-use crate::llm::store::{
-    ProbeResult, persist_cell, provider_status_facts, save_key, save_model, save_probe_result,
-    save_provider, set_key_balance,
-};
-use crate::write;
 use spanbay_llm_domain::llm::balance_state::{
     BalanceErrorKind, BalanceErrorRecord, BalanceReport, BalanceScope, BalanceUnit, StoredBalance,
 };
 use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::ProbeResult;
 use spanbay_llm_domain::llm::probe::run::CellRecord;
 use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_llm_domain::llm::status::{
     BalanceSignal, GatewayOutcome, ProviderStatus, provider_status,
 };
 use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint};
+
+use super::{connection, key, model, provider, seeded};
+use crate::llm::store::{
+    persist_cell, provider_status_facts, save_key, save_model, save_probe_result, save_provider,
+    set_key_balance,
+};
+use crate::write;
 
 const NOW: i64 = 1_800_000_000_000;
 const MINUTE: i64 = 60_000;

@@ -14,8 +14,8 @@ use spanbay_llm::llm::probe::plan::{
 use spanbay_llm::llm::probe::run::CellRecord;
 use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_llm::llm::router::RoutingSnapshot;
-use spanbay_llm::llm::store::{ProbeResult, ProbeRunRow};
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{probe::ProbeResult, store::ProbeRunRow};
 
 use super::types::ProbeSummary;
 

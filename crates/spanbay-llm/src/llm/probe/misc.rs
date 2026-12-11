@@ -4,15 +4,16 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+
 use super::{Ctx, Outcome, fail, pass, post_json, preview, set_tokens};
 use crate::llm::adapters::{decision, embeddings};
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::HubUsage;
+use crate::llm::probe::ProbeResult;
 use crate::llm::router::Target;
-use crate::llm::store::ProbeResult;
 use crate::llm::upstream::AttemptError;
 use crate::llm::wire::{Protocol, gemini_embed_url};
-use spanbay_base::error::AppError;
 
 /// The Embeddings check's request: the protocol, an explicit URL (Gemini only) and the body.
 pub(super) struct EmbeddingsRequest {

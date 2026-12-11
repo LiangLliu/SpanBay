@@ -3,7 +3,7 @@
 //! type-erased host handle.
 
 use spanbay_agent::agent::tools::ToolContext;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 
 pub mod attachment;
 pub mod read_output;

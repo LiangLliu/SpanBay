@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::search::{SearchConfig, http_client_with_ca, web_search};
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
 use spanbay_model::settings::{AiSearchSettings, SearchBackend};
@@ -115,9 +115,10 @@ mod tests {
 
     use serde_json::json;
 
-    use spanbay_app::app::settings_service::{SettingsSecret, settings_secret_set_impl};
-    use spanbay_app::app::settings_update_impl;
+    use spanbay_app_state::settings_service::settings_secret_set_impl;
+    use spanbay_app_state::settings_update_impl;
     use spanbay_model::settings::SettingsSection;
+    use spanbay_model::settings::policy::SettingsSecret;
 
     use super::*;
 

@@ -8,16 +8,18 @@
 
 use std::time::Instant;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::time::ceil_ms;
+use spanbay_llm_ops::llm::timing::ConnFacts;
+use spanbay_model::phase::PhaseValue;
+
 use super::types::{AiRunSpec, AiRunStatus, Destination};
 use super::wire::Planned;
-use crate::llm::capture::PhaseValue;
 use crate::llm::failure::FailureKind;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::safe_http::client::{map_error, stream_of};
 use crate::llm::safe_http::stream::{SafeStream, StreamLimits};
 use crate::llm::safe_http::{SafeMethod, SafeRequest, SafeTransportError};
-use crate::llm::upstream::{ConnFacts, ceil_ms};
-use spanbay_base::cancel::{CancelToken, until_cancelled};
 
 /// Longest wait for a TCP connection plus TLS handshake.
 const CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);

@@ -18,7 +18,6 @@ pub mod instructions;
 pub mod limits;
 pub mod login_path;
 pub mod mcp;
-pub use spanbay_model::agent as model;
 pub mod permissions;
 pub mod process_ledger;
 pub mod prompt;

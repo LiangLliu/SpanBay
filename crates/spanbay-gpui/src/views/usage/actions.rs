@@ -3,19 +3,24 @@
 use std::collections::HashMap;
 
 use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, Window, px};
-use spanbay_desktop::core::app::{
-    LogDetailDto, current_time_ms, llm_gateway_client_list_impl, llm_key_list_impl,
-    llm_log_capture_stats_impl, llm_log_clear_impl, llm_log_count_impl,
-    llm_log_delete_captures_impl, llm_log_get_impl, llm_log_page_impl, llm_model_list_impl,
-    llm_provider_list_impl, llm_provider_status_list_impl, llm_subscribe_impl,
-    llm_usage_failures_impl, llm_usage_latency_impl, llm_usage_latency_modes_impl,
-    llm_usage_set_tz_offset_impl, llm_usage_summary_impl, settings_get_impl,
-};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::events::LlmEvent;
-use spanbay_desktop::core::llm::store::LogFilter;
+use spanbay_desktop::core::llm::records::LogFilter;
 use spanbay_desktop::core::llm::usage::{UsageGroup, UsageRow, UsageSource};
 use spanbay_desktop::core::model::events::Sequenced;
+use spanbay_desktop::core::{
+    app::{
+        LogDetailDto, llm_gateway_client_list_impl, llm_key_list_impl, llm_log_capture_stats_impl,
+        llm_log_clear_impl, llm_log_count_impl, llm_log_delete_captures_impl, llm_log_get_impl,
+        llm_log_page_impl, llm_model_list_impl, llm_provider_list_impl,
+        llm_provider_status_list_impl, llm_subscribe_impl, llm_usage_failures_impl,
+        llm_usage_latency_impl, llm_usage_latency_modes_impl, llm_usage_set_tz_offset_impl,
+        llm_usage_summary_impl, settings_get_impl,
+    },
+    time,
+};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 use spanbay_desktop::streams::channel_sink;
 use spanbay_desktop::time::{format_local_datetime, local_tz_offset_minutes};
@@ -62,7 +67,7 @@ impl UsageView {
                     }
                 }
                 if incoming_logs > 0 {
-                    this.updated_at_ms = current_time_ms();
+                    this.updated_at_ms = time::now_ms();
                     if this.calls_page == 0 && !this.body_searching {
                         this.tasks.live_needs_logs = true;
                     } else {
@@ -94,7 +99,7 @@ impl UsageView {
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         self.tasks.live_dirty_while_hidden = false;
         let settings = settings_get_impl(runtime(cx).state());
-        self.lang = crate::ui::resolve_language(settings.general.language);
+        self.lang = resolve_language(settings.general.language);
         self.retention_days = settings.ai.providers.usage_retention_days;
         self.breakdown_page = 0;
         let _ = llm_usage_set_tz_offset_impl(runtime(cx).state(), local_tz_offset_minutes());
@@ -115,7 +120,7 @@ impl UsageView {
                     this.keys = keys;
                     this.models = models;
                     this.clients = clients;
-                    this.updated_at_ms = current_time_ms();
+                    this.updated_at_ms = time::now_ms();
                 }
                 cx.notify();
             },
@@ -124,7 +129,7 @@ impl UsageView {
         self.reload_analytics_only(cx);
     }
     pub fn reload_analytics_only(&mut self, cx: &mut Context<Self>) {
-        let now = current_time_ms();
+        let now = time::now_ms();
         let group_by = self
             .breakdown_dim
             .usage_group()
@@ -214,7 +219,7 @@ impl UsageView {
                         this.latency_by_model = m_map;
                         this.failures = failures;
                         this.capture_stats = capture_stats;
-                        this.updated_at_ms = current_time_ms();
+                        this.updated_at_ms = time::now_ms();
                     }
                     Err(e) => {
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
@@ -258,7 +263,7 @@ impl UsageView {
                             return;
                         }
                         this.logs = page.entries;
-                        this.updated_at_ms = current_time_ms();
+                        this.updated_at_ms = time::now_ms();
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }
@@ -369,7 +374,7 @@ impl UsageView {
                     Ok(rep) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_actions_cleared_call_log_s(rep.rows),
                         ));
@@ -392,7 +397,7 @@ impl UsageView {
                     Ok(bytes) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_actions_deleted_stored_captures_kb_freed(bytes / 1024),
                         ));
@@ -504,7 +509,7 @@ impl UsageView {
                     Ok(()) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_actions_exported_csv_to(path_for_msg.display()),
                         ));

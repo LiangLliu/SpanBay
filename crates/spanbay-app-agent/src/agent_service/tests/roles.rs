@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use spanbay_agent::agent::dto::AgentRunInput;
-use spanbay_agent::agent::model::{AgentEvent, SubagentRole, ToolCallStatus};
 use spanbay_app_llm::llm_model_save_impl;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 use spanbay_llm::llm::hub::text_of;
-use spanbay_llm::llm::store::{ModelSource, ProviderModel};
+use spanbay_llm::llm::records::{ModelSource, ProviderModel};
+use spanbay_model::agent::{AgentEvent, SubagentRole, ToolCallStatus};
 use spanbay_model::settings::{SettingsSection, ToolApproval};
 
 use super::attachments::PNG_1X1;

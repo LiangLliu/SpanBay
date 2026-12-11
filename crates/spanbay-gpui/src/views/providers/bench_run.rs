@@ -73,7 +73,7 @@ impl BenchView {
             cx.notify();
             return;
         };
-        let tok = format!("probe-{}", spanbay_desktop::core::app::current_time_ms());
+        let tok = format!("probe-{}", spanbay_desktop::core::time::now_ms());
         self.running = true;
         self.cancel_token = Some(tok.clone());
         self.progress_done = 0;

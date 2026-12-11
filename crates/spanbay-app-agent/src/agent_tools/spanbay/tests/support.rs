@@ -11,20 +11,22 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
-use spanbay_agent::agent::model::{AgentSession, AgentTarget};
 use spanbay_agent::agent::tools::{AgentTool, CallInspection, TestParts, ToolContext, ToolOutput};
-use spanbay_app::app::AppState;
 use spanbay_app_llm::{
     SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubUsage;
 use spanbay_llm::llm::probe::test_support::{Fake, Reply, Seen, read_request, spawn_fake};
-use spanbay_llm::llm::store::{
-    LogWrite, ModelSource, Provider, ProviderModel, RequestLogEntry, insert_log,
-};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{ModelSource, ProviderModel, RequestLogEntry},
+    store::{LogWrite, insert_log},
+};
+use spanbay_model::agent::{AgentSession, AgentTarget};
 use spanbay_model::models::{Collection, Folder, KeyValue, Request};
 use spanbay_model::settings::{Settings, ToolApproval};
 use spanbay_model::{Environment, EnvironmentVariable, Workspace};
@@ -365,7 +367,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
 /// Stores one gateway log row (a successful request now, unless `edit` changes it).
 pub(super) fn log_row(world: &World, edit: impl FnOnce(&mut RequestLogEntry)) {
     let mut entry = RequestLogEntry {
-        ts_ms: spanbay_app::app::current_time_ms(),
+        ts_ms: spanbay_base::time::now_ms(),
         protocol_in: "openai_chat".to_owned(),
         requested_model: "gpt-x".to_owned(),
         status: 200,

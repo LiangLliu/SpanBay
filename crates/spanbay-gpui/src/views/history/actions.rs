@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::history_cookies_service::{
     HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
     history_run_children_impl,
@@ -16,9 +15,12 @@ use spanbay_desktop::core::app::{
     settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::{
     ExecutionHistoryEntry, HistoryFilter, HistorySource, NetworkOptions, Request,
 };
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 use spanbay_desktop::state::models_settings::MODELS_SEARCH_DEBOUNCE_MS;
 
@@ -104,8 +106,7 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let query = self.search_input.read(cx).value().trim().to_owned();
         self.filter.query = query.clone();
         self.search_debounce.raw_query = query.clone();
@@ -360,9 +361,7 @@ impl HistoryView {
                         this.last_undo = rm.undo_token.map(|tok| (tok, count));
                         this.status_msg = Some((
                             Tone::Neutral,
-                            crate::ui::Tr(this.lang)
-                                .history()
-                                .actions_deleted_history_entry(count),
+                            Tr(this.lang).history().actions_deleted_history_entry(count),
                         ));
                         this.reload_page(true, cx);
                     }
@@ -386,7 +385,7 @@ impl HistoryView {
                     Ok(ids) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .history()
                                 .actions_restored_history_entry_s(ids.len()),
                         ));
@@ -417,7 +416,7 @@ impl HistoryView {
                         this.run_children.clear();
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .history()
                                 .actions_cleared_matching_history_entries(removed),
                         ));
@@ -455,7 +454,7 @@ impl HistoryView {
                     Ok(r) if r.saved => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .history()
                                 .actions_exported_entry_s_to_har(r.entries),
                         ));
@@ -474,9 +473,7 @@ impl HistoryView {
         };
         let req = if let Some(snap) = &entry.request_snapshot {
             let mut copy = snap.clone();
-            if let Ok(new_id) =
-                spanbay_desktop::core::model::RequestId::new(prefixed_uuid_id("req"))
-            {
+            if let Ok(new_id) = spanbay_desktop::core::model::RequestId::new(prefixed_uuid("req")) {
                 copy.id = new_id;
             }
             copy.revision = None;
@@ -492,7 +489,7 @@ impl HistoryView {
             } else {
                 entry.request_name.clone()
             };
-            let Ok(mut r) = Request::new(prefixed_uuid_id("req"), ws_id, name, url) else {
+            let Ok(mut r) = Request::new(prefixed_uuid("req"), ws_id, name, url) else {
                 return;
             };
             r.network_options =
@@ -519,7 +516,7 @@ impl HistoryView {
                 .unwrap_or_else(|| "Transport Error".to_owned())
         };
         let preview: String = entry.response_body_preview.chars().take(1800).collect();
-        let h = crate::ui::Tr(self.lang).history();
+        let h = Tr(self.lang).history();
         let error_line = entry
             .error_message
             .as_deref()

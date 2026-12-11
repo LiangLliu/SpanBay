@@ -1,7 +1,7 @@
 //! Provider effective pricing/overrides and catalog distributor offers cards.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::ProviderModelPrice;
+use spanbay_desktop::core::llm::price_book::ProviderModelPrice;
 use spanbay_desktop::core::model::model_catalog::{DefaultBasis, ModelCatalogRow, PricingMode};
 use spanbay_desktop::state::models_settings::{
     format_effective_price, format_effective_source, format_money,

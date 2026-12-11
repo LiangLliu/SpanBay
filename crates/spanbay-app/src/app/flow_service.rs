@@ -8,7 +8,10 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
+use spanbay_app_state::run_activity::RunKind;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_model::events::EventSink;
 use spanbay_model::items::{FlowRunInput, FlowStepKind, FlowStepResult};
 use spanbay_model::prod_guard::guard_run;
@@ -26,11 +29,10 @@ use super::execution_service::{
     refuse_unreviewed_agent_requests, refuse_unreviewed_agent_step, response_cookie_entries,
     run_pipeline, with_transport,
 };
-use super::run_activity::RunKind;
 use super::validation_service::{first_flow_issue_error, validate_flow};
 use super::{
-    AppState, ExecutionContext, ExecutionMeta, Persistence, current_time_ms, deleted_or_not_found,
-    ensure_workspace_exists, execution_context, execution_context_for, new_run_id,
+    ExecutionContext, ExecutionMeta, Persistence, deleted_or_not_found, ensure_workspace_exists,
+    execution_context, execution_context_for, new_run_id,
 };
 
 /// A flow with its most recent stored run, as `flow_list` returns it.
@@ -79,7 +81,7 @@ pub fn flow_run_list_impl(
 pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError> {
     flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str())?;
     first_flow_issue_error(&flow, validate_flow(&flow))?;
-    flow.updated_at_ms = current_time_ms();
+    flow.updated_at_ms = time::now_ms();
 
     state.db().write(|tx| -> Result<(), AppError> {
         ensure_workspace_exists(tx, flow.workspace_id.as_str())?;
@@ -219,7 +221,7 @@ pub async fn flow_run_impl(
     )?;
 
     let run_id = new_run_id();
-    let started_at_ms = current_time_ms();
+    let started_at_ms = time::now_ms();
     let origin = HistoryOrigin::run(
         HistorySource::Flow,
         flow.name.clone(),
@@ -413,7 +415,7 @@ fn merge_cookies(jar: &mut Vec<CookieJarEntry>, entries: Vec<CookieJarEntry>) {
 /// Stores the finished run in `flow_runs`. A failure is reported, not returned: the live result
 /// the caller already waited for is worth more than the stored summary (same rule as history).
 async fn store_run_summary(state: &AppState, workspace_id: &str, result: &FlowRunResult) {
-    let summary = summarize_run(result, current_time_ms());
+    let summary = summarize_run(result, time::now_ms());
     let workspace_id = workspace_id.to_owned();
     let run_id = result.run_id.clone();
     let saved = blocking(state, move |state| {

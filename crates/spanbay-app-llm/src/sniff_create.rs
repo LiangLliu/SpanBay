@@ -10,10 +10,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::current_time_ms;
-use spanbay_app::app::factory_service::prefixed_uuid_id;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
 use spanbay_llm::llm::balance_state::StoredBalance;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::presets;
@@ -22,11 +22,12 @@ use spanbay_llm::llm::sniff::{
     UrlHostClass, duplicate_key, normalize_base_url,
 };
 use spanbay_llm::llm::sniff_summary::SniffSummary;
-use spanbay_llm::llm::store::{
-    self, KeyCheck, ListedModel, MAX_SNIFF_EVIDENCE, ModelSource, NewKeyFromSniff,
-    NewProviderFromSniff, Provider, ProviderKey, ProviderModel, SniffChecks, SniffPersist,
-};
 use spanbay_llm::llm::wire::{EndpointUrlMode, GatewayFamily, Protocol, ProviderEndpoint};
+use spanbay_llm::llm::{
+    providers::{MAX_SNIFF_EVIDENCE, Provider, SniffPersist},
+    records::{ModelSource, ProviderKey, ProviderModel},
+    store::{self, KeyCheck, ListedModel, NewKeyFromSniff, NewProviderFromSniff, SniffChecks},
+};
 use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 use spanbay_store::DbConnection as Connection;
 
@@ -107,7 +108,7 @@ pub(super) fn cached_report(state: &AppState, report_id: &str) -> Result<SniffRe
         .llm
         .services
         .sniff_cache
-        .get(report_id, current_time_ms())
+        .get(report_id, time::now_ms())
         .ok_or_else(|| AppError::not_found("the scan result expired: scan the address again"))
 }
 
@@ -505,7 +506,7 @@ pub fn llm_provider_create_from_sniff_impl(
         ));
     }
     let planned = plan_endpoints(&report, &selection)?;
-    let now = current_time_ms();
+    let now = time::now_ms();
     let models = listed_models(&report, &selection)?;
     let manual = manual_models(&report, &selection, now)?;
     let preset = report
@@ -616,7 +617,7 @@ pub fn llm_provider_create_unverified_impl(
         ),
         None => None,
     };
-    let now = current_time_ms();
+    let now = time::now_ms();
     let mut draft = provider_draft::compose(DraftInput {
         preset,
         origin: &url.origin,
@@ -661,7 +662,7 @@ pub fn llm_provider_add_key_from_sniff_impl(
     if secret.is_empty() {
         return Err(AppError::validation("type the key to add"));
     }
-    let now = current_time_ms();
+    let now = time::now_ms();
     let name = name
         .map(str::trim)
         .filter(|name| !name.is_empty())
@@ -686,7 +687,7 @@ pub fn llm_provider_add_key_from_sniff_impl(
         Ok(store::save_key(
             tx,
             &ProviderKey {
-                id: prefixed_uuid_id("key"),
+                id: prefixed_uuid("key"),
                 provider_id: provider.id,
                 name: key_name,
                 created_at_ms: now,
@@ -728,7 +729,7 @@ pub fn llm_provider_apply_resniff_impl(
     if !report.is_resniff {
         return Err(AppError::validation("this scan is not a re-sniff"));
     }
-    let now = current_time_ms();
+    let now = time::now_ms();
     // The stored row is read inside the write: a concurrent edit is not overwritten with it.
     let provider = state.db().write(|tx| -> Result<_, AppError> {
         let stored = store::get_provider(tx, provider_id)?

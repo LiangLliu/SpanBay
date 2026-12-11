@@ -9,7 +9,10 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::llm::presets::ProviderPreset;
-use spanbay_desktop::core::llm::store::{LogFilter, ProbeResult, ProviderKey, RequestLogEntry};
+use spanbay_desktop::core::llm::{
+    probe::ProbeResult,
+    records::{LogFilter, ProviderKey, RequestLogEntry},
+};
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::streams::channel_sink;
 

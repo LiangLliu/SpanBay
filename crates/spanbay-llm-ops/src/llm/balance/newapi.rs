@@ -5,15 +5,18 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
 use spanbay_model::wire::GatewayFamily;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use super::error::BalanceError;
 use super::extract::{dig, dig_decimal, dig_str};
-use super::fetch::{BalanceAuth, Fetched, Session, bearer};
+use super::fetch::{Fetched, Session, bearer};
 use super::gateway::{GatewayFacts, Wanted, read_facts};
 use super::report::{seal, usd_of};
 use super::target::require_key;
-use super::{AdapterId, BalanceReport, BalanceScope, BalanceTarget, BalanceUnit};
+use super::{AdapterId, BalanceTarget};
 
 const USAGE_PATH: &str = "/api/usage/token/";
 const SELF_PATH: &str = "/api/user/self";

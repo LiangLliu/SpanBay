@@ -5,17 +5,6 @@ use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 
-use super::{connection, key, model, provider, raw_text, secret, seeded};
-use crate::llm::store::sniff_create::record_sniff_checks;
-use crate::llm::store::{
-    KeyCheck, ListedModel, MAX_APPLY_LOG, ModelSource, NewKeyFromSniff, NewProviderFromSniff,
-    ProbeResult, SniffChecks, SniffPersist, create_provider_from_sniff, get_model, get_probe_apply,
-    get_provider, insert_models_from_sniff, list_keys, list_models, list_pricing,
-    list_probe_results, persist_cell, provider_status_facts, record_measured, record_probe_apply,
-    save_key, save_model, set_custom_balance, set_model_capabilities_override,
-    set_models_enabled_bulk, undo_bulk,
-};
-use crate::write;
 use spanbay_base::error::AppError;
 use spanbay_llm_domain::llm::balance_state::{
     BalanceAuth, BalanceReport, BalanceScope, BalanceUnit, CustomBalanceQuery, ResolvedHeaders,
@@ -27,9 +16,21 @@ use spanbay_llm_domain::llm::probe::run::CellRecord;
 use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_llm_domain::llm::sniff_summary::SniffSummary;
 use spanbay_llm_domain::llm::status::{ProviderStatus, ReasonCode, provider_status};
+use spanbay_llm_domain::llm::{probe::ProbeResult, providers::SniffPersist, records::ModelSource};
 use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 use spanbay_model::wire::GatewayFamily;
+
+use super::{connection, key, model, provider, raw_text, secret, seeded};
+use crate::llm::store::sniff_create::record_sniff_checks;
+use crate::llm::store::{
+    KeyCheck, ListedModel, MAX_APPLY_LOG, NewKeyFromSniff, NewProviderFromSniff, SniffChecks,
+    create_provider_from_sniff, get_model, get_probe_apply, get_provider, insert_models_from_sniff,
+    list_keys, list_models, list_pricing, list_probe_results, persist_cell, provider_status_facts,
+    record_measured, record_probe_apply, save_key, save_model, set_custom_balance,
+    set_model_capabilities_override, set_models_enabled_bulk, undo_bulk,
+};
+use crate::write;
 
 const NOW: i64 = 1_800_000_000_000;
 

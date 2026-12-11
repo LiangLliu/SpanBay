@@ -8,14 +8,16 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::llm::capture::PhaseValue;
+use spanbay_base::time::ceil_ms;
+use spanbay_model::phase::PhaseValue;
+
 use crate::llm::capture_record::{AttemptTiming, TimingJson};
 use crate::llm::failover::describe;
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::HubUsage;
+use crate::llm::records::RequestLogEntry;
 use crate::llm::router::{SkippedTarget, Target};
-use crate::llm::store::RequestLogEntry;
-use crate::llm::upstream::{AttemptError, UpstreamMeta, ceil_ms};
+use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
 
 /// How a call ended, for its row.

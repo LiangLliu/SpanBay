@@ -7,6 +7,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::model::items::FlowStepKind;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger, btn_icon, btn_primary,
@@ -24,7 +25,7 @@ pub fn render_modal(
     cx: &mut Context<FlowsView>,
 ) -> Option<AnyElement> {
     let modal = view.active_modal.clone()?;
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let entity = cx.entity().clone();
     let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         entity.update(cx, |this, cx| {
@@ -44,14 +45,12 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "flow-new-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("flow-new-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_primary("flow-new-go", fl.modals_create()).on_click(cx.listener(
@@ -84,14 +83,12 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "flow-del-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("flow-del-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_danger("flow-del-confirm", fl.modals_delete_flow()).on_click(cx.listener(
@@ -125,14 +122,12 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "flow-guard-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("flow-guard-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_danger("flow-guard-go", fl.modals_confirm_run()).on_click(cx.listener(
@@ -204,13 +199,12 @@ pub fn render_modal(
                         })),
                 )
                 .into_any_element();
-            let footer =
-                btn_secondary("flow-ins-close", crate::ui::Tr(view.lang).common().cancel())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    }))
-                    .into_any_element();
+            let footer = btn_secondary("flow-ins-close", Tr(view.lang).common().cancel())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }))
+                .into_any_element();
             modal_dialog(
                 "flow-insert-edge-modal",
                 fl.graph_insert_between(),
@@ -237,7 +231,7 @@ fn render_options_modal(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let cookie_session = view.draft.as_ref().is_none_or(|f| f.options.cookie_session);
     let seeds: Vec<(String, String)> = view
         .draft
@@ -418,7 +412,7 @@ fn render_request_picker(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let search = view.req_picker_search.read(cx);
     let raw_q = search.value();
     let q = raw_q.trim();
@@ -499,15 +493,12 @@ fn render_request_picker(
                 .child(list),
         )
         .into_any_element();
-    let footer = btn_secondary(
-        "flow-pick-close",
-        crate::ui::Tr(view.lang).common().cancel(),
-    )
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.active_modal = None;
-        cx.notify();
-    }))
-    .into_any_element();
+    let footer = btn_secondary("flow-pick-close", Tr(view.lang).common().cancel())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.active_modal = None;
+            cx.notify();
+        }))
+        .into_any_element();
     modal_dialog(
         "flow-pick-req-modal",
         if is_relink {

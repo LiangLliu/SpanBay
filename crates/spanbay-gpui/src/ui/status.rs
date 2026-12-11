@@ -7,7 +7,7 @@ use gpui_kit::{
     SharedString, Stateful, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::BoardWait;
-use spanbay_desktop::core::agent::model::AgentRunStatus;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
 use spanbay_desktop::state::{GraphNodeStatus, map_run_status};
 
 use super::primitives::{Tone, h_row};
@@ -195,8 +195,9 @@ pub fn status_row_wait(
 
 #[cfg(test)]
 mod tests {
-    use super::{StatusShape, Tone, status_visual};
     use spanbay_desktop::state::GraphNodeStatus as S;
+
+    use super::{StatusShape, Tone, status_visual};
 
     #[test]
     fn only_failures_are_red_and_stopped_states_are_hollow_squares() {

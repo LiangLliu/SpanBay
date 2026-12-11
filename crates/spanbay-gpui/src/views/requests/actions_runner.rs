@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::{
-    EnvironmentVariableInput, RunCollectionInput, SaveCollectionInput, SaveFolderInput,
-    collection_save_checked_impl, current_time_ms, execution_cancel_impl, folder_save_checked_impl,
-    run_collection_impl,
-};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::events::RunnerEvent;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
+use spanbay_desktop::core::{
+    app::{
+        EnvironmentVariableInput, RunCollectionInput, SaveCollectionInput, SaveFolderInput,
+        collection_save_checked_impl, execution_cancel_impl, folder_save_checked_impl,
+        run_collection_impl,
+    },
+    time,
+};
 use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{runtime, subscribe_stream_into};
@@ -60,7 +63,7 @@ impl RequestsView {
             .map(|r| r.id.as_str().to_owned())
             .collect();
 
-        let tid = format!("runner-{}-{}", collection_id, current_time_ms());
+        let tid = format!("runner-{}-{}", collection_id, time::now_ms());
         let state = RunnerTabState {
             tab_id: tid.clone(),
             collection_id,
@@ -101,7 +104,7 @@ impl RequestsView {
         if run.running {
             return;
         }
-        let cancel_id = format!("run-{}-{}", tab_id, current_time_ms());
+        let cancel_id = format!("run-{}-{}", tab_id, time::now_ms());
         run.running = true;
         run.cancel_token = Some(cancel_id.clone());
         run.live_items.clear();

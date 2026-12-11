@@ -8,7 +8,6 @@ mod paging;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use history_remove::HistoryUndoStore;
 pub use history_remove::{
     HISTORY_UNDO_MAX_ROWS, HistoryRemoveResult, history_entries_delete_impl,
     history_entries_undo_impl,
@@ -29,6 +28,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::{normalize_display_path, write_private_file};
 use spanbay_model::models::format_cookie_date;
@@ -39,7 +39,6 @@ use spanbay_model::{
 };
 use spanbay_store::workspace;
 
-use super::AppState;
 use super::import_export_service::{MAX_IMPORT_FILE_BYTES, read_capped};
 
 /// The "not found in workspace" error shared by every by-id history/cookie use-case; an id

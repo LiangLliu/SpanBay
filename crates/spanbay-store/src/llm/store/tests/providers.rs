@@ -2,25 +2,30 @@
 
 use std::collections::BTreeMap;
 
-use super::{
-    connection, fast_model, key, model, provider, raw_text, secret, seeded,
-    single_endpoint_provider,
-};
-use crate::llm::store::provider_state::{clear_model_drift, set_model_drift, set_needs_resniff};
-use crate::llm::store::{
-    MAX_SNIFF_EVIDENCE, ModelRef, ModelSource, Provider, SniffPersist, delete_provider,
-    get_provider, list_fallbacks, list_keys, list_models, list_providers, provider_header_hints,
-    resolve_provider_headers, resolved_custom_balance, save_key, save_model, save_provider,
-    set_custom_balance, set_key_management_token, set_model_fallbacks, set_provider_sniff,
-};
-use crate::write;
 use spanbay_base::error::AppError;
 use spanbay_llm_domain::llm::balance_state::{
     BalanceAuth, BalanceScope, CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders, UnitName,
 };
 use spanbay_llm_domain::llm::probe::listing::ModelDrift;
 use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, RunnerUp, SniffSummary};
+use spanbay_llm_domain::llm::{
+    providers::{MAX_SNIFF_EVIDENCE, Provider, SniffPersist},
+    records::{ModelRef, ModelSource},
+};
 use spanbay_model::wire::{AuthStyle, GatewayFamily, MaxTokensField, Protocol, ReasoningStyle};
+
+use super::{
+    connection, fast_model, key, model, provider, raw_text, secret, seeded,
+    single_endpoint_provider,
+};
+use crate::llm::store::provider_state::{clear_model_drift, set_model_drift, set_needs_resniff};
+use crate::llm::store::{
+    delete_provider, get_provider, list_fallbacks, list_keys, list_models, list_providers,
+    provider_header_hints, resolve_provider_headers, resolved_custom_balance, save_key, save_model,
+    save_provider, set_custom_balance, set_key_management_token, set_model_fallbacks,
+    set_provider_sniff,
+};
+use crate::write;
 
 const HEADER_VALUE: &str = "team-secret-value-1234";
 const PROXY_PASSWORD: &str = "pw-proxy-4321";

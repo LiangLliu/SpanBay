@@ -10,12 +10,15 @@
 
 use std::path::Path;
 
+use spanbay_model::agent::ApprovalScope;
+use spanbay_model::agent::permissions::RiskLevel;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+
 use super::command;
 use super::glob_match;
-use super::safety::{self, RiskLevel, SafetyContext};
-use crate::agent::model::ApprovalScope;
+use super::safety::{self, SafetyContext};
 use crate::agent::tools::shell::SHELL;
-use crate::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
+use crate::agent::tools::{CallInspection, ToolSpec};
 
 /// Shells and interpreters that may never be a rule's whole prefix.
 const INTERPRETERS: [&str; 9] = [

@@ -7,7 +7,7 @@ use spanbay_desktop::core::app::{
     llm_models_drift_apply_impl, llm_models_refresh_impl, llm_models_set_enabled_impl,
     llm_models_undo_impl,
 };
-use spanbay_desktop::core::llm::store::{ModelSource, ProviderModel};
+use spanbay_desktop::core::llm::records::{ModelSource, ProviderModel};
 
 use crate::ui::Tone;
 

@@ -4,7 +4,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::llm::store::GatewayClient;
+use spanbay_desktop::core::llm::records::GatewayClient;
 
 use crate::ui::{
     PaginationBar, Tone, UiIcon, badge, btn_ghost, btn_primary, btn_secondary, card, choice_chip,

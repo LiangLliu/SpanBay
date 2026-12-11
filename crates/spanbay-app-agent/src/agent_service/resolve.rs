@@ -15,15 +15,17 @@ use std::sync::Arc;
 
 use spanbay_agent::agent::context::estimate_context_tokens;
 use spanbay_agent::agent::git_head::read_branch;
-use spanbay_agent::agent::model::AgentSession;
 use spanbay_agent::agent::prompt::{PromptInput, build_system_prompt};
 use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_agent::agent::skills::{
     SkillInfo, render_skill_blocks, skill_bodies, skills_prompt_section,
 };
-use spanbay_agent::agent::tools::{ToolClass, ToolRegistry, ToolSpec};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_agent::agent::tools::{ToolRegistry, ToolSpec};
+use spanbay_app_state::AppState;
+use spanbay_base::time;
 use spanbay_llm::llm::usage::local_day;
+use spanbay_model::agent::AgentSession;
+use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::settings::{RoleModels, ToolApproval};
 use spanbay_store::{agent, workspace};
 
@@ -251,7 +253,7 @@ pub(super) async fn session_skills(state: &AppState, session: &AgentSession) -> 
 pub(super) fn undelivered_skills(
     skills: &[SkillInfo],
     names: &[String],
-) -> Vec<spanbay_agent::agent::model::SkillUndelivered> {
+) -> Vec<spanbay_model::agent::SkillUndelivered> {
     if names.is_empty() {
         return Vec::new();
     }
@@ -322,7 +324,7 @@ pub(super) async fn resolve(
     };
     let tool_names: Vec<String> = specs.iter().map(|spec| spec.name.clone()).collect();
     let tz = state.llm().tz_offset_minutes();
-    let today = local_day(current_time_ms(), tz);
+    let today = local_day(time::now_ms(), tz);
     let time_zone = zone_label(tz);
     let shell = std::env::var("SHELL").ok();
     let skills_section = if tool_names.iter().any(|name| name == "read_skill") {

@@ -26,8 +26,9 @@ use std::time::{Duration, Instant};
 
 use tower::{Layer, Service};
 
-use crate::llm::capture::{AttemptTiming, PhaseValue};
 use spanbay_base::net_guard::{HostClass, classify_ip};
+use spanbay_llm_domain::llm::capture_record::AttemptTiming;
+use spanbay_model::phase::PhaseValue;
 
 /// DNS lookups and connects remembered per host (each).
 const MAX_RECORDS_PER_HOST: usize = 8;
@@ -365,7 +366,7 @@ where
 }
 
 /// Re-exported so `spanbay_llm::llm::upstream::ceil_ms` keeps its path.
-pub use spanbay_base::time::ceil_ms;
+use spanbay_base::time::ceil_ms;
 
 /// What one attempt learned about its connection, before the response body is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

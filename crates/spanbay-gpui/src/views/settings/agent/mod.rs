@@ -25,12 +25,15 @@ use gpui_kit::{
     Subscription, Task, Window, div, px,
 };
 use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, McpTrustState};
-use spanbay_desktop::core::agent::model::AgentFolderTrust;
-use spanbay_desktop::core::app::{
-    AgentRoleStatus, AgentSkillEntry, AgentToolEntry, AiConfigDto, BlockedRule, PermissionRuleView,
-    SearchTestResultDto, SettingsSecret, SkillFolderDto, WorkspaceInfo, settings_get_impl,
-};
+use spanbay_desktop::core::model::agent::AgentFolderTrust;
 use spanbay_desktop::core::model::settings::Settings;
+use spanbay_desktop::core::{
+    app::{
+        AgentRoleStatus, AgentSkillEntry, AgentToolEntry, AiConfigDto, BlockedRule,
+        PermissionRuleView, SearchTestResultDto, SkillFolderDto, WorkspaceInfo, settings_get_impl,
+    },
+    model::settings::policy::SettingsSecret,
+};
 use spanbay_desktop::state::SettingsSection;
 
 use crate::bridge::runtime;

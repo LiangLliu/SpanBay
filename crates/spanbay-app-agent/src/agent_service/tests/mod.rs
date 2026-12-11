@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
 
-use spanbay_agent::agent::mcp::McpTransportConfig;
-use spanbay_agent::agent::model::{
+use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::mcp::McpTransportConfig;
+use spanbay_model::agent::{
     AgentExportFormat, AgentMcpServer, AgentMessage, AgentMessageMeta, AgentRole, AgentSession,
     AgentSessionInput, AgentSessionPatch, AgentTarget,
 };
-use spanbay_app::app::{AppState, settings_update_impl};
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::settings::SettingsSection;
 use spanbay_store::agent;
 

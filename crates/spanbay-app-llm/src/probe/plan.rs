@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::Capability;
 use spanbay_llm::llm::probe::listing::{ModelKind, model_kind};

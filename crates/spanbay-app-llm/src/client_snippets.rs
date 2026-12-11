@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_client_config::{
     NOTE_TITLE, SnippetBlock, SnippetClient, SnippetRequest, TOKEN_PLACEHOLDER, WARNING_TITLE,

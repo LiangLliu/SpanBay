@@ -10,8 +10,9 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::{AgentBoard, AgentBoardRow, SessionRunHistoryItem};
-use spanbay_desktop::core::agent::model::AgentRunStatus;
 use spanbay_desktop::core::agent::tools::process::ProcessState;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, card,
@@ -398,7 +399,7 @@ fn render_board_groups(
     let search = view.search_input.read(cx);
     let raw_query = search.value();
     let query = raw_query.trim();
-    let now_ms = spanbay_desktop::core::app::current_time_ms();
+    let now_ms = spanbay_desktop::core::time::now_ms();
 
     let matches_row = |row: &AgentBoardRow| -> bool {
         let status_ok = match view.filter {
@@ -424,17 +425,17 @@ fn render_board_groups(
         if query.is_empty() {
             return true;
         }
-        crate::ui::contains_case_insensitive(&row.title, query)
-            || crate::ui::contains_case_insensitive(&row.run.model_label, query)
+        contains_case_insensitive(&row.title, query)
+            || contains_case_insensitive(&row.run.model_label, query)
             || row
                 .run
                 .error
                 .as_deref()
-                .is_some_and(|e| crate::ui::contains_case_insensitive(e, query))
+                .is_some_and(|e| contains_case_insensitive(e, query))
             || row
                 .pending_approval
                 .as_ref()
-                .is_some_and(|a| crate::ui::contains_case_insensitive(&a.summary, query))
+                .is_some_and(|a| contains_case_insensitive(&a.summary, query))
     };
 
     let needs_rows: Vec<&AgentBoardRow> =
@@ -509,7 +510,7 @@ fn render_all_history_list(view: &RunsView, cx: &mut Context<RunsView>) -> AnyEl
     let search = view.search_input.read(cx);
     let raw_query = search.value();
     let query = raw_query.trim();
-    let now_ms = spanbay_desktop::core::app::current_time_ms();
+    let now_ms = spanbay_desktop::core::time::now_ms();
 
     let filtered: Vec<&SessionRunHistoryItem> = view
         .all_history
@@ -533,17 +534,17 @@ fn render_all_history_list(view: &RunsView, cx: &mut Context<RunsView>) -> AnyEl
             if query.is_empty() {
                 return true;
             }
-            crate::ui::contains_case_insensitive(&item.title, query)
-                || crate::ui::contains_case_insensitive(&item.run.model_label, query)
+            contains_case_insensitive(&item.title, query)
+                || contains_case_insensitive(&item.run.model_label, query)
                 || item
                     .prompt_preview
                     .as_deref()
-                    .is_some_and(|p| crate::ui::contains_case_insensitive(p, query))
+                    .is_some_and(|p| contains_case_insensitive(p, query))
                 || item
                     .run
                     .error
                     .as_deref()
-                    .is_some_and(|e| crate::ui::contains_case_insensitive(e, query))
+                    .is_some_and(|e| contains_case_insensitive(e, query))
         })
         .collect();
 

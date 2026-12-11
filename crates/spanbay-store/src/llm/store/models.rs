@@ -3,15 +3,16 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::{
-    FactColumns, FactSource, ModelRef, ModelSource, ProviderModel, enum_from_text, enum_text, flag,
-    json_text, to_i64, to_u64,
-};
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::probe::listing::Presence;
+use spanbay_llm_domain::llm::records::{
+    FactColumns, FactSource, ModelRef, ModelSource, ProviderModel,
+};
 use spanbay_model::capabilities::{
     Capability, CapabilitySource, CapabilityState, ModelCapabilities,
 };
+
+use super::{enum_from_text, enum_text, flag, json_text, to_i64, to_u64};
+use crate::{StorageError, Tx};
 
 /// Reads a row selected with [`MODEL_COLUMNS`]; columns are taken by index.
 pub(super) fn model_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderModel> {

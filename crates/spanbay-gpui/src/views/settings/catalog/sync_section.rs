@@ -1,8 +1,8 @@
 //! Compact one-line `models.dev` sync status bar with a `⚙` auto-sync schedule popover.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::model::model_catalog::SYNC_INTERVAL_DAYS;
+use spanbay_desktop::core::time;
 use spanbay_desktop::state::models_settings::{format_ago, format_next_due, format_sync_error};
 
 use crate::ui::{
@@ -19,7 +19,7 @@ pub fn render_sync_bar(
 ) -> impl IntoElement {
     let lang = crate::ui::active_language(cx);
     let s = crate::ui::tr(cx).settings();
-    let now = current_time_ms();
+    let now = time::now_ms();
 
     let (headline, summary, next_due, interval_days, err_line) = match &view.status {
         None => (

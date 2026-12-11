@@ -15,6 +15,7 @@ use std::{fs, path::PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_base::proxy_url;
 use spanbay_executor::executor::ExecutionResult;
@@ -30,7 +31,7 @@ use spanbay_store::workspace;
 #[cfg(any(test, feature = "test-support"))]
 use super::ExecuteRequestInput;
 use super::secret_hosts::{carried_secret_with_auth, declared_hosts, host_listed, host_of_url};
-use super::{AppState, ExecuteDraftRequestInput, request_from_input};
+use super::{ExecuteDraftRequestInput, request_from_input};
 
 pub use context::{ExecutionContext, ExecutionMeta, SentCredentials, execution_context_for};
 pub(crate) use context::{

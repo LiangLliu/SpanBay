@@ -7,8 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::capabilities::ModelCapabilities;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::store::{self, ListedModel};
@@ -35,7 +36,7 @@ pub fn llm_models_drift_apply_impl(
     provider_id: &str,
     model_ids: Option<Vec<String>>,
 ) -> Result<DriftApplyReport, AppError> {
-    let now = current_time_ms();
+    let now = time::now_ms();
     let report = {
         let connection = &*state.db().conn()?;
         write(connection, |tx| -> Result<_, AppError> {

@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use spanbay_base::secrets::redact_json;
+use spanbay_llm_domain::llm::capture_record::{CapturedBody, CapturedExchange, CapturedFrames};
 use spanbay_llm_domain::llm::health::HealthSnapshot;
+use spanbay_model::settings::limits::CaptureMode;
 
-use super::CaptureMode;
-use super::model::{CapturedBody, CapturedExchange, CapturedFrames};
 use super::stored::bare_url;
 
 /// The bundle never exceeds this many bytes.

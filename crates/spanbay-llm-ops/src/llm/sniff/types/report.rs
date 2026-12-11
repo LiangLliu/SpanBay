@@ -3,12 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_llm_domain::llm::balance_state::BalanceReport;
+use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, RunnerUp};
 use spanbay_model::capabilities::ModelCapabilities;
 use spanbay_model::wire::{AuthStyle, EndpointUrlMode, GatewayFamily, Protocol};
 
 use super::{super::models::ModelKind, PhaseSummary};
-use crate::llm::balance::BalanceReport;
-pub(crate) use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, RunnerUp};
 
 /// A non-fatal observation of the scan. Serialised with a stable `code`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

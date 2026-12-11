@@ -8,10 +8,16 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::mcp::mcp_transport_global_refs;
+use spanbay_app_state::AppState;
 use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::id::prefixed_uuid;
 use spanbay_base::proxy_url::validate_proxy_url;
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
-use spanbay_llm::llm::store::{self as llm_store, Provider, outbound_hosts};
+use spanbay_llm::llm::{
+    providers::{Provider, outbound_hosts},
+    store as llm_store,
+};
 use spanbay_model::models::{EffectiveNetworkConfig, EnvColor, GlobalProfile, ProfileProxyMode};
 use spanbay_model::variables::{
     GLOBAL_NAMESPACE_PREFIX, VariableScopes, contains_global_ref, extract_global_refs,
@@ -23,13 +29,12 @@ use spanbay_store::{
     write,
 };
 
+use super::EnvironmentVariableInput;
 use super::environment_service::{
     EnvironmentVariableDto, effective_variable_id, ensure_revision, redact_variables,
     variables_from_rows,
 };
-use super::factory_service::prefixed_uuid_id;
 use super::unresolved_scan::request_tokens;
-use super::{AppState, EnvironmentVariableInput, current_time_ms};
 
 /// One entity (provider, MCP server, or saved request) referencing a `{{global.KEY}}` variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,8 +366,8 @@ fn stale_mcp_servers_for_change(
             let net_hit = network_changed
                 && matches!(
                     server.transport,
-                    spanbay_agent::agent::mcp::McpTransportConfig::Http { .. }
-                        | spanbay_agent::agent::mcp::McpTransportConfig::Sse { .. }
+                    spanbay_model::agent::mcp::McpTransportConfig::Http { .. }
+                        | spanbay_model::agent::mcp::McpTransportConfig::Sse { .. }
                 );
             key_hit || net_hit
         })
@@ -437,7 +442,7 @@ pub fn global_profile_save_impl(
 ) -> Result<GlobalProfileDto, AppError> {
     validate_profile_network(&input)?;
     let id = if input.id.trim().is_empty() {
-        prefixed_uuid_id("prof")
+        prefixed_uuid("prof")
     } else {
         input.id.trim().to_owned()
     };
@@ -506,7 +511,7 @@ pub fn global_profile_save_impl(
             }
 
             workspace::save_global_profile(tx, &profile)?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let mut reset_ids = Vec::new();
             for (pid, _, _) in &host_changes {
                 llm_store::forget_provider_old_host(tx, pid, now)?;
@@ -600,7 +605,7 @@ pub fn global_profile_activate_impl(
             }
 
             let active_after = workspace::set_active_global_profile(tx, target_id.as_deref())?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let mut reset_ids = Vec::new();
             for (pid, _, _) in &host_changes {
                 llm_store::forget_provider_old_host(tx, pid, now)?;
@@ -664,7 +669,7 @@ pub fn global_profile_delete_impl(
             }
 
             workspace::delete_global_profile(tx, &profile_id)?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let mut reset_ids = Vec::new();
             for (pid, _, _) in &host_changes {
                 llm_store::forget_provider_old_host(tx, pid, now)?;
@@ -718,7 +723,7 @@ pub fn app_globals_save_impl(
             }
 
             workspace::save_app_global_variables(tx, &next_vars)?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let mut reset_ids = Vec::new();
             for (pid, _, _) in &host_changes {
                 llm_store::forget_provider_old_host(tx, pid, now)?;
@@ -799,14 +804,15 @@ pub fn current_global_scopes(state: &AppState) -> Result<VariableScopes, AppErro
 
 #[cfg(test)]
 mod tests {
+    use spanbay_llm::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
+    use spanbay_llm::llm::{providers::SaveProviderOptions, records::ProviderKey};
+    use spanbay_model::models::Request;
+
     use super::*;
     use crate::app::{
         EnvironmentVariableInput, SaveEnvironmentInput, environment_save_impl,
         workspace_create_impl,
     };
-    use spanbay_llm::llm::store::{ProviderKey, SaveProviderOptions};
-    use spanbay_llm::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
-    use spanbay_model::models::Request;
 
     fn var(key: &str, value: &str, is_secret: bool) -> EnvironmentVariableInput {
         EnvironmentVariableInput {

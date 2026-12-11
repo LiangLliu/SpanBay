@@ -10,7 +10,7 @@ use spanbay_llm_protocol::llm::sse::SseEvent;
 use spanbay_model::hub::{HubEvent, HubPart, HubResponse, HubUsage, collect_events};
 use spanbay_model::wire::Protocol;
 
-use super::model::{CapturedBody, CapturedFrames};
+use spanbay_llm_domain::llm::capture_record::{CapturedBody, CapturedFrames};
 
 /// How many embedding values the drawer shows.
 const EMBEDDING_PREVIEW: usize = 8;

@@ -13,11 +13,6 @@ use futures_util::stream::{self, BoxStream};
 use futures_util::{FutureExt, StreamExt};
 use tokio::sync::oneshot;
 
-use crate::agent::approvals::ApprovalOutcome;
-use crate::agent::failure::AgentFailure;
-use crate::agent::model::{AgentEvent, AgentMessage, AgentMessageMeta, AgentRole};
-use crate::agent::registry::CostDecision;
-use crate::agent::tools::{ToolClass, ToolOutput, ToolSource};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
@@ -27,10 +22,18 @@ use spanbay_llm::llm::client::{
 use spanbay_llm::llm::hub::{
     HubAttempt, HubEvent, HubMessage, HubPart, HubRequest, HubResponse, HubUsage,
 };
+use spanbay_llm::llm::records::ModelRef;
+use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{AgentEvent, AgentMessage, AgentMessageMeta, AgentRole};
+
+use crate::agent::approvals::ApprovalOutcome;
+use crate::agent::registry::CostDecision;
+use crate::agent::tools::ToolOutput;
 
 use super::{
     AskInfo, AssistantDraft, CallAudit, ChatBackend, HistoryEntry, ModelInfo, RunClock, RunHost,
-    RunTotals, ServedModel, ToolCall, ToolPlan, Verdict, hub_role,
+    RunTotals, ToolCall, ToolPlan, Verdict, hub_role,
 };
 
 // ---------------------------------------------------------------------------------- the clock
@@ -243,7 +246,7 @@ impl ChatBackend for FakeBackend {
         _target: &ChatTarget,
         request: HubRequest,
         _cancel: Option<&CancelToken>,
-    ) -> impl Future<Output = Result<(HubResponse, Option<ServedModel>), AppError>> + Send {
+    ) -> impl Future<Output = Result<(HubResponse, Option<ModelRef>), AppError>> + Send {
         self.summaries.lock().unwrap().push(request);
         self.metas.lock().unwrap().push(meta.clone());
         let next = self
@@ -382,7 +385,7 @@ pub(super) struct FakeHostState {
     /// The `currency` argument of every `record_usage` call.
     pub usage_currencies: Mutex<Vec<Option<String>>>,
     /// The `reasoning_effort` of every assistant draft saved.
-    pub saved_efforts: Mutex<Vec<Option<crate::agent::model::ReasoningEffort>>>,
+    pub saved_efforts: Mutex<Vec<Option<spanbay_model::agent::ReasoningEffort>>>,
     pub active: AtomicUsize,
     pub max_active: AtomicUsize,
     /// Full outputs the runner kept, by call id.
@@ -549,7 +552,7 @@ impl FakeHost {
     }
 
     /// The `ToolResult` events as `(call id, status)`.
-    pub(super) fn results(&self) -> Vec<(String, crate::agent::model::ToolCallStatus)> {
+    pub(super) fn results(&self) -> Vec<(String, spanbay_model::agent::ToolCallStatus)> {
         self.events()
             .into_iter()
             .filter_map(|event| match event {
@@ -885,7 +888,7 @@ impl RunHost for FakeHost {
         Ok(totals.clone())
     }
 
-    async fn model_info(&self, served: &ServedModel) -> ModelInfo {
+    async fn model_info(&self, served: &ModelRef) -> ModelInfo {
         self.state
             .served_models
             .lock()

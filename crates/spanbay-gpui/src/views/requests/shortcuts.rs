@@ -3,7 +3,7 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::RequestId;
 use spanbay_desktop::core::model::ai_request::AiTarget;
 
@@ -225,7 +225,7 @@ impl RequestsView {
                     return true;
                 }
                 let mut copy = t.draft.clone();
-                if let Ok(new_id) = RequestId::new(prefixed_uuid_id("req")) {
+                if let Ok(new_id) = RequestId::new(prefixed_uuid("req")) {
                     copy.id = new_id;
                 }
                 copy.name = format!("{} (Copy)", copy.name);

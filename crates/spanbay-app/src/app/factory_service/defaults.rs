@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
 use spanbay_model::factories::unused_name;
@@ -11,7 +12,7 @@ use spanbay_model::items::{Flow, MockServer};
 use spanbay_model::models::WorkspaceId;
 use spanbay_store::workspace;
 
-use super::super::{AppState, ensure_workspace_exists};
+use super::super::ensure_workspace_exists;
 /// Lowest port from `first` upward that none of `used` occupies and `is_bindable` accepts.
 pub(crate) fn first_free_port(
     first: u16,

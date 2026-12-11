@@ -5,12 +5,13 @@
 
 use serde_json::Value;
 
+use spanbay_base::time::now_ms;
+
 use crate::llm::capture::{BoundedBody, RawExchange, bound_body};
 use crate::llm::capture_record::{CapturedFrames, TimingJson};
 use crate::llm::hub::HubUsage;
 pub(super) use crate::llm::journal::{Ended, JournalCore};
 use crate::llm::router::{Plan, SkippedTarget, Target};
-use crate::llm::runtime::now_ms;
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::usage::estimate_tokens_bytes;
 use crate::llm::wire::Protocol;

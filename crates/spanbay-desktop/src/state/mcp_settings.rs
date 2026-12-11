@@ -6,13 +6,16 @@
 
 use std::collections::BTreeMap;
 
-use spanbay_core::agent::mcp::{
-    AgentMcpServerView, MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S,
-    McpJsonImport, McpStatusEvent, McpTransportConfig, ParsedMcpServer, export_mcp_servers_json,
-    mask_secret_last4, mcp_name_key, parse_mcp_servers_json,
-};
-use spanbay_core::agent::model::AgentMcpServer;
 use spanbay_core::error::AppError;
+use spanbay_core::model::agent::AgentMcpServer;
+use spanbay_core::{
+    agent::mcp::{AgentMcpServerView, McpStatusEvent},
+    model::agent::mcp::{
+        MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S, McpJsonImport,
+        McpTransportConfig, ParsedMcpServer, export_mcp_servers_json, mask_secret_last4,
+        mcp_name_key, parse_mcp_servers_json,
+    },
+};
 
 /// Active sub-view inside Settings › Agent › MCP Servers.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -580,8 +583,9 @@ pub const DEFAULT_MCP_TIMEOUT_S: u32 = MCP_CALL_TIMEOUT_DEFAULT_S;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_core::agent::mcp::McpServerStatus;
+
+    use super::*;
 
     #[test]
     fn command_line_auto_splits_quoted_and_flag_arguments() {
@@ -685,7 +689,7 @@ mod tests {
 
     #[test]
     fn detail_json_binds_open_server_and_restores_exact_secret_masks_only() {
-        use spanbay_core::agent::mcp::SecretHint;
+        use spanbay_core::secrets::SecretHint;
 
         let mut env = BTreeMap::new();
         env.insert(

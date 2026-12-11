@@ -23,7 +23,6 @@ pub use estimate::llm_probe_estimate_impl;
 pub use history::{llm_probe_recover_impl, llm_probe_results_impl};
 pub use inspect::llm_probe_export_impl;
 pub use run::llm_probe_run_impl;
-pub use spanbay_llm::llm::probe::ExportFile;
 pub use types::{
     ApplyReportDto, ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeEvent,
     ProbeExportFilter, ProbeExportFormat, ProbeItem, ProbeRunInput, ProbeSummary, RecoveredRun,

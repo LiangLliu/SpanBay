@@ -5,6 +5,7 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 use spanbay_desktop::core::model::items::{FlowStep, FlowStepKind};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Anchor, Tone, UiIcon, badge, btn_icon, btn_secondary, card, choice_chip, data_row,
@@ -20,7 +21,7 @@ pub fn render_topology_tab(
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let Some(flow) = &view.draft else {
         return div().into_any_element();
     };

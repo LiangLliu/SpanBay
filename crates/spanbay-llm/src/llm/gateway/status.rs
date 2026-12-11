@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::llm::capture::CaptureMode;
+use spanbay_model::settings::limits::CaptureMode;
 
 /// Where the gateway is in its life cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

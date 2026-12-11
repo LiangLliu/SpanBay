@@ -6,10 +6,10 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
     div, px,
 };
-use spanbay_desktop::core::agent::model::{
+use spanbay_desktop::core::model::agent::{
     AgentRunStatus, AgentSessionPatch, AgentSessionSummary, SessionSearchHit,
 };
-use spanbay_desktop::core::app::current_time_ms;
+use spanbay_desktop::core::time;
 use spanbay_desktop::state::map_run_status;
 
 use crate::ui::{
@@ -125,7 +125,7 @@ pub fn render_sidebar(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoE
 }
 
 fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let mut needs_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut failed_unseen_ids: std::collections::HashMap<&str, AgentRunStatus> =
         std::collections::HashMap::new();
@@ -514,8 +514,8 @@ fn render_session_row(
             .filter(|c| {
                 matches!(
                     c.status,
-                    spanbay_desktop::core::agent::model::FileChangeStatus::Pending
-                        | spanbay_desktop::core::agent::model::FileChangeStatus::Conflict
+                    spanbay_desktop::core::model::agent::FileChangeStatus::Pending
+                        | spanbay_desktop::core::model::agent::FileChangeStatus::Conflict
                 )
             })
             .fold((0u32, 0u32), |(a, r), c| {

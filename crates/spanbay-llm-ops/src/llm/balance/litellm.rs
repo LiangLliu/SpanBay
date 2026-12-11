@@ -4,12 +4,18 @@
 
 use serde_json::Value;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceReport, BalanceScope, BalanceUnit, BalanceWindow,
+};
+
+use super::BalanceTarget;
+use super::error::BalanceError;
 use super::extract::{dig, dig_decimal, dig_str, parse_rfc3339_ms};
-use super::fetch::{BalanceAuth, Fetched, Session, bearer};
+use super::fetch::{Fetched, Session, bearer};
 use super::report::{raw_of, seal};
 use super::target::require_key;
-use super::{BalanceReport, BalanceScope, BalanceTarget, BalanceUnit, BalanceWindow};
 
 const KEY_PATH: &str = "/key/info";
 const USER_PATH: &str = "/v2/user/info";

@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::model::HttpMethod;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, card,
@@ -26,9 +27,9 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
     if srv.callbacks.is_empty() {
         list = list.child(empty_inline(
-            crate::ui::Tr(view.lang).mock().tab_ops_no_callbacks_yet(),
+            Tr(view.lang).mock().tab_ops_no_callbacks_yet(),
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_ops_attach_callbacks_to_response_branches(),
             )),
@@ -106,14 +107,11 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
-                        .child(crate::ui::Tr(view.lang).mock().tab_ops_callbacks()),
+                        .child(Tr(view.lang).mock().tab_ops_callbacks()),
                 )
                 .child(
-                    btn_secondary(
-                        "mock-add-cb",
-                        crate::ui::Tr(view.lang).mock().tab_extra_add(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.add_callback(cx))),
+                    btn_secondary("mock-add-cb", Tr(view.lang).mock().tab_extra_add())
+                        .on_click(cx.listener(|this, _, _, cx| this.add_callback(cx))),
                 ),
         )
         .child(
@@ -165,13 +163,11 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
                     .p(px(14.0))
                     .gap(px(10.0))
                     .child(section_header(
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .tab_ops_callback_configuration(),
+                        Tr(view.lang).mock().tab_ops_callback_configuration(),
                         Some(
                             btn_secondary(
                                 "mock-cb-test-now",
-                                crate::ui::Tr(view.lang).mock().tab_ops_test_now(),
+                                Tr(view.lang).mock().tab_ops_test_now(),
                             )
                             .icon(icon_xs(UiIcon::Send))
                             .on_click(cx.listener(|this, _, _, cx| this.test_callback_now(cx)))
@@ -202,7 +198,7 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
             )
             .child(render_kv_card(
                 view,
-                crate::ui::Tr(view.lang).mock().tab_ops_callback_headers(),
+                Tr(view.lang).mock().tab_ops_callback_headers(),
                 &cb.headers,
                 KvListTarget::Callback,
                 cx,
@@ -216,10 +212,8 @@ pub fn render_callbacks_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyE
     } else {
         empty_state(
             UiIcon::Zap,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_ops_select_or_create_a_callback(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).mock().tab_ops_select_or_create_a_callback(),
+            Tr(view.lang)
                 .mock()
                 .tab_ops_configure_outbound_webhook_requests_trigge(),
             cx,
@@ -248,17 +242,17 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
             .p(px(14.0))
             .gap(px(8.0))
             .child(section_header(
-                crate::ui::Tr(view.lang).mock().tab_ops_transparent_proxy(),
+                Tr(view.lang).mock().tab_ops_transparent_proxy(),
                 None,
                 cx,
             ))
             .child(setting_row(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_ops_proxy_unmatched_requests_upstream(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .mock()
                         .tab_ops_forwards_unmatched_requests_to_the(),
                 )),
@@ -274,14 +268,14 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
                 cx,
             ))
             .child(setting_row(
-                crate::ui::Tr(view.lang).mock().tab_ops_upstream_base_url(),
+                Tr(view.lang).mock().tab_ops_upstream_base_url(),
                 None,
                 None,
                 div().w(px(340.0)).child(text_input(&view.proxy_url_input)),
                 cx,
             ))
             .child(setting_row(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_ops_strip_endpoint_prefix_when_forwarding(),
                 None,
@@ -307,13 +301,9 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
                 Tone::Neutral
             },
             if recording {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .proxy_recording_active(rec_count)
+                Tr(view.lang).mock().proxy_recording_active(rec_count)
             } else {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .proxy_recording_idle(rec_count)
+                Tr(view.lang).mock().proxy_recording_idle(rec_count)
             },
             Some(
                 h_row()
@@ -322,9 +312,9 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
                         btn_secondary(
                             "mock-proxy-rec-toggle",
                             if recording {
-                                crate::ui::Tr(view.lang).mock().tab_ops_stop_recording()
+                                Tr(view.lang).mock().tab_ops_stop_recording()
                             } else {
-                                crate::ui::Tr(view.lang).mock().tab_ops_start_recording()
+                                Tr(view.lang).mock().tab_ops_start_recording()
                             },
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx))),
@@ -332,7 +322,7 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
                     .children((rec_count > 0).then(|| {
                         btn_secondary(
                             "mock-proxy-rec-save",
-                            crate::ui::Tr(view.lang).mock().tab_ops_save_as_routes(),
+                            Tr(view.lang).mock().tab_ops_save_as_routes(),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.save_recorded_routes(cx)))
                     }))
@@ -345,18 +335,14 @@ pub fn render_proxy_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEleme
     body = body
         .child(render_kv_card(
             view,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_ops_proxy_request_headers(),
+            Tr(view.lang).mock().tab_ops_proxy_request_headers(),
             &srv.proxy_req_headers,
             KvListTarget::ProxyReq,
             cx,
         ))
         .child(render_kv_card(
             view,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_ops_proxy_response_headers(),
+            Tr(view.lang).mock().tab_ops_proxy_response_headers(),
             &srv.proxy_res_headers,
             KvListTarget::ProxyRes,
             cx,
@@ -375,7 +361,7 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
         return div().into_any_element();
     };
     let running = view.is_running(&srv.id);
-    let none_lbl = crate::ui::Tr(view.lang).mock().tab_ops_none();
+    let none_lbl = Tr(view.lang).mock().tab_ops_none();
     let cur_env = srv
         .environment_id
         .as_deref()
@@ -420,7 +406,7 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
         .children(running.then(|| {
             alert_banner(
                 Tone::Warning,
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_ops_stop_the_server_before_changing(),
                 None,
@@ -431,27 +417,21 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
             card(cx)
                 .p(px(14.0))
                 .child(section_header(
-                    crate::ui::Tr(view.lang).mock().tab_ops_server_settings(),
+                    Tr(view.lang).mock().tab_ops_server_settings(),
                     None,
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().modals_server_name(),
+                    Tr(view.lang).mock().modals_server_name(),
                     None,
                     None,
                     div().w(px(260.0)).child(text_input(&view.srv_name_input)),
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .tab_ops_listen_port_127_0_0(),
+                    Tr(view.lang).mock().tab_ops_listen_port_127_0_0(),
                     running.then(|| {
-                        SharedString::from(
-                            crate::ui::Tr(view.lang)
-                                .mock()
-                                .tab_ops_locked_while_running(),
-                        )
+                        SharedString::from(Tr(view.lang).mock().tab_ops_locked_while_running())
                     }),
                     None,
                     h_row()
@@ -460,33 +440,33 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
                         .child(
                             btn_ghost(
                                 "mock-suggest-port",
-                                crate::ui::Tr(view.lang).mock().tab_ops_find_free(),
+                                Tr(view.lang).mock().tab_ops_find_free(),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.suggest_free_port(cx))),
                         ),
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().tab_ops_endpoint_prefix(),
+                    Tr(view.lang).mock().tab_ops_endpoint_prefix(),
                     None,
                     Some(SharedString::from(
-                        crate::ui::Tr(view.lang).mock().tab_ops_e_g_api_v1_blank(),
+                        Tr(view.lang).mock().tab_ops_e_g_api_v1_blank(),
                     )),
                     div().w(px(220.0)).child(text_input(&view.srv_prefix_input)),
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().tab_ops_default_latency(),
+                    Tr(view.lang).mock().tab_ops_default_latency(),
                     None,
                     None,
                     number_field(&view.srv_latency_input, Some("ms"), 100.0, cx),
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang).mock().tab_ops_bound_environment(),
+                    Tr(view.lang).mock().tab_ops_bound_environment(),
                     None,
                     Some(SharedString::from(
-                        crate::ui::Tr(view.lang)
+                        Tr(view.lang)
                             .mock()
                             .tab_ops_workspace_environment_used_when_resolving(),
                     )),
@@ -498,23 +478,21 @@ pub fn render_settings_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEl
             card(cx)
                 .p(px(14.0))
                 .child(section_header(
-                    crate::ui::Tr(view.lang).mock().tab_ops_import_export(),
+                    Tr(view.lang).mock().tab_ops_import_export(),
                     None,
                     cx,
                 ))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .tab_ops_export_spanbay_json(),
+                    Tr(view.lang).mock().tab_ops_export_spanbay_json(),
                     None,
                     Some(SharedString::from(
-                        crate::ui::Tr(view.lang)
+                        Tr(view.lang)
                             .mock()
                             .tab_ops_strips_literal_credential_headers_by(),
                     )),
                     btn_secondary(
                         "mock-settings-export",
-                        crate::ui::Tr(view.lang).mock().tab_ops_export(),
+                        Tr(view.lang).mock().tab_ops_export(),
                     )
                     .icon(icon_xs(UiIcon::Download))
                     .on_click(cx.listener(|this, _, _, cx| {

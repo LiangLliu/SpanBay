@@ -7,16 +7,17 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use spanbay_base::crypto::{random_hex, sha256_hex};
 use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
 use spanbay_llm_domain::llm::records::{
+    ClientHashEntry, ClientInput, ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS,
+    MintedToken, TOUCH_INTERVAL_MS, mint_token,
+};
+use spanbay_llm_domain::llm::records::{
     ClientLimits, ClientPolicyInput, check_client_input, check_client_limits,
 };
 
-#[cfg(test)]
-use super::TokenLookup;
-use super::{
-    ClientHashEntry, ClientInput, ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS,
-    MintedToken, TOUCH_INTERVAL_MS, flag, json_text, mint_token,
-};
+use super::{flag, json_text};
 use crate::{StorageError, Tx};
+#[cfg(test)]
+use spanbay_llm_domain::llm::records::TokenLookup;
 
 const CLIENT_COLUMNS: &str = "id, name, token_prefix, token_last4, allow_all, \
      allowed_aliases_json, allowed_models_json, created_at_ms, last_used_at_ms, revoked_at_ms, \
@@ -482,7 +483,7 @@ pub(crate) fn find_client_by_token(
     connection: &Connection,
     presented: &str,
 ) -> Result<TokenLookup, StorageError> {
-    Ok(super::match_token(
+    Ok(spanbay_llm_domain::llm::records::match_token(
         &client_hashes_snapshot(connection)?,
         presented,
     ))

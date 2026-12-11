@@ -10,7 +10,10 @@ use std::collections::hash_map::Entry;
 
 use rusqlite::Connection;
 
-use super::{COLUMNS, CatalogEntry, ModelRecord, lookup_ids, row_record};
+use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_model::model_catalog::ModelRecord;
+
+use super::{COLUMNS, lookup_ids, row_record};
 use crate::StorageError;
 
 /// Rank of a row among rows with the same id: first-party first, then priced, then family.

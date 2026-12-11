@@ -5,6 +5,9 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::model::items::{MockLogOutcome, MockTransactionLog};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::state::contains_ascii_case_insensitive;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     PaginationBar, PayloadBlockOptions, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost,
@@ -33,8 +36,8 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
         .iter()
         .filter(|row| {
             let match_q = q.is_empty()
-                || crate::ui::contains_case_insensitive(&row.path, q)
-                || crate::ui::contains_ascii_case_insensitive(&row.method, q)
+                || contains_case_insensitive(&row.path, q)
+                || contains_ascii_case_insensitive(&row.method, q)
                 || (q.bytes().all(|b| b.is_ascii_digit())
                     && row.status_code.to_string().contains(q));
             let match_f = match view.traffic_filter {
@@ -59,7 +62,7 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
         })
         .collect();
 
-    let m_tr = crate::ui::Tr(view.lang).mock();
+    let m_tr = Tr(view.lang).mock();
     let filters = [
         (TrafficFilter::All, "all", m_tr.traffic_filter_all()),
         (TrafficFilter::Route, "route", m_tr.traffic_filter_route()),
@@ -98,9 +101,9 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
             btn_secondary(
                 "mock-tf-rec",
                 if recording {
-                    crate::ui::Tr(view.lang).mock().tab_traffic_stop_rec()
+                    Tr(view.lang).mock().tab_traffic_stop_rec()
                 } else {
-                    crate::ui::Tr(view.lang).mock().tab_traffic_record()
+                    Tr(view.lang).mock().tab_traffic_record()
                 },
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx))),
@@ -119,12 +122,9 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
     }
     if running {
         bar = bar.child(
-            btn_ghost(
-                "mock-tf-clear",
-                crate::ui::Tr(view.lang).mock().tab_traffic_clear(),
-            )
-            .icon(icon_xs(UiIcon::Trash))
-            .on_click(cx.listener(|this, _, _, cx| this.clear_logs(cx))),
+            btn_ghost("mock-tf-clear", Tr(view.lang).mock().tab_traffic_clear())
+                .icon(icon_xs(UiIcon::Trash))
+                .on_click(cx.listener(|this, _, _, cx| this.clear_logs(cx))),
         );
     }
 
@@ -135,16 +135,14 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
     if filtered.is_empty() {
         rows_col = rows_col.child(empty_inline(
             if running {
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_traffic_waiting_for_incoming_traffic()
             } else {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_traffic_server_is_stopped()
+                Tr(view.lang).mock().tab_traffic_server_is_stopped()
             },
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .mock()
                     .tab_traffic_send_requests_to_the_local(),
             )),
@@ -200,10 +198,8 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
     } else {
         empty_state(
             UiIcon::Activity,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_traffic_select_a_traffic_entry(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).mock().tab_traffic_select_a_traffic_entry(),
+            Tr(view.lang)
                 .mock()
                 .tab_traffic_inspect_headers_bodies_branch_selection(),
             cx,
@@ -310,7 +306,7 @@ fn render_log_inspector(
                     .child(
                         btn_secondary(
                             "mock-log-to-route",
-                            crate::ui::Tr(view.lang).mock().tab_traffic_save_as_route(),
+                            Tr(view.lang).mock().tab_traffic_save_as_route(),
                         )
                         .icon(icon_xs(UiIcon::Plus))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -379,7 +375,7 @@ fn render_log_inspector(
             _ => kind_lbl.to_owned(),
         };
         content = content.child(kv_line(
-            crate::ui::Tr(view.lang).mock().tab_traffic_selected_by(),
+            Tr(view.lang).mock().tab_traffic_selected_by(),
             detail_txt,
             110.0,
             cx,
@@ -402,7 +398,7 @@ fn render_log_inspector(
         }
         if !parts.is_empty() {
             content = content.child(kv_line(
-                crate::ui::Tr(view.lang).mock().tab_traffic_phase_timing(),
+                Tr(view.lang).mock().tab_traffic_phase_timing(),
                 parts.join(" · "),
                 110.0,
                 cx,
@@ -412,7 +408,7 @@ fn render_log_inspector(
 
     // Request headers & body
     let mut req_card = card(cx).p(px(12.0)).gap(px(6.0)).child(section_header(
-        crate::ui::Tr(view.lang).mock().tab_traffic_request(),
+        Tr(view.lang).mock().tab_traffic_request(),
         None,
         cx,
     ));
@@ -440,7 +436,7 @@ fn render_log_inspector(
 
     // Response headers & body
     let mut resp_card = card(cx).p(px(12.0)).gap(px(6.0)).child(section_header(
-        crate::ui::Tr(view.lang).mock().tab_traffic_response(),
+        Tr(view.lang).mock().tab_traffic_response(),
         None,
         cx,
     ));
@@ -469,9 +465,7 @@ fn render_log_inspector(
     // Callbacks delivered
     if !log.callbacks.is_empty() {
         let mut cb_card = card(cx).p(px(12.0)).gap(px(6.0)).child(section_header(
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_traffic_callbacks_delivered(),
+            Tr(view.lang).mock().tab_traffic_callbacks_delivered(),
             None,
             cx,
         ));

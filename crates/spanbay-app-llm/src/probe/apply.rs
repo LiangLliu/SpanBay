@@ -11,9 +11,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::id::uuid_v4;
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::probe::apply::{
     ApplyPlan, ApplyRow, ApplySelection, CurrentModel, FallbackUse, Measured, merge_measurements,
@@ -21,8 +22,11 @@ use spanbay_llm::llm::probe::apply::{
 };
 use spanbay_llm::llm::probe::capability::derive_capability;
 use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_llm::llm::store::{
-    self, EnabledChange, ListedModel, ProbeResult, Provider, UndoReport,
+use spanbay_llm::llm::{
+    probe::ProbeResult,
+    providers::Provider,
+    records::UndoReport,
+    store::{self, EnabledChange, ListedModel},
 };
 use spanbay_store::{DbConnection as Connection, write};
 
@@ -147,7 +151,7 @@ fn measurements(results: &[ProbeResult]) -> Vec<Measured<'_>> {
 fn load(connection: &Connection, run_id: &str) -> Result<Loaded, AppError> {
     let row = store::get_probe_run(connection, run_id)?
         .ok_or_else(|| AppError::not_found(format!("probe run {run_id} not found")))?;
-    if !run_applicable(row.started_at_ms, current_time_ms()) {
+    if !run_applicable(row.started_at_ms, time::now_ms()) {
         return Err(AppError::validation(
             "This run is older than 7 days; run the bench again before applying",
         ));
@@ -158,7 +162,7 @@ fn load(connection: &Connection, run_id: &str) -> Result<Loaded, AppError> {
         .ok_or_else(|| AppError::validation("Apply results works on a run over one provider"))?;
     let provider = store::get_provider(connection, &provider_id)?
         .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let since = store::latest_probe_apply_at(connection, &provider_id)?;
     let (results, docs) = unapplied_evidence(connection, &provider_id, since, now_ms)?;
     let stored = store::list_models(connection, Some(&provider_id))?;
@@ -273,7 +277,7 @@ pub fn llm_probe_apply_impl(
             let loaded = load(tx, run_id)?;
             let report = loaded.plan.report(selection);
             let provider_id = loaded.provider.id.as_str();
-            let now = current_time_ms();
+            let now = time::now_ms();
             let apply_id = (!report.previous.is_empty() || !report.capabilities.is_empty())
                 .then(|| format!("apply_{}", uuid_v4()));
             if let Some(apply_id) = &apply_id {

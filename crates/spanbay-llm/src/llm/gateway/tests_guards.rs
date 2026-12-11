@@ -321,10 +321,11 @@ async fn malformed_credentials_are_never_anonymous_and_are_throttled() {
 async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_log() {
     use std::sync::Arc;
 
-    use super::tests::{Fake, Reply};
-    use crate::llm::wire::Protocol;
     use spanbay_base::error::AppError;
     use spanbay_base::secrets::{SecretHint, SecretStore};
+
+    use super::tests::{Fake, Reply};
+    use crate::llm::wire::Protocol;
     struct BrokenNeedles {
         inner: spanbay_store::secrets::SqliteSecretStore,
     }
@@ -498,10 +499,11 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
 async fn passthrough_redacts_or_withholds_non_json_event_error_frames() {
     use std::sync::Arc;
 
-    use super::tests::{Fake, Reply};
-    use crate::llm::wire::Protocol;
     use spanbay_base::error::AppError;
     use spanbay_base::secrets::{SecretHint, SecretStore};
+
+    use super::tests::{Fake, Reply};
+    use crate::llm::wire::Protocol;
 
     struct BrokenNeedles {
         inner: spanbay_store::secrets::SqliteSecretStore,

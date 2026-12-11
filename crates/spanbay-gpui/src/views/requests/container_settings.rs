@@ -178,7 +178,7 @@ pub fn render_container_settings_tab(
                                         st.variables.push(EnvironmentVariableDto {
                                             id: format!(
                                                 "var-{}",
-                                                spanbay_desktop::core::app::current_time_ms()
+                                                spanbay_desktop::core::time::now_ms()
                                             ),
                                             key: k,
                                             value: if sec { None } else { Some(v.clone()) },

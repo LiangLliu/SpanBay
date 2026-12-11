@@ -1,12 +1,12 @@
 //! Provider input validation: names, base URLs, paths, extra headers and proxies.
 
-use super::{connection, single_endpoint_provider};
-use crate::llm::store::{
-    Provider, get_provider, list_providers, save_provider, unique_provider_name,
-};
-use crate::write;
 use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_llm_domain::llm::providers::Provider;
 use spanbay_llm_domain::llm::providers::{MAX_EXTRA_HEADERS, MAX_HEADER_VALUE_BYTES};
+
+use super::{connection, single_endpoint_provider};
+use crate::llm::store::{get_provider, list_providers, save_provider, unique_provider_name};
+use crate::write;
 
 #[test]
 fn proxy_urls_are_validated_and_stored() {

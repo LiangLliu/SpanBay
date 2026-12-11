@@ -6,8 +6,8 @@
 
 use serde_json::json;
 
-use spanbay_agent::agent::model::{AgentEvent, FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_base::crypto::sha256_hex;
+use spanbay_model::agent::{AgentEvent, FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 

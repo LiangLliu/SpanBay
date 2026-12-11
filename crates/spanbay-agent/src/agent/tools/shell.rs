@@ -33,14 +33,16 @@ use tokio::time::{sleep, sleep_until, timeout};
 
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::ledger::LedgerKind;
+use spanbay_model::agent::tools::{OutputStream, ToolApprovalPreview, ToolClass, ToolSource};
 use spanbay_model::settings::Settings;
 
 use crate::agent::login_path::user_shell;
-use crate::agent::process_ledger::{LedgerHandle, LedgerKey, LedgerKind};
+use crate::agent::process_ledger::{LedgerHandle, LedgerKey};
 use crate::agent::tools::process::{BackgroundProcess, ProcessState, StartOutcome};
 use crate::agent::tools::{
-    AgentTool, CallInspection, OutputSink, OutputStream, ToolApprovalPreview, ToolClass,
-    ToolContext, ToolEvent, ToolEventSink, ToolOutput, ToolRegistry, ToolSource, ToolSpec,
+    AgentTool, CallInspection, OutputSink, ToolContext, ToolEvent, ToolEventSink, ToolOutput,
+    ToolRegistry, ToolSpec,
 };
 use ansi::AnsiStripper;
 pub use env::{

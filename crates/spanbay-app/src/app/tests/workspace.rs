@@ -8,7 +8,7 @@ use spanbay_store::workspace;
 
 #[test]
 fn workspace_commands_create_and_get_workspace() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
 
     let created =
         crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
@@ -25,7 +25,7 @@ fn workspace_commands_create_and_get_workspace() {
 
 #[test]
 fn globals_reject_invalid_variables_without_corrupting_saved_values() {
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_globals".into(), "Globals".into()).unwrap();
     let to_inputs = |variables: &[EnvironmentVariable]| {
         variables
@@ -126,7 +126,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
 
 #[test]
 fn request_commands_save_and_get_graphql_request() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
     crate::app::collection_save_impl(
         &state,
@@ -217,7 +217,7 @@ fn request_commands_save_and_get_graphql_request() {
 
 #[test]
 fn list_commands_return_workspace_scoped_data() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     let workspace =
         crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
             .unwrap();
@@ -260,7 +260,7 @@ fn list_commands_return_workspace_scoped_data() {
 
 #[test]
 fn delete_commands_remove_entities_and_report_missing_rows() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     let workspace =
         crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
             .unwrap();
@@ -331,7 +331,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
     use spanbay_base::error::AppError;
     use spanbay_model::{CollectionId, EnvironmentId, FolderId, RequestId, WorkspaceId};
 
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     for id in ["ws_owner", "ws_other"] {
         crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
     }
@@ -474,7 +474,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
 
 #[test]
 fn workspace_touch_impl_moves_workspace_to_front_of_list() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
     crate::app::workspace_create_impl(&state, "ws_other".into(), "Other APIs".into()).unwrap();
 
@@ -494,7 +494,7 @@ fn workspace_touch_impl_moves_workspace_to_front_of_list() {
 #[test]
 fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
     use spanbay_base::error::AppError;
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     let not_found = |result: Result<(), AppError>| {
         assert!(
             matches!(result, Err(AppError::NotFound { .. })),
@@ -550,12 +550,13 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
 
 #[test]
 fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() {
+    use spanbay_base::error::AppError;
+
     use crate::app::{
         SaveRequestInput, collection_list_impl, collection_save_checked_impl, folder_list_impl,
         folder_save_checked_impl, request_list_impl, request_save_checked_impl,
     };
-    use spanbay_base::error::AppError;
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_cas".into(), "CAS".into()).unwrap();
     let mut request =
         spanbay_model::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();

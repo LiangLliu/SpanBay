@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_llm::llm::gateway::{GatewayStatus, LanAddress};
 use spanbay_llm::llm::router::RoutingSnapshot;
-use spanbay_llm::llm::store::{GatewayClient, GatewayTodayOps};
 use spanbay_llm::llm::usage::{RollupRow, UsageToday};
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{records::GatewayClient, store::GatewayTodayOps};
 use spanbay_model::settings::AiGatewaySettings;
 
 /// The Host names the guard accepts in every mode.

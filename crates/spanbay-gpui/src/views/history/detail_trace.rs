@@ -6,6 +6,7 @@ use gpui_kit::{
 use spanbay_desktop::core::model::ExecutionHistoryEntry;
 use spanbay_desktop::core::model::models::PhaseTiming;
 use spanbay_desktop::core::model::phase::PhaseValue;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Disableable as _, Tone, badge, btn_secondary, card, data_row, empty_inline, h_row, kv_line,
@@ -30,23 +31,19 @@ pub fn render_trace_tab(
             .p(px(12.0))
             .gap(px(5.0))
             .child(section_header(
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .detail_trace_transport_tls(),
+                Tr(view.lang).history().detail_trace_transport_tls(),
                 None,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(view.lang).history().detail_trace_protocol(),
+                Tr(view.lang).history().detail_trace_protocol(),
                 chain.transport.protocol.clone(),
                 140.0,
                 cx,
             ));
         if let Some(addr) = &chain.transport.remote_addr {
             tr = tr.child(kv_line(
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .detail_trace_remote_addr(),
+                Tr(view.lang).history().detail_trace_remote_addr(),
                 addr.clone(),
                 140.0,
                 cx,
@@ -54,7 +51,7 @@ pub fn render_trace_tab(
         }
         if let Some(proxy) = &chain.transport.proxy_url {
             tr = tr.child(kv_line(
-                crate::ui::Tr(view.lang).history().detail_trace_proxy(),
+                Tr(view.lang).history().detail_trace_proxy(),
                 proxy.clone(),
                 140.0,
                 cx,
@@ -62,9 +59,7 @@ pub fn render_trace_tab(
         }
         if let Some(cert) = &chain.transport.client_cert_host {
             tr = tr.child(kv_line(
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .detail_trace_client_cert(),
+                Tr(view.lang).history().detail_trace_client_cert(),
                 cert.clone(),
                 140.0,
                 cx,
@@ -72,7 +67,7 @@ pub fn render_trace_tab(
         }
         if chain.transport.custom_ca_count > 0 {
             tr = tr.child(kv_line(
-                crate::ui::Tr(view.lang).history().detail_trace_custom_cas(),
+                Tr(view.lang).history().detail_trace_custom_cas(),
                 chain.transport.custom_ca_count.to_string(),
                 140.0,
                 cx,
@@ -95,24 +90,24 @@ pub fn render_trace_tab(
             .p(px(12.0))
             .gap(px(5.0))
             .child(section_header(
-                crate::ui::Tr(view.lang).history().detail_trace_auth_trace(),
+                Tr(view.lang).history().detail_trace_auth_trace(),
                 None,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(view.lang).history().detail_trace_type(),
+                Tr(view.lang).history().detail_trace_type(),
                 chain.auth.auth_type.clone(),
                 140.0,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(view.lang).history().filter_sources(),
+                Tr(view.lang).history().filter_sources(),
                 chain.auth.source.clone(),
                 140.0,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(view.lang).history().detail_trace_applied_to(),
+                Tr(view.lang).history().detail_trace_applied_to(),
                 chain.auth.applied_to.clone(),
                 140.0,
                 cx,
@@ -121,9 +116,7 @@ pub fn render_trace_tab(
 
         if !chain.variables.is_empty() {
             let mut v_card = card(cx).p(px(12.0)).gap(px(5.0)).child(section_header(
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .detail_trace_resolved_variables(),
+                Tr(view.lang).history().detail_trace_resolved_variables(),
                 None,
                 cx,
             ));
@@ -170,7 +163,7 @@ pub fn render_trace_tab(
                         )
                         .children(var.secret.then(|| {
                             badge(
-                                crate::ui::Tr(view.lang).history().detail_trace_secret(),
+                                Tr(view.lang).history().detail_trace_secret(),
                                 Tone::Warning,
                                 cx,
                             )
@@ -181,7 +174,7 @@ pub fn render_trace_tab(
         }
     } else if entry.timing.is_none() {
         col = col.child(empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_trace_no_timing_or_call_chain(),
             None,
@@ -197,14 +190,8 @@ fn render_timing_card(view: &HistoryView, timing: &PhaseTiming, cx: &gpui_kit::A
     let total = timing.total_ms.max(1) as f32;
     let phase_label = |v: PhaseValue| match v {
         PhaseValue::Ms(ms) => format!("{ms} ms"),
-        PhaseValue::Reused => crate::ui::Tr(view.lang)
-            .history()
-            .detail_trace_reused()
-            .to_owned(),
-        PhaseValue::NotNeeded => crate::ui::Tr(view.lang)
-            .history()
-            .detail_trace_n_a()
-            .to_owned(),
+        PhaseValue::Reused => Tr(view.lang).history().detail_trace_reused().to_owned(),
+        PhaseValue::NotNeeded => Tr(view.lang).history().detail_trace_n_a().to_owned(),
         PhaseValue::NotMeasured => "—".to_owned(),
     };
     let bar_row = |id: &'static str, label: &'static str, val_text: String, ms: Option<u64>| {
@@ -233,7 +220,7 @@ fn render_timing_card(view: &HistoryView, timing: &PhaseTiming, cx: &gpui_kit::A
         .p(px(12.0))
         .gap(px(7.0))
         .child(section_header(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_trace_phase_timing_waterfall(),
             Some(meta_pill(format!("Total {} ms", timing.total_ms), cx).into_any_element()),
@@ -257,17 +244,13 @@ fn render_timing_card(view: &HistoryView, timing: &PhaseTiming, cx: &gpui_kit::A
         ))
         .child(bar_row(
             "t-req",
-            crate::ui::Tr(view.lang)
-                .history()
-                .detail_trace_request_ttfb(),
+            Tr(view.lang).history().detail_trace_request_ttfb(),
             format!("{} ms", timing.request_ms),
             Some(timing.request_ms as u64),
         ))
         .child(bar_row(
             "t-resp",
-            crate::ui::Tr(view.lang)
-                .history()
-                .detail_trace_response_read(),
+            Tr(view.lang).history().detail_trace_response_read(),
             format!("{} ms", timing.response_ms),
             Some(timing.response_ms as u64),
         ));
@@ -296,9 +279,7 @@ pub fn render_checks_tab(
                 .p(px(12.0))
                 .gap(px(6.0))
                 .child(section_header(
-                    crate::ui::Tr(view.lang)
-                        .history()
-                        .detail_trace_checks_summary(),
+                    Tr(view.lang).history().detail_trace_checks_summary(),
                     None,
                     cx,
                 ))
@@ -334,7 +315,7 @@ pub fn render_checks_tab(
             .run_children_total
             .map_or(view.run_children.len(), |t| t as usize);
         let mut run_card = card(cx).p(px(12.0)).gap(px(5.0)).child(section_header(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_trace_sibling_run_steps(total_steps),
             (!entry.source_name.is_empty())
@@ -381,9 +362,9 @@ pub fn render_checks_tab(
                     btn_secondary(
                         "hist-children-more",
                         if view.run_children_loading {
-                            crate::ui::Tr(view.lang).common().loading()
+                            Tr(view.lang).common().loading()
                         } else {
-                            crate::ui::Tr(view.lang).history().sidebar_load_more()
+                            Tr(view.lang).history().sidebar_load_more()
                         },
                     )
                     .disabled(view.run_children_loading)
@@ -396,7 +377,7 @@ pub fn render_checks_tab(
 
     if entry.check_summary.is_none() && view.run_children.is_empty() {
         col = col.child(empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_trace_no_checks_or_parent_run(),
             None,

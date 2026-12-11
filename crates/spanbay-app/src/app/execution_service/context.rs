@@ -8,7 +8,7 @@ use spanbay_model::{
 };
 use spanbay_store::workspace;
 
-use super::super::AppState;
+use spanbay_app_state::AppState;
 
 /// Loop position and data row a collection run hands to scripts as `pm.info` and iteration data,
 /// plus the caller's answer to the production guard.
@@ -430,10 +430,10 @@ mod blocking_tests {
 
 #[cfg(test)]
 mod shared_scope_tests {
+    use spanbay_model::Workspace;
     use spanbay_store::write;
 
     use super::*;
-    use spanbay_model::Workspace;
 
     #[test]
     fn shared_preflight_keeps_request_collection_precedence_and_placement_validation() {

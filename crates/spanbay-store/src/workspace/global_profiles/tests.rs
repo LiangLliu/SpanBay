@@ -1,11 +1,13 @@
+use spanbay_llm_domain::llm::providers::Provider;
+use spanbay_llm_domain::llm::records::ProviderKey;
 use spanbay_model::models::{Environment, Workspace};
 use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 use super::*;
 use crate::Db;
 use crate::llm::store::{
-    Provider, ProviderKey, get_provider, get_resolved_key, provider_header_hints,
-    resolve_provider_for_runtime, resolve_provider_headers, save_key, save_provider,
+    get_provider, get_resolved_key, provider_header_hints, resolve_provider_for_runtime,
+    resolve_provider_headers, save_key, save_provider,
 };
 use crate::{workspace, write};
 

@@ -11,6 +11,7 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_executor::assertions::evaluate_assertions_with_ai;
@@ -34,7 +35,7 @@ use crate::app::execution_service::{
     persist_failure, persist_script_state, run_script_phase,
     save_execution_history_if_workspace_exists, script_input, script_sources,
 };
-use crate::app::{AppState, new_run_id};
+use crate::app::new_run_id;
 
 /// Runs a saved request or draft and records its history entry; `cancel_token` lets
 /// [`ai_request_cancel_impl`] stop it. A stop keeps the partial result (status `Stopped`); only a

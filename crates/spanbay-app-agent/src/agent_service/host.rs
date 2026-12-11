@@ -12,22 +12,16 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use spanbay_agent::agent::approvals::{ApprovalOutcome, RuleContext};
+use spanbay_agent::agent::approvals::ApprovalOutcome;
 use spanbay_agent::agent::attachments::DocumentSupport;
 use spanbay_agent::agent::attention::PendingApprovalSummary;
 use spanbay_agent::agent::context::result_cap_bytes;
-use spanbay_agent::agent::failure::AgentFailure;
 use spanbay_agent::agent::fetch::SeenHosts;
 use spanbay_agent::agent::gate::{
     GateAnswer, GateKind, GateOutcome, GatePayload, GateRequest, PlanDecision,
 };
-use spanbay_agent::agent::model::{
-    AgentEvent, AgentMessage, AgentMessageMeta, AgentRole, AgentRunStatus, AgentRunSummary,
-    AgentSession, AgentToolCallRecord, ApprovalDecision, ApprovalScope, CostShare, GateOutcomeDto,
-    ToolErrorCode, coded_error_text,
-};
 use spanbay_agent::agent::permissions::{
-    Outcome, PermissionAction, PermissionEnv, PermissionQuery, approval_card, evaluate_permission,
+    Outcome, PermissionEnv, PermissionQuery, approval_card, evaluate_permission,
     shell_remote_reason,
 };
 use spanbay_agent::agent::registry::{ActiveRun, CostDecision, SlotGuard};
@@ -39,16 +33,23 @@ use spanbay_agent::agent::secret_guard::StreamRedactor;
 use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
 use spanbay_agent::agent::tools::shell::SHELL;
 use spanbay_agent::agent::tools::submit_plan::PlanOutcomeKind;
-use spanbay_agent::agent::tools::{
-    CallInspection, OutputStream, ToolApprovalPreview, ToolContext, ToolEvent, ToolOutput,
-    ToolSource,
-};
+use spanbay_agent::agent::tools::{CallInspection, ToolContext, ToolEvent, ToolOutput};
 use spanbay_agent::agent::tools::{ask_user, submit_plan};
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_base::time;
 use spanbay_llm::llm::hub::{HubDocumentSource, HubImage, HubMessage, HubPart, HubUsage};
+use spanbay_model::agent::approvals::RuleContext;
+use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::permissions::PermissionAction;
+use spanbay_model::agent::tools::{OutputStream, ToolApprovalPreview, ToolSource};
+use spanbay_model::agent::{
+    AgentEvent, AgentMessage, AgentMessageMeta, AgentRole, AgentRunStatus, AgentRunSummary,
+    AgentSession, AgentToolCallRecord, ApprovalDecision, ApprovalScope, CostShare, GateOutcomeDto,
+    ToolErrorCode, coded_error_text,
+};
 use spanbay_model::settings::{Settings, ToolApproval};
 use spanbay_store::{agent, write};
 
@@ -86,7 +87,7 @@ fn live_output_share(before: usize, text: String) -> Option<String> {
 /// Whether a call of the tool `spec` can change the chat's folder without the file journal:
 /// processes (`shell` and its kin) and MCP tools.
 fn changes_files_unjournaled(spec: &spanbay_agent::agent::tools::ToolSpec) -> bool {
-    spec.class == spanbay_agent::agent::tools::ToolClass::Exec
+    spec.class == spanbay_model::agent::tools::ToolClass::Exec
         || matches!(spec.source, ToolSource::Mcp { .. })
 }
 
@@ -164,7 +165,7 @@ pub(super) fn new_message(
     parts: Vec<HubPart>,
 ) -> AgentMessage {
     AgentMessage {
-        id: prefixed_uuid_id("am"),
+        id: prefixed_uuid("am"),
         session_id: session_id.to_owned(),
         seq: 0,
         role,
@@ -181,7 +182,7 @@ pub(super) fn new_message(
         meta: AgentMessageMeta::default(),
         branch_siblings: Vec::new(),
         attachments: Vec::new(),
-        created_at_ms: current_time_ms(),
+        created_at_ms: time::now_ms(),
     }
 }
 
@@ -279,8 +280,8 @@ fn parse_arguments(text: &str) -> Result<Value, String> {
 }
 
 /// `low`, `medium` or `high`.
-fn risk_name(level: spanbay_agent::agent::permissions::RiskLevel) -> &'static str {
-    use spanbay_agent::agent::permissions::RiskLevel;
+fn risk_name(level: spanbay_model::agent::permissions::RiskLevel) -> &'static str {
+    use spanbay_model::agent::permissions::RiskLevel;
     match level {
         RiskLevel::Low => "low",
         RiskLevel::Medium => "medium",
@@ -496,7 +497,7 @@ impl ServiceHost {
             parsed.plan,
             parsed.title,
             parsed.tasks,
-            current_time_ms(),
+            time::now_ms(),
         );
         let Some(ticket) = runtime.gates.open(GateRequest {
             gate_id: call.id.clone(),
@@ -553,7 +554,7 @@ impl ServiceHost {
             Err(error) => return ToolOutput::error(error.message()),
         };
         let runtime = &self.state.agent;
-        let card = ask_user::question_card(&self.run.run_id, &call.id, parsed, current_time_ms());
+        let card = ask_user::question_card(&self.run.run_id, &call.id, parsed, time::now_ms());
         let Some(ticket) = runtime.gates.open(GateRequest {
             gate_id: call.id.clone(),
             run_id: self.run.run_id.clone(),
@@ -565,8 +566,8 @@ impl ServiceHost {
             return ToolOutput::error("This question already waits for the user.");
         };
         let options = match &card.body {
-            spanbay_agent::agent::model::HumanGateBody::Question { options, .. } => options.clone(),
-            spanbay_agent::agent::model::HumanGateBody::Plan { .. } => Vec::new(),
+            spanbay_model::agent::HumanGateBody::Question { options, .. } => options.clone(),
+            spanbay_model::agent::HumanGateBody::Plan { .. } => Vec::new(),
         };
         let wait = self.begin_wait();
         self.set_waiting(GateKind::Question, ask_user::ASK_USER)
@@ -1033,7 +1034,7 @@ impl RunHost for ServiceHost {
                 .ai
                 .agent
                 .role_models
-                .get(spanbay_agent::agent::model::SubagentRole::Vision)
+                .get(spanbay_model::agent::SubagentRole::Vision)
                 .is_some();
         let mut messages = messages;
         if delegate_images {
@@ -1256,7 +1257,7 @@ impl RunHost for ServiceHost {
 
     async fn record_call(&self, audit: CallAudit) {
         // The wait for an answer starts when the card appears (AI-observe-5).
-        let requested_ms = (audit.state == "approval-requested").then(current_time_ms);
+        let requested_ms = (audit.state == "approval-requested").then(time::now_ms);
         let record = AgentToolCallRecord {
             session_id: self.session.id.clone(),
             call_id: audit.call_id,
@@ -1296,7 +1297,7 @@ impl RunHost for ServiceHost {
         }
     }
 
-    async fn model_info(&self, served: &spanbay_agent::agent::runner::ServedModel) -> ModelInfo {
+    async fn model_info(&self, served: &spanbay_llm::llm::records::ModelRef) -> ModelInfo {
         let key = served.id_form();
         let cached = self
             .served_models
@@ -1446,7 +1447,7 @@ impl RunHost for ServiceHost {
 
     async fn plan_call(&self, call: &ToolCall) -> ToolPlan {
         let invalid = |text: String| ToolPlan {
-            class: spanbay_agent::agent::tools::ToolClass::Internal,
+            class: spanbay_model::agent::tools::ToolClass::Internal,
             risk: "low",
             parallel_safe: false,
             verdict: Verdict::Invalid(text),
@@ -1461,7 +1462,7 @@ impl RunHost for ServiceHost {
             // "unknown".
             if self.state.agent.plan_active(&self.session.id) {
                 return ToolPlan {
-                    class: spanbay_agent::agent::tools::ToolClass::Internal,
+                    class: spanbay_model::agent::tools::ToolClass::Internal,
                     risk: "low",
                     parallel_safe: false,
                     verdict: Verdict::Refuse(PLAN_REFUSAL.to_owned()),
@@ -1553,7 +1554,7 @@ impl RunHost for ServiceHost {
             live.ai.agent.blocked_commands.clone(),
         );
         let is_fetch = call.name == crate::agent_tools::web::FETCH_URL;
-        let touches_files = (spec.class == spanbay_agent::agent::tools::ToolClass::Edit
+        let touches_files = (spec.class == spanbay_model::agent::tools::ToolClass::Edit
             && !inspection.read_only)
             || call.name == "read_file";
         let root = self.root();
@@ -1735,7 +1736,7 @@ impl RunHost for ServiceHost {
             tool: call.name.clone(),
             reason: ask.reason.clone(),
             preview: ask.preview.clone(),
-            requested_ms: current_time_ms(),
+            requested_ms: time::now_ms(),
             risk: ask.risk.to_owned(),
             summary: line.clone(),
             full_text: full_text.clone(),
@@ -1939,7 +1940,7 @@ impl RunHost for ServiceHost {
             session_id: self.session.id.clone(),
             kind: GateKind::Cost,
             payload: GatePayload::Cost,
-            opened_ms: current_time_ms(),
+            opened_ms: time::now_ms(),
         })?;
         let wait = self.begin_wait();
         self.set_waiting(GateKind::Cost, "cost limit").await;
@@ -2078,19 +2079,19 @@ impl RunHost for ServiceHost {
             .filter(|t| {
                 !matches!(
                     t.status,
-                    spanbay_agent::agent::model::AgentTodoStatus::Completed
-                        | spanbay_agent::agent::model::AgentTodoStatus::Cancelled
+                    spanbay_model::agent::AgentTodoStatus::Completed
+                        | spanbay_model::agent::AgentTodoStatus::Cancelled
                 )
             })
             .take(15)
             .map(|t| {
                 let tag = match t.status {
-                    spanbay_agent::agent::model::AgentTodoStatus::InProgress => "in_progress",
-                    spanbay_agent::agent::model::AgentTodoStatus::Pending => "pending",
-                    spanbay_agent::agent::model::AgentTodoStatus::Completed => "completed",
-                    spanbay_agent::agent::model::AgentTodoStatus::Cancelled => "cancelled",
-                    spanbay_agent::agent::model::AgentTodoStatus::Failed => "failed",
-                    spanbay_agent::agent::model::AgentTodoStatus::Blocked => "blocked",
+                    spanbay_model::agent::AgentTodoStatus::InProgress => "in_progress",
+                    spanbay_model::agent::AgentTodoStatus::Pending => "pending",
+                    spanbay_model::agent::AgentTodoStatus::Completed => "completed",
+                    spanbay_model::agent::AgentTodoStatus::Cancelled => "cancelled",
+                    spanbay_model::agent::AgentTodoStatus::Failed => "failed",
+                    spanbay_model::agent::AgentTodoStatus::Blocked => "blocked",
                 };
                 if t.depends_on.is_empty() {
                     format!("- [{tag}] ({}) {}", t.id, t.content)
@@ -2110,7 +2111,7 @@ impl RunHost for ServiceHost {
         let mut touched: Vec<String> = Vec::new();
         for ch in changes
             .into_iter()
-            .filter(|c| c.status == spanbay_agent::agent::model::FileChangeStatus::Pending)
+            .filter(|c| c.status == spanbay_model::agent::FileChangeStatus::Pending)
         {
             if !touched.contains(&ch.path) {
                 touched.push(ch.path);
@@ -2287,7 +2288,7 @@ mod live_output_tests {
         let state = AppState::open_in_memory().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
                 ..Default::default()
             },
@@ -2296,8 +2297,8 @@ mod live_output_tests {
         let run = ActiveRun::new(
             super::super::run::initial_summary(
                 &session.id,
-                spanbay_agent::agent::model::AgentRunKind::Main,
-                &spanbay_agent::agent::model::AgentTarget::Named {
+                spanbay_model::agent::AgentRunKind::Main,
+                &spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 },
             ),
@@ -2380,7 +2381,7 @@ mod live_output_tests {
             };
             let ask = AskInfo {
                 reason: "confirm".into(),
-                class: spanbay_agent::agent::tools::ToolClass::Edit,
+                class: spanbay_model::agent::tools::ToolClass::Edit,
                 read_only: false,
                 destructive: true,
                 preview: None,
@@ -2458,7 +2459,7 @@ mod live_output_tests {
             assert!(inspection.always_ask.is_some());
             let spec = spanbay_agent::agent::tools::ToolSpec {
                 name: if shell { SHELL } else { "fetch_url" }.into(),
-                class: spanbay_agent::agent::tools::ToolClass::Network,
+                class: spanbay_model::agent::tools::ToolClass::Network,
                 description: String::new(),
                 input_schema: serde_json::json!({}),
                 read_only: false,
@@ -2488,7 +2489,7 @@ mod live_output_tests {
         let state = AppState::open_in_memory().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
                 ..Default::default()
             },
@@ -2497,8 +2498,8 @@ mod live_output_tests {
         let run = ActiveRun::new(
             crate::agent_service::run::initial_summary(
                 &session.id,
-                spanbay_agent::agent::model::AgentRunKind::Main,
-                &spanbay_agent::agent::model::AgentTarget::Named {
+                spanbay_model::agent::AgentRunKind::Main,
+                &spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 },
             ),
@@ -2549,9 +2550,9 @@ mod live_output_tests {
 
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
-                target: Some(spanbay_agent::agent::model::AgentTarget::Named {
+                target: Some(spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 }),
                 ..Default::default()
@@ -2561,8 +2562,8 @@ mod live_output_tests {
         let run = ActiveRun::new(
             crate::agent_service::run::initial_summary(
                 &session.id,
-                spanbay_agent::agent::model::AgentRunKind::Main,
-                &spanbay_agent::agent::model::AgentTarget::Named {
+                spanbay_model::agent::AgentRunKind::Main,
+                &spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 },
             ),
@@ -2739,9 +2740,9 @@ mod live_output_tests {
         state.on_start().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
-                target: Some(spanbay_agent::agent::model::AgentTarget::Named {
+                target: Some(spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 }),
                 ..Default::default()
@@ -2751,8 +2752,8 @@ mod live_output_tests {
         let run = ActiveRun::new(
             crate::agent_service::run::initial_summary(
                 &session.id,
-                spanbay_agent::agent::model::AgentRunKind::Main,
-                &spanbay_agent::agent::model::AgentTarget::Named {
+                spanbay_model::agent::AgentRunKind::Main,
+                &spanbay_model::agent::AgentTarget::Named {
                     name: "test".to_owned(),
                 },
             ),

@@ -32,14 +32,10 @@ use serde_json::{Value, json};
 
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
-pub use spanbay_base::secrets::SecretHint;
+use spanbay_base::secrets::SecretHint;
 use spanbay_base::secrets::redact_secrets;
 use spanbay_llm::llm::hub::HubPart;
-pub use spanbay_model::agent::mcp::{
-    MCP_CALL_TIMEOUT_DEFAULT_S, MCP_CALL_TIMEOUT_MAX_S, MCP_CALL_TIMEOUT_MIN_S, McpJsonImport,
-    McpTransportConfig, ParsedMcpServer, export_mcp_servers_json, mask_secret_last4,
-    parse_mcp_servers_json, validate_mcp_call_timeout_s,
-};
+use spanbay_model::agent::mcp::{MCP_CALL_TIMEOUT_DEFAULT_S, McpTransportConfig};
 
 use crate::agent::untrusted::sanitize_untrusted;
 use http::HttpTransport;
@@ -53,7 +49,7 @@ pub use stdio::{BASE_ENV, LogSink, check_stdio_executable};
 
 #[cfg(test)]
 pub use adapter::mcp_server_prefix;
-pub use adapter::{McpToolAdapter, effective_hints, mcp_name_key, mcp_policy_key, mcp_tool_name};
+pub use adapter::{McpToolAdapter, effective_hints, mcp_policy_key, mcp_tool_name};
 #[cfg(any(test, feature = "test-support"))]
 pub use credentials::resolve_transport;
 pub use credentials::{
@@ -63,7 +59,7 @@ pub use credentials::{
 pub use manager::{Clock, McpManager};
 pub use resources::{McpResource, McpResourceTool};
 
-use super::model::AgentMcpServer;
+use spanbay_model::agent::AgentMcpServer;
 
 /// The protocol revision this client speaks by default (stdio and Streamable HTTP).
 const PROTOCOL_VERSION: &str = "2025-06-18";

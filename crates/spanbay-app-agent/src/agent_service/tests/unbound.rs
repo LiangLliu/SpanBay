@@ -5,10 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use spanbay_agent::agent::model::AgentEvent;
 use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_llm::llm::hub::text_of;
 use spanbay_model::Workspace;
+use spanbay_model::agent::AgentEvent;
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 

@@ -5,6 +5,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, UiIcon, btn_icon, btn_primary, btn_secondary, card,
@@ -56,8 +57,8 @@ pub fn render_global_profiles_panel(
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
-    let common = crate::ui::Tr(view.lang).common();
+    let ev = Tr(view.lang).environments();
+    let common = Tr(view.lang).common();
 
     let Some(pid) = view.selected_profile_id.clone() else {
         return v_col()

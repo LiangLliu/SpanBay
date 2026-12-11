@@ -16,7 +16,7 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::{
     AgentSourceDto, AgentStopReason, AgentToolCallRecord, FileChange, FileChangeKind,
     FileChangeStatus, OutputStream, ReasoningEffort,
 };
@@ -360,7 +360,7 @@ impl TurnViewCache {
         let last_boundary_idx = thread
             .messages
             .iter()
-            .rposition(spanbay_core::agent::model::AgentMessage::is_turn_boundary)
+            .rposition(spanbay_core::model::agent::AgentMessage::is_turn_boundary)
             .unwrap_or(0);
 
         let built = if last_boundary_idx > 0 {

@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::HostSource;
 use spanbay_desktop::core::model::{HttpMethod, VariableResolutionSource};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_icon, btn_secondary, card,
@@ -20,7 +21,7 @@ pub fn render_resolved_tab(
     view: &EnvironmentsView,
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let p = palette(cx);
 
     // Section 1: Resolved variable precedence
@@ -213,7 +214,7 @@ pub fn render_protection_tab(
     view: &EnvironmentsView,
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let p = palette(cx);
 
     let guard_card = card(cx)

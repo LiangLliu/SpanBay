@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::future::BoxFuture;
 
-use spanbay_app::app::run_activity::RunKind;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
+use spanbay_app_state::run_activity::RunKind;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_base::id::uuid_v4;
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::probe::run::{
     CONCURRENCY_RANGE, CellRecord, ProbePersist, ProbeRun, ProbeRunEvent, RequestRecord,
@@ -98,7 +99,7 @@ impl ProbePersist for StorePersist<'_> {
         let (run_id, cell) = (run_id.to_owned(), cell.clone());
         Box::pin(self.state.db_blocking(move |connection| {
             write(connection, |tx| {
-                store::persist_cell(tx, &run_id, &cell, current_time_ms())
+                store::persist_cell(tx, &run_id, &cell, time::now_ms())
             })
         }))
     }
@@ -208,7 +209,7 @@ pub async fn llm_probe_run_impl(
                     provider_id.as_deref(),
                     &check_set,
                     previous.as_deref(),
-                    current_time_ms(),
+                    time::now_ms(),
                 )
             })?;
             write(connection, |tx| {
@@ -269,14 +270,7 @@ pub async fn llm_probe_run_impl(
     let stored = state
         .db_blocking(move |connection| {
             write(connection, |tx| {
-                store::finish_probe_run(
-                    tx,
-                    &id,
-                    passed,
-                    planned_cells,
-                    &finished,
-                    current_time_ms(),
-                )
+                store::finish_probe_run(tx, &id, passed, planned_cells, &finished, time::now_ms())
             })
         })
         .await;

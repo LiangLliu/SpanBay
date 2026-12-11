@@ -6,13 +6,15 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{CapturedExchange, RowFacts};
+use spanbay_base::secrets::ELIDED;
+use spanbay_llm_domain::llm::capture_record::CapturedExchange;
+
+use super::model::RowFacts;
 use super::redact::{count_markers, in_list_ignore_case, is_secret_query_pair, userinfo_at};
 use super::stored::{
     CUT_WARNING, NO_BODY, StoredBody, client_body, gateway_path, gateway_url,
     redacted_values_phrase, upstream_body,
 };
-use spanbay_base::secrets::ELIDED;
 
 /// Placeholder for the gateway client token.
 const TOKEN_PLACEHOLDER: &str = "$SPANBAY_TOKEN";

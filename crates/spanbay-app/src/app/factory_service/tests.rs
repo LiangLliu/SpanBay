@@ -1,7 +1,6 @@
-//! Tests for ids, defaults, reorder/duplicate and the mock route helpers.
+//! Tests for defaults, reorder/duplicate and the mock route helpers.
 
-use std::collections::HashSet;
-
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::factories::{
     assertion_new, environment_new, flow_duplicate, flow_step_duplicate, flow_step_new,
@@ -16,7 +15,7 @@ use spanbay_workbench::mock::routes::{
 
 use super::defaults::{first_free_port, mock_server_new_with, port_is_bindable};
 use super::*;
-use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
+use crate::app::{flow_save_impl, mock_server_save_impl, workspace_create_impl};
 fn state_with_workspaces(ids: &[&str]) -> AppState {
     let state = AppState::open_in_memory().expect("in-memory store opens");
     for id in ids {
@@ -33,18 +32,6 @@ fn kind(error: AppError) -> &'static str {
         AppError::Conflict { .. } => "Conflict",
         _ => "Other",
     }
-}
-
-// ---- ids ----
-
-#[test]
-fn entity_ids_carry_the_prefix_and_never_repeat() {
-    let ids: HashSet<String> = (0..2000).map(|_| prefixed_uuid_id("mock")).collect();
-    assert_eq!(ids.len(), 2000);
-    assert!(
-        ids.iter()
-            .all(|id| id.starts_with("mock_") && id.len() == 5 + 36)
-    );
 }
 
 // ---- store-aware defaults ----

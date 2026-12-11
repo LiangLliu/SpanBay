@@ -12,4 +12,3 @@ pub use report::{
     BalanceFinding, EvidenceRefs, IdentityLabel, KeyCheck, KeyCheckStatus, KeyEvidence,
     RouteVerdict, SkippedItem, SniffReport, SniffWarning, SniffedEndpoint, SniffedModel,
 };
-pub(crate) use report::{EvidenceItem, RunnerUp};

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub(super) use spanbay_llm_domain::llm::balance_state::Evidence;
+use spanbay_llm_domain::llm::balance_state::Evidence;
 
 /// One balance adapter. Eight are code, four are declarative entries of
 /// `fixtures/llm-balance-probes.json`; [`AdapterId::Custom`] is the user's own query and is never

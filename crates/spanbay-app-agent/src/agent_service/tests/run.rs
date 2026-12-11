@@ -12,13 +12,13 @@ use serde_json::json;
 
 use spanbay_agent::agent::attention::AgentAttention;
 use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted, AgentSubscribeTarget};
-use spanbay_agent::agent::model::{
+use spanbay_llm::llm::hub::text_of;
+use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_model::agent::permissions::PermissionAction;
+use spanbay_model::agent::{
     AgentEnvelope, AgentEvent, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentStopReason,
     ApprovalDecision, ApprovalScope,
 };
-use spanbay_agent::agent::permissions::PermissionAction;
-use spanbay_llm::llm::hub::text_of;
-use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
@@ -586,7 +586,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
                     output_per_mtok: Some(1_000_000.0),
                     ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
-                spanbay_app::app::current_time_ms(),
+                spanbay_base::time::now_ms(),
             )
         })
         .unwrap();
@@ -1039,7 +1039,7 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_hides_xml() {
     use spanbay_agent::agent::dto::{ContextRef, ContextUse};
-    use spanbay_agent::agent::model::user_visible_text;
+    use spanbay_model::agent::user_visible_text;
 
     let world = world(|_, request| {
         if has_tool_result(request) {

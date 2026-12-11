@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::{
     AgentMessage, AgentRole, AgentSourceDto, AgentStopReason, AgentToolCallRecord,
     ApprovalDecision, FileChange, OutputStream, ReasoningEffort,
 };
@@ -54,7 +54,7 @@ impl TurnSideIndex {
         let mut changes_by_run: HashMap<String, Vec<usize>> = HashMap::new();
         for (ix, fc) in persisted_changes.iter().enumerate() {
             first_change_by_call.entry(fc.call_id.clone()).or_insert(ix);
-            if fc.status == spanbay_core::agent::model::FileChangeStatus::Applying {
+            if fc.status == spanbay_core::model::agent::FileChangeStatus::Applying {
                 continue;
             }
             changes_by_call
@@ -937,7 +937,7 @@ fn build_saved_tool_item(
             }
             Some(ApprovalResolution {
                 decision: dec,
-                scope: spanbay_core::agent::model::ApprovalScope::Once,
+                scope: spanbay_core::model::agent::ApprovalScope::Once,
                 timed_out: a.state == "approval-timed-out",
             })
         })
@@ -1065,14 +1065,14 @@ fn build_saved_task_call(
     } else if let Some(m) = live_meta {
         Some(m.status)
     } else if result.is_some_and(|(_, is_err)| is_err) {
-        Some(spanbay_core::agent::model::ToolCallStatus::Error)
+        Some(spanbay_core::model::agent::ToolCallStatus::Error)
     } else {
-        Some(spanbay_core::agent::model::ToolCallStatus::Ok)
+        Some(spanbay_core::model::agent::ToolCallStatus::Ok)
     };
     LiveToolCall {
         call_id: call_id.to_owned(),
         name: name.to_owned(),
-        source: spanbay_core::agent::model::ToolSource::Builtin,
+        source: spanbay_core::model::agent::ToolSource::Builtin,
         arguments: args.to_owned(),
         output: Vec::new(),
         result_parts: result.map_or_else(Vec::new, |(pts, _)| pts.to_vec()),

@@ -1,20 +1,22 @@
 //! Remembered permission rules list for Settings › Permissions.
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::permissions::PermissionAction;
-use spanbay_desktop::core::app::{RuleInactive, current_time_ms};
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::{app::RuleInactive, time};
 
 use crate::ui::{
     PaginationBar, Tone, btn_danger, h_row, inline_tag, mono_font_family, page_slice,
     pagination_bar, palette, to_hsla, v_col,
 };
 
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::state::models_settings::format_ago;
+
 use super::AgentSettingsView;
 use super::widgets::{
     confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
 };
-use spanbay_desktop::state::models_settings::format_ago;
 
 pub(super) fn render_remembered_rules(
     view: &AgentSettingsView,
@@ -22,21 +24,13 @@ pub(super) fn render_remembered_rules(
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
-    let now_ms = current_time_ms();
-    let title = crate::ui::Tr(lang)
-        .settings()
-        .sec_permissions_rules()
-        .to_owned();
+    let now_ms = time::now_ms();
+    let title = Tr(lang).settings().sec_permissions_rules().to_owned();
     let desc = div()
         .px(px(4.0))
         .text_xs()
         .text_color(to_hsla(p.muted))
-        .child(
-            crate::ui::Tr(lang)
-                .settings()
-                .sec_permissions_rules_d()
-                .to_owned(),
-        );
+        .child(Tr(lang).settings().sec_permissions_rules_d().to_owned());
 
     if view.config.is_none() && (view.loading_block || view.load_error().is_some()) {
         return v_col()
@@ -62,7 +56,7 @@ pub(super) fn render_remembered_rules(
                 div()
                     .text_xs()
                     .text_color(to_hsla(p.muted))
-                    .child(crate::ui::Tr(lang).settings().tools_rules_none().to_owned()),
+                    .child(Tr(lang).settings().tools_rules_none().to_owned()),
                 cx,
             ))
             .child(desc);
@@ -82,12 +76,10 @@ pub(super) fn render_remembered_rules(
             Some(arg) => format!("{}  {}", r.tool_pattern, arg),
             None => r.tool_pattern.clone(),
         };
-        let scope = r.workspace_dir.clone().unwrap_or_else(|| {
-            crate::ui::Tr(lang)
-                .settings()
-                .tools_rules_any_folder()
-                .to_owned()
-        });
+        let scope = r
+            .workspace_dir
+            .clone()
+            .unwrap_or_else(|| Tr(lang).settings().tools_rules_any_folder().to_owned());
         let when = format_ago(r.created_at_ms, now_ms, lang);
         let action_tone = match r.action {
             PermissionAction::Allow => Tone::Success,
@@ -95,9 +87,9 @@ pub(super) fn render_remembered_rules(
             PermissionAction::Block => Tone::Danger,
         };
         let action_lbl = match r.action {
-            PermissionAction::Allow => crate::ui::Tr(lang).settings().tools_value_allow(),
-            PermissionAction::Ask => crate::ui::Tr(lang).settings().tools_value_ask(),
-            PermissionAction::Block => crate::ui::Tr(lang).settings().tools_value_block(),
+            PermissionAction::Allow => Tr(lang).settings().tools_value_allow(),
+            PermissionAction::Ask => Tr(lang).settings().tools_value_ask(),
+            PermissionAction::Block => Tr(lang).settings().tools_value_block(),
         };
 
         let row = h_row()
@@ -124,7 +116,7 @@ pub(super) fn render_remembered_rules(
                                     .child(SharedString::from(summary)),
                             )
                             .children(r.session_id.as_ref().map(|_| {
-                                let s = crate::ui::Tr(lang).settings();
+                                let s = Tr(lang).settings();
                                 let lbl = match rv
                                     .session_title
                                     .as_deref()
@@ -138,16 +130,13 @@ pub(super) fn render_remembered_rules(
                             }))
                             .children((!rv.folder_exists).then(|| {
                                 inline_tag(
-                                    crate::ui::Tr(lang)
-                                        .settings()
-                                        .tools_rules_no_folder()
-                                        .to_owned(),
+                                    Tr(lang).settings().tools_rules_no_folder().to_owned(),
                                     Tone::Warning,
                                     cx,
                                 )
                             }))
                             .children(rv.inactive.map(|why| {
-                                let s = crate::ui::Tr(lang).settings();
+                                let s = Tr(lang).settings();
                                 let label = match why {
                                     RuleInactive::SafetyRule => s.tools_rules_inactive_safety(),
                                     RuleInactive::ChainedCommands => {
@@ -168,10 +157,7 @@ pub(super) fn render_remembered_rules(
                 let rid_ask = rid.clone();
                 btn_danger(
                     SharedString::from(format!("perm-rule-del-{idx}")),
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .tools_rules_remove()
-                        .to_owned(),
+                    Tr(lang).settings().tools_rules_remove().to_owned(),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.perm_rule_confirm_delete_id = Some(rid_ask.clone());
@@ -184,18 +170,9 @@ pub(super) fn render_remembered_rules(
             item_wrap = item_wrap.child(confirm_strip(
                 format!("perm-rule-del-{idx}"),
                 true,
-                crate::ui::Tr(lang)
-                    .settings()
-                    .tools_rules_remove_title()
-                    .to_owned(),
-                crate::ui::Tr(lang)
-                    .settings()
-                    .tools_rules_remove_body()
-                    .to_owned(),
-                crate::ui::Tr(lang)
-                    .settings()
-                    .tools_rules_remove()
-                    .to_owned(),
+                Tr(lang).settings().tools_rules_remove_title().to_owned(),
+                Tr(lang).settings().tools_rules_remove_body().to_owned(),
+                Tr(lang).settings().tools_rules_remove().to_owned(),
                 cx.listener(|this, _, _, cx| {
                     this.perm_rule_confirm_delete_id = None;
                     cx.notify();

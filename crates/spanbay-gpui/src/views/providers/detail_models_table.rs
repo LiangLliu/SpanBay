@@ -7,10 +7,13 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::{EffectivePriceState, InputModality, ProviderModelView};
+use spanbay_desktop::core::llm::probe::ProbeResult;
 use spanbay_desktop::core::llm::probe::ProbeStatus;
 use spanbay_desktop::core::llm::probe::listing::Presence;
-use spanbay_desktop::core::llm::store::ProbeResult;
+use spanbay_desktop::core::{
+    app::{InputModality, ProviderModelView},
+    llm::price_book::EffectivePriceState,
+};
 
 use crate::ui::{
     DEFAULT_PAGE_SIZES, PaginationBar, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, card,

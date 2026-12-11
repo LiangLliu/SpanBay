@@ -7,6 +7,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::model::items::{Flow, FlowLayoutDirectionPref, FlowStepKind};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{FlowGraphLayout, FlowViewMode};
 
 use super::state::{FlowModal, FlowsView};
@@ -20,7 +21,7 @@ use crate::ui::{
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
 pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     if view.past_runs.is_empty() {
         return div().into_any_element();
     }
@@ -72,7 +73,7 @@ pub fn render_history_switcher(view: &FlowsView, cx: &mut Context<FlowsView>) ->
         ))
         .content(move |_, _, pop_cx| {
             let p = palette(pop_cx);
-            let ftr = crate::ui::Tr(lang).flows();
+            let ftr = Tr(lang).flows();
             let mut col = v_col().w(px(300.0)).gap(px(3.0)).p(px(6.0));
             if runs_pop.is_empty() {
                 return col.child(empty_inline(
@@ -183,8 +184,8 @@ pub fn render_view_toolbar(
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
-    let ch = crate::ui::Tr(view.lang).chat();
+    let fl = Tr(view.lang).flows();
+    let ch = Tr(view.lang).chat();
     let eff_policy = layout.geometry.policy;
     let pref = &flow.options.layout;
     let scale = view.graph_zoom.clamp(0.75, 1.15);
@@ -344,7 +345,7 @@ pub fn render_view_toolbar(
 
 /// Compact top-bar Variables trigger pill (replaces old bottom run_panel Variables tab).
 pub fn render_variables_btn(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let count = view.active_variables_count();
     let shape = if count > 0 {
         StatusShape::Ok
@@ -366,7 +367,7 @@ pub fn render_variables_modal(
     cx: &mut Context<FlowsView>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let (vars, secrets): (Vec<(String, String)>, Vec<String>) =
         if let Some(sum) = view.active_past_summary() {
             let v = sum
@@ -447,16 +448,13 @@ pub fn render_flow_action_buttons(
     fname_del: String,
     cx: &mut Context<FlowsView>,
 ) -> gpui_kit::Div {
-    let fl = crate::ui::Tr(view.lang).flows();
-    let save_lbl = crate::ui::Tr(view.lang).common().save();
+    let fl = Tr(view.lang).flows();
+    let save_lbl = Tr(view.lang).common().save();
     let save_tip = label_with_shortcut(save_lbl, "edit.save", cx);
     let save_btn = if view.dirty {
         btn_primary("flow-save-btn", save_lbl).icon(icon_xs(UiIcon::Check))
     } else {
-        btn_secondary(
-            "flow-save-btn",
-            crate::ui::Tr(view.lang).common().save_saved(),
-        )
+        btn_secondary("flow-save-btn", Tr(view.lang).common().save_saved())
     };
     h_row()
         .gap(px(5.0))

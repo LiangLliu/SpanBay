@@ -5,6 +5,8 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, checkbox,
     code_editor, h_row, icon_xs, modal_dialog, palette, setting_row, text_input, to_hsla,
@@ -41,14 +43,10 @@ pub fn render_modal(
                 .w_full()
                 .gap(px(10.0))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang)
-                        .environments()
-                        .modals_environment_name(),
+                    Tr(view.lang).environments().modals_environment_name(),
                     None,
                     Some(SharedString::from(
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .modals_e_g_dev_staging_or(),
+                        Tr(view.lang).environments().modals_e_g_dev_staging_or(),
                     )),
                     div()
                         .w(px(260.0))
@@ -59,25 +57,24 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary("env-new-cancel", crate::ui::Tr(view.lang).common().cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_secondary("env-new-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.active_modal = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
                     btn_primary(
                         "env-new-confirm",
-                        crate::ui::Tr(view.lang).environments().modals_create(),
+                        Tr(view.lang).environments().modals_create(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.create_env_from_modal(cx))),
                 )
                 .into_any_element();
             modal_dialog(
                 "env-create-modal",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .environments_new_environment(),
+                Tr(view.lang).environments().environments_new_environment(),
                 460.0,
                 body,
                 footer,
@@ -93,7 +90,7 @@ pub fn render_modal(
                 .text_sm()
                 .text_color(to_hsla(p.ink))
                 .child(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .environments()
                         .modals_delete_environment_and_its_secrets(name),
                 )
@@ -101,16 +98,17 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary("env-del-cancel", crate::ui::Tr(view.lang).common().cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_secondary("env-del-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.active_modal = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
                     btn_danger(
                         "env-del-confirm",
-                        crate::ui::Tr(view.lang).environments().modals_delete(),
+                        Tr(view.lang).environments().modals_delete(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.delete_env(id_go.clone(), name_go.clone(), cx);
@@ -119,9 +117,7 @@ pub fn render_modal(
                 .into_any_element();
             toned_modal_dialog(
                 "env-delete-modal",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .modals_delete_environment(),
+                Tr(view.lang).environments().modals_delete_environment(),
                 Some(Tone::Danger),
                 430.0,
                 body,
@@ -141,7 +137,7 @@ pub fn render_modal(
                         .justify_between()
                         .child(
                             div().text_xs().text_color(to_hsla(p.muted)).child(
-                                crate::ui::Tr(view.lang)
+                                Tr(view.lang)
                                     .environments()
                                     .modals_paste_postman_environment_json_or(),
                             ),
@@ -149,7 +145,7 @@ pub fn render_modal(
                         .child(
                             btn_secondary(
                                 "env-imp-file",
-                                crate::ui::Tr(view.lang).environments().modals_load_file(),
+                                Tr(view.lang).environments().modals_load_file(),
                             )
                             .icon(icon_xs(UiIcon::Upload))
                             .on_click(cx.listener(
@@ -169,25 +165,21 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary("env-imp-cancel", crate::ui::Tr(view.lang).common().cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_secondary("env-imp-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.active_modal = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
-                    btn_primary(
-                        "env-imp-go",
-                        crate::ui::Tr(view.lang).environments().modals_import(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.import_env_from_editor(cx))),
+                    btn_primary("env-imp-go", Tr(view.lang).environments().modals_import())
+                        .on_click(cx.listener(|this, _, _, cx| this.import_env_from_editor(cx))),
                 )
                 .into_any_element();
             modal_dialog(
                 "env-import-modal",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .modals_import_environment(),
+                Tr(view.lang).environments().modals_import_environment(),
                 580.0,
                 body,
                 footer,
@@ -207,12 +199,12 @@ pub fn render_modal(
             let id_ack = id.clone();
             let name_ack = name.clone();
             let mut body_col = v_col().w_full().gap(px(10.0)).child(setting_row(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .modals_include_secret_plaintext_values(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .environments()
                         .modals_off_by_default_to_prevent(),
                 )),
@@ -233,7 +225,7 @@ pub fn render_modal(
                 body_col = body_col
                     .child(alert_banner(
                         Tone::Danger,
-                        crate::ui::Tr(view.lang)
+                        Tr(view.lang)
                             .environments()
                             .modals_warning_exported_json_will_contain(),
                         None,
@@ -255,7 +247,7 @@ pub fn render_modal(
                             )))
                             .child(
                                 div().text_xs().text_color(to_hsla(p.ink)).child(
-                                    crate::ui::Tr(view.lang)
+                                    Tr(view.lang)
                                         .environments()
                                         .modals_i_understand_the_exported_file(),
                                 ),
@@ -266,31 +258,27 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary("env-exp-cancel", crate::ui::Tr(view.lang).common().cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_secondary("env-exp-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.active_modal = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
-                    btn_primary(
-                        "env-exp-save",
-                        crate::ui::Tr(view.lang).environments().menu_export(),
-                    )
-                    .disabled(!can_export)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !can_export {
-                            return;
-                        }
-                        this.export_env(id.clone(), name.clone(), include_secrets, cx);
-                    })),
+                    btn_primary("env-exp-save", Tr(view.lang).environments().menu_export())
+                        .disabled(!can_export)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !can_export {
+                                return;
+                            }
+                            this.export_env(id.clone(), name.clone(), include_secrets, cx);
+                        })),
                 )
                 .into_any_element();
             modal_dialog(
                 "env-export-modal",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .modals_export_environment(),
+                Tr(view.lang).environments().modals_export_environment(),
                 480.0,
                 body_col.into_any_element(),
                 footer,
@@ -309,7 +297,7 @@ pub fn render_modal(
                     target,
                     VarEditTarget::WorkspaceEnv | VarEditTarget::WorkspaceGlobals
                 );
-            let ev = crate::ui::Tr(view.lang).environments();
+            let ev = Tr(view.lang).environments();
             let mut body_col = v_col()
                 .w_full()
                 .gap(px(10.0))
@@ -368,11 +356,12 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary("env-ed-cancel", crate::ui::Tr(view.lang).common().cancel())
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn_secondary("env-ed-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.active_modal = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .child(
                     btn_primary("env-ed-apply", ev.modals_apply()).on_click(cx.listener(

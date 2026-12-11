@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::llm::status::ProviderStatus;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, StatusShape, UiIcon, empty_inline, h_row, list_row, master_pane,
@@ -17,7 +18,7 @@ pub fn render_sidebar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
     let p = palette(cx);
 
     let header = pane_header(
-        crate::ui::Tr(view.lang).usage().usage_sidebar_usage_logs(),
+        Tr(view.lang).usage().usage_sidebar_usage_logs(),
         None,
         None,
         cx,
@@ -51,7 +52,7 @@ pub fn render_sidebar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(to_hsla(p.ink))
                         .truncate()
-                        .child(crate::ui::Tr(view.lang).usage().usage_usage_all_providers()),
+                        .child(Tr(view.lang).usage().usage_usage_all_providers()),
                 )
                 .child(
                     div()
@@ -65,7 +66,7 @@ pub fn render_sidebar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
 
     if view.providers.is_empty() {
         body = body.child(empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .usage()
                 .usage_sidebar_no_providers_configured(),
             None,
@@ -82,7 +83,7 @@ pub fn render_sidebar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
                 .border_t_1()
                 .border_color(to_hsla(p.line.composite_over(p.pane)))
                 .child(section_heading(
-                    crate::ui::Tr(view.lang).usage().usage_sidebar_by_provider(),
+                    Tr(view.lang).usage().usage_sidebar_by_provider(),
                     cx,
                 )),
         );

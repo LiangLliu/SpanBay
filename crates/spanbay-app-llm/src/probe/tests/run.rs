@@ -7,8 +7,8 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
 use spanbay_llm::llm::probe::test_support::{Reply, openai_fake, spawn_fake};
 use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_llm::llm::store::{self, LogFilter};
 use spanbay_llm::llm::wire::Quirks;
+use spanbay_llm::llm::{records::LogFilter, store};
 use spanbay_model::events::NoEvents;
 
 use super::support::{

@@ -7,7 +7,7 @@
 
 use spanbay_llm::llm::hub::{HubCitation, HubPart};
 
-use super::super::model::{
+use spanbay_model::agent::{
     AgentEvent, AgentRole, HumanGateDto, LiveApprovalRequest, LiveCostLimit, LiveRunSnapshot,
     LiveToolCall, LiveToolResult, LiveToolState, LiveUsage,
 };
@@ -217,7 +217,7 @@ impl LiveAcc {
                         self.tools.push(LiveToolCall {
                             call_id: call_id.clone(),
                             name: name.clone(),
-                            source: crate::agent::tools::ToolSource::Builtin,
+                            source: spanbay_model::agent::tools::ToolSource::Builtin,
                             state: LiveToolState::WaitingApproval,
                             child_run_id: Some(child_run_id.clone()),
                             result: None,

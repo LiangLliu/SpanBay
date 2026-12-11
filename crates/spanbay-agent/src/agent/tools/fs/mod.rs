@@ -27,9 +27,12 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
+
 use super::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolEvent, ToolOutput,
-    ToolRegistry, ToolSource, ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolEvent, ToolOutput, ToolRegistry, ToolSpec,
 };
 pub use change::{
     AppliedWrite, BeforeWrite, FileChangeRecord, RevertHunkOutcome, UndoOutcome, apply_write,
@@ -41,8 +44,6 @@ pub use paths::{
     PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
     relative_display, resolve_workspace_path,
 };
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 /// Most lines one `read_file` call returns.
 const MAX_READ_LINES: usize = 2000;

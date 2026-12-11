@@ -19,13 +19,14 @@ use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_model::events::EventSink;
+
 use crate::llm::adapters::InboundHint;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::store;
 use crate::llm::wire::Protocol;
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
-use spanbay_model::events::EventSink;
 
 use super::Limits;
 use super::auth::Identity;

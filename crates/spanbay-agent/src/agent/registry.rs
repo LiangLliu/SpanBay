@@ -19,14 +19,14 @@ use tokio::sync::{Notify, watch};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::{
+    AgentEnvelope, AgentEvent, AgentRunKind, AgentRunStatus, AgentRunSummary, LiveRunSnapshot,
+};
 use spanbay_model::events::{EventHub, EventSink, Sequenced};
 
 use super::attention::{FinishedRun, SessionRunStateDto};
 use super::dto::{AgentRunListFilter, AgentSubscribeTarget};
-use super::failure::AgentFailure;
-use super::model::{
-    AgentEnvelope, AgentEvent, AgentRunKind, AgentRunStatus, AgentRunSummary, LiveRunSnapshot,
-};
 use live::LiveAcc;
 
 pub use super::limits::{REPLAY_BYTES, REPLAY_EVENTS};
@@ -148,7 +148,7 @@ pub struct SteerMessage {
     /// by the active run and never re-queued into the session queue.
     pub context_parts: Vec<HubPart>,
     /// Structural metadata for `context_parts`, persisted on `AgentMessageMeta::contexts`.
-    pub context_meta: Vec<crate::agent::model::MessageContextRef>,
+    pub context_meta: Vec<spanbay_model::agent::MessageContextRef>,
     /// Original serialized `ContextRef`s, preserved when an unconsumed steer is re-queued.
     pub contexts: Vec<serde_json::Value>,
     /// Skills attached to it, written to the stored message's `meta.skills`.

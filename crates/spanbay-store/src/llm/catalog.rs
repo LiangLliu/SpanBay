@@ -24,9 +24,9 @@ mod user_models;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-pub use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
+use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
 use spanbay_llm_domain::llm::models_dev;
-pub use spanbay_model::model_catalog::ModelRecord;
+use spanbay_model::model_catalog::ModelRecord;
 use spanbay_model::model_catalog::{CatalogKind, CatalogSource};
 
 use crate::StorageError;
@@ -40,7 +40,6 @@ pub(crate) use list::list_page;
 pub use list::list_page;
 pub(crate) use list::{PRICING_COLUMNS, model_row, pricing_from_row};
 pub use list::{list_catalog_families, list_page_with};
-pub use models_dev::parse_remote;
 pub use offers::ModelOffers;
 #[cfg(test)]
 pub(crate) use offers::offers_of_many;

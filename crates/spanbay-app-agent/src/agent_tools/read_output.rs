@@ -17,12 +17,12 @@ use spanbay_agent::agent::secret_guard::expand_needles;
 use spanbay_agent::agent::tool_output_files::{READ_OUTPUT, truncation_marker};
 use spanbay_agent::agent::tools::shell::valid_call_id;
 use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
 };
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
 
 use crate::agent_service::agent_tool_output_read_impl;
 
@@ -276,12 +276,12 @@ fn grep_lines(text: &str, regex: &regex::Regex, limit: usize) -> String {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+    use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
+    use spanbay_model::agent::{AgentSessionInput, AgentToolCallRecord};
     use spanbay_store::agent;
 
     use super::*;
     use crate::agent_service::agent_session_create_impl;
-    use spanbay_agent::agent::model::{AgentSessionInput, AgentToolCallRecord};
-    use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
 
     fn kept(session_id: &str, call_id: &str) -> AgentToolCallRecord {
         AgentToolCallRecord {

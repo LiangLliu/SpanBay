@@ -2,7 +2,10 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::llm::providers::KeyStrategy;
-use spanbay_desktop::core::llm::store::{KeyRunState, Provider, ProviderKey};
+use spanbay_desktop::core::llm::{
+    providers::Provider,
+    records::{KeyRunState, ProviderKey},
+};
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{

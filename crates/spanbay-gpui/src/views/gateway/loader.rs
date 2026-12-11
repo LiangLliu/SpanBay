@@ -16,7 +16,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::llm::records::ClientApp;
-use spanbay_desktop::core::llm::store::GatewayClient;
+use spanbay_desktop::core::llm::records::GatewayClient;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::streams::channel_sink;

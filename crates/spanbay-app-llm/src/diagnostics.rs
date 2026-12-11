@@ -7,20 +7,22 @@
 
 use std::collections::BTreeMap;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_llm::llm::capture::{
     self, AppDiag, ClientDiag, DIAGNOSTICS_MAX_ROWS, DiagnosticsInput, DiagnosticsRefusal,
     FallbackDiag, GatewayDiag, LogSummaryDiag, ProviderDiag, RowDiag, redact_text,
 };
 use spanbay_llm::llm::gateway::GatewayState;
 use spanbay_llm::llm::status::provider_status;
-use spanbay_llm::llm::store::{
-    self, GatewayClient, LogPage, MAX_LOG_PAGE, ModelRef, Provider, RequestLogEntry,
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{GatewayClient, LogPage, MAX_LOG_PAGE, ModelRef, RequestLogEntry},
+    store,
 };
 
-use super::current_time_ms;
 use super::logs::DiagnosticsBundleInput;
 
 /// Rows of the last 24 hours the summary looks at, at most (five pages).
@@ -240,7 +242,7 @@ pub fn llm_diagnostics_bundle_impl(
     state: &AppState,
     input: DiagnosticsBundleInput,
 ) -> Result<String, AppError> {
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let settings = state.settings();
     let status = state.llm.gateway.status(&state.llm);
     let health = state.llm.health.snapshot();

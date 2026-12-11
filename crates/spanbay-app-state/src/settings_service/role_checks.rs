@@ -4,17 +4,17 @@
 
 use std::sync::Arc;
 
-use spanbay_agent::agent::model::SubagentRole;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::Capability;
 use spanbay_llm::llm::catalog::CatalogIndex;
 use spanbay_llm::llm::price_book::PriceBook;
+use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::router::{CallKind, RoutingSnapshot};
 use spanbay_llm::llm::runtime::build_snapshot;
-use spanbay_llm::llm::store::ModelRef;
+use spanbay_model::agent::SubagentRole;
 use spanbay_model::settings::{AgentFallbacks, RoleModels};
 
-use crate::app::AppState;
+use crate::AppState;
 
 /// The call kind of `model`, with the catalogue's mode for its id.
 pub fn role_kind_of(

@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use spanbay_core::agent::dto::ContextRef;
-pub use spanbay_core::agent::model::parse_context_block;
-use spanbay_core::agent::model::{
-    AgentMessage, AgentSessionSummary, AgentSkill, MessageContextRef, QueuedTurn,
-};
 use spanbay_core::app::{EnvironmentDto, WorkspaceEntryKind, WorkspaceSearchEntry};
 use spanbay_core::model::HttpMethod;
+use spanbay_core::model::agent::parse_context_block;
+use spanbay_core::model::agent::{
+    AgentMessage, AgentSessionSummary, AgentSkill, MessageContextRef, QueuedTurn,
+};
 use spanbay_core::model::hub::{HubDocumentSource, HubImage, HubPart};
 
 use crate::persistence::PersistedDraftToken;
@@ -987,9 +987,10 @@ pub fn find_unoccupied_bounded(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_core::model::hub::{HubDocument, HubDocumentSource, HubImage};
+
     use super::*;
     use crate::state::SpanBayObjectItem;
-    use spanbay_core::model::hub::{HubDocument, HubDocumentSource, HubImage};
 
     #[test]
     fn splits_context_xml_blocks_from_user_authored_text_and_keeps_literal_tags() {
@@ -1341,7 +1342,7 @@ mod tests {
 
     #[test]
     fn user_typed_multiline_context_tag_in_prose_is_not_swallowed() {
-        use spanbay_core::agent::model::{AgentMessageMeta, AgentRole, MessageContextRef};
+        use spanbay_core::model::agent::{AgentMessageMeta, AgentRole, MessageContextRef};
 
         // 1. Structured message: user prose literally contains a full `<context ...>` block,
         //    plus a real attached context block matching `meta.contexts`.

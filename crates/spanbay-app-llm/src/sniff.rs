@@ -283,9 +283,10 @@ mod tests {
 
     use serde_json::json;
 
-    use super::*;
-    use spanbay_app::app::settings_update_impl;
+    use spanbay_app_state::settings_update_impl;
     use spanbay_model::settings::SettingsSection;
+
+    use super::*;
 
     fn state(proxy: &str, no_proxy: &[&str]) -> AppState {
         let state = AppState::open_in_memory().expect("state");

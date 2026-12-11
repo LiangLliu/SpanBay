@@ -34,7 +34,7 @@ pub(crate) use ledger::{
     EntityId, Ledger, StoredStatus, acknowledge_files, replace_seen_from, save_status,
 };
 pub(crate) use read::read_dir;
-use spanbay_app::app::sync_runtime::AUTO_EXPORT_DEBOUNCE;
+use spanbay_app_state::sync_runtime::AUTO_EXPORT_DEBOUNCE;
 
 /// Format name written to `manifest.json`.
 pub const FORMAT_NAME: &str = "spanbay.config-sync";
@@ -321,7 +321,7 @@ pub struct SyncStatus {
 }
 
 /// Wires the debounced background auto-exporter into `state.sync` for disk-backed databases.
-pub fn attach_auto_export(state: &spanbay_app::app::AppState) {
+pub fn attach_auto_export(state: &spanbay_app_state::AppState) {
     let db = state.llm().db().clone();
     if db.path().is_some() {
         let skills_dir = state.data_dirs().map(|dirs| dirs.skills.clone());

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{AuthConfig, Folder, RequestBody, SidebarRequest};
-pub use spanbay_desktop::core::response_viewer::ALL_RESPONSE_FORMATS;
 use spanbay_desktop::state::palette::contains_case_insensitive;
 
 pub use super::model_ai::*;

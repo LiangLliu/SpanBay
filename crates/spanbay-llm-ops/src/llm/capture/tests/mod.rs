@@ -13,12 +13,12 @@ mod split_frames;
 
 use serde_json::{Value, json};
 
+use spanbay_llm_domain::llm::capture_record::{
+    CapturedExchange, CapturedFrame, CapturedFrames, TimingJson, TranslationKind, TranslationNote,
+};
 use spanbay_model::wire::Protocol;
 
-use crate::llm::capture::{
-    BoundedBody, CapturedExchange, CapturedFrame, CapturedFrames, RawExchange, RowFacts,
-    TimingJson, TranslationKind, TranslationNote, bound_body, redact_exchange,
-};
+use crate::llm::capture::{BoundedBody, RawExchange, RowFacts, bound_body, redact_exchange};
 
 /// Base62 alphabet for random secrets.
 pub(super) const BASE62: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";

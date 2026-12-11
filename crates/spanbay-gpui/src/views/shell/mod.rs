@@ -29,6 +29,7 @@ use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::{Language, SidebarMode};
 use spanbay_desktop::core::proxy_url;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::persistence::UiLocalState;
 use spanbay_desktop::state::{NavModule, SettingsSection, ShellState};
 use spanbay_desktop::streams::{StreamReceiver, channel_sink};
@@ -42,7 +43,7 @@ use crate::bridge::{TaskBag, runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
     InputState, apply_language, apply_theme, h_row, palette as active_palette, resolve_is_dark,
-    resolve_language, sync_window_scale, to_hsla, v_col,
+    sync_window_scale, to_hsla, v_col,
 };
 use crate::views::runs::WorkflowMonitorModal;
 use crate::views::utility::ImportExportModal;

@@ -12,8 +12,11 @@
 use std::collections::HashMap;
 
 use spanbay_base::error::AppError;
-use spanbay_llm::llm::store::{
-    self, ModelRef, Provider, ProviderKey, ProviderModel, SaveProviderOptions,
+use spanbay_llm::llm::providers;
+use spanbay_llm::llm::{
+    providers::{Provider, SaveProviderOptions},
+    records::{ModelRef, ProviderKey, ProviderModel},
+    store,
 };
 use spanbay_store::Tx;
 
@@ -81,8 +84,8 @@ pub fn apply_imported_provider(
         .map(|key| (key.id.clone(), key))
         .collect();
     let moved = local.is_some_and(|local| {
-        let hosts = store::outbound_hosts(local);
-        store::outbound_hosts(incoming.provider)
+        let hosts = providers::outbound_hosts(local);
+        providers::outbound_hosts(incoming.provider)
             .iter()
             .any(|host| !hosts.contains(host))
     });
@@ -97,7 +100,7 @@ pub fn apply_imported_provider(
         key_cooldown: Some(incoming.provider.key_cooldown.unwrap_or(true)),
         // A provider the import brings in waits for the user's review (the column is written on
         // insert only, so a known provider keeps its own mark).
-        review_pending_since_ms: local.is_none().then(spanbay_app::app::current_time_ms),
+        review_pending_since_ms: local.is_none().then(spanbay_base::time::now_ms),
         ..incoming.provider.clone()
     };
     store::save_provider_with(tx, &provider, options_store, provider.updated_at_ms)?;

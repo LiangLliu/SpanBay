@@ -5,10 +5,11 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use spanbay_desktop::core::agent::model::{ApprovalDecision, ApprovalScope};
+use spanbay_desktop::core::model::agent::{ApprovalDecision, ApprovalScope};
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{GraphNodeStatus, LiveApproval, LiveCostPause};
 
-use crate::app::actions::{SkipGate, SubmitGate, contexts, format_live_key, live_shortcut_label};
+use crate::app::actions::{SkipGate, SubmitGate, format_live_key, live_shortcut_label};
 use crate::ui::{
     Disableable as _, Tone, WaitKind, alert_banner, btn_primary, btn_secondary, h_row,
     modal_dialog, mono_font_family, palette, progress_bar, status_badge, to_hsla, v_col,

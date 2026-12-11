@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use spanbay_core::agent::model::{AgentEnvelope, AgentEvent};
+use spanbay_core::model::agent::{AgentEnvelope, AgentEvent};
 use spanbay_core::model::events::{EventSink, StreamCoalescer};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};

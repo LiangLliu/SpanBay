@@ -2,6 +2,7 @@
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs, palette,
@@ -16,13 +17,10 @@ pub(super) fn render_environment_section(
     cx: &mut Context<AboutSettingsView>,
 ) -> impl IntoElement {
     let p = palette(cx);
-    let recheck = btn_ghost(
-        "about-env-recheck",
-        crate::ui::Tr(lang).common().refresh().to_owned(),
-    )
-    .icon(icon_xs(UiIcon::Refresh))
-    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-    .into_any_element();
+    let recheck = btn_ghost("about-env-recheck", Tr(lang).common().refresh().to_owned())
+        .icon(icon_xs(UiIcon::Refresh))
+        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+        .into_any_element();
 
     let body = if view.loading && view.snapshot.is_none() {
         h_row()
@@ -39,7 +37,7 @@ pub(super) fn render_environment_section(
     } else if let Some(err) = &view.load_error
         && view.snapshot.is_none()
     {
-        let msg = crate::ui::Tr(lang).settings().about_failed(err);
+        let msg = Tr(lang).settings().about_failed(err);
         h_row()
             .justify_between()
             .gap(px(12.0))
@@ -61,7 +59,7 @@ pub(super) fn render_environment_section(
             .child(
                 btn_secondary(
                     "about-env-retry",
-                    crate::ui::Tr(lang).settings().data_retry().to_owned(),
+                    Tr(lang).settings().data_retry().to_owned(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
@@ -72,7 +70,7 @@ pub(super) fn render_environment_section(
     };
 
     settings_section_flush(
-        crate::ui::Tr(lang).settings().sec_about_build().to_owned(),
+        Tr(lang).settings().sec_about_build().to_owned(),
         Some(recheck),
         body,
         cx,
@@ -90,7 +88,7 @@ fn render_environment_rows(
     let mut rows = v_col();
 
     if let Some(err) = &view.load_error {
-        let msg = crate::ui::Tr(lang).settings().about_failed(err);
+        let msg = Tr(lang).settings().about_failed(err);
         rows = rows.child(
             div().p(px(10.0)).child(alert_banner(
                 Tone::Warning,
@@ -98,7 +96,7 @@ fn render_environment_rows(
                 Some(
                     btn_ghost(
                         "about-env-stale-retry",
-                        crate::ui::Tr(lang).settings().data_retry().to_owned(),
+                        Tr(lang).settings().data_retry().to_owned(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
                     .into_any_element(),
@@ -134,7 +132,7 @@ fn render_environment_rows(
                 ))),
         );
     rows = rows.child(info_row(
-        crate::ui::Tr(lang).settings().about_core(),
+        Tr(lang).settings().about_core(),
         None,
         core_val,
         true,
@@ -163,7 +161,7 @@ fn render_environment_rows(
                 .child(SharedString::from(info.renderer.clone())),
         );
     rows = rows.child(info_row(
-        crate::ui::Tr(lang).settings().about_system(),
+        Tr(lang).settings().about_system(),
         None,
         sys_val,
         true,
@@ -173,9 +171,9 @@ fn render_environment_rows(
     // 3. Secret storage health (plaintext 0600 SQLite file — never claim encryption)
     let secret_sub = if info.secret_store.ok {
         Some(if cfg!(windows) {
-            crate::ui::Tr(lang).settings().data_secrets_d_windows()
+            Tr(lang).settings().data_secrets_d_windows()
         } else {
-            crate::ui::Tr(lang).settings().data_secrets_d()
+            Tr(lang).settings().data_secrets_d()
         })
     } else {
         info.secret_store.error.as_deref()
@@ -191,7 +189,7 @@ fn render_environment_rows(
                     .text_color(to_hsla(p.ink_2))
                     .child(SharedString::from(format!(
                         "{} · {}",
-                        crate::ui::Tr(lang).settings().data_secrets_ok(),
+                        Tr(lang).settings().data_secrets_ok(),
                         info.secret_store.backend
                     ))),
             )
@@ -204,16 +202,11 @@ fn render_environment_rows(
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(to_hsla(p.bad))
-                    .child(
-                        crate::ui::Tr(lang)
-                            .settings()
-                            .data_secrets_down()
-                            .to_owned(),
-                    ),
+                    .child(Tr(lang).settings().data_secrets_down().to_owned()),
             )
     };
     rows = rows.child(info_row(
-        crate::ui::Tr(lang).settings().data_secrets(),
+        Tr(lang).settings().data_secrets(),
         secret_sub,
         secret_val,
         true,

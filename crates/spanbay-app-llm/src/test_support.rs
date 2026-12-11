@@ -6,15 +6,16 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use spanbay_app::app::current_time_ms;
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::safe_http::SafeRequest;
 use spanbay_llm::llm::sniff_summary::SniffSummary;
-use spanbay_llm::llm::store::{
-    self, LogWrite, ModelSource, Provider, ProviderKey, ProviderModel, RequestLogEntry,
-    SniffPersist,
-};
 use spanbay_llm::llm::wire::{AuthStyle, GatewayFamily, Protocol, ProviderEndpoint};
+use spanbay_llm::llm::{
+    providers::{Provider, SniffPersist},
+    records::{ModelSource, ProviderKey, ProviderModel, RequestLogEntry},
+    store::{self, LogWrite},
+};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::write;
 
@@ -113,7 +114,7 @@ pub(super) fn insert_request(
     edit: impl FnOnce(&mut RequestLogEntry),
 ) {
     let mut entry = RequestLogEntry {
-        ts_ms: current_time_ms(),
+        ts_ms: time::now_ms(),
         protocol_in: "openai_chat".to_owned(),
         requested_model: "m".to_owned(),
         provider_id: Some(provider_id.to_owned()),

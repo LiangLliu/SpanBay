@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use spanbay_core::agent::model::{AgentMessage, FileChange, FileChangeKind, FileChangeStatus};
+use spanbay_core::model::agent::{AgentMessage, FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_core::model::hub::HubPart;
 
 use super::super::chat_reducer::{ChatThreadState, LiveFileChange, LiveToolMeta};
@@ -89,8 +89,10 @@ pub(super) fn compute_turn_file_changes(
             summaries.push(TurnFileChangeSummary {
                 path: lc.path.clone(),
                 kind: match lc.change {
-                    spanbay_core::agent::tools::FileChangeKind::Create => FileChangeKind::Create,
-                    spanbay_core::agent::tools::FileChangeKind::Edit => FileChangeKind::Edit,
+                    spanbay_core::model::agent::tools::FileChangeKind::Create => {
+                        FileChangeKind::Create
+                    }
+                    spanbay_core::model::agent::tools::FileChangeKind::Edit => FileChangeKind::Edit,
                 },
                 status: FileChangeStatus::Pending,
                 added: lc.added,
@@ -173,7 +175,7 @@ pub(super) fn compute_fold_stats_and_failures(
             TurnActivityItem::SubagentGroup { calls, .. } => {
                 if calls
                     .iter()
-                    .any(|c| c.status == Some(spanbay_core::agent::model::ToolCallStatus::Error))
+                    .any(|c| c.status == Some(spanbay_core::model::agent::ToolCallStatus::Error))
                 {
                     has_failure = true;
                 }
@@ -381,7 +383,7 @@ pub(super) fn extract_saved_request_link(
     meta: Option<&LiveToolMeta>,
     session_ws_id: Option<&str>,
 ) -> Option<(Option<String>, String)> {
-    use spanbay_core::agent::model::tools::ToolResultView;
+    use spanbay_core::model::agent::tools::ToolResultView;
     if let Some(raw) = out_text {
         let json_head = raw.split("\n\nBody (").next().unwrap_or(raw).trim();
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_head) {

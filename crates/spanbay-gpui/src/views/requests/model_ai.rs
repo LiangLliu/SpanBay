@@ -1,6 +1,6 @@
 //! Default AI request factory, wire JSON <-> builder converters, and display formatters.
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::llm::usage::Cost;
 use spanbay_desktop::core::llm::wire::Protocol;
 use spanbay_desktop::core::model::ai_request::{AiRequestConfig, AiTarget, RequestMode};
@@ -16,7 +16,7 @@ pub fn default_ai_request(
     name: &str,
     first_model: Option<(&str, &str, &str, &str)>,
 ) -> Option<Request> {
-    let id = prefixed_uuid_id("req");
+    let id = prefixed_uuid("req");
     let mut req = Request::new(
         &id,
         workspace_id,

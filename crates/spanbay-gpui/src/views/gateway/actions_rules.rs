@@ -4,7 +4,7 @@ use gpui_kit::Context;
 use spanbay_desktop::core::app::{
     llm_model_fallback_candidates_impl, llm_model_fallbacks_set_impl, llm_route_preview_impl,
 };
-use spanbay_desktop::core::llm::store::ModelRef;
+use spanbay_desktop::core::llm::records::ModelRef;
 
 use crate::ui::Tone;
 

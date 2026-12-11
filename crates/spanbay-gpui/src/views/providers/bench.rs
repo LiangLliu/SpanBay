@@ -13,7 +13,11 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::probe::plan::{CheckSelection, CheckSet};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_desktop::core::llm::store::{ProbeResult, Provider, ProviderKey, ProviderModel};
+use spanbay_desktop::core::llm::{
+    probe::ProbeResult,
+    providers::Provider,
+    records::{ProviderKey, ProviderModel},
+};
 use spanbay_desktop::services::{FileFilter, HostDialog, RfdDialog, SaveFileSpec};
 
 use crate::bridge::{runtime, spawn_blocking_into};

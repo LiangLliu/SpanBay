@@ -5,7 +5,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::{AgentBoardRow, SessionRunHistoryItem};
-use spanbay_desktop::core::agent::model::AgentRunStatus;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
 use spanbay_desktop::state::map_run_status;
 
 use crate::ui::{

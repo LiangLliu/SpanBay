@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::{
     CookieJarEntry, CookieJarExport, ExecutionHistoryEntry, HISTORY_BODY_PREVIEW_LIMIT_BYTES,
@@ -12,7 +13,7 @@ use spanbay_store::{workspace, write};
 use super::support::{history_list, temp_path};
 use crate::app::history_cookies_service::{history_entries_delete_impl, history_page_impl};
 use crate::app::{
-    AppState, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
+    cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl, cookie_jar_export_impl,
     cookie_jar_export_save_to_path_impl, cookie_jar_import_impl,
     cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl, cookie_jar_restore_many_impl,
     cookie_jar_timestamp, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
@@ -628,7 +629,7 @@ fn history_crud_paging_and_workspace_isolation_preserve_snapshots() {
 fn history_restore_rebounds_hostile_payloads_and_prunes_to_retention() {
     let state = state_with_workspaces(&["ws_restore_cap"]);
 
-    crate::app::settings_update_impl(
+    spanbay_app_state::settings_update_impl(
         &state,
         spanbay_model::settings::SettingsSection::Data,
         &serde_json::json!({"history_retention": 10}),
@@ -708,11 +709,12 @@ fn seed_rows(state: &AppState, ws: &str, count: usize) -> Vec<String> {
 
 #[test]
 fn history_delete_undo_restores_full_rows_and_rejects_foreign_expired_or_forged_tokens() {
+    use spanbay_app_state::undo_store::UndoToken;
+
     use crate::app::history_cookies_service::{
         history_entries_delete_at, history_entries_delete_impl, history_entries_undo_at,
         history_entries_undo_impl,
     };
-    use crate::app::undo_store::UndoToken;
     use std::time::{Duration, Instant};
 
     let state = state_with_workspaces(&["ws_a", "ws_b"]);
@@ -776,10 +778,11 @@ fn a_delete_of_more_than_200_rows_gets_no_token() {
 
 #[test]
 fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_the_entries() {
+    use spanbay_model::HttpMethod;
+
     use crate::app::{
         HistoryExportScope, history_export_har_impl, history_export_save_to_path_impl,
     };
-    use spanbay_model::HttpMethod;
 
     let state = state_with_workspaces(&["ws_har"]);
     let mut post = Request::new(

@@ -11,18 +11,20 @@ use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-use super::diff::change_counts;
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::crypto::sha256_hex;
+use spanbay_base::diff::change_counts;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::hub::{HubDocument, HubDocumentSource, HubImage, HubPart};
+use spanbay_model::agent::tools::FileChangeKind;
+use spanbay_model::agent::{ToolErrorCode, coded_error_text};
+
 use super::{
     AppliedWrite, BeforeWrite, EditArgs, Env, FileChangeRecord, ListArgs, MAX_IMAGE_BYTES,
     MAX_LIST_ENTRIES, MAX_PDF_BYTES, MAX_READ_BYTES, MAX_READ_LINES, MAX_WRITE_BYTES, ReadArgs,
     WriteArgs,
 };
-use crate::agent::model::{ToolErrorCode, coded_error_text};
-use crate::agent::tools::{FileChangeKind, ToolOutput, fs_safe};
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::crypto::sha256_hex;
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::hub::{HubDocument, HubDocumentSource, HubImage, HubPart};
+use crate::agent::tools::{ToolOutput, fs_safe};
 
 /// Longest line `read_file` shows, in characters.
 const MAX_LINE_CHARS: usize = 2000;

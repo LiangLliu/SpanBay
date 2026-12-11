@@ -6,7 +6,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI64, Ordering};
 
-use crate::llm::runtime::now_ms;
+use spanbay_base::time::now_ms;
+
 use crate::llm::usage::MAX_TZ_OFFSET_MINUTES;
 
 /// How long an OS reading is trusted.

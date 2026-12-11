@@ -36,7 +36,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::core::llm::records::ClientApp;
-use spanbay_desktop::core::llm::store::{GatewayClient, ModelRef, RequestLogEntry};
+use spanbay_desktop::core::llm::records::{GatewayClient, ModelRef, RequestLogEntry};
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::SettingsSection;

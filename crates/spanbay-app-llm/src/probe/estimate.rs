@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::probe::estimate::{ProbeEstimate, estimate_run};
 use spanbay_llm::llm::router::RoutingSnapshot;

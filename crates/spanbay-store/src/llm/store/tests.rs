@@ -12,10 +12,15 @@ mod versions;
 
 use rusqlite::Connection;
 
-use super::{ModelSource, Provider, ProviderKey, ProviderModel, save_key, save_provider};
-use crate::{secrets, write};
 use spanbay_llm_domain::llm::presets::ModelRole;
+use spanbay_llm_domain::llm::{
+    providers::Provider,
+    records::{ModelSource, ProviderKey, ProviderModel},
+};
 use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+
+use super::{save_key, save_provider};
+use crate::{secrets, write};
 
 pub(super) use super::test_support::connection;
 

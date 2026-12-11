@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::agent::attention::AgentAttention;
 use spanbay_desktop::core::agent::dto::AgentSubscribeTarget;
-use spanbay_desktop::core::agent::model::{AgentEnvelope, AgentRole, AgentSessionDetail};
 use spanbay_desktop::core::app::{
     AgentPageRequest, agent_attention_subscribe_impl, agent_run_subscribe_impl,
     agent_run_unsubscribe_impl, agent_session_dismiss_notice_impl, agent_session_get_impl,
 };
+use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentRole, AgentSessionDetail};
 use spanbay_desktop::core::model::events::{EventSink, Sequenced};
 use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::state::{BatchEffects, ChatThreadState};
@@ -461,7 +461,7 @@ impl ChatView {
                 let tail_start = t
                     .messages
                     .iter()
-                    .rposition(spanbay_desktop::core::agent::model::AgentMessage::is_turn_boundary)
+                    .rposition(spanbay_desktop::core::model::agent::AgentMessage::is_turn_boundary)
                     .unwrap_or(0);
                 let saved_ids: HashSet<&str> = t.messages[tail_start..]
                     .iter()

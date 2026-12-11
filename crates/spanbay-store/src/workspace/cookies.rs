@@ -14,7 +14,7 @@ use crate::{StorageError, Tx};
 /// Cookies kept per workspace; saving beyond it evicts the least recently updated (W-34).
 pub(crate) const COOKIE_JAR_MAX_ROWS: usize = 3000;
 
-pub use spanbay_model::models::COOKIE_MAX_BYTES;
+use spanbay_model::models::COOKIE_MAX_BYTES;
 
 /// The `cookie_jar` columns, in the order [`cookie_params`] binds and [`cookie_row`] reads them.
 macro_rules! cookie_columns {

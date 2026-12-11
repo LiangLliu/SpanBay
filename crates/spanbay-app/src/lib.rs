@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! The composition root ([`app::AppState`]) and the request, workspace, Flow, Mock, settings,
-//! response-body cache and system use-cases in [`app`].
+//! The request, workspace, Flow, Mock, history, import/export, response and system use-cases in
+//! [`app`], over the composition root of `spanbay-app-state`.
 //!
 //! See `docs/architecture.md` §1–§3.
 

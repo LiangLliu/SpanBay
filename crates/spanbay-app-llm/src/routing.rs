@@ -2,14 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
-use spanbay_app::app::settings_service::role_kind_of as kind_of;
+use spanbay_app_state::AppState;
+use spanbay_app_state::settings_service::role_kind_of as kind_of;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::Capability;
 use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::router::{CallKind, Incompatible, check_fallback};
 use spanbay_llm::llm::runtime::build_snapshot;
-use spanbay_llm::llm::store::{self, ModelRef};
+use spanbay_llm::llm::{records::ModelRef, store};
 use spanbay_store::write;
 
 use super::providers::ProviderModelView;
@@ -100,10 +101,10 @@ pub fn llm_model_fallbacks_set_impl(
                 write(connection, |tx| {
                     store::set_model_fallbacks(tx, &primary, &[])
                 })?;
-                let gone = store::ProviderModel {
+                let gone = records::ProviderModel {
                     provider_id: provider_id.to_owned(),
                     model_id: model_id.to_owned(),
-                    ..store::ProviderModel::default()
+                    ..records::ProviderModel::default()
                 };
                 let book = state.llm.price_book_with(connection)?;
                 break 'view (

@@ -8,8 +8,9 @@ use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::{
     Density, SettingsSection as CoreSection, SidebarMode,
 };
+use spanbay_desktop::shortcuts::shortcut_label;
 
-use crate::app::actions::{current_shortcut_os, shortcut_label};
+use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     Tone, h_row, inline_tag_mono, mono_font_family, palette, segmented_toggle,
     settings_section_padded, settings_sub_well, slider, to_hsla, v_col,

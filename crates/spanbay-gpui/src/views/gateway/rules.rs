@@ -3,7 +3,7 @@
 //! inline rule editor, and read-only route preview panel.
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::llm::store::ModelRef;
+use spanbay_desktop::core::llm::records::ModelRef;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{

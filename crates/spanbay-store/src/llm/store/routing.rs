@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
-use super::ModelRef;
+use spanbay_llm_domain::llm::records::ModelRef;
+
 use crate::sql::i64_from_usize;
 use crate::{StorageError, Tx};
 

@@ -1,0 +1,29 @@
+[package]
+name = "spanbay-app-state"
+description = "The composition root (AppState) and the infrastructure it owns: settings, run activity, config-sync hook, undo holds and the large-response body cache."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Never enabled by a release build.
+test-support = []
+
+[dependencies]
+spanbay-attachments = { path = "../spanbay-attachments" }
+spanbay-base = { path = "../spanbay-base" }
+spanbay-model = { path = "../spanbay-model" }
+spanbay-store = { path = "../spanbay-store" }
+spanbay-workbench = { path = "../spanbay-workbench" }
+spanbay-llm = { path = "../spanbay-llm" }
+spanbay-agent = { path = "../spanbay-agent" }
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lib]
+doctest = false

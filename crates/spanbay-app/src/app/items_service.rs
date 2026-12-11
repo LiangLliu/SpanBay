@@ -7,12 +7,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::WorkspaceId;
 use spanbay_model::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
 use spanbay_store::{workspace, write};
 
-use super::{AppState, deleted_or_not_found, ensure_workspace_exists};
+use super::{deleted_or_not_found, ensure_workspace_exists};
 
 fn enabled_by_default() -> bool {
     true

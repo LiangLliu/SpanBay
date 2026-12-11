@@ -24,7 +24,7 @@ fn col(id: &str) -> CollectionId {
 fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
     use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
 
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     let path = temp_path("response-save.bin");
     let bytes = [0, 0xff, 0x80, b'A'];
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -75,7 +75,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
 
 #[test]
 fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     for id in ["ws_one", "ws_two"] {
         crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
     }
@@ -103,7 +103,7 @@ fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
 
 #[test]
 fn imported_folder_cycle_rolls_back_collection_and_folders() {
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_import_cycle".into(), "Workspace".into())
         .unwrap();
     let workspace = spanbay_model::WorkspaceId::new("ws_import_cycle").unwrap();
@@ -142,10 +142,11 @@ fn imported_folder_cycle_rolls_back_collection_and_folders() {
 
 #[test]
 fn import_export_errors_carry_their_kind() {
-    use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
     use spanbay_base::error::AppError;
 
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
+
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_kinds".into(), "Kinds".into()).unwrap();
 
     let payload = r#"{"info":{"name":"Same"},"item":[]}"#;
@@ -194,7 +195,7 @@ fn import_export_errors_carry_their_kind() {
 
 #[test]
 fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_import".into(), "Import".into()).unwrap();
     let payload = r#"{
             "info": {
@@ -258,7 +259,7 @@ fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
 
 #[test]
 fn environment_import_text_impl_reads_postman_values() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_env_import".into(), "Env".into()).unwrap();
     let environment = crate::app::environment_import_text_impl(
         &state,
@@ -300,7 +301,7 @@ fn environment_import_text_impl_reads_postman_values() {
 
 #[test]
 fn collection_import_text_impl_imports_curl() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_curl".into(), "cURL".into()).unwrap();
     let result = crate::app::collection_import_text_impl(
             &state,
@@ -337,7 +338,7 @@ fn collection_import_text_impl_imports_curl() {
 
 #[test]
 fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_the_file() {
-    let state = crate::app::AppState::open_in_memory().expect("state should open");
+    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     crate::app::workspace_create_impl(&state, "ws_export_save".into(), "Export".into()).unwrap();
 
     let canceled = crate::app::postman_export_save_to_path_impl(
@@ -390,7 +391,7 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
 
 #[test]
 fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     for id in ["ws_owner", "ws_other"] {
         crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
     }
@@ -501,7 +502,7 @@ const SCRIPTED_POSTMAN: &str = r#"{
     ]
   }"#;
 
-fn import_names(state: &crate::app::AppState, workspace: &str) -> Vec<String> {
+fn import_names(state: &spanbay_app_state::AppState, workspace: &str) -> Vec<String> {
     workspace::list_collections(&state.db().conn().unwrap(), workspace)
         .unwrap()
         .into_iter()
@@ -511,7 +512,7 @@ fn import_names(state: &crate::app::AppState, workspace: &str) -> Vec<String> {
 
 #[test]
 fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_prev".into(), "Preview".into()).unwrap();
     let preview = |format: &str, payload: &str| {
         crate::app::import_preview_impl(&state, "ws_prev".into(), format.into(), payload.into())
@@ -600,7 +601,7 @@ fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
 #[test]
 fn a_collection_name_clash_follows_the_conflict_choice() {
     use crate::app::ImportConflict::{KeepBoth, Replace, Skip};
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_conf".into(), "Conflict".into()).unwrap();
     let import = |on_conflict| {
         crate::app::postman_import_text_impl(
@@ -721,7 +722,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
 #[test]
 fn an_environment_name_clash_follows_the_conflict_choice() {
     use crate::app::ImportConflict::{KeepBoth, Replace, Skip};
-    let state = crate::app::AppState::open_in_memory().unwrap();
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_envc".into(), "Env".into()).unwrap();
     let import = |payload: &str, on_conflict| {
         crate::app::environment_import_text_impl(

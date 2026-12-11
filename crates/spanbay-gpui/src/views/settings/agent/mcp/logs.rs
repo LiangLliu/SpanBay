@@ -5,10 +5,11 @@ use gpui_kit::{
     relative,
 };
 use spanbay_desktop::core::agent::mcp::AgentMcpServerView;
+use spanbay_desktop::state::contains_ascii_case_insensitive;
 
 use crate::ui::{
-    PaginationBar, ScrollableElement as _, contains_ascii_case_insensitive, disclosure_row_btn,
-    h_row, mono_font_family, page_slice, pagination_bar, palette, to_hsla, v_col,
+    PaginationBar, ScrollableElement as _, disclosure_row_btn, h_row, mono_font_family, page_slice,
+    pagination_bar, palette, to_hsla, v_col,
 };
 
 use super::McpSettingsView;

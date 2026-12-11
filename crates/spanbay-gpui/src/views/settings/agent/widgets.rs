@@ -1,6 +1,9 @@
 //! Shared layout primitives and model picker popover matching the SpanBay Settings prototype
 //! (`docs/design/prototype/js/data-settings.js` & `styles/modules.css`).
 
+use spanbay_desktop::core::app::ProviderView;
+use spanbay_desktop::core::llm::records::ProviderModel;
+
 use crate::ui::{
     Anchor, InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial,
     ModelPickerState, Popover, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_icon,
@@ -12,8 +15,6 @@ use gpui_kit::{
     App, ClickEvent, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
 };
-use spanbay_desktop::core::app::ProviderView;
-use spanbay_desktop::core::llm::store::ProviderModel;
 
 use super::AgentSettingsView;
 

@@ -22,11 +22,12 @@ use serde::{Deserialize, Serialize};
 use spanbay_agent::agent::attachments::{
     DocumentSupport, content_to_attachment_kind, resolve_attachment_refs,
 };
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_attachments::{AttachmentStore, ContentKind, blobs_lock, extract_pdf_text, sniff};
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_base::platform::portable_file_name;
+use spanbay_base::time;
 use spanbay_llm::llm::hub::HubMessage;
 use spanbay_model::agent::{AgentAttachment, AttachmentKind};
 use spanbay_store::agent;
@@ -156,7 +157,7 @@ fn put(
     let _guard = blobs_lock();
     let ingested = store.ingest(&name, hint, bytes)?;
     let row = AgentAttachment {
-        id: prefixed_uuid_id("att"),
+        id: prefixed_uuid("att"),
         sha256: ingested.sha256,
         name,
         media_type: ingested.media_type,
@@ -167,7 +168,7 @@ fn put(
         thumb_data_url,
         lines: ingested.lines,
         removed: false,
-        created_at_ms: current_time_ms(),
+        created_at_ms: time::now_ms(),
     };
     Ok(state.db().write(|tx| agent::insert_attachment(tx, &row))?)
 }
@@ -350,7 +351,7 @@ fn extracted_text_for(
     let _guard = blobs_lock();
     let ingested = store.ingest(&name, "text/plain", text.as_bytes()).ok()?;
     let row = AgentAttachment {
-        id: prefixed_uuid_id("att"),
+        id: prefixed_uuid("att"),
         sha256: ingested.sha256,
         name,
         media_type: ingested.media_type,
@@ -361,7 +362,7 @@ fn extracted_text_for(
         thumb_data_url: None,
         lines: ingested.lines,
         removed: false,
-        created_at_ms: current_time_ms(),
+        created_at_ms: time::now_ms(),
     };
     match state
         .db()

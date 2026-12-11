@@ -4,13 +4,14 @@
 
 use url::Url;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::BalanceReport;
+use spanbay_llm_domain::llm::balance_state::CustomBalanceQuery;
+use spanbay_llm_domain::llm::balance_state::http_origin;
 use spanbay_model::wire::GatewayFamily;
 
-use super::BalanceReport;
-use super::custom::CustomBalanceQuery;
-use super::error::{BalanceError, BalanceErrorKind};
-use super::fetch::BalanceAuth;
-pub(super) use spanbay_llm_domain::llm::balance_state::http_origin;
+use super::error::BalanceError;
 
 /// One balance check.
 #[derive(Clone)]

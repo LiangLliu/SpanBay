@@ -4,15 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use spanbay_agent::agent::model::{
+use spanbay_base::error::AppError;
+use spanbay_base::time;
+use spanbay_llm::llm::capture_record::CapturedExchange;
+use spanbay_llm::llm::hub::HubUsage;
+use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{
+    records::{LogFilter, RequestLogEntry},
+    store::LogWrite,
+};
+use spanbay_model::agent::{
     AgentAttachment, AgentMessage, AgentMessageMeta, AgentRole, AgentSession, AttachmentKind,
     FileChange, FileChangeKind, FileChangeStatus,
 };
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::capture_record::CapturedExchange;
-use spanbay_llm::llm::hub::HubUsage;
-use spanbay_llm::llm::store::{LogFilter, LogWrite, RequestLogEntry};
-use spanbay_llm::llm::wire::Protocol;
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, write};
 
@@ -131,7 +135,7 @@ fn attach(state: &AppState, name: &str, bytes: &[u8]) -> AgentAttachment {
         .put_blob(bytes)
         .expect("blob stores");
     let row = AgentAttachment {
-        id: crate::app::factory_service::prefixed_uuid_id("att"),
+        id: spanbay_base::id::prefixed_uuid("att"),
         sha256,
         name: name.to_owned(),
         media_type: "text/plain".to_owned(),
@@ -141,7 +145,7 @@ fn attach(state: &AppState, name: &str, bytes: &[u8]) -> AgentAttachment {
         height: None,
         thumb_data_url: None,
         lines: Some(1),
-        created_at_ms: crate::app::current_time_ms(),
+        created_at_ms: spanbay_base::time::now_ms(),
         removed: false,
     };
     state
@@ -247,9 +251,7 @@ fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
     let new = attach(&state, "new.txt", b"new");
     state
         .db()
-        .write(|tx| {
-            agent::set_attachment_created_at_ms(tx, &old.id, current_time_ms() - 100 * DAY_MS)
-        })
+        .write(|tx| agent::set_attachment_created_at_ms(tx, &old.id, time::now_ms() - 100 * DAY_MS))
         .expect("age");
 
     let report = clear_attachments_impl(
@@ -359,7 +361,7 @@ fn retention_deletes_old_chats_but_not_pinned_or_recent_ones() {
 #[test]
 fn the_retention_preview_counts_what_the_job_would_delete() {
     let state = AppState::open_in_memory().expect("state opens");
-    let now = current_time_ms();
+    let now = time::now_ms();
     session(&state, "old", now - 100 * DAY_MS, false);
     session(&state, "pinned", now - 100 * DAY_MS, true);
     session(&state, "mid", now - 40 * DAY_MS, false);

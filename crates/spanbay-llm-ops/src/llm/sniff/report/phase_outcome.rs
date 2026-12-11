@@ -1,12 +1,14 @@
 //! The per-phase outcome of a scan: a fixed decision table per phase over what the scan
 //! collected.
 
+use spanbay_llm_domain::llm::sniff_summary::EvidenceItem;
+
 use super::super::{
     exec::StopReason,
     plan::Plan,
     types::{
-        BalanceFinding, EvidenceItem, KeyCheckStatus, KeyEvidence, PhaseState, PhaseSummary,
-        SkippedItem, SniffPhase,
+        BalanceFinding, KeyCheckStatus, KeyEvidence, PhaseState, PhaseSummary, SkippedItem,
+        SniffPhase,
     },
 };
 

@@ -8,6 +8,9 @@ use gpui_kit::{
 use spanbay_desktop::core::mock::routes::mock_crud_endpoints;
 use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::{MockResponseMode, MockRouteType};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::state::contains_ascii_case_insensitive;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use super::state::MockView;
 use super::tab_route_detail::render_response_branches;
@@ -24,9 +27,7 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
     let Some(srv) = &view.draft else {
         return empty_state(
             UiIcon::Server,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_routes_no_server_selected(),
+            Tr(view.lang).mock().tab_routes_no_server_selected(),
             "",
             cx,
         )
@@ -45,25 +46,21 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
         .enumerate()
         .filter(|(_, route)| {
             route_q.is_empty()
-                || crate::ui::contains_case_insensitive(&route.path, route_q)
-                || crate::ui::contains_ascii_case_insensitive(&route.method, route_q)
-                || crate::ui::contains_case_insensitive(&route.description, route_q)
+                || contains_case_insensitive(&route.path, route_q)
+                || contains_ascii_case_insensitive(&route.method, route_q)
+                || contains_case_insensitive(&route.description, route_q)
         })
         .map(|(index, _)| index)
         .collect();
     let route_list = if filtered_routes.is_empty() {
         v_col().w_full().p(px(8.0)).child(empty_inline(
             if srv.routes.is_empty() {
-                crate::ui::Tr(view.lang).mock().tab_routes_no_routes_yet()
+                Tr(view.lang).mock().tab_routes_no_routes_yet()
             } else {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_routes_no_matching_routes()
+                Tr(view.lang).mock().tab_routes_no_matching_routes()
             },
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_routes_add_an_http_or_crud(),
+                Tr(view.lang).mock().tab_routes_add_an_http_or_crud(),
             )),
             None,
             cx,
@@ -176,10 +173,8 @@ pub fn render_routes_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElem
     } else {
         empty_state(
             UiIcon::Branch,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_routes_select_or_create_a_route(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).mock().tab_routes_select_or_create_a_route(),
+            Tr(view.lang)
                 .mock()
                 .tab_routes_configure_http_response_branches_matching(),
             cx,
@@ -220,11 +215,9 @@ fn render_route_editor(
     // Route definition card
     let mut def_card = card(cx).p(px(14.0)).gap(px(10.0)).child(section_header(
         if is_crud {
-            crate::ui::Tr(view.lang).mock().tab_routes_crud_data_route()
+            Tr(view.lang).mock().tab_routes_crud_data_route()
         } else {
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_routes_http_route_definition()
+            Tr(view.lang).mock().tab_routes_http_route_definition()
         },
         Some(
             h_row()
@@ -233,9 +226,9 @@ fn render_route_editor(
                     btn_primary(
                         "mock-try-route-btn",
                         if view.try_it_busy {
-                            crate::ui::Tr(view.lang).mock().tab_routes_trying()
+                            Tr(view.lang).mock().tab_routes_trying()
                         } else {
-                            crate::ui::Tr(view.lang).mock().tab_routes_try_it()
+                            Tr(view.lang).mock().tab_routes_try_it()
                         },
                     )
                     .icon(icon_xs(UiIcon::Play))
@@ -246,9 +239,7 @@ fn render_route_editor(
                 .child(
                     btn_secondary(
                         "mock-test-route-btn",
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .tab_routes_open_in_requests(),
+                        Tr(view.lang).mock().tab_routes_open_in_requests(),
                     )
                     .icon(icon_xs(UiIcon::Send))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -283,7 +274,7 @@ fn render_route_editor(
                     div()
                         .text_xs()
                         .text_color(to_hsla(p.muted))
-                        .child(crate::ui::Tr(view.lang).mock().target_method()),
+                        .child(Tr(view.lang).mock().target_method()),
                 )
                 .child(select_dropdown(
                     "mock-route-method",
@@ -310,11 +301,10 @@ fn render_route_editor(
                 .min_w_0()
                 .gap(px(4.0))
                 .child(
-                    div().text_xs().text_color(to_hsla(p.muted)).child(
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .tab_routes_path_supports_id_params(),
-                    ),
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(Tr(view.lang).mock().tab_routes_path_supports_id_params()),
                 )
                 .child(text_input(&view.route_path_input)),
         )
@@ -327,7 +317,7 @@ fn render_route_editor(
                     div()
                         .text_xs()
                         .text_color(to_hsla(p.muted))
-                        .child(crate::ui::Tr(view.lang).shared().description()),
+                        .child(Tr(view.lang).shared().description()),
                 )
                 .child(text_input(&view.route_desc_input)),
         );
@@ -336,13 +326,7 @@ fn render_route_editor(
     if is_crud {
         // Bucket picker + ID key + Generated CRUD endpoints preview
         let bucket_ctl: AnyElement = if srv.data_buckets.is_empty() {
-            meta_pill(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_routes_add_a_bucket_in_data(),
-                cx,
-            )
-            .into_any_element()
+            meta_pill(Tr(view.lang).mock().tab_routes_add_a_bucket_in_data(), cx).into_any_element()
         } else {
             let cur_b = srv
                 .data_buckets
@@ -390,7 +374,7 @@ fn render_route_editor(
                             div()
                                 .text_xs()
                                 .text_color(to_hsla(p.muted))
-                                .child(crate::ui::Tr(view.lang).mock().tab_routes_data_bucket()),
+                                .child(Tr(view.lang).mock().tab_routes_data_bucket()),
                         )
                         .child(h_row().child(bucket_ctl)),
                 )
@@ -402,7 +386,7 @@ fn render_route_editor(
                             div()
                                 .text_xs()
                                 .text_color(to_hsla(p.muted))
-                                .child(crate::ui::Tr(view.lang).mock().tab_routes_id_field()),
+                                .child(Tr(view.lang).mock().tab_routes_id_field()),
                         )
                         .child(text_input(&view.route_crud_id_input)),
                 ),
@@ -414,20 +398,15 @@ fn render_route_editor(
                 .p(px(14.0))
                 .gap(px(6.0))
                 .child(section_header(
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .tab_routes_generated_crud_endpoints(),
+                    Tr(view.lang).mock().tab_routes_generated_crud_endpoints(),
                     None,
                     cx,
                 ))
                 .child(table_header(
                     &[
-                        (crate::ui::Tr(view.lang).mock().target_method(), Some(64.0)),
-                        (
-                            crate::ui::Tr(view.lang).mock().tab_routes_path(),
-                            Some(180.0),
-                        ),
-                        (crate::ui::Tr(view.lang).mock().tab_routes_behavior(), None),
+                        (Tr(view.lang).mock().target_method(), Some(64.0)),
+                        (Tr(view.lang).mock().tab_routes_path(), Some(180.0)),
+                        (Tr(view.lang).mock().tab_routes_behavior(), None),
                     ],
                     cx,
                 ));
@@ -455,7 +434,7 @@ fn render_route_editor(
             content = content.child(ep_card);
         }
     } else {
-        let m_tr = crate::ui::Tr(view.lang).mock();
+        let m_tr = Tr(view.lang).mock();
         let response_modes = [
             (MockResponseMode::FirstMatch, m_tr.rmode_first_match()),
             (MockResponseMode::Sequential, m_tr.rmode_sequential()),

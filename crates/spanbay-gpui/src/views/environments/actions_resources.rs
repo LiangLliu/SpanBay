@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{
     GlobalsSaveInput, TlsCertificateDto, certificate_delete_impl, certificate_list_impl,
     certificate_save_impl, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl,
@@ -13,8 +12,10 @@ use spanbay_desktop::core::app::{
     cookie_jar_restore_many_impl, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
     globals_get_impl, globals_save_impl,
 };
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::WorkspaceId;
 use spanbay_desktop::core::model::models::{TlsCertificateId, TlsCertificateKind};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
 };
@@ -72,7 +73,7 @@ impl EnvironmentsView {
                         this.globals_dirty = false;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_saved_globals()
                                 .to_owned(),
@@ -128,7 +129,7 @@ impl EnvironmentsView {
                     Ok(_) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_updated_cookie_value()
                                 .to_owned(),
@@ -221,7 +222,7 @@ impl EnvironmentsView {
                         this.selected_cookie_id = None;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_cleared_cookie_s_undo_to(count),
                         ));
@@ -248,7 +249,7 @@ impl EnvironmentsView {
                     Ok(_) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_restored_deleted_cookie_s()
                                 .to_owned(),
@@ -275,7 +276,7 @@ impl EnvironmentsView {
                     Ok(ids) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_removed_expired_cookie_s(ids.len()),
                         ));
@@ -327,7 +328,7 @@ impl EnvironmentsView {
                         this.active_modal = None;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_added_cookie()
                                 .to_owned(),
@@ -362,7 +363,7 @@ impl EnvironmentsView {
                     Ok(r) if r.opened => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_imported_cookie_s(r.imported_ids.len()),
                         ));
@@ -399,7 +400,7 @@ impl EnvironmentsView {
                     Ok(r) if r.saved => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_exported_cookie_jar()
                                 .to_owned(),
@@ -448,7 +449,7 @@ impl EnvironmentsView {
         if cert_path.is_empty() {
             return;
         }
-        let Ok(id) = TlsCertificateId::new(prefixed_uuid_id("cert")) else {
+        let Ok(id) = TlsCertificateId::new(prefixed_uuid("cert")) else {
             return;
         };
         let Ok(workspace_id) = WorkspaceId::new(&ws_id) else {
@@ -476,7 +477,7 @@ impl EnvironmentsView {
                         this.active_modal = None;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_saved_tls_certificate()
                                 .to_owned(),
@@ -523,7 +524,7 @@ impl EnvironmentsView {
                     Ok(()) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_resources_deleted_tls_certificate()
                                 .to_owned(),

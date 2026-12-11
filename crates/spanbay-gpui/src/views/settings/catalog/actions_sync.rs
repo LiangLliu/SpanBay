@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui_kit::Context;
 
 static SYNC_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
-use spanbay_desktop::core::app::{
-    current_time_ms, llm_model_catalog_config_save_impl, llm_model_catalog_sync_impl,
-    settings_update_impl,
-};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+use spanbay_desktop::core::{
+    app::{llm_model_catalog_config_save_impl, llm_model_catalog_sync_impl, settings_update_impl},
+    time,
+};
 
 use crate::bridge::runtime;
 use crate::ui::Tone;
@@ -49,7 +49,7 @@ impl CatalogSettingsView {
             return;
         }
         let seq = SYNC_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-        let token = format!("catalog-{}-{seq}", current_time_ms());
+        let token = format!("catalog-{}-{seq}", time::now_ms());
         let expected_token = token.clone();
         self.syncing = true;
         self.sync_error = None;

@@ -3,11 +3,12 @@
 
 use serde_json::json;
 
-use super::{PD_TOKEN, SK_KEY, bounded, captured, raw};
-use crate::llm::capture::{
-    BoundedBody, CapturedBody, CapturedExchange, CapturedFrame, CapturedFrames, RedactedHeader,
-    redact_exchange, redact_row_texts,
+use spanbay_llm_domain::llm::capture_record::{
+    CapturedBody, CapturedExchange, CapturedFrame, CapturedFrames, RedactedHeader,
 };
+
+use super::{PD_TOKEN, SK_KEY, bounded, captured, raw};
+use crate::llm::capture::{BoundedBody, redact_exchange, redact_row_texts};
 
 #[test]
 fn a_full_exchange_holds_no_secret_anywhere() {

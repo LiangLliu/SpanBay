@@ -7,11 +7,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
-use spanbay_llm::llm::store::{self, ModelRef};
+use spanbay_llm::llm::{records::ModelRef, store};
 /// A gateway client a change reaches (`ImpactClientDto`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactClient {

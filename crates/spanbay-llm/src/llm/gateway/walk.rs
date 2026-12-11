@@ -9,17 +9,21 @@
 
 use std::collections::HashSet;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+
 use crate::llm::client::HealthGuard;
 use crate::llm::client::retry_wait;
 use crate::llm::events::acquire_announcing;
-use crate::llm::failover::{AttemptPlan, FailureScope, Step, Verdict, observe};
 use crate::llm::failure::FailureKind;
 use crate::llm::health::{CircuitConfig, Outcome, Permit};
 use crate::llm::key_book::error_line;
 use crate::llm::router::{Plan, PlanError, Target};
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
-use spanbay_base::cancel::{CancelToken, until_cancelled};
+use crate::llm::{
+    failover::{AttemptPlan, Step, observe},
+    failure::{FailureScope, Verdict},
+};
 
 use super::exchange::Sent;
 use super::journal::Journal;
@@ -202,7 +206,7 @@ impl Walk {
     /// Seconds until the first key of the plan stops resting for its model, when every one
     /// rests: the `Retry-After` of an exhausted walk that ended on rate limits.
     pub(super) fn soonest_rest_s(&self, context: &Context) -> Option<u64> {
-        let now = crate::llm::runtime::now_ms();
+        let now = spanbay_base::time::now_ms();
         let mut soonest: Option<i64> = None;
         for target in self.plan.groups.iter().flat_map(|group| &group.targets) {
             let until = context

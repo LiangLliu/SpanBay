@@ -7,13 +7,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use base64::Engine as _;
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::tools::{FileChangeKind, ToolResultView};
+use spanbay_core::model::agent::{
     AgentEnvelope, AgentEvent, AgentFailure, AgentMessage, AgentRole, AgentRunKind, AgentRunStatus,
     AgentRunSummary, AgentStopReason, AgentTarget, AgentTodoItem, ApprovalDecision, ApprovalScope,
     CostShare, HumanGateDto, LiveApprovalRequest, LiveCostLimit, LiveRunSnapshot, LiveToolState,
     OutputStream, QueuedTurn, SkillUndelivered, ToolCallStatus, ToolSource,
 };
-use spanbay_core::agent::tools::{FileChangeKind, ToolResultView};
 use spanbay_core::model::hub::{HubCitation, HubImage, HubPart, HubUsage};
 
 /// Bytes of live output kept per tool call (the head is trimmed) to keep rendering O(1).

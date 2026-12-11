@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use spanbay_model::wire::GatewayFamily;
 
-use super::identify::clean_field;
+use spanbay_llm_domain::llm::sniff_summary::clean_field;
 
 /// Fingerprint paths sent first, in parallel (≤ 3 at a time, 1.5 s each).
 pub(super) const FIRST_PROBES: [&str; 5] = [

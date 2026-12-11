@@ -9,13 +9,13 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use spanbay_app::app::settings_update_impl;
+use spanbay_app_state::settings_update_impl;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::gateway::{GatewayManager, GatewayState, tests::free_port};
 use spanbay_llm::llm::health::Outcome;
+use spanbay_llm::llm::records::ClientInput;
 use spanbay_llm::llm::runtime::circuit_config;
-use spanbay_llm::llm::store::ClientInput;
 use spanbay_model::events::Sequenced;
 use spanbay_model::settings::SettingsSection;
 

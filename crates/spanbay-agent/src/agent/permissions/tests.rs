@@ -6,8 +6,9 @@ use std::path::Path;
 
 use serde_json::json;
 
+use spanbay_model::agent::tools::ToolSource;
+
 use super::*;
-use crate::agent::tools::ToolSource;
 
 const MODES: [ToolApproval; 3] = [
     ToolApproval::Ask,

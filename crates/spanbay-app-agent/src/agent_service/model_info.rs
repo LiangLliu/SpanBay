@@ -6,12 +6,12 @@
 //! which beats unknown. Anything unknown stays unknown: no price means no cost cap, no
 //! capabilities mean no native web search and PDFs sent as text.
 
-use spanbay_agent::agent::model::AgentTarget;
 use spanbay_agent::agent::runner::ModelInfo;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_llm::llm::key_book::KeyBook;
 use spanbay_llm::llm::router::RequestNeeds;
 use spanbay_llm::llm::store;
+use spanbay_model::agent::AgentTarget;
 
 /// The provider model `target` calls first, if it can be resolved.
 async fn first_model(state: &AppState, target: &AgentTarget) -> Option<(String, String)> {

@@ -10,18 +10,19 @@ use futures_util::future::BoxFuture;
 use serde_json::json;
 use tokio::sync::watch as watch_channel;
 
-use spanbay_agent::agent::approvals::{ApprovalGate, ApprovalOutcome, RuleContext};
+use spanbay_agent::agent::approvals::{ApprovalGate, ApprovalOutcome};
 use spanbay_agent::agent::attention::PendingApprovalSummary;
 use spanbay_agent::agent::dto::{AgentRunStarted, AgentSubscribeTarget};
-use spanbay_agent::agent::model::{
-    AgentEvent, AgentRunKind, AgentRunStatus, AgentSessionFilter, AgentTodoStatus,
-    ApprovalDecision, ApprovalScope, ToolCallStatus,
-};
 use spanbay_agent::agent::registry::ActiveRun;
 use spanbay_agent::agent::tools::{TestParts, ToolContext, ToolRegistry};
 use spanbay_base::cancel::CancelToken;
 use spanbay_llm::llm::hub::text_of;
 use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+use spanbay_model::agent::approvals::RuleContext;
+use spanbay_model::agent::{
+    AgentEvent, AgentRunKind, AgentRunStatus, AgentSessionFilter, AgentTodoStatus,
+    ApprovalDecision, ApprovalScope, ToolCallStatus,
+};
 use spanbay_model::settings::{SettingsSection, ToolApproval};
 use spanbay_store::agent;
 
@@ -108,7 +109,7 @@ fn price_a_call_at_18_dollars(world: &World) {
                     output_per_mtok: Some(1_000_000.0),
                     ..ModelPricing::dynamic("fake", super::upstream::MODEL)
                 },
-                spanbay_app::app::current_time_ms(),
+                spanbay_base::time::now_ms(),
             )
         })
         .unwrap();
@@ -603,7 +604,7 @@ async fn subagent_resume_preserves_child_history_and_rolls_up_parent_usage() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn subagent_inherits_parent_block_rules_and_plan_mode_restricts_kind() {
-    use spanbay_agent::agent::permissions::{PermissionAction, PermissionRule};
+    use spanbay_model::agent::permissions::{PermissionAction, PermissionRule};
 
     let world_blocked = world(delegates("explore", |request| {
         if has_tool_result(request) {

@@ -2,7 +2,7 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::{NetworkOptions, Request};
 
 use super::RequestsView;
@@ -114,7 +114,7 @@ impl RequestsView {
                     )),
                 )
                 .or_else(|| {
-                    Request::new(prefixed_uuid_id("req-ai"), &ws_id, draft.title.clone(), "").ok()
+                    Request::new(prefixed_uuid("req-ai"), &ws_id, draft.title.clone(), "").ok()
                 });
                 if let Some(ref mut req) = r
                     && !draft.body.trim().is_empty()
@@ -126,7 +126,7 @@ impl RequestsView {
                 r
             }
             spanbay_desktop::core::llm::capture::ApiClientTarget::Custom { url } => {
-                Request::new(prefixed_uuid_id("req-ai"), &ws_id, draft.title, url)
+                Request::new(prefixed_uuid("req-ai"), &ws_id, draft.title, url)
                     .ok()
                     .map(|mut r| {
                         r.method = spanbay_desktop::core::model::HttpMethod::Post;

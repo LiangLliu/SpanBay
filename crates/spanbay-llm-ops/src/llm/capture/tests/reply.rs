@@ -2,13 +2,11 @@
 
 use serde_json::json;
 
+use spanbay_llm_domain::llm::capture_record::{CapturedBody, CapturedFrame, CapturedFrames};
 use spanbay_model::wire::Protocol;
 
 use super::bounded;
-use crate::llm::capture::{
-    CapturedBody, CapturedFrame, CapturedFrames, MergedReply, MergedSource, MergedToolCall,
-    merged_reply,
-};
+use crate::llm::capture::{MergedReply, MergedSource, MergedToolCall, merged_reply};
 
 /// The `name(arguments)` form the drawer prints.
 fn render(call: &MergedToolCall) -> String {

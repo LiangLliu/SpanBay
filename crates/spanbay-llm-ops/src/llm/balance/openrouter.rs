@@ -6,12 +6,16 @@
 
 use serde_json::Value;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
+
+use super::BalanceTarget;
+use super::error::BalanceError;
 use super::extract::{dig, dig_decimal};
-use super::fetch::{BalanceAuth, Fetched, Session, bearer};
+use super::fetch::{Fetched, Session, bearer};
 use super::report::{raw_of, seal};
 use super::target::require_key;
-use super::{BalanceReport, BalanceScope, BalanceTarget, BalanceUnit};
 
 const CREDITS_PATH: &str = "/api/v1/credits";
 const KEY_PATH: &str = "/api/v1/key";

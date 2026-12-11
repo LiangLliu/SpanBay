@@ -9,7 +9,7 @@ use spanbay_base::error::AppError;
 use spanbay_base::platform::normalize_display_path;
 use spanbay_model::settings::registry::{SettingsRegistryDto, settings_registry};
 
-use super::AppState;
+use spanbay_app_state::AppState;
 
 /// Where the secret store keeps its values (the file-backed default; an OS credential store
 /// would report its own name).

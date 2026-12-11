@@ -1,10 +1,12 @@
 //! Settings › 智能体 › 工具 (`SettingsSection::Tools`, prototype `ai/tools`).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::permissions::PermissionAction;
-use spanbay_desktop::core::agent::tools::ToolClass;
-use spanbay_desktop::core::app::SettingsSecret;
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
+use spanbay_desktop::core::model::agent::tools::ToolClass;
+use spanbay_desktop::core::model::settings::policy::SettingsSecret;
 use spanbay_desktop::core::model::settings::{Language, SearchBackend};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::lookup;
 
 use crate::ui::{
     Anchor, Disableable as _, Popover, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row,
@@ -83,7 +85,7 @@ pub(super) fn render_tools(
             .find(|pol| pol.tool_key == key)
             .map(|pol| pol.policy);
         let desc_key = format!("set.f.tools.{}.d", entry.info.name);
-        let desc = spanbay_desktop::i18n::lookup(lang, &desc_key)
+        let desc = lookup(lang, &desc_key)
             .map(str::to_owned)
             .unwrap_or_else(|| entry.info.description.clone());
 
@@ -168,12 +170,7 @@ pub(super) fn render_tools(
                 .px(px(4.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .sec_tools_tools_d()
-                        .to_owned(),
-                ),
+                .child(Tr(lang).settings().sec_tools_tools_d().to_owned()),
         )
         .child(
             div()
@@ -181,7 +178,7 @@ pub(super) fn render_tools(
                 .text_xs()
                 .text_color(to_hsla(p.faint))
                 .child(
-                    crate::ui::Tr(lang)
+                    Tr(lang)
                         .settings()
                         .tools_group_changes_no_allow()
                         .to_owned(),
@@ -189,7 +186,7 @@ pub(super) fn render_tools(
         );
 
     if !internal_names.is_empty() {
-        let sep = crate::ui::Tr(lang).settings().tools_internal_sep();
+        let sep = Tr(lang).settings().tools_internal_sep();
         let joined = internal_names.join(sep);
         sec_tools = sec_tools.child(
             div()
@@ -197,7 +194,7 @@ pub(super) fn render_tools(
                 .text_xs()
                 .text_color(to_hsla(p.faint))
                 .child(SharedString::from(
-                    crate::ui::Tr(lang).settings().tools_internal(&joined),
+                    Tr(lang).settings().tools_internal(&joined),
                 )),
         );
     }
@@ -274,19 +271,10 @@ fn render_policy_picker(
 
 fn policy_label(action: Option<PermissionAction>, lang: Language) -> String {
     match action {
-        None => crate::ui::Tr(lang)
-            .settings()
-            .tools_value_default()
-            .to_owned(),
-        Some(PermissionAction::Allow) => crate::ui::Tr(lang)
-            .settings()
-            .tools_value_allow()
-            .to_owned(),
-        Some(PermissionAction::Ask) => crate::ui::Tr(lang).settings().tools_value_ask().to_owned(),
-        Some(PermissionAction::Block) => crate::ui::Tr(lang)
-            .settings()
-            .tools_value_block()
-            .to_owned(),
+        None => Tr(lang).settings().tools_value_default().to_owned(),
+        Some(PermissionAction::Allow) => Tr(lang).settings().tools_value_allow().to_owned(),
+        Some(PermissionAction::Ask) => Tr(lang).settings().tools_value_ask().to_owned(),
+        Some(PermissionAction::Block) => Tr(lang).settings().tools_value_block().to_owned(),
     }
 }
 
@@ -298,7 +286,7 @@ fn render_search_section(
     let search = &view.settings.ai.search;
 
     let backend_label = move |b: SearchBackend| -> String {
-        let s = crate::ui::Tr(lang).settings();
+        let s = Tr(lang).settings();
         match b {
             SearchBackend::Auto => s.opt_ai_search_backend_auto(),
             SearchBackend::DuckDuckGo => s.opt_ai_search_backend_duckduckgo(),
@@ -366,10 +354,7 @@ fn render_search_section(
         if view.search_testing {
             crate::ui::tr(cx).settings().network_testing().to_owned()
         } else {
-            crate::ui::Tr(lang)
-                .settings()
-                .agent_search_test()
-                .to_owned()
+            Tr(lang).settings().agent_search_test().to_owned()
         },
     )
     .disabled(view.search_testing)
@@ -395,16 +380,10 @@ fn render_search_section(
 
     let p = palette(cx);
     let mut rows = v_col().w_full().child(set_row(
-        crate::ui::Tr(lang)
-            .settings()
-            .f_ai_search_backend()
-            .to_owned(),
+        Tr(lang).settings().f_ai_search_backend().to_owned(),
         None,
         Some(SharedString::from(
-            crate::ui::Tr(lang)
-                .settings()
-                .f_ai_search_backend_d()
-                .to_owned(),
+            Tr(lang).settings().f_ai_search_backend_d().to_owned(),
         )),
         h_row().gap(px(8.0)).child(backend_picker).child(test_btn),
         cx,
@@ -414,19 +393,16 @@ fn render_search_section(
         let (tone, text) = if res.ok {
             (
                 Tone::Success,
-                crate::ui::Tr(lang)
+                Tr(lang)
                     .settings()
                     .agent_search_works(res.results, res.elapsed_ms),
             )
         } else {
             (
                 Tone::Warning,
-                res.error.clone().unwrap_or_else(|| {
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .agent_search_no_reason()
-                        .to_owned()
-                }),
+                res.error
+                    .clone()
+                    .unwrap_or_else(|| Tr(lang).settings().agent_search_no_reason().to_owned()),
             )
         };
         rows = rows.child(
@@ -458,7 +434,7 @@ fn render_search_section(
             cx,
         ))
         .child(set_row_err(
-            crate::ui::Tr(lang)
+            Tr(lang)
                 .settings()
                 .f_ai_search_searxng_base_url()
                 .to_owned(),
@@ -466,7 +442,7 @@ fn render_search_section(
                 crate::ui::tr(cx).settings().page_defaults_local_only(),
             )),
             Some(SharedString::from(
-                crate::ui::Tr(lang)
+                Tr(lang)
                     .settings()
                     .f_ai_search_searxng_base_url_d()
                     .to_owned(),
@@ -480,15 +456,12 @@ fn render_search_section(
             cx,
         ))
         .child(set_row(
-            crate::ui::Tr(lang)
-                .settings()
-                .f_ai_search_use_duckduckgo()
-                .to_owned(),
+            Tr(lang).settings().f_ai_search_use_duckduckgo().to_owned(),
             Some(SharedString::from(
                 crate::ui::tr(cx).settings().page_defaults_local_only(),
             )),
             Some(SharedString::from(
-                crate::ui::Tr(lang)
+                Tr(lang)
                     .settings()
                     .f_ai_search_use_duckduckgo_d()
                     .to_owned(),
@@ -528,20 +501,14 @@ fn render_search_key_row(
     };
     let has = !hint.is_empty();
     let label = if name == "Tavily" {
-        crate::ui::Tr(lang)
-            .settings()
-            .f_ai_search_tavily_key_hint()
-            .to_owned()
+        Tr(lang).settings().f_ai_search_tavily_key_hint().to_owned()
     } else {
-        crate::ui::Tr(lang)
-            .settings()
-            .f_ai_search_brave_key_hint()
-            .to_owned()
+        Tr(lang).settings().f_ai_search_brave_key_hint().to_owned()
     };
     let desc = if has {
-        crate::ui::Tr(lang).settings().secret_stored_hint(hint)
+        Tr(lang).settings().secret_stored_hint(hint)
     } else {
-        crate::ui::Tr(lang).settings().secret_empty().to_owned()
+        Tr(lang).settings().secret_empty().to_owned()
     };
 
     let ctl = h_row()
@@ -550,7 +517,7 @@ fn render_search_key_row(
         .child(
             btn_secondary(
                 SharedString::from(format!("search-key-save-{name}")),
-                crate::ui::Tr(lang).settings().secret_save().to_owned(),
+                Tr(lang).settings().secret_save().to_owned(),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.save_search_secret(secret, false, window, cx);
@@ -559,7 +526,7 @@ fn render_search_key_row(
         .children(has.then(|| {
             btn_ghost(
                 SharedString::from(format!("search-key-rm-{name}")),
-                crate::ui::Tr(lang).settings().secret_remove().to_owned(),
+                Tr(lang).settings().secret_remove().to_owned(),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.save_search_secret(secret, true, window, cx);

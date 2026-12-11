@@ -1,16 +1,17 @@
 //! Core reload, settings input synchronization, and uncommitted-draft inspection for
 //! `AgentSettingsView`.
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
-use crate::ui::InputState;
-use gpui_kit::{Context, Entity, Window};
-use spanbay_desktop::core::agent::tools::ToolClass;
 use spanbay_desktop::core::app::AgentToolEntry;
 use spanbay_desktop::core::app::{
     AppState, agent_folder_trust_list_impl, agent_permission_rule_views_all_impl,
     agent_roles_get_impl, agent_skill_entries_impl, agent_tool_entries_impl,
     agent_workspace_info_impl, ai_config_get_impl, settings_get_impl,
 };
+use spanbay_desktop::core::model::agent::tools::ToolClass;
+
+use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into};
+use crate::ui::InputState;
+use gpui_kit::{Context, Entity, Window};
 
 use super::widgets::collect_model_choices;
 use super::{AgentSettingsView, TrustedFolderRow};

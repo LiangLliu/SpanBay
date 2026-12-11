@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::until_cancelled;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_executor::executor::{
     AuxiliaryNetwork, CertificatePassphrases, OAuthClient, ResolveGuard, TlsMaterial, TokenGrant,
     token_request,
@@ -25,7 +27,6 @@ use spanbay_store::workspace;
 
 use super::environment_service::{DefineVariableInput, VariableScope, environment_variable_define};
 use super::execution_service::{execution_context, execution_context_for};
-use super::{AppState, current_time_ms};
 
 /// Input of every token-card use-case: the saved `OAuth2` auth and where its `{{variables}}`
 /// resolve.
@@ -368,7 +369,7 @@ async fn store(state: &AppState, key: &str, grant: TokenGrant) -> Result<TokenIn
     let secrets = Arc::clone(state.secrets());
     let key = key.to_owned();
     blocking(move || {
-        let meta = oauth::store_grant(secrets.as_ref(), &key, &grant, current_time_ms())?;
+        let meta = oauth::store_grant(secrets.as_ref(), &key, &grant, time::now_ms())?;
         let has_refresh = oauth::has_refresh(secrets.as_ref(), &key)?;
         Ok(TokenInfoDto::new(meta, has_refresh))
     })

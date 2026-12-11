@@ -31,8 +31,7 @@ pub use diagnostics::{
     AppDiag, ClientDiag, DIAGNOSTICS_MAX_ROWS, DiagnosticsInput, DiagnosticsRefusal, FallbackDiag,
     GatewayDiag, LogSummaryDiag, ProviderDiag, RowDiag, build_diagnostics,
 };
-pub use model::{PhaseValue, RawExchange, RowFacts};
-pub(crate) use spanbay_llm_domain::llm::capture_record::AttemptTiming;
+pub use model::{RawExchange, RowFacts};
 // Named by the tests through the module.
 pub use policy::{CaptureSource, LogOutcome, should_capture};
 pub use redact::{redact_exchange, redact_exchange_hiding, redact_row_texts, redact_text};
@@ -40,14 +39,6 @@ pub use replay::{
     ApiClientDraft, ApiClientTarget, ReplayBlock, open_in_api_client, replay_eligibility,
 };
 pub use reply::{EmbeddingSummary, MergedReply, MergedSource, MergedToolCall, merged_reply};
-#[cfg(test)]
-pub(crate) use spanbay_llm_domain::llm::capture_record::{
-    CapturedBody, CapturedExchange, CapturedFrame, CapturedFrames, RedactedHeader, TimingJson,
-    TranslationKind, TranslationNote,
-};
-pub use spanbay_model::settings::limits::{
-    CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, CaptureMode, LOG_MAX_DAYS, LOG_MAX_ROWS,
-};
 
 // Named by the tests through the facade.
 #[cfg(test)]

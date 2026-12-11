@@ -12,11 +12,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use spanbay_agent::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_agent::agent::tools::fs::unified_diff;
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
+use spanbay_model::agent::{FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_model::models::Request;
 use spanbay_model::{FolderId, RequestId, WorkspaceId};
 use spanbay_store::{agent, workspace, write};
@@ -125,7 +126,7 @@ pub(crate) fn journal_request_write(
     };
     let (added, removed) = line_counts(before, after)?;
     let row = FileChange {
-        id: prefixed_uuid_id("fc"),
+        id: prefixed_uuid("fc"),
         session_id: key.session_id.to_owned(),
         run_id: key.run_id.to_owned(),
         call_id: key.call_id.to_owned(),
@@ -141,7 +142,7 @@ pub(crate) fn journal_request_write(
         added,
         removed,
         status: FileChangeStatus::Pending,
-        created_at_ms: current_time_ms(),
+        created_at_ms: time::now_ms(),
     };
     // A savepoint of the caller's transaction: a row that cannot be stored leaves the write
     // unjournaled instead of failing it, as a file change does.

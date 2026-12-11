@@ -8,6 +8,7 @@ use gpui_kit::{
 use spanbay_desktop::core::model::Assertion;
 use spanbay_desktop::core::model::factories::assertion_new;
 use spanbay_desktop::core::model::items::{FlowExtraction, FlowRetryOn, FlowStep};
+use spanbay_desktop::i18n::Tr;
 
 use super::state::FlowsView;
 use crate::ui::{
@@ -25,7 +26,7 @@ pub fn render_control_tab(
     let retry_targets = [
         (
             FlowRetryOn::Network,
-            crate::ui::Tr(view.lang).flows().inspector_exec_network(),
+            Tr(view.lang).flows().inspector_exec_network(),
         ),
         (FlowRetryOn::Status5xx, "5xx"),
         (FlowRetryOn::Status429, "429"),
@@ -57,41 +58,31 @@ pub fn render_control_tab(
     card(cx)
         .p(px(12.0))
         .child(section_header(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_condition_retry(),
+            Tr(view.lang).flows().inspector_exec_condition_retry(),
             None,
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_condition_expression(),
+            Tr(view.lang).flows().inspector_exec_condition_expression(),
             None,
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .flows()
-                    .inspector_exec_blank_runs_always_e_g(),
+                Tr(view.lang).flows().inspector_exec_blank_runs_always_e_g(),
             )),
             div().w(px(280.0)).child(text_input(&view.step_cond_input)),
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_pre_step_delay(),
+            Tr(view.lang).flows().inspector_exec_pre_step_delay(),
             None,
             None,
             number_field(&view.step_delay_input, Some("ms"), 90.0, cx),
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_attempt_timeout(),
+            Tr(view.lang).flows().inspector_exec_attempt_timeout(),
             None,
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .flows()
                     .inspector_exec_blank_inherits_request_timeout(),
             )),
@@ -99,9 +90,7 @@ pub fn render_control_tab(
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_continue_on_error(),
+            Tr(view.lang).flows().inspector_exec_continue_on_error(),
             None,
             None,
             toggle_switch("flow-cont-err", step.continue_on_error).on_click(cx.listener(
@@ -116,9 +105,7 @@ pub fn render_control_tab(
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_retries_0_5_wait(),
+            Tr(view.lang).flows().inspector_exec_retries_0_5_wait(),
             None,
             None,
             h_row()
@@ -133,7 +120,7 @@ pub fn render_control_tab(
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang).flows().inspector_exec_retry_on(),
+            Tr(view.lang).flows().inspector_exec_retry_on(),
             None,
             None,
             retry_row,
@@ -153,13 +140,11 @@ pub fn render_output_tab(
             return render_summary_output(view, sum, cx);
         }
         return empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .flows()
                 .inspector_exec_no_output_for_this_step(),
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .flows()
-                    .inspector_exec_run_the_flow_or_this(),
+                Tr(view.lang).flows().inspector_exec_run_the_flow_or_this(),
             )),
             None,
             cx,
@@ -184,10 +169,7 @@ pub fn render_output_tab(
         .flex_wrap()
         .child(badge(
             if res.skipped {
-                crate::ui::Tr(view.lang)
-                    .common()
-                    .status_skipped()
-                    .to_owned()
+                Tr(view.lang).common().status_skipped().to_owned()
             } else if res.passed {
                 format!("HTTP {} · PASS", res.status_code.unwrap_or(0))
             } else {
@@ -211,7 +193,7 @@ pub fn render_output_tab(
 
     if let Some(exec) = &res.executed_request {
         box_el = box_el.child(kv_line(
-            crate::ui::Tr(view.lang).flows().inspector_exec_sent(),
+            Tr(view.lang).flows().inspector_exec_sent(),
             format!("{} {}", exec.method, exec.url),
             100.0,
             cx,
@@ -220,9 +202,7 @@ pub fn render_output_tab(
 
     if !res.extracted_variables.is_empty() {
         let mut ext_card = card(cx).p(px(10.0)).gap(px(4.0)).child(section_header(
-            crate::ui::Tr(view.lang)
-                .flows()
-                .inspector_exec_extracted_variables(),
+            Tr(view.lang).flows().inspector_exec_extracted_variables(),
             None,
             cx,
         ));
@@ -244,7 +224,7 @@ pub fn render_output_tab(
 
     if !res.assertion_results.is_empty() {
         let mut as_card = card(cx).p(px(10.0)).gap(px(4.0)).child(section_header(
-            crate::ui::Tr(view.lang).flows().inspector_exec_assertions(),
+            Tr(view.lang).flows().inspector_exec_assertions(),
             None,
             cx,
         ));
@@ -304,10 +284,7 @@ fn render_summary_output(
         .flex_wrap()
         .child(badge(
             if sum.skipped {
-                crate::ui::Tr(view.lang)
-                    .common()
-                    .status_skipped()
-                    .to_owned()
+                Tr(view.lang).common().status_skipped().to_owned()
             } else if let Some(code) = sum.status_code {
                 format!("HTTP {code} · {}", if sum.passed { "PASS" } else { "FAIL" })
             } else if sum.passed {
@@ -343,7 +320,7 @@ pub fn render_assertions_tab(
     step: &FlowStep,
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let p = palette(cx);
     let kinds = [
         (0, fl.inspector_status()),

@@ -21,7 +21,6 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Styled as _, Subscription, Task, Window, div, px,
 };
-use spanbay_desktop::core::app::{ModelPriceDetail, llm_subscribe_impl};
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::model_catalog::{
@@ -29,6 +28,7 @@ use spanbay_desktop::core::model::model_catalog::{
     ModelCatalogSyncReport, PricingMode,
 };
 use spanbay_desktop::core::model::settings::Settings;
+use spanbay_desktop::core::{app::llm_subscribe_impl, llm::price_book::ModelPriceDetail};
 use spanbay_desktop::state::models_settings::{
     CustomModelFormDraft, ModelDetailTarget, ModelsRoute, ModelsScope, ModelsSettingsState,
     PricingFormDraft, UnlistedMappingDraft,

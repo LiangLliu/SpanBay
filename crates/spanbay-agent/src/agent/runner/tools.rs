@@ -14,10 +14,10 @@ use spanbay_base::error::AppError;
 use spanbay_base::time::now_ms;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_llm::llm::hub::text_of;
+use spanbay_model::agent::{AgentEvent, ApprovalDecision, ToolCallStatus};
 
 use super::super::approvals::{ApprovalAnswer, ApprovalOutcome};
 use super::super::context::cap_text_parts;
-use super::super::model::{AgentEvent, ApprovalDecision, ToolCallStatus};
 use super::super::tool_output_files::{READ_OUTPUT, head_with_marker};
 use super::super::tools::{ToolOutput, envelope_parts};
 use super::progress::{Observed, ProgressProbe};
@@ -38,7 +38,7 @@ struct Settled {
     /// The call as it ran (the user may have edited its arguments).
     arguments: String,
     /// The tool's UI link-out, when it has one.
-    meta: Option<crate::agent::tools::ToolResultMeta>,
+    meta: Option<spanbay_model::agent::tools::ToolResultMeta>,
     /// The result is external data: stored inside an `<external_data>` envelope.
     external: bool,
     /// The user's note on the approval, put before the result once it is cut and wrapped.
@@ -167,7 +167,7 @@ pub(super) async fn refuse_calls<H: RunHost>(
 /// The plan of a call that is answered without being classified.
 fn unplanned() -> ToolPlan {
     ToolPlan {
-        class: crate::agent::tools::ToolClass::Internal,
+        class: spanbay_model::agent::tools::ToolClass::Internal,
         risk: "low",
         parallel_safe: false,
         verdict: Verdict::Run,
@@ -685,6 +685,6 @@ struct PreparedFinish {
     ended_ms: i64,
     kept: Kept,
     exit_code: Option<i32>,
-    meta: Option<crate::agent::tools::ToolResultMeta>,
+    meta: Option<spanbay_model::agent::tools::ToolResultMeta>,
     duration_ms: u64,
 }

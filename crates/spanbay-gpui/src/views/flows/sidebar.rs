@@ -5,6 +5,8 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline,
     h_row, icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header,
@@ -33,17 +35,14 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
         .collect();
 
     let header = pane_header(
-        crate::ui::Tr(view.lang).flows().pane_title(),
+        Tr(view.lang).flows().pane_title(),
         Some(
-            btn_primary(
-                "flow-new-btn",
-                crate::ui::Tr(view.lang).flows().sidebar_new(),
-            )
-            .icon(icon_xs(UiIcon::Plus))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_create_flow_modal(window, cx);
-            }))
-            .into_any_element(),
+            btn_primary("flow-new-btn", Tr(view.lang).flows().sidebar_new())
+                .icon(icon_xs(UiIcon::Plus))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_create_flow_modal(window, cx);
+                }))
+                .into_any_element(),
         ),
         Some(search_input(&view.search_input, cx).into_any_element()),
         cx,
@@ -53,14 +52,12 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
     if filtered.is_empty() {
         list = list.child(empty_inline(
             if view.entries.is_empty() {
-                crate::ui::Tr(view.lang).flows().sidebar_no_flows_yet()
+                Tr(view.lang).flows().sidebar_no_flows_yet()
             } else {
-                crate::ui::Tr(view.lang).flows().sidebar_no_matching_flows()
+                Tr(view.lang).flows().sidebar_no_matching_flows()
             },
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .flows()
-                    .sidebar_chain_api_requests_step_by(),
+                Tr(view.lang).flows().sidebar_chain_api_requests_step_by(),
             )),
             None,
             cx,
@@ -115,11 +112,7 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
                             .gap(px(6.0))
                             .child(meta_pill(steps_text, cx))
                             .children(is_running_row.then(|| {
-                                badge(
-                                    crate::ui::Tr(view.lang).flows().sidebar_running(),
-                                    Tone::Accent,
-                                    cx,
-                                )
+                                badge(Tr(view.lang).flows().sidebar_running(), Tone::Accent, cx)
                             }))
                             .children(
                                 (!is_running_row)
@@ -128,7 +121,7 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
                                     .map(|r| {
                                         if r.cancelled {
                                             badge(
-                                                crate::ui::Tr(view.lang).flows().row_cancelled(),
+                                                Tr(view.lang).flows().row_cancelled(),
                                                 Tone::Warning,
                                                 cx,
                                             )

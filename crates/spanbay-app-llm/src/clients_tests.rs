@@ -4,9 +4,9 @@
 
 use serde_json::json;
 
-use spanbay_app::app::settings_update_impl;
+use spanbay_app_state::settings_update_impl;
 use spanbay_base::error::AppError;
-use spanbay_llm::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
+use spanbay_llm::llm::records::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
@@ -791,7 +791,7 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
 
     // Spend of the client's gateway rows today, priced in the budget's currency, is over it.
     fx.state.llm().set_tz_offset_minutes(0);
-    let day = spanbay_llm::llm::usage::local_day(spanbay_app::app::current_time_ms(), 0);
+    let day = spanbay_llm::llm::usage::local_day(spanbay_base::time::now_ms(), 0);
     let row =
         |client_id: &str, currency: &str, cost_micro: i64| spanbay_llm::llm::usage::RollupDelta {
             day: day.clone(),

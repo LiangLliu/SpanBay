@@ -10,11 +10,11 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
+use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::{HistoryCursor, HistoryFilter, HistorySource, HttpMethod};
 use spanbay_store::workspace;
 
@@ -121,7 +121,7 @@ fn history_filter(args: &ListArgs, query: Option<&str>) -> Result<HistoryFilter,
         None => {}
     }
     if let Some(since) = &args.since {
-        filter.since_ms = Some(since_ms(since, current_time_ms())?);
+        filter.since_ms = Some(since_ms(since, time::now_ms())?);
     }
     if let Some(origin) = &args.origin {
         let source = HistorySource::parse(origin)

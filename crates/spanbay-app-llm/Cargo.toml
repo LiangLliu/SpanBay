@@ -14,7 +14,7 @@ spanbay-client-config = { path = "../spanbay-client-config" }
 spanbay-model = { path = "../spanbay-model" }
 spanbay-store = { path = "../spanbay-store" }
 spanbay-llm = { path = "../spanbay-llm" }
-spanbay-app = { path = "../spanbay-app" }
+spanbay-app-state = { path = "../spanbay-app-state" }
 futures-util.workspace = true
 reqwest.workspace = true
 serde.workspace = true

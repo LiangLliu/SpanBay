@@ -14,10 +14,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use spanbay_base::time::now_ms;
+
 use crate::llm::events::LlmEvent;
-use crate::llm::runtime::{LlmRuntime, now_ms};
-use crate::llm::store::{self, ClientLimits, GatewayClient};
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::usage::{UsageQuery, UsageSource, local_day, local_midnight_ms};
+use crate::llm::{
+    records::{ClientLimits, GatewayClient},
+    store,
+};
 
 use super::errors::Refusal;
 use super::status::GatewayNoticeCode;

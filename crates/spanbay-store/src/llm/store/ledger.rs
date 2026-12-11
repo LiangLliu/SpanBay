@@ -13,7 +13,7 @@ use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
 
 use crate::{StorageError, Tx};
 
-pub use spanbay_llm_domain::llm::records::LedgerEntry;
+use spanbay_llm_domain::llm::records::LedgerEntry;
 
 const LEDGER_COLUMNS: &str = "id, client_id, app, path, backup_path, sha256_after, applied_at_ms";
 

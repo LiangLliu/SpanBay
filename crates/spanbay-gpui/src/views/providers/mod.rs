@@ -38,13 +38,17 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, Task, Window, div, px,
 };
-use spanbay_desktop::core::app::{
-    ProviderHealthDto, ProviderModelView, ProviderPricingView, ProviderView, settings_get_impl,
-};
 use spanbay_desktop::core::llm::presets::ProviderPreset;
 use spanbay_desktop::core::llm::status::ProviderStatusDto;
-use spanbay_desktop::core::llm::store::{ProbeResult, ProviderKey, RequestLogEntry};
+use spanbay_desktop::core::llm::{
+    probe::ProbeResult,
+    records::{ProviderKey, RequestLogEntry},
+};
 use spanbay_desktop::core::model::model_catalog::ModelCatalogFamily;
+use spanbay_desktop::core::{
+    app::{ProviderHealthDto, ProviderModelView, ProviderView, settings_get_impl},
+    llm::price_book::ProviderPricingView,
+};
 use spanbay_desktop::state::SettingsSection;
 
 use crate::bridge::runtime;

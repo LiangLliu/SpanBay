@@ -6,6 +6,7 @@ use gpui_kit::{
 use spanbay_desktop::core::model::items::{
     MockBodySource, MockFault, MockRoute, MockServer, MockStream, MockStreamEnd, MockStreamEvent,
 };
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog};
 
 use crate::ui::{
@@ -23,7 +24,7 @@ pub fn render_response_branches(
     route: &MockRoute,
     cx: &mut Context<MockView>,
 ) -> AnyElement {
-    let mk = crate::ui::Tr(view.lang).mock();
+    let mk = Tr(view.lang).mock();
     let p = palette(cx);
 
     let mut branch_strip = h_row().gap(px(6.0)).flex_wrap();
@@ -400,7 +401,7 @@ fn render_sse_editor(
     stream: &MockStream,
     cx: &mut Context<MockView>,
 ) -> AnyElement {
-    let mk = crate::ui::Tr(view.lang).mock();
+    let mk = Tr(view.lang).mock();
     let p = palette(cx);
     let mut box_el = v_col()
         .w_full()

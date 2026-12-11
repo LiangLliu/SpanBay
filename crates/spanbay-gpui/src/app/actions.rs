@@ -16,10 +16,9 @@ use gpui_kit::{
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::tr;
 
-pub use spanbay_desktop::shortcuts::{
-    SHORTCUT_SPECS, ShortcutCategory, ShortcutOs, UNBOUND_KEY, canonicalize_user_input,
-    check_os_reserved, contexts, effective_key, find_scope_conflict, format_key_display,
-    has_custom_override, keys_equal_on_os, shortcut_label, spec_by_id,
+use spanbay_desktop::shortcuts::{
+    SHORTCUT_SPECS, ShortcutOs, canonicalize_user_input, contexts, effective_key,
+    format_key_display, has_custom_override, shortcut_label,
 };
 
 gpui_kit::actions!(

@@ -6,11 +6,13 @@
 
 use std::sync::Arc;
 
+use spanbay_base::time::now_ms;
+
 use crate::llm::gateway::logwriter::LogJob;
 use crate::llm::hub::{HubFinish, HubUsage};
 pub(super) use crate::llm::journal::{Ended, JournalCore};
 use crate::llm::router::{Plan, SkippedTarget, Target};
-use crate::llm::runtime::{LlmRuntime, now_ms};
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
 

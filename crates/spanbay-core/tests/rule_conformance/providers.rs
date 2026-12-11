@@ -7,8 +7,13 @@ use spanbay_core::app::{
     llm_model_fallbacks_set_impl, llm_model_save_impl, llm_models_set_enabled_impl,
     llm_models_undo_impl, llm_provider_save_impl, llm_provider_status_list_impl,
 };
-use spanbay_core::llm::failover::FailureObservation;
-use spanbay_core::llm::store::{ModelRef, ProbeResult, Provider, ProviderModel, save_probe_result};
+use spanbay_core::llm::failure::FailureObservation;
+use spanbay_core::llm::store::save_probe_result;
+use spanbay_llm::llm::{
+    probe::ProbeResult,
+    providers::Provider,
+    records::{ModelRef, ProviderModel},
+};
 use spanbay_store::write;
 
 use crate::{now_ms, outcome, verify, world};
@@ -204,7 +209,7 @@ fn bulk_enable_undo() {
             .collect();
         llm_models_set_enabled_impl(state, &id, &changes).unwrap()
     };
-    let changed = |report: &spanbay_core::llm::store::BulkEnableReport| -> Vec<String> {
+    let changed = |report: &spanbay_llm::llm::records::BulkEnableReport| -> Vec<String> {
         report.previous.iter().map(|p| p.model_id.clone()).collect()
     };
     let undo = |op: &str| {

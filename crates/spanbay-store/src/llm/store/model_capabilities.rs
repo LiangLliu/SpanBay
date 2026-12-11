@@ -3,13 +3,14 @@
 
 use rusqlite::params;
 
-#[cfg(any(test, feature = "test-support"))]
-use super::ProviderModel;
-use super::{get_model, json_text};
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::probe::apply::CapabilityChange;
 use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
 use spanbay_model::capabilities::ModelCapabilities;
+
+use super::{get_model, json_text};
+use crate::{StorageError, Tx};
+#[cfg(any(test, feature = "test-support"))]
+use spanbay_llm_domain::llm::records::ProviderModel;
 #[cfg(any(test, feature = "test-support"))]
 use spanbay_model::capabilities::{Capability, CapabilitySource};
 

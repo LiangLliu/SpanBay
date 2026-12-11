@@ -2,17 +2,19 @@
 //!
 //! Single responsibility: keep a removed value (an environment, a request subtree), secret
 //! values included, until its hard limit or one second after the toast is dismissed, and drop it
-//! on time so secrets never outlive the hold. Shared by `environment_service` and
-//! `tree_service`.
+//! on time so secrets never outlive the hold. Holds what the `environment_service`,
+//! `tree_service` and `history_cookies_service` use-cases of `spanbay-app` delete.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_model::WorkspaceId;
-
-use super::factory_service::prefixed_uuid_id;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_model::{
+    Collection, Environment, ExecutionHistoryEntry, Folder, FolderId, Request, RequestId,
+    WorkspaceId,
+};
 
 /// The longest a deleted value stays restorable, whatever the toast does.
 const UNDO_LIMIT: Duration = Duration::from_secs(60);
@@ -23,7 +25,7 @@ const UNDO_LIMIT: Duration = Duration::from_secs(60);
 pub struct UndoToken(pub String);
 
 /// A value an [`UndoStore`] can hold: it knows the workspace that may restore it.
-pub(crate) trait UndoHeld: Clone {
+pub trait UndoHeld: Clone {
     /// The workspace whose id a restore must present.
     fn workspace_id(&self) -> &WorkspaceId;
 }
@@ -58,7 +60,7 @@ impl<T> UndoShared<T> {
 /// method takes the current instant, so tests drive expiry with synthetic instants. Expired
 /// entries are dropped on every access, and [`Self::arm_timer`] keeps one timer thread that drops
 /// them on time, so secret values leave memory even when nothing touches the store again.
-pub(crate) struct UndoStore<T: Send + 'static> {
+pub struct UndoStore<T: Send + 'static> {
     shared: Arc<UndoShared<T>>,
 }
 
@@ -79,8 +81,8 @@ impl<T: Send + 'static> Default for UndoStore<T> {
 
 impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     /// Holds `value` until `now + 60 s` and returns its token.
-    pub(crate) fn insert_at(&self, now: Instant, value: T) -> UndoToken {
-        let token = prefixed_uuid_id("undo");
+    pub fn insert_at(&self, now: Instant, value: T) -> UndoToken {
+        let token = prefixed_uuid("undo");
         let mut state = self.shared.lock();
         state.entries.retain(|entry| entry.expires_at > now);
         state.entries.push(UndoEntry {
@@ -94,12 +96,7 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
 
     /// The held value of `token` in `workspace_id`, if it has not expired. The entry stays until
     /// [`Self::discard`], so a restore that fails can be retried.
-    pub(crate) fn peek_at(
-        &self,
-        now: Instant,
-        workspace_id: &WorkspaceId,
-        token: &str,
-    ) -> Option<T> {
+    pub fn peek_at(&self, now: Instant, workspace_id: &WorkspaceId, token: &str) -> Option<T> {
         let mut state = self.shared.lock();
         state.entries.retain(|entry| entry.expires_at > now);
         state
@@ -110,7 +107,7 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     }
 
     /// Drops the entry of `token`.
-    pub(crate) fn discard(&self, token: &str) {
+    pub fn discard(&self, token: &str) {
         self.shared
             .lock()
             .entries
@@ -118,7 +115,7 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     }
 
     /// Drops every entry that expired at `now`.
-    pub(crate) fn purge_at(&self, now: Instant) {
+    pub fn purge_at(&self, now: Instant) {
         self.shared
             .lock()
             .entries
@@ -126,15 +123,15 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     }
 
     /// How many entries are held (tests: proves the timer or a purge dropped them).
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn held_count(&self) -> usize {
         self.shared.lock().entries.len()
     }
 
     /// Makes sure a timer thread is waiting for the earliest expiry, and wakes it so it re-reads
     /// the deadlines after an insert or a dismissal. The thread ends when no entry is left or the
     /// store is dropped. A thread that cannot be spawned is harmless: every access purges too.
-    pub(crate) fn arm_timer(&self) {
+    pub fn arm_timer(&self) {
         let mut state = self.shared.lock();
         if state.closed || state.entries.is_empty() {
             return;
@@ -181,6 +178,74 @@ impl<T: Send + 'static> Drop for UndoStore<T> {
         self.shared.wake.notify_all();
     }
 }
+
+/// Deleted environments, secret values included, held for the Undo toast.
+pub type EnvironmentUndoStore = UndoStore<Environment>;
+
+impl UndoHeld for Environment {
+    fn workspace_id(&self) -> &WorkspaceId {
+        &self.workspace_id
+    }
+}
+
+/// What is held for one delete of the request tree.
+#[derive(Clone)]
+pub enum Held {
+    Request(Box<Request>),
+    /// The folder and its subfolders (parents first) and the requests that were in any of them.
+    Folder {
+        folders: Vec<Folder>,
+        links: Vec<(RequestId, FolderId)>,
+    },
+    /// The collection with its secret values, every folder (parents first) and every request.
+    Collection {
+        collection: Box<Collection>,
+        folders: Vec<Folder>,
+        requests: Vec<Request>,
+    },
+    /// An import's "Update" (or id-keeping "Replace") into a stored collection: that collection
+    /// as it was (a `Collection`, not deleted), what the import added, which a restore deletes
+    /// before it writes the old state back, and the other collections of the same name a
+    /// "Replace" removed.
+    Updated {
+        before: Box<Held>,
+        added_folders: Vec<FolderId>,
+        added_requests: Vec<RequestId>,
+        removed: Vec<Held>,
+    },
+}
+
+/// A deleted request, folder or collection, secret values included, held for the Undo toast.
+#[derive(Clone)]
+pub struct DeletedSubtree {
+    pub workspace_id: WorkspaceId,
+    pub held: Held,
+}
+
+impl UndoHeld for DeletedSubtree {
+    fn workspace_id(&self) -> &WorkspaceId {
+        &self.workspace_id
+    }
+}
+
+/// Deleted requests, folders and collections restorable for up to 60 s.
+pub type DeleteUndoStore = UndoStore<DeletedSubtree>;
+
+/// History rows of one delete, held for its Undo.
+#[derive(Clone)]
+pub struct HeldHistory {
+    pub workspace_id: WorkspaceId,
+    pub entries: Vec<ExecutionHistoryEntry>,
+}
+
+impl UndoHeld for HeldHistory {
+    fn workspace_id(&self) -> &WorkspaceId {
+        &self.workspace_id
+    }
+}
+
+/// Deleted history rows restorable for up to 60 s.
+pub type HistoryUndoStore = UndoStore<HeldHistory>;
 
 #[cfg(test)]
 mod tests {

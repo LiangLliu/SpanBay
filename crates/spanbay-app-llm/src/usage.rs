@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::store::{self, UsageFailure, UsageLatency};
 use spanbay_llm::llm::usage::{
     MAX_BUCKETS, MAX_TZ_OFFSET_MINUTES, SummaryContext, UsageLatencyMode, UsageQuery, UsageSource,
@@ -42,7 +43,7 @@ pub async fn llm_usage_summary_impl(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<UsageSummary, AppError> {
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     prepare_query(state, &mut query, now_ms)?;
     state
         .db_blocking(move |connection| -> Result<_, AppError> {
@@ -106,7 +107,7 @@ pub async fn llm_usage_latency_impl(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatency>, AppError> {
-    prepare_query(state, &mut query, current_time_ms())?;
+    prepare_query(state, &mut query, time::now_ms())?;
     state
         .db_blocking(move |connection| store::usage_latency(connection, &query))
         .await
@@ -124,7 +125,7 @@ pub async fn llm_usage_latency_modes_impl(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatencyMode>, AppError> {
-    prepare_query(state, &mut query, current_time_ms())?;
+    prepare_query(state, &mut query, time::now_ms())?;
     state
         .db_blocking(move |connection| store::usage_latency_modes(connection, &query))
         .await
@@ -141,7 +142,7 @@ pub async fn llm_usage_failures_impl(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageFailure>, AppError> {
-    prepare_query(state, &mut query, current_time_ms())?;
+    prepare_query(state, &mut query, time::now_ms())?;
     state
         .db_blocking(move |connection| store::usage_failures(connection, &query))
         .await
@@ -203,7 +204,7 @@ pub fn llm_usage_retention_preview_impl(
             "usage retention must be between 1 and 36500 days",
         ));
     }
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let (rows_to_delete, table_bytes) =
         store::usage_retention_preview(&*state.db().conn()?, days, now_ms)?;
     Ok(UsageRetentionPreview {
@@ -219,7 +220,7 @@ pub fn llm_usage_retention_preview_impl(
 /// [`AppError::Database`] on SQLite failure.
 pub fn llm_usage_prune_now_impl(state: &AppState) -> Result<u64, AppError> {
     let days = state.settings().ai.providers.usage_retention_days;
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     Ok(state
         .db()
         .write(|tx| store::prune_usage(tx, days, now_ms))?)

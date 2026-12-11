@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use spanbay_llm::llm::hub::HubImage;
+use spanbay_model::agent::mcp::mcp_name_key;
+
 use super::*;
 use crate::agent::tools::AgentTool;
-use spanbay_llm::llm::hub::HubImage;
 
 const FAKE_SERVER: &str = r#"
 import sys, json, os, time
@@ -740,8 +742,8 @@ fn manager_with_clock() -> (McpManager, Arc<AtomicU64>) {
     (McpManager::with_clock(clock), seconds)
 }
 
-fn server_entry(name: &str, trusted: bool) -> crate::agent::model::AgentMcpServer {
-    crate::agent::model::AgentMcpServer {
+fn server_entry(name: &str, trusted: bool) -> spanbay_model::agent::AgentMcpServer {
+    spanbay_model::agent::AgentMcpServer {
         id: format!("id-{name}"),
         name: name.to_owned(),
         transport: McpTransportConfig::Http {

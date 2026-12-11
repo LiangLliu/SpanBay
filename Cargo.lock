@@ -1359,9 +1359,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "num-traits",
@@ -5138,12 +5138,13 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -7568,9 +7569,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator",
@@ -7578,7 +7579,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
- "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -8268,9 +8268,9 @@ dependencies = [
 
 [[package]]
 name = "siphasher"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skrifa"
@@ -8399,6 +8399,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "spanbay-agent",
+ "spanbay-app-state",
  "spanbay-attachments",
  "spanbay-base",
  "spanbay-executor",
@@ -8426,6 +8427,7 @@ dependencies = [
  "spanbay-agent",
  "spanbay-app",
  "spanbay-app-llm",
+ "spanbay-app-state",
  "spanbay-attachments",
  "spanbay-base",
  "spanbay-executor",
@@ -8445,7 +8447,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "spanbay-app",
+ "spanbay-app-state",
  "spanbay-base",
  "spanbay-client-config",
  "spanbay-llm",
@@ -8453,6 +8455,23 @@ dependencies = [
  "spanbay-store",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "spanbay-app-state"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "serde",
+ "serde_json",
+ "spanbay-agent",
+ "spanbay-attachments",
+ "spanbay-base",
+ "spanbay-llm",
+ "spanbay-model",
+ "spanbay-store",
+ "spanbay-workbench",
+ "tokio",
 ]
 
 [[package]]
@@ -8464,6 +8483,7 @@ dependencies = [
  "spanbay-app",
  "spanbay-app-agent",
  "spanbay-app-llm",
+ "spanbay-app-state",
  "spanbay-base",
  "spanbay-llm",
  "spanbay-model",
@@ -8528,6 +8548,7 @@ dependencies = [
  "spanbay-app",
  "spanbay-app-agent",
  "spanbay-app-llm",
+ "spanbay-app-state",
  "spanbay-app-sync",
  "spanbay-attachments",
  "spanbay-base",
@@ -8786,9 +8807,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "rsqlite-vfs",

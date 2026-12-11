@@ -9,6 +9,8 @@
 //!      inside `src/ui/` (and `src/app/` bootstrap); `src/views/` never imports `gpui_kit::component`,
 //!      `spanbay_core::store`, or spawns `tokio::spawn` directly.
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
+//!   5. `spanbay-app-state` (the composition root) and `spanbay-app-llm` never depend on the
+//!      request use-cases of `spanbay-app` (decisions.md D-391), nor the root on any use-case crate.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,6 +21,20 @@ use toml_edit::DocumentMut;
 use crate::{err_line, out_line};
 
 const MAX_VIEW_LINES: usize = 600;
+
+/// Use-case crates each crate must not depend on (exact names; decisions.md D-391).
+const FORBIDDEN_USE_CASE_DEPS: &[(&str, &[&str])] = &[
+    (
+        "spanbay-app-state",
+        &[
+            "spanbay-app",
+            "spanbay-app-llm",
+            "spanbay-app-agent",
+            "spanbay-app-sync",
+        ],
+    ),
+    ("spanbay-app-llm", &["spanbay-app"]),
+];
 
 fn dep_names(manifest_path: &Path) -> Result<Vec<String>, String> {
     let raw = fs::read_to_string(manifest_path)
@@ -293,6 +309,26 @@ fn check_crate_deps(
     }
 }
 
+fn check_exact_deps(
+    crates_dir: &Path,
+    crate_name: &str,
+    forbidden: &[&str],
+    problems: &mut Vec<String>,
+) {
+    let manifest = crates_dir.join(crate_name).join("Cargo.toml");
+    match dep_names(&manifest) {
+        Ok(deps) => {
+            for dep in deps.iter().filter(|dep| forbidden.contains(&dep.as_str())) {
+                problems.push(format!(
+                    "{}: forbidden dependency `{dep}` (the composition root and LLM use-cases stay below the request use-cases)",
+                    manifest.display()
+                ));
+            }
+        }
+        Err(e) => problems.push(e),
+    }
+}
+
 pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     let mut problems = Vec::new();
     let crates_dir = root.join("crates");
@@ -328,6 +364,12 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                         &["spanbay-desktop", "spanbay-gpui", "gpui", "tauri"],
                         &mut problems,
                     );
+                    if let Some((_, forbidden)) = FORBIDDEN_USE_CASE_DEPS
+                        .iter()
+                        .find(|(crate_name, _)| *crate_name == name)
+                    {
+                        check_exact_deps(&crates_dir, name, forbidden, &mut problems);
+                    }
                 }
             }
         }

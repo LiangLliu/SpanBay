@@ -2,6 +2,7 @@
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Disableable as _, StatusShape, btn_ghost, btn_primary, h_row, multiline_input, palette,
@@ -52,7 +53,7 @@ pub(super) fn render_personalization(
                 .gap(px(12.0))
                 .child(
                     div().text_xs().text_color(to_hsla(p.muted)).child(
-                        crate::ui::Tr(lang)
+                        Tr(lang)
                             .settings()
                             .sec_personalization_instructions_d()
                             .to_owned(),
@@ -79,7 +80,7 @@ pub(super) fn render_personalization(
                                 .child(
                                     btn_ghost(
                                         "agent-pz-clear",
-                                        crate::ui::Tr(lang).settings().pz_clear().to_owned(),
+                                        Tr(lang).settings().pz_clear().to_owned(),
                                     )
                                     .disabled(is_empty)
                                     .on_click(cx.listener(
@@ -124,6 +125,6 @@ pub(super) fn render_personalization(
                 .px(px(4.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(crate::ui::Tr(lang).settings().pz_chat_note().to_owned()),
+                .child(Tr(lang).settings().pz_chat_note().to_owned()),
         )
 }

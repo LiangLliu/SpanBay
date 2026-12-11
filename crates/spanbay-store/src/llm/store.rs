@@ -39,20 +39,6 @@ mod test_support;
 mod tests;
 mod usage;
 
-pub use spanbay_llm_domain::llm::probe::ProbeResult;
-pub use spanbay_llm_domain::llm::providers::{
-    KeyStrategy, MAX_SNIFF_EVIDENCE, Provider, SaveProviderOptions, SniffPersist, outbound_hosts,
-};
-pub use spanbay_llm_domain::llm::records::{
-    BulkEnableReport, CaptureStats, ClearReport, ClientHashEntry, ClientInput, ClientLimits,
-    ClientPolicyInput, ClientWithToken, DEFAULT_LOG_PAGE, FactColumns, FactSource, GatewayClient,
-    KeyRunState, KeyRuntime, KeyTest, KeyVerdict, LOG_ROWS_PER_SOURCE, LOG_SOURCES, LogDetail,
-    LogFilter, LogPage, LogPageResult, MAX_ALLOW_ENTRIES, MAX_CLIENTS, MAX_LOG_PAGE,
-    MAX_NAME_CHARS, MintedToken, ModelRef, ModelSource, ModelsListing, ModelsListingState,
-    ProbeApplyRecord, ProviderKey, ProviderModel, RequestLogEntry, StatusClass, TOUCH_INTERVAL_MS,
-    TokenLookup, UndoReport, book_entry, derive_log_reason, match_token, mint_token, token_tag,
-};
-
 pub use bulk_enable::{EnabledChange, set_models_enabled, set_models_enabled_bulk, undo_bulk};
 pub use captures::{
     MAX_SEARCH_ROWS, SEARCH_TIME_BUDGET, SearchBudget, capture_bytes_total, capture_stats,
@@ -85,9 +71,8 @@ pub use keys::{
 };
 pub use ledger::has_applied_client_config;
 pub use ledger::{
-    HISTORY_WRITES_KEPT, LedgerEntry, delete_applied_for_app, delete_applied_for_client,
-    delete_applied_ids, latest_applied, latest_applied_for_app, prune_history, record_applied,
-    referenced_backups,
+    HISTORY_WRITES_KEPT, delete_applied_for_app, delete_applied_for_client, delete_applied_ids,
+    latest_applied, latest_applied_for_app, prune_history, record_applied, referenced_backups,
 };
 pub use log::{
     LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log,
@@ -142,9 +127,9 @@ pub use sniff_create::{
     KeyCheck, NewKeyFromSniff, NewProviderFromSniff, SniffChecks, create_provider_from_sniff,
 };
 pub use usage::{
-    FailureCount, GatewayTodayOps, UsageFailure, UsageLatency, failure_counts, prune_usage,
-    today_gateway_ops, today_gateway_rows, upsert_rollup_batch, usage_failures, usage_latency,
-    usage_latency_modes, usage_retention_preview, usage_rows,
+    GatewayTodayOps, UsageFailure, UsageLatency, failure_counts, prune_usage, today_gateway_ops,
+    today_gateway_rows, upsert_rollup_batch, usage_failures, usage_latency, usage_latency_modes,
+    usage_retention_preview, usage_rows,
 };
 
 pub(super) use crate::sql::{

@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::model::models::TlsCertificateKind;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_icon, btn_primary, card,
@@ -25,7 +26,7 @@ pub fn render_certs_tab(view: &EnvironmentsView, cx: &mut Context<EnvironmentsVi
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(to_hsla(p.ink))
                 .child(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .environments()
                         .tab_certs_workspace_tls_certificates_mtls_custom(),
                 ),
@@ -33,9 +34,7 @@ pub fn render_certs_tab(view: &EnvironmentsView, cx: &mut Context<EnvironmentsVi
         .child(
             btn_primary(
                 "cert-add-btn",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .tab_certs_add_certificate(),
+                Tr(view.lang).environments().tab_certs_add_certificate(),
             )
             .icon(icon_xs(UiIcon::Plus))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -57,18 +56,16 @@ pub fn render_certs_tab(view: &EnvironmentsView, cx: &mut Context<EnvironmentsVi
     let body = if view.certificates.is_empty() {
         empty_state_with_actions(
             UiIcon::Certificate,
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .tab_certs_no_tls_certificates_configured(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .tab_certs_add_mtls_client_certificates_or(),
             Some(
                 btn_primary(
                     "cert-empty-add",
-                    crate::ui::Tr(view.lang)
-                        .environments()
-                        .tab_certs_add_certificate(),
+                    Tr(view.lang).environments().tab_certs_add_certificate(),
                 )
                 .icon(icon_xs(UiIcon::Plus))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -84,7 +81,7 @@ pub fn render_certs_tab(view: &EnvironmentsView, cx: &mut Context<EnvironmentsVi
         .into_any_element()
     } else {
         let mut list = card(cx).p(px(14.0)).gap(px(8.0)).child(section_header(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .tab_certs_configured_certificates(),
             None,
@@ -134,9 +131,7 @@ pub fn render_certs_tab(view: &EnvironmentsView, cx: &mut Context<EnvironmentsVi
                                     )
                                     .children(cert.has_passphrase.then(|| {
                                         meta_pill(
-                                            crate::ui::Tr(view.lang)
-                                                .environments()
-                                                .tab_certs_passphrase_set(),
+                                            Tr(view.lang).environments().tab_certs_passphrase_set(),
                                             cx,
                                         )
                                     })),

@@ -7,31 +7,30 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
-use spanbay_base::id::prefixed_uuid as prefixed_uuid_id;
-use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::id::prefixed_uuid;
 use spanbay_base::platform::{normalize_display_path, write_private_file};
+use spanbay_base::time;
 use spanbay_model::events::{EventSink, MockLogEvent};
 use spanbay_model::items::{MockRoute, file_body_paths};
-use spanbay_model::{
-    EnvironmentId, ExecutionHistoryEntry, MockServer, MockTransactionLog, WorkspaceId,
-};
-use spanbay_store::{Db, workspace};
+use spanbay_model::{EnvironmentId, MockServer, MockTransactionLog, WorkspaceId};
+use spanbay_store::workspace;
 use spanbay_workbench::mock::routes::{
     mock_route_from_exchange, mock_route_from_log, mock_routes_from_recordings,
 };
 use spanbay_workbench::mock::{
-    HISTORY_QUEUE_CAPACITY, MockDataResetError, MockHistoryWriter, MockServerManager,
-    MockSubscribeError, TransferError, export_json, import_mockoon_environment, parse_export,
-    reissue_ids, strip_literal_credentials, with_environment,
+    MockDataResetError, MockServerManager, MockSubscribeError, TransferError, export_json,
+    import_mockoon_environment, parse_export, reissue_ids, strip_literal_credentials,
+    with_environment,
 };
 
 use super::factory_service::{first_free_port, mock_server_new, port_is_bindable};
 use super::validation_service::{self, first_issue_error};
 use super::{
-    AppState, MockExportSaveResult, MockImportResultDto, MockLiveDataDto, MockRecordingRoutesDto,
-    MockRecordingStatusDto, MockServerStatusDto, MockoonImportResultDto, current_time_ms,
-    deleted_or_not_found, ensure_workspace_exists,
+    MockExportSaveResult, MockImportResultDto, MockLiveDataDto, MockRecordingRoutesDto,
+    MockRecordingStatusDto, MockServerStatusDto, MockoonImportResultDto, deleted_or_not_found,
+    ensure_workspace_exists,
 };
 
 /// Rejects mock servers with blank IDs/names, invalid ports, routes, statuses or latencies
@@ -136,7 +135,7 @@ pub fn mock_server_save_impl(
             bound.port()
         )));
     }
-    server.updated_at_ms = current_time_ms();
+    server.updated_at_ms = time::now_ms();
 
     state.db().write(|tx| -> Result<(), AppError> {
         ensure_workspace_exists(tx, server.workspace_id.as_str())?;
@@ -360,7 +359,7 @@ pub fn mock_server_import_mockoon_impl(
     let workspace_id = WorkspaceId::new(&workspace_id)?;
     let (mut server, warnings) =
         import_mockoon_environment(&workspace_id, &json_text).map_err(AppError::validation)?;
-    server.updated_at_ms = current_time_ms();
+    server.updated_at_ms = time::now_ms();
 
     state.db().write(|tx| -> Result<(), AppError> {
         ensure_workspace_exists(tx, workspace_id.as_str())?;
@@ -386,8 +385,8 @@ pub fn mock_openapi_import_impl(
     server.name = generated.name;
     server.endpoint_prefix = generated.endpoint_prefix;
     server.routes = generated.routes;
-    reissue_ids(&mut server, prefixed_uuid_id);
-    server.updated_at_ms = current_time_ms();
+    reissue_ids(&mut server, prefixed_uuid);
+    server.updated_at_ms = time::now_ms();
     validate_mock_server(&server)?;
     state
         .db()
@@ -453,10 +452,10 @@ pub(crate) fn mock_server_duplicate_with(
             .collect();
         (names, workspace::list_mock_server_ports(&store)?)
     };
-    reissue_ids(&mut copy, prefixed_uuid_id);
+    reissue_ids(&mut copy, prefixed_uuid);
     copy.name = copy_name(&copy.name, &names);
     copy.port = first_free_port(copy.port, &ports, is_bindable)?;
-    copy.updated_at_ms = current_time_ms();
+    copy.updated_at_ms = time::now_ms();
     validate_mock_server(&copy)?;
 
     state
@@ -537,7 +536,7 @@ pub fn mock_server_export_save_to_path_impl(
     } else {
         strip_literal_credentials(&mut servers)
     };
-    let json = export_json(servers, current_time_ms())?;
+    let json = export_json(servers, time::now_ms())?;
     write_private_file(&path, json)
         .map_err(|error| AppError::io(format!("failed to write mock server export: {error}")))?;
     state.note_user_file(&path);
@@ -644,9 +643,9 @@ pub(crate) fn mock_server_import_json_with(
     state.db().write(|tx| -> Result<(), AppError> {
         ensure_workspace_exists(tx, workspace_id.as_str())?;
         let mut ports = workspace::list_mock_server_ports(tx)?;
-        let now = current_time_ms();
+        let now = time::now_ms();
         for server in &mut servers {
-            server.id = prefixed_uuid_id("mock");
+            server.id = prefixed_uuid("mock");
             server.workspace_id = workspace_id.clone();
             server.updated_at_ms = now;
             if ports.contains(&server.port) {
@@ -682,127 +681,4 @@ pub(crate) fn mock_server_import_json_with(
     state.sync.notify_changed();
 
     Ok(MockImportResultDto { servers, warnings })
-}
-
-/// Builds the store-backed mock hit history writer (one connection borrow per batch).
-///
-/// # Errors
-/// Returns an I/O error if the writer thread cannot be spawned.
-pub(crate) fn mock_history_writer(db: Db) -> std::io::Result<MockHistoryWriter> {
-    MockHistoryWriter::spawn(HISTORY_QUEUE_CAPACITY, move |rows| {
-        persist_mock_history_rows(&db, rows);
-    })
-}
-
-/// Writes one batch of mock hits in one transaction, skipping rows whose workspace was deleted
-/// meanwhile. Failures are logged and dropped so history never disturbs mock serving.
-fn persist_mock_history_rows(db: &Db, rows: &[ExecutionHistoryEntry]) {
-    let result = db.write(|tx| {
-        let mut known: Vec<(&WorkspaceId, bool)> = Vec::new();
-        for row in rows {
-            if known.iter().all(|(id, _)| *id != &row.workspace_id) {
-                let exists = workspace::get_workspace(tx, &row.workspace_id)
-                    .ok()
-                    .flatten()
-                    .is_some();
-                known.push((&row.workspace_id, exists));
-            }
-        }
-        let is_live = |row: &ExecutionHistoryEntry| {
-            known
-                .iter()
-                .any(|(id, exists)| *exists && *id == &row.workspace_id)
-        };
-        if rows.iter().all(is_live) {
-            workspace::save_execution_history_batch(
-                tx,
-                rows,
-                workspace::HISTORY_RETENTION_PER_WORKSPACE,
-            )
-        } else {
-            let live: Vec<ExecutionHistoryEntry> =
-                rows.iter().filter(|row| is_live(row)).cloned().collect();
-            workspace::save_execution_history_batch(
-                tx,
-                &live,
-                workspace::HISTORY_RETENTION_PER_WORKSPACE,
-            )
-        }
-    });
-    if let Err(error) = result {
-        log_line(
-            LogLevel::Warn,
-            "mock.history",
-            &format!("could not record {} mock hits: {error}", rows.len()),
-        );
-    }
-}
-
-#[cfg(test)]
-mod history_writer_tests {
-    use spanbay_model::HistoryFilter;
-    use spanbay_model::models::{HistorySource, Request, Workspace};
-
-    use super::*;
-
-    #[test]
-    fn mock_history_writer_persists_live_workspaces_and_skips_deleted_ones() {
-        let db = Db::open_in_memory().unwrap();
-        db.write(|tx| workspace::save_workspace(tx, &Workspace::new("ws_mock", "Mock").unwrap()))
-            .unwrap();
-        let writer = mock_history_writer(db.clone()).unwrap();
-        let mk_row = |ws: &str, n: usize| {
-            let req = Request::new(
-                format!("req_{n}"),
-                ws,
-                format!("GET /n{n}"),
-                format!("http://127.0.0.1:4010/n{n}"),
-            )
-            .unwrap();
-            let mut row = ExecutionHistoryEntry::from_success(
-                format!("hist_mock_{n}"),
-                &req,
-                None,
-                200,
-                "OK",
-                format!("http://127.0.0.1:4010/n{n}"),
-                1,
-                "ok",
-                2,
-                1,
-                format!("2026-01-01T00:00:{:02}Z", n % 60),
-            )
-            .unwrap();
-            row.request_id = None;
-            row.source = HistorySource::Mock;
-            row.source_name = "Orders mock".into();
-            row.source_id = "mock_flow".into();
-            row
-        };
-        writer.submit(mk_row("ws_gone", 1));
-        for n in 2..=151 {
-            writer.submit(mk_row("ws_mock", n));
-        }
-        writer.flush();
-        let live = workspace::query_execution_history(
-            &db.conn().unwrap(),
-            "ws_mock",
-            &HistoryFilter::default(),
-            200,
-            None,
-        )
-        .unwrap()
-        .entries;
-        let gone = workspace::query_execution_history(
-            &db.conn().unwrap(),
-            "ws_gone",
-            &HistoryFilter::default(),
-            200,
-            None,
-        )
-        .unwrap()
-        .entries;
-        assert_eq!(live.len(), 150);
-        assert!(gone.is_empty());
-    }
 }

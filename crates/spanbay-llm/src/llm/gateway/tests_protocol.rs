@@ -9,8 +9,11 @@ use spanbay_store::write;
 
 use super::tests::{Canned, Fake, Harness, Reply, TOKEN, canned_json, canned_sse, sse_bytes};
 use super::tests_pipeline::{request_of, send, upstream};
-use crate::llm::store::{self, ModelSource, ProviderModel};
 use crate::llm::wire::Protocol;
+use crate::llm::{
+    records::{ModelSource, ProviderModel},
+    store,
+};
 
 const CHAT: Protocol = Protocol::OpenaiChat;
 const RESP: Protocol = Protocol::OpenaiResponses;

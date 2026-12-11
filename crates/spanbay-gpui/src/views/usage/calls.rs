@@ -7,6 +7,7 @@ use gpui_kit::{
 use spanbay_desktop::core::model::settings::limits::{
     CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, LOG_MAX_DAYS, LOG_MAX_ROWS,
 };
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::format_local_time;
 
 use crate::ui::{
@@ -76,7 +77,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
         .child(
             btn_ghost(
                 "usage-clr-logs",
-                crate::ui::Tr(view.lang).usage().usage_calls_clear_logs(),
+                Tr(view.lang).usage().usage_calls_clear_logs(),
             )
             .icon(icon_xs(UiIcon::Trash))
             .on_click(cx.listener(|this, _, _, cx| this.open_clear_logs_modal(cx))),
@@ -84,31 +85,16 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
 
     let mut table = v_col().w_full().gap(px(4.0)).child(table_header(
         &[
-            (crate::ui::Tr(view.lang).usage().log_col_time(), Some(74.0)),
+            (Tr(view.lang).usage().log_col_time(), Some(74.0)),
             (
-                crate::ui::Tr(view.lang).usage().usage_calls_source_client(),
+                Tr(view.lang).usage().usage_calls_source_client(),
                 Some(150.0),
             ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_calls_model_route(),
-                None,
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().log_status_group(),
-                Some(110.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_calls_ttft_total(),
-                Some(110.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_calls_in_out(),
-                Some(108.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_kpi_cost(),
-                Some(78.0),
-            ),
+            (Tr(view.lang).usage().usage_calls_model_route(), None),
+            (Tr(view.lang).usage().log_status_group(), Some(110.0)),
+            (Tr(view.lang).usage().usage_calls_ttft_total(), Some(110.0)),
+            (Tr(view.lang).usage().usage_calls_in_out(), Some(108.0)),
+            (Tr(view.lang).usage().usage_kpi_cost(), Some(78.0)),
         ],
         cx,
     ));
@@ -116,10 +102,8 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
     if rows.is_empty() {
         table = table.child(empty_state(
             UiIcon::Usage,
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_calls_no_matching_call_logs(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).usage().usage_calls_no_matching_call_logs(),
+            Tr(view.lang)
                 .usage()
                 .usage_calls_adjust_filters_above_or_send(),
             cx,
@@ -142,10 +126,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
             let failover = is_failed_over(row);
             let (st_label, st_tone) = if row.outcome == "canceled" {
                 (
-                    crate::ui::Tr(view.lang)
-                        .usage()
-                        .log_flag_canceled()
-                        .to_owned(),
+                    Tr(view.lang).usage().log_flag_canceled().to_owned(),
                     Tone::Neutral,
                 )
             } else if failover && row.status >= 200 && row.status < 300 {
@@ -153,17 +134,13 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
                     format!(
                         "{} · {}",
                         row.status,
-                        crate::ui::Tr(view.lang).usage().usage_calls_failover()
+                        Tr(view.lang).usage().usage_calls_failover()
                     ),
                     Tone::Warning,
                 )
             } else if row.status >= 200 && row.status < 300 {
                 let extra = if row.finish_reason.as_deref() == Some("tool_calls") {
-                    format!(
-                        "{} · {}",
-                        row.status,
-                        crate::ui::Tr(view.lang).common().cap_tools()
-                    )
+                    format!("{} · {}", row.status, Tr(view.lang).common().cap_tools())
                 } else {
                     row.status.to_string()
                 };
@@ -172,10 +149,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
                 (row.status.to_string(), Tone::Danger)
             } else {
                 (
-                    crate::ui::Tr(view.lang)
-                        .common()
-                        .banner_tone_bad()
-                        .to_owned(),
+                    Tr(view.lang).common().banner_tone_bad().to_owned(),
                     Tone::Danger,
                 )
             };
@@ -296,7 +270,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
             ))
     });
 
-    let u_tr = crate::ui::Tr(view.lang).usage();
+    let u_tr = Tr(view.lang).usage();
     let mut active_filter_tags: Vec<String> = Vec::new();
     if view.range != RangePreset::Day7 {
         active_filter_tags.push(view.range.short_label(view.lang).to_owned());

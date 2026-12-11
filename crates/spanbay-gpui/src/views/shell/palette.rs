@@ -16,9 +16,10 @@ use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::tr as tr_lang;
 use spanbay_desktop::shortcuts::ShortcutOs;
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine};
 
-use crate::app::actions::{PaletteConfirm, PaletteDismiss, PaletteNext, PalettePrev, contexts};
+use crate::app::actions::{PaletteConfirm, PaletteDismiss, PaletteNext, PalettePrev};
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, card, h_row,

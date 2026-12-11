@@ -103,7 +103,6 @@ pub use sessions::{
 };
 #[cfg(test)]
 pub(crate) use sessions::{agent_session_delete_message_preview_impl, agent_session_set_head_impl};
-pub use spanbay_model::agent::{MessageContextRef, context_block_label, user_visible_text};
 pub(crate) use subagent::run_subagent;
 pub use task_recovery::agent_task_node_recover_impl;
 pub use title::agent_session_generate_title_impl;

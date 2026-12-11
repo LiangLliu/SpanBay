@@ -11,6 +11,7 @@ use spanbay_desktop::core::model::items::{
     MockServer, MockTransactionLog,
 };
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{EditorState, InputState, Tone, UniformListScrollHandle};
 
@@ -65,7 +66,7 @@ impl MockSubTab {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let m = crate::ui::Tr(lang).mock();
+        let m = Tr(lang).mock();
         match self {
             Self::Routes => m.tab_routes(),
             Self::Data => m.tab_data(),

@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::SyncFolderKind;
 use spanbay_desktop::core::sync::SyncKind;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Disableable as _, ScrollableElement as _, Tone, alert_banner, badge, btn_danger, btn_primary,
@@ -488,10 +489,10 @@ fn sync_kind_label(
     kind: SyncKind,
     lang: spanbay_desktop::core::model::settings::Language,
 ) -> &'static str {
-    let s = crate::ui::Tr(lang).settings();
+    let s = Tr(lang).settings();
     match kind {
-        SyncKind::AppGlobals => crate::ui::Tr(lang).environments().sidebar_global_vault(),
-        SyncKind::GlobalProfile => crate::ui::Tr(lang).environments().sidebar_global_profiles(),
+        SyncKind::AppGlobals => Tr(lang).environments().sidebar_global_vault(),
+        SyncKind::GlobalProfile => Tr(lang).environments().sidebar_global_profiles(),
         SyncKind::Workspace => s.sync_kind_workspace(),
         SyncKind::Collection => s.sync_kind_collection(),
         SyncKind::LooseRequests => s.sync_kind_loose_requests(),

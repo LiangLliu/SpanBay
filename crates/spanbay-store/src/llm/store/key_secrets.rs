@@ -6,12 +6,13 @@
 
 use rusqlite::{Connection, Row};
 
-use super::ProviderKey;
+use spanbay_base::secrets::SecretRef;
+use spanbay_llm_domain::llm::records::ProviderKey;
+
 use super::keys::{KEY_SELECT_COLUMNS, get_key, key_from_row};
 use crate::secrets;
 use crate::workspace;
 use crate::{StorageError, Tx};
-use spanbay_base::secrets::SecretRef;
 
 /// A key with its secrets loaded, for routing and sync only: it is never serialized and prints
 /// `***`, so a stray `{:?}` or a DTO cannot leak a secret.

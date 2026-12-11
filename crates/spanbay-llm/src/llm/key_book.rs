@@ -14,7 +14,7 @@
 //! * rejected credential or region: 30 min (cleared when the key is replaced or the user clears
 //!   it; a passing key test does not clear it);
 //! * anything else (a model-level refusal, 5xx, 408, transport): no key cooldown (the circuit
-//!   handles it). The rule is [`crate::llm::failover::Failure::key_rest`].
+//!   handles it). The rule is [`crate::llm::failure::Failure::key_rest`].
 //! * success: the key's streak and cooldown and the rest of that model are cleared.
 //!
 //! The streak resets 10 min after the last failure. Last error and last use are recorded whether
@@ -26,12 +26,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::llm::failover::{FailureObservation, FailureScope, KeyRest};
-use crate::llm::failure::FailureKind;
-use crate::llm::runtime::now_ms;
-use crate::llm::store::KeyStrategy;
-use crate::llm::upstream::AttemptError;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_base::time::now_ms;
+
+use crate::llm::failure::FailureKind;
+use crate::llm::failure::{FailureObservation, FailureScope, KeyRest};
+use crate::llm::providers::KeyStrategy;
+use crate::llm::upstream::AttemptError;
 
 /// First rest after a 429 without `Retry-After`; doubles per consecutive failure.
 const RATE_LIMIT_BASE: Duration = Duration::from_secs(30);
@@ -239,7 +240,7 @@ impl KeyBook {
     }
 
     /// Records a failed call of the key for `model`: the last error always, a rest when
-    /// `cooldown` is on and the failure earns one ([`crate::llm::failover::Failure::key_rest`]).
+    /// `cooldown` is on and the failure earns one ([`crate::llm::failure::Failure::key_rest`]).
     /// A rate limit rests the key for `model` only; an account-level failure (quota, rejected
     /// credential, region) rests the whole key. Returns whether the key's run state changed (its
     /// own cooldown or that model's rest started or moved).

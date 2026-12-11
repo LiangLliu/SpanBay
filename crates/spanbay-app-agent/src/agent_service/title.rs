@@ -12,12 +12,13 @@
 
 use std::time::Duration;
 
-use spanbay_agent::agent::model::{AgentEvent, AgentRole, AgentTarget};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_llm::llm::client::{CallMeta, CallPurpose, ChatTarget};
 use spanbay_llm::llm::hub::HubRequest;
+use spanbay_model::agent::{AgentEvent, AgentRole, AgentTarget};
 use spanbay_store::agent;
 
 use super::host::blocking;
@@ -201,7 +202,7 @@ pub async fn agent_session_generate_title_impl(
         session.title = title_save;
         session.title_locked = true;
         if changed {
-            session.updated_at_ms = current_time_ms();
+            session.updated_at_ms = time::now_ms();
         }
         state
             .db()
@@ -251,7 +252,7 @@ async fn lock_provisional_title(
     .await?
 }
 
-fn extract_prompt_for_title(messages: &[spanbay_agent::agent::model::AgentMessage]) -> String {
+fn extract_prompt_for_title(messages: &[spanbay_model::agent::AgentMessage]) -> String {
     let mut user_text = String::new();
     let mut context_label: Option<String> = None;
     for msg in messages {

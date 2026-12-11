@@ -1,8 +1,8 @@
 use serde_json::json;
 use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::records::StatusClass;
 
 use super::*;
-use crate::llm::store::StatusClass;
 use crate::llm::store::test_support::{capture, connection, delta, entry, rows, seed, write};
 
 fn no_prune_limits() -> PruneLimits {

@@ -13,16 +13,16 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::model::{
+use spanbay_agent::agent::tools::{
+    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
+};
+use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{
     AgentEvent, AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, downstream_dependents,
     validate_task_graph_dependencies,
 };
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
-};
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_base::error::AppError;
 use spanbay_store::agent;
 
 /// The tool's function name.
@@ -94,7 +94,7 @@ fn validate(arguments: &Value) -> Result<Vec<AgentTodoItem>, AppError> {
             )));
         }
         let id = match item.id.as_deref().map(str::trim) {
-            Some("") | None => prefixed_uuid_id("td"),
+            Some("") | None => prefixed_uuid("td"),
             Some(id) if id.chars().count() > MAX_ID_CHARS => {
                 return Err(AppError::validation(format!(
                     "todos[{index}].id is longer than {MAX_ID_CHARS} characters"
@@ -319,12 +319,13 @@ impl AgentTool for TodoWriteTool {
 mod tests {
     use serde_json::json;
 
+    use spanbay_agent::agent::tools::TestParts;
+    use spanbay_app_state::AppState;
+    use spanbay_base::cancel::CancelToken;
+    use spanbay_model::agent::AgentSessionInput;
+
     use super::*;
     use crate::agent_service::agent_session_create_impl;
-    use spanbay_agent::agent::model::AgentSessionInput;
-    use spanbay_agent::agent::tools::TestParts;
-    use spanbay_app::app::AppState;
-    use spanbay_base::cancel::CancelToken;
 
     fn item(content: &str, status: &str) -> Value {
         json!({"content": content, "status": status})
@@ -465,7 +466,7 @@ mod tests {
 
     async fn ctx_gone(
         tool: &TodoWriteTool,
-        state: &spanbay_app::app::AppState,
+        state: &spanbay_app_state::AppState,
         settings: &spanbay_model::settings::Settings,
         cancel: &CancelToken,
         parts: &TestParts,

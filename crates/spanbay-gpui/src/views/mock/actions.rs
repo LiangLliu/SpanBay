@@ -14,6 +14,8 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::mock::routes::mock_server_add_route;
 use spanbay_desktop::core::model::events::MockLogEvent;
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::streams::channel_sink;
 
 use super::state::{MockModal, MockView};
@@ -55,7 +57,7 @@ impl MockView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = crate::ui::resolve_language(settings.general.language);
+        self.lang = resolve_language(settings.general.language);
         crate::ui::sync_editors_tab_size(
             &[
                 &self.resp_body_editor,
@@ -70,8 +72,7 @@ impl MockView {
     }
 
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let expected_ws = ws_id.clone();
         self.reload_task = Some(spawn_blocking_into(
             cx,
@@ -257,7 +258,7 @@ impl MockView {
         let first_port = settings_get_impl(runtime(cx).state()).mock.first_port;
         let used_ports: Vec<u16> = self.servers.iter().map(|s| s.port).collect();
         let next_port = suggest_next_mock_port(&used_ports, first_port);
-        let default_name = crate::ui::Tr(self.lang).mock().actions_local_mock(idx);
+        let default_name = Tr(self.lang).mock().actions_local_mock(idx);
         let name_fh = self.new_srv_name_input.read(cx).focus_handle(cx);
         let port_fh = self.new_srv_port_input.read(cx).focus_handle(cx);
         if self.active_modal.is_none() {
@@ -336,7 +337,7 @@ impl MockView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_created_mock_server()
                                 .to_owned(),
@@ -394,7 +395,7 @@ impl MockView {
                             this.attach_live_server(&sid_ret, cx);
                             this.status_msg = Some((
                                 Tone::Success,
-                                crate::ui::Tr(this.lang)
+                                Tr(this.lang)
                                     .mock()
                                     .actions_mock_server_started()
                                     .to_owned(),
@@ -404,7 +405,7 @@ impl MockView {
                             this.live_data = None;
                             this.status_msg = Some((
                                 Tone::Neutral,
-                                crate::ui::Tr(this.lang)
+                                Tr(this.lang)
                                     .mock()
                                     .actions_mock_server_stopped()
                                     .to_owned(),
@@ -436,7 +437,7 @@ impl MockView {
                         this.pending_sync = true;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_duplicated_mock_server()
                                 .to_owned(),
@@ -469,7 +470,7 @@ impl MockView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_deleted_mock_server()
                                 .to_owned(),
@@ -496,7 +497,7 @@ impl MockView {
                         this.statuses.insert(st.server_id.clone(), st);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_reset_counters_and_sequence_cursors()
                                 .to_owned(),
@@ -560,13 +561,9 @@ impl MockView {
                         this.status_msg = Some((
                             Tone::Accent,
                             if rec.enabled {
-                                crate::ui::Tr(this.lang)
-                                    .mock()
-                                    .actions_proxy_recording_started()
+                                Tr(this.lang).mock().actions_proxy_recording_started()
                             } else {
-                                crate::ui::Tr(this.lang)
-                                    .mock()
-                                    .actions_proxy_recording_stopped()
+                                Tr(this.lang).mock().actions_proxy_recording_stopped()
                             }
                             .to_owned(),
                         ));

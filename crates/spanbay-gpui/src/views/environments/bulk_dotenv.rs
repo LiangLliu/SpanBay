@@ -11,6 +11,7 @@ use gpui_kit::{
 
 use spanbay_desktop::core::model::EnvironmentVariable;
 use spanbay_desktop::dotenv::{diff_dotenv, format_dotenv, parse_dotenv};
+use spanbay_desktop::i18n::Tr;
 
 use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
 use crate::ui::{
@@ -188,7 +189,7 @@ impl EnvironmentsView {
         self.dotenv_mode = false;
         self.status_msg = Some((
             Tone::Success,
-            crate::ui::Tr(self.lang)
+            Tr(self.lang)
                 .environments()
                 .vars_dotenv_applied()
                 .to_owned(),
@@ -203,7 +204,7 @@ pub fn render_bulk_dotenv_editor(
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let empty = DotenvPreview::default();
     let preview = view
         .dotenv_preview
@@ -288,11 +289,12 @@ pub fn render_bulk_dotenv_editor(
             .justify_end()
             .gap(px(8.0))
             .child(
-                btn_secondary("dotenv-cancel", crate::ui::Tr(view.lang).common().cancel())
-                    .on_click(cx.listener(|this, _, _, cx| {
+                btn_secondary("dotenv-cancel", Tr(view.lang).common().cancel()).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.dotenv_mode = false;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
             .child(
                 btn_primary("dotenv-apply", ev.vars_dotenv_apply())

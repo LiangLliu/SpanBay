@@ -13,7 +13,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-pub use spanbay_model::agent::ledger::{LedgerEntry, LedgerKind};
+use spanbay_model::agent::ledger::{LedgerEntry, LedgerKind};
 
 use serde::{Deserialize, Serialize};
 

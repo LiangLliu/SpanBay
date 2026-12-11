@@ -8,7 +8,7 @@ use super::http::{list_model_ids, list_protocol, read_capped};
 use super::{Ctx, Outcome, chat, fail, pass, rejected, set_tokens, user_request};
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::HubRequest;
-use crate::llm::store::ProbeResult;
+use crate::llm::probe::ProbeResult;
 use crate::llm::upstream::AttemptError;
 use crate::llm::wire::{models_url, request_headers};
 

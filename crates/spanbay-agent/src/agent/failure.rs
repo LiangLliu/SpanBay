@@ -5,7 +5,7 @@
 //! matches on error text. The class rides on `AgentEvent::Error`, on the run summary
 //! and on the stored assistant message.
 
-pub use spanbay_model::agent::failure::{AgentFailure, AgentFailureKind, AgentFailureTarget};
+use spanbay_model::agent::failure::{AgentFailure, AgentFailureKind, AgentFailureTarget};
 
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::client::{AttemptSummary, ChatErrorKind};

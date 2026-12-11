@@ -5,7 +5,8 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::current_time_ms;
+use spanbay_desktop::core::time;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::format_local_date;
 
 use crate::ui::{
@@ -40,15 +41,15 @@ fn render_filter_bar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElemen
     let p = palette(cx);
     let lang = view.lang;
     let entity = cx.entity().clone();
-    let now = current_time_ms();
+    let now = time::now_ms();
     let (from_ms, to_ms, _) = view.range.bounds(now);
     let date_span = if view.range == RangePreset::All {
-        crate::ui::Tr(lang)
+        Tr(lang)
             .usage()
             .usage_overview_all_recorded_time()
             .to_owned()
     } else {
-        crate::ui::Tr(lang)
+        Tr(lang)
             .usage()
             .usage_overview_date_range(format_local_date(from_ms), format_local_date(to_ms))
     };
@@ -61,7 +62,7 @@ fn render_filter_bar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElemen
             "usage-range-trigger",
             format!(
                 "{} {}",
-                crate::ui::Tr(lang).usage().usage_overview_range(),
+                Tr(lang).usage().usage_overview_range(),
                 view.range.short_label(lang)
             ),
             view.range != RangePreset::Day7,
@@ -105,16 +106,11 @@ fn render_filter_bar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElemen
         .map(|id| {
             format!(
                 "{} {}",
-                crate::ui::Tr(view.lang).usage().usage_dim_client(),
+                Tr(view.lang).usage().usage_dim_client(),
                 view.client_name(id)
             )
         })
-        .unwrap_or_else(|| {
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_overview_client_all()
-                .to_owned()
-        });
+        .unwrap_or_else(|| Tr(view.lang).usage().usage_overview_client_all().to_owned());
     let client_pop = popover("usage-client-pop")
         .anchor(Anchor::TopLeft)
         .trigger(select_pill(
@@ -184,16 +180,11 @@ fn render_filter_bar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElemen
         .map(|id| {
             format!(
                 "{} {}",
-                crate::ui::Tr(view.lang).usage().usage_dim_key(),
+                Tr(view.lang).usage().usage_dim_key(),
                 view.key_name(id)
             )
         })
-        .unwrap_or_else(|| {
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_overview_key_all()
-                .to_owned()
-        });
+        .unwrap_or_else(|| Tr(view.lang).usage().usage_overview_key_all().to_owned());
     let key_pop = popover("usage-key-pop")
         .anchor(Anchor::TopLeft)
         .trigger(select_pill(
@@ -259,7 +250,7 @@ fn render_filter_bar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElemen
         .children(has_filter.then(|| {
             btn_ghost(
                 "usage-reset-flt",
-                crate::ui::Tr(view.lang).usage().usage_overview_reset(),
+                Tr(view.lang).usage().usage_overview_reset(),
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.clear_filters(window, cx);
@@ -304,7 +295,7 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
             .usage()
             .usage_overview_model_s_unpriced(unpriced)
     } else {
-        crate::ui::Tr(view.lang)
+        Tr(view.lang)
             .usage()
             .usage_overview_estimated_from_local_catalog()
             .to_owned()
@@ -332,11 +323,11 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
         (Some(_), Some(e2e)) => crate::ui::tr(cx)
             .usage()
             .usage_overview_avg_ttft_e2e(fmt_latency(e2e)),
-        (None, Some(_)) => crate::ui::Tr(view.lang)
+        (None, Some(_)) => Tr(view.lang)
             .usage()
             .usage_overview_avg_end_to_end()
             .to_owned(),
-        _ => crate::ui::Tr(view.lang)
+        _ => Tr(view.lang)
             .usage()
             .usage_overview_no_latency_samples()
             .to_owned(),
@@ -348,11 +339,10 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
             v_col()
                 .gap(px(4.0))
                 .child(
-                    div().text_xs().text_color(to_hsla(p.muted)).child(
-                        crate::ui::Tr(view.lang)
-                            .usage()
-                            .usage_overview_estimated_cost(),
-                    ),
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(Tr(view.lang).usage().usage_overview_estimated_cost()),
                 )
                 .child(
                     div()
@@ -382,9 +372,7 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
         )
     } else {
         kpi_card(
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_overview_estimated_cost(),
+            Tr(view.lang).usage().usage_overview_estimated_cost(),
             cost_val,
             Some(SharedString::from(cost_sub)),
             cx,
@@ -395,7 +383,7 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
         .w_full()
         .gap(px(10.0))
         .child(kpi_card(
-            crate::ui::Tr(view.lang).usage().usage_kpi_calls(),
+            Tr(view.lang).usage().usage_kpi_calls(),
             fmt_compact(totals.requests),
             Some(SharedString::from(calls_sub)),
             cx,
@@ -408,7 +396,7 @@ fn render_kpi_grid(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement 
             cx,
         ))
         .child(kpi_card(
-            crate::ui::Tr(view.lang).usage().usage_kpi_latency(),
+            Tr(view.lang).usage().usage_kpi_latency(),
             lat_val,
             Some(SharedString::from(lat_sub)),
             cx,

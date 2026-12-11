@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use gpui_kit::{App, Context, Task, WeakEntity, Window};
-use spanbay_desktop::core::agent::model::{FileChangeStatus, NodeRecoveryAction};
 use spanbay_desktop::core::app::{
     agent_change_diff_impl, agent_change_keep_impl, agent_change_net_diff_impl,
     agent_change_undo_impl, agent_changes_list_impl, agent_process_kill_impl,
@@ -11,8 +10,10 @@ use spanbay_desktop::core::app::{
     agent_session_latest_topology_impl, agent_session_run_history_impl,
     agent_task_node_recover_impl, agent_tool_output_read_impl,
 };
+use spanbay_desktop::core::model::agent::{FileChangeStatus, NodeRecoveryAction};
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::state::ExecutionGraphLayout;
+use spanbay_desktop::state::clean_tool_output_for_modal;
 
 use crate::bridge::{TaskBag, spawn_blocking_into};
 use crate::ui::Tone;
@@ -84,8 +85,7 @@ impl WorkflowMonitorModal {
             move |state| agent_tool_output_read_impl(state, &sid, &call_id, 0, 32_768),
             move |this, res, cx| match res {
                 Ok(page) => {
-                    let cleaned =
-                        spanbay_desktop::state::clean_tool_output_for_modal(&name, &page.text);
+                    let cleaned = clean_tool_output_for_modal(&name, &page.text);
                     this.full_output_dialog = Some((name.clone(), cleaned));
                     cx.notify();
                 }

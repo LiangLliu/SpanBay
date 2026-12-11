@@ -9,10 +9,11 @@
 use std::path::Path;
 
 use spanbay_agent::agent::instructions::{SelectedInstructions, select, trust_digest};
-use spanbay_agent::agent::model::AgentFolderTrust;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::normalize_display_path;
+use spanbay_base::time;
+use spanbay_model::agent::AgentFolderTrust;
 use spanbay_store::agent;
 
 /// The canonical key of a folder; a path that no longer exists keeps the text it was given so
@@ -47,9 +48,9 @@ pub fn agent_folder_trust_set_impl(
     } else {
         None
     };
-    Ok(state.db().write(|tx| {
-        agent::folder_trust_set(tx, &key, trusted, hash.as_deref(), current_time_ms())
-    })?)
+    Ok(state
+        .db()
+        .write(|tx| agent::folder_trust_set(tx, &key, trusted, hash.as_deref(), time::now_ms()))?)
 }
 
 /// Forgets the answer for `path` (Settings "Revoke"); the folder is untrusted again and asks

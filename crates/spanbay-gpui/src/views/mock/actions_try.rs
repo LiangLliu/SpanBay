@@ -2,15 +2,16 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{
     ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft_impl, settings_get_impl,
 };
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::mock::routes::mock_route_test_request;
 use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::{
     AuthConfig, HttpMethod, KeyValue, NetworkOptions, ProtocolKind, RequestBody,
 };
+use spanbay_desktop::i18n::Tr;
 
 use super::state::{MockHandoff, MockSubTab, MockView};
 use crate::bridge::runtime;
@@ -45,7 +46,7 @@ impl MockView {
         if !self.is_running(&srv.id) {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .mock()
                     .actions_try_start_the_mock_server_before()
                     .to_owned(),
@@ -121,7 +122,7 @@ impl MockView {
         if cb.url.trim().is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .mock()
                     .actions_try_enter_a_callback_url_first()
                     .to_owned(),
@@ -171,7 +172,7 @@ impl MockView {
                         };
                         this.status_msg = Some((
                             tone,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_try_callback_returned_ms(
                                     exec.status_code,
@@ -263,7 +264,7 @@ fn quick_draft_input(
     network_options: NetworkOptions,
 ) -> SaveRequestInput {
     SaveRequestInput {
-        id: prefixed_uuid_id("req"),
+        id: prefixed_uuid("req"),
         workspace_id,
         collection_id: None,
         folder_id: None,

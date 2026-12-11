@@ -3,57 +3,22 @@
 //! Single responsibility: decide which paths may be shown and how the OS is asked to show them.
 //! A path is allowed when it lies inside the data folder (logs, attachments, exports), the sync
 //! folder, a configured skills folder, the folder a chat is bound to, or is a file the user
-//! chose in a save dialog and the core wrote ([`AppStateInner::note_user_file`]). The path is
+//! chose in a save dialog and the core wrote (`AppStateInner::note_user_file`). The path is
 //! resolved first (symbolic links and `..` included), so a link inside an allowed folder cannot
 //! lead out of it. The OS is asked to *show* the item, never to open it: a file is selected in
 //! its folder, so nothing can be launched through this command.
 
-use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::{HostOs, expand_home};
 use spanbay_store::workspace;
 
-use super::{AppState, AppStateInner};
-
 /// Longest path accepted, in bytes.
 const MAX_PATH_BYTES: usize = 4096;
-
-/// Files the user saved that may be revealed; the oldest are forgotten first.
-const USER_FILES_KEPT: usize = 64;
-
-/// The files the user chose in a save dialog and the core wrote, newest last.
-#[derive(Debug, Default)]
-pub(crate) struct UserFiles(Mutex<VecDeque<PathBuf>>);
-
-impl UserFiles {
-    fn note(&self, path: PathBuf) {
-        let mut files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.retain(|known| known != &path);
-        if files.len() == USER_FILES_KEPT {
-            files.pop_front();
-        }
-        files.push_back(path);
-    }
-
-    fn snapshot(&self) -> Vec<PathBuf> {
-        let files = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        files.iter().cloned().collect()
-    }
-}
-
-impl AppStateInner {
-    /// Remembers a file the user chose in a save dialog and the core just wrote, so
-    /// `reveal_path` may show it ("Show in Finder" on the export toast).
-    pub(crate) fn note_user_file(&self, path: &Path) {
-        self.user_files
-            .note(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
-    }
-}
 
 /// The program and arguments that show `path` in the file manager of `os`. A folder is opened;
 /// a file is selected in its folder (macOS, Windows) or its folder is opened (Linux, which has
@@ -121,7 +86,7 @@ fn revealable_roots(state: &AppState) -> Result<Vec<PathBuf>, AppError> {
             .into_iter()
             .map(PathBuf::from),
     );
-    roots.extend(state.user_files.snapshot());
+    roots.extend(state.user_files());
     Ok(roots)
 }
 
@@ -334,13 +299,13 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         let path = |dir: &Path| dir.to_str().unwrap().to_owned();
-        crate::app::settings_update_impl(
+        spanbay_app_state::settings_update_impl(
             &state,
             spanbay_model::settings::SettingsSection::Sync,
             &json!({ "directory": path(&sync) }),
         )
         .unwrap();
-        crate::app::settings_update_impl(
+        spanbay_app_state::settings_update_impl(
             &state,
             spanbay_model::settings::SettingsSection::Ai,
             &json!({ "agent": { "skill_dirs": [path(&skills)] } }),
@@ -363,19 +328,5 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn the_user_file_list_forgets_the_oldest() {
-        let files = UserFiles::default();
-        for index in 0..=USER_FILES_KEPT {
-            files.note(PathBuf::from(format!("/f/{index}")));
-        }
-        let kept = files.snapshot();
-        assert_eq!(kept.len(), USER_FILES_KEPT);
-        assert_eq!(kept[0], PathBuf::from("/f/1"));
-        files.note(PathBuf::from("/f/1"));
-        assert_eq!(files.snapshot().last(), Some(&PathBuf::from("/f/1")));
-        assert_eq!(files.snapshot().len(), USER_FILES_KEPT);
     }
 }

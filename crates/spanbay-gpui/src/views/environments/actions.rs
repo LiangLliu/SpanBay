@@ -13,6 +13,8 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::factories::environment_new;
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
@@ -28,7 +30,7 @@ impl EnvironmentsView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = crate::ui::resolve_language(settings.general.language);
+        self.lang = resolve_language(settings.general.language);
         crate::ui::sync_editors_tab_size(
             &[&self.dotenv_editor, &self.import_editor],
             settings.editor.tab_size,
@@ -38,8 +40,7 @@ impl EnvironmentsView {
     }
 
     pub fn reload_all(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         self.reload_environments(ws_id.clone(), cx);
         self.reload_globals(ws_id.clone(), cx);
         self.reload_cookies(ws_id.clone(), cx);
@@ -164,9 +165,7 @@ impl EnvironmentsView {
 
     pub fn open_create_env_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.environments.len() + 1;
-        let default_name = crate::ui::Tr(self.lang)
-            .environments()
-            .actions_environment(n);
+        let default_name = Tr(self.lang).environments().actions_environment(n);
         self.new_env_name_input.update(cx, |s, cx| {
             s.set_value(default_name, window, cx);
             s.focus(window, cx);
@@ -181,7 +180,7 @@ impl EnvironmentsView {
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .actions_environment_name_cannot_be_blank()
                     .to_owned(),
@@ -199,11 +198,11 @@ impl EnvironmentsView {
         self.status_msg = Some((
             Tone::Success,
             if env_id.is_some() {
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .actions_set_as_active_workspace_environment()
             } else {
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .actions_cleared_active_workspace_environment()
             }
@@ -251,7 +250,7 @@ impl EnvironmentsView {
                         this.load_env_into_draft(&saved);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_created_environment()
                                 .to_owned(),
@@ -274,7 +273,7 @@ impl EnvironmentsView {
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .actions_environment_name_cannot_be_blank()
                     .to_owned(),
@@ -310,7 +309,7 @@ impl EnvironmentsView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_saved_environment()
                                 .to_owned(),
@@ -339,7 +338,7 @@ impl EnvironmentsView {
                         this.load_env_into_draft(&copy);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_duplicated_environment()
                                 .to_owned(),
@@ -395,7 +394,7 @@ impl EnvironmentsView {
                         this.load_env_into_draft(&restored);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_restored_deleted_environment()
                                 .to_owned(),
@@ -430,7 +429,7 @@ impl EnvironmentsView {
                     Ok(()) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_copied_secret_directly_to_clipboard()
                                 .to_owned(),
@@ -479,7 +478,7 @@ impl EnvironmentsView {
                     Ok(()) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_exported_environment_file()
                                 .to_owned(),
@@ -513,7 +512,7 @@ impl EnvironmentsView {
                         this.load_env_into_draft(&env);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_imported_environment()
                                 .to_owned(),

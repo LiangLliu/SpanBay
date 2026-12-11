@@ -20,6 +20,8 @@ use spanbay_desktop::shortcuts::{
     has_custom_override, shortcut_label,
 };
 use spanbay_desktop::state::NavModule;
+use spanbay_desktop::state::contains_ascii_case_insensitive;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, badge, btn_icon,
@@ -242,20 +244,12 @@ impl Render for ShortcutsOverlayView {
                             format_key_display(&active_raw, self.os)
                         };
                         if !query.is_empty()
-                            && !(crate::ui::contains_case_insensitive(
-                                spec.title(Language::ZhCn),
-                                query,
-                            ) || crate::ui::contains_case_insensitive(
-                                spec.title(Language::En),
-                                query,
-                            ) || crate::ui::contains_case_insensitive(
-                                spec.desc(Language::ZhCn),
-                                query,
-                            ) || crate::ui::contains_case_insensitive(
-                                spec.desc(Language::En),
-                                query,
-                            ) || crate::ui::contains_ascii_case_insensitive(spec.id, query)
-                                || crate::ui::contains_case_insensitive(&disp, query))
+                            && !(contains_case_insensitive(spec.title(Language::ZhCn), query)
+                                || contains_case_insensitive(spec.title(Language::En), query)
+                                || contains_case_insensitive(spec.desc(Language::ZhCn), query)
+                                || contains_case_insensitive(spec.desc(Language::En), query)
+                                || contains_ascii_case_insensitive(spec.id, query)
+                                || contains_case_insensitive(&disp, query))
                         {
                             continue;
                         }
@@ -306,9 +300,9 @@ impl Render for ShortcutsOverlayView {
                         let en = (entry.label_fn)(tr_lang(Language::En).shell());
                         let disp = self.format_structural_keys(entry);
                         if !query.is_empty()
-                            && !(crate::ui::contains_case_insensitive(zh, query)
-                                || crate::ui::contains_case_insensitive(en, query)
-                                || crate::ui::contains_case_insensitive(&disp, query))
+                            && !(contains_case_insensitive(zh, query)
+                                || contains_case_insensitive(en, query)
+                                || contains_case_insensitive(&disp, query))
                         {
                             continue;
                         }

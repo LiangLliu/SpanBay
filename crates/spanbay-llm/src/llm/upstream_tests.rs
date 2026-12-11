@@ -11,8 +11,9 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+use spanbay_model::phase::PhaseValue;
+
 use super::*;
-use crate::llm::capture::PhaseValue;
 use crate::llm::probe::test_support::{runtime, target};
 use crate::llm::runtime::LlmRuntime;
 

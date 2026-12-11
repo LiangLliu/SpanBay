@@ -5,13 +5,16 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
+
+use super::BalanceTarget;
 use super::error::BalanceError;
 use super::extract::{dig_decimal, dig_str};
-use super::fetch::{BalanceAuth, Fetched, Session, bearer};
+use super::fetch::{Fetched, Session, bearer};
 use super::gateway::{GatewayFacts, Wanted, read_facts};
 use super::report::{raw_of, seal, usd_of};
 use super::target::require_key;
-use super::{BalanceReport, BalanceScope, BalanceTarget, BalanceUnit};
 
 const SUBSCRIPTION_PATH: &str = "/v1/dashboard/billing/subscription";
 const USAGE_PATH: &str = "/v1/dashboard/billing/usage";

@@ -1,13 +1,18 @@
 //! Optimistic versions (stale writes) and confirmed host changes of providers and keys.
 
+use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::{
+    providers::{Provider, SaveProviderOptions},
+    records::ProviderKey,
+};
+
 use super::{connection, key, single_endpoint_provider};
 use crate::llm::store::providers::save_provider_guarded;
 use crate::llm::store::{
-    Provider, ProviderKey, SaveProviderOptions, get_key, get_provider, reveal_key, save_key,
-    save_key_guarded, save_provider, save_provider_with, set_key_management_token,
+    get_key, get_provider, reveal_key, save_key, save_key_guarded, save_provider,
+    save_provider_with, set_key_management_token,
 };
 use crate::write;
-use spanbay_base::error::AppError;
 
 fn is_stale<T: std::fmt::Debug>(result: Result<T, crate::StorageError>) -> bool {
     matches!(result.map_err(AppError::from), Err(ref e @ AppError::Conflict { .. })

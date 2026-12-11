@@ -10,12 +10,11 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::model::{ToolErrorCode, coded_error_text};
-use spanbay_agent::agent::tools::{
-    ToolClass, ToolOutput, ToolResultMeta, ToolResultView, ToolSource, ToolSpec,
-};
-use spanbay_app::app::AppState;
+use spanbay_agent::agent::tools::{ToolOutput, ToolSpec};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolClass, ToolResultMeta, ToolResultView, ToolSource};
+use spanbay_model::agent::{ToolErrorCode, coded_error_text};
 use spanbay_model::models::{Collection, EnvironmentVariable, Folder, Request, Workspace};
 use spanbay_model::{Environment, EnvironmentId, WorkspaceId};
 use spanbay_store::{agent, workspace};

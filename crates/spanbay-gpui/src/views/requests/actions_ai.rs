@@ -3,7 +3,6 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::{AiRequestRunInput, ai_request_run_impl, current_time_ms};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::ai_run::AiRunEvent;
 use spanbay_desktop::core::llm::wire::Protocol;
@@ -13,6 +12,10 @@ use spanbay_desktop::core::model::ai_request::{
     AiRequestConfig, AiTarget, RequestMode, non_routable_label,
 };
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
+use spanbay_desktop::core::{
+    app::{AiRequestRunInput, ai_request_run_impl},
+    time,
+};
 use spanbay_desktop::streams::channel_sink;
 
 use super::RequestsView;
@@ -330,7 +333,7 @@ impl RequestsView {
             return;
         }
         let tid = tab.tab_id.clone();
-        let cancel_id = format!("ai-exec-{}-{}", tid, current_time_ms());
+        let cancel_id = format!("ai-exec-{}-{}", tid, time::now_ms());
         tab.sending = true;
         tab.cancel_token = Some(cancel_id.clone());
         tab.ai_live_frames.clear();

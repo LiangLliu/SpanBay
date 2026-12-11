@@ -14,8 +14,8 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::agent::model::{ToolErrorCode, coded_error_text};
 use spanbay_base::error::AppError;
+use spanbay_model::agent::{ToolErrorCode, coded_error_text};
 
 /// Both the canonical target and the workspace-anchored requested spelling of a confined path.
 #[derive(Debug, Clone, PartialEq, Eq)]

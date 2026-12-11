@@ -11,7 +11,7 @@ use spanbay_desktop::core::app::{
     llm_gateway_start_impl, llm_gateway_stop_impl, settings_update_impl,
 };
 use spanbay_desktop::core::llm::records::ClientApp;
-use spanbay_desktop::core::llm::store::{ClientInput, ClientLimits, ClientPolicyInput};
+use spanbay_desktop::core::llm::records::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use super::GatewayView;

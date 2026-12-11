@@ -1,9 +1,10 @@
 //! Settings › 智能体 › 子智能体 (`SettingsSection::Subagents`, prototype `ai/subagents`).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::model::SubagentRole;
 use spanbay_desktop::core::app::RoleWarning;
+use spanbay_desktop::core::model::agent::SubagentRole;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs, inline_tag, is_compact,
@@ -82,10 +83,7 @@ pub(super) fn render_subagents(
                     crate::ui::tr(cx).settings().perm_order_builtin(),
                 )),
                 Some(SharedString::from(
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .sub_kind_explore_d()
-                        .to_owned(),
+                    Tr(lang).settings().sub_kind_explore_d().to_owned(),
                 )),
                 inline_tag(
                     fast_label.unwrap_or_else(|| {
@@ -105,10 +103,7 @@ pub(super) fn render_subagents(
                     crate::ui::tr(cx).settings().perm_order_builtin(),
                 )),
                 Some(SharedString::from(
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .sub_kind_general_d()
-                        .to_owned(),
+                    Tr(lang).settings().sub_kind_general_d().to_owned(),
                 )),
                 inline_tag(
                     crate::ui::tr(cx)
@@ -125,10 +120,7 @@ pub(super) fn render_subagents(
     // ── Section 2: Model roles (Fast, Deep, Vision) + per-role fallbacks ─────
     let suggest_btn = btn_secondary(
         "agent-roles-suggest",
-        crate::ui::Tr(lang)
-            .settings()
-            .agent_roles_suggest()
-            .to_owned(),
+        Tr(lang).settings().agent_roles_suggest().to_owned(),
     )
     .icon(icon_xs(UiIcon::Sparkles))
     .on_click(cx.listener(|this, _, _, cx| this.apply_role_suggestions(cx)));
@@ -155,7 +147,7 @@ pub(super) fn render_subagents(
         .child(reset_roles_btn)
         .into_any_element();
 
-    let s_tr = crate::ui::Tr(lang).settings();
+    let s_tr = Tr(lang).settings();
     let mut roles_rows = v_col().w_full();
     for role in SubagentRole::ALL {
         let status = view.roles.iter().find(|r| r.role == role);
@@ -304,10 +296,7 @@ pub(super) fn render_subagents(
     let sec_roles = if view.config.is_none() && (view.loading_block || view.load_error().is_some())
     {
         render_load_state_card(
-            crate::ui::Tr(lang)
-                .settings()
-                .sec_subagents_roles()
-                .to_owned(),
+            Tr(lang).settings().sec_subagents_roles().to_owned(),
             Some(roles_actions),
             view.load_error(),
             cx.listener(|this, _, _, cx| this.reload_all(cx)),
@@ -315,10 +304,7 @@ pub(super) fn render_subagents(
         )
     } else {
         section_card(
-            crate::ui::Tr(lang)
-                .settings()
-                .sec_subagents_roles()
-                .to_owned(),
+            Tr(lang).settings().sec_subagents_roles().to_owned(),
             Some(roles_actions),
             roles_rows,
             cx,

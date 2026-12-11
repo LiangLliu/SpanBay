@@ -17,17 +17,21 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_client_config::{
     ApplyResult, ClientConfigPlan, ClientConfigRequest, Clock, RestoreEnv,
 };
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::records::{AppliedFile, ClientApp};
-use spanbay_llm::llm::store::{self, GatewayClient, MintedToken};
+use spanbay_llm::llm::{
+    records::{GatewayClient, MintedToken},
+    store,
+};
 
 use super::client_writers::{RotateUpdateResult, RotatedFiles, SkippedFile, backup_root};
-use super::current_time_ms;
 use super::overview::token_hint;
 
 /// The files one rotation wrote, per tool.
@@ -261,7 +265,7 @@ pub(super) fn commit(
                 minted,
                 written,
                 grant,
-                current_time_ms(),
+                time::now_ms(),
             )
         })
         .map_err(AppError::from);
@@ -317,7 +321,7 @@ pub(super) fn rotate_and_update(
         .find(|entry| entry.client.id == client_id)
         .map(|entry| entry.token_sha256)
         .ok_or_else(|| AppError::not_found(format!("gateway client {client_id} not found")))?;
-    let minted = store::mint_token(&client.name)?;
+    let minted = records::mint_token(&client.name)?;
     let done = rewrite_others(state, home, client_id, &old, &minted.token, None)?;
     let client = commit(
         state,

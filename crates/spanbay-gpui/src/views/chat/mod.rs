@@ -41,6 +41,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use spanbay_desktop::core::agent::dto::AgentBoard;
+use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
+use spanbay_desktop::core::app::{ContextBreakdown, EnvironmentDto, WorkspaceInfo};
+use spanbay_desktop::core::model::Workspace;
+use spanbay_desktop::core::model::agent::{
+    AgentAttachment, AgentSession, AgentSessionSummary, AgentSkill, AgentToolCallRecord,
+    CurrencyCost, FileChange, HumanGateBody, SessionSearchHit,
+};
+use spanbay_desktop::persistence::ChatDraftsStore;
+use spanbay_desktop::state::ChatThreadState;
+use spanbay_desktop::state::TranscriptDensity;
+use spanbay_desktop::streams::AgentStreamSink;
+
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, ModelPickerState, TextareaState, Tone, h_resizable, palette,
@@ -51,22 +64,11 @@ use gpui_kit::{
     ListAlignment, ListState, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
     div, px,
 };
-use spanbay_desktop::core::agent::dto::AgentBoard;
-use spanbay_desktop::core::agent::model::{
-    AgentAttachment, AgentSession, AgentSessionSummary, AgentSkill, AgentToolCallRecord,
-    CurrencyCost, FileChange, HumanGateBody, SessionSearchHit,
-};
-use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
-use spanbay_desktop::core::app::{ContextBreakdown, EnvironmentDto, WorkspaceInfo};
-use spanbay_desktop::core::model::Workspace;
-use spanbay_desktop::persistence::ChatDraftsStore;
-use spanbay_desktop::state::ChatThreadState;
-use spanbay_desktop::streams::AgentStreamSink;
 
 pub use types::{
     ChatHandoff, ChatModal, ChatSidebarMode, DiffCommentChip, ImageViewerSource,
     LastApprovalNotice, ModelOption, ProviderChatMeta, ReviewDiffMode, ReviewScope,
-    ReviewToolOutput, TranscriptDensity,
+    ReviewToolOutput,
 };
 pub struct ChatView {
     pub sidebar_mode: ChatSidebarMode,
@@ -294,7 +296,7 @@ impl ChatView {
                 if !val.is_empty() {
                     this.patch_session_by_id(
                         session_id,
-                        spanbay_desktop::core::agent::model::AgentSessionPatch {
+                        spanbay_desktop::core::model::agent::AgentSessionPatch {
                             title: Some(val),
                             ..Default::default()
                         },

@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use spanbay_llm_domain::llm::health::{CircuitState, HealthSnapshot};
+use spanbay_model::settings::limits::CaptureMode;
 
 use super::{PD_TOKEN, SK_KEY, captured};
 use crate::llm::capture::{
-    AppDiag, CaptureMode, ClientDiag, DIAGNOSTICS_MAX_BYTES, DIAGNOSTICS_MAX_ROWS,
-    DiagnosticsInput, DiagnosticsRefusal, FallbackDiag, GatewayDiag, LogSummaryDiag, ProviderDiag,
-    RowDiag, build_diagnostics,
+    AppDiag, ClientDiag, DIAGNOSTICS_MAX_BYTES, DIAGNOSTICS_MAX_ROWS, DiagnosticsInput,
+    DiagnosticsRefusal, FallbackDiag, GatewayDiag, LogSummaryDiag, ProviderDiag, RowDiag,
+    build_diagnostics,
 };
 
 fn row(i: usize, error: Option<String>) -> RowDiag {

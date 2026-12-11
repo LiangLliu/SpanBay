@@ -1,18 +1,20 @@
 //! Keys: balance persistence, the write-only management token, last-use times.
 
-use super::{connection, key, provider, secret, seeded, single_endpoint_provider};
-use crate::llm::store::{
-    KeyStrategy, LogWrite, RequestLogEntry, ResolvedKey, delete_key, delete_provider, get_key,
-    get_resolved_key, insert_log, key_last_used, list_keys, list_resolved_keys, reveal_key,
-    save_key, save_provider, set_key_balance, set_key_management_token, unique_key_name,
-};
-use crate::secrets;
-use crate::write;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::SecretRef;
 use spanbay_llm_domain::llm::balance_state::{
     BalanceErrorKind, BalanceErrorRecord, BalanceReport, BalanceUnit, StoredBalance,
 };
+use spanbay_llm_domain::llm::{providers::KeyStrategy, records::RequestLogEntry};
+
+use super::{connection, key, provider, secret, seeded, single_endpoint_provider};
+use crate::llm::store::{
+    LogWrite, ResolvedKey, delete_key, delete_provider, get_key, get_resolved_key, insert_log,
+    key_last_used, list_keys, list_resolved_keys, reveal_key, save_key, save_provider,
+    set_key_balance, set_key_management_token, unique_key_name,
+};
+use crate::secrets;
+use crate::write;
 
 fn report(checked_at_ms: i64, remaining: f64) -> BalanceReport {
     BalanceReport {
@@ -237,7 +239,7 @@ fn last_use_falls_back_to_daily_rollup_for_disabled_keys() {
             source: "gateway".into(),
             ..RequestLogEntry::default()
         };
-        let delta = crate::llm::store::book_entry(
+        let delta = spanbay_llm_domain::llm::records::book_entry(
             &mut entry,
             &spanbay_llm_domain::llm::usage::PriceResolution::default(),
             None,

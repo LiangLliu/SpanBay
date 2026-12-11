@@ -15,7 +15,8 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::client_config::{ClientConfigPlan, SnippetClient};
 use spanbay_desktop::core::llm::records::ClientApp;
-use spanbay_desktop::core::llm::store::ClientInput;
+use spanbay_desktop::core::llm::records::ClientInput;
+use spanbay_desktop::i18n::Tr;
 
 use super::connect_sheet_body::{
     render_advanced_section, render_connect_details, render_modal_footer, render_tool_picker,
@@ -45,9 +46,9 @@ impl ConnectToolKind {
             Self::Snippet(SnippetClient::Cursor) => "Cursor",
             Self::Snippet(SnippetClient::Zed) => "Zed",
             Self::Snippet(SnippetClient::CherryStudio) => "Cherry Studio",
-            Self::Snippet(SnippetClient::GenericEnv) => crate::ui::Tr(lang)
-                .providers()
-                .prov_connect_sheet_env_vars(),
+            Self::Snippet(SnippetClient::GenericEnv) => {
+                Tr(lang).providers().prov_connect_sheet_env_vars()
+            }
         }
     }
 }

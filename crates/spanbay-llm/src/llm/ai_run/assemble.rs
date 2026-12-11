@@ -7,6 +7,11 @@
 
 use std::time::Instant;
 
+use spanbay_base::secrets::mask_secrets;
+use spanbay_base::time::ceil_ms;
+use spanbay_llm_ops::llm::timing::ConnFacts;
+use spanbay_model::phase::PhaseValue;
+
 use super::merge::{Merged, from_body, from_stream};
 use super::read::{Ending, Reading};
 use super::send::{SendFailure, host_of, unreachable_reason};
@@ -14,12 +19,11 @@ use super::types::{
     AiHeader, AiResultDto, AiRunSpec, AiRunStatus, AiSentRequest, AiUsageDto, CostNoteCode,
 };
 use super::wire::protocol_label;
-use crate::llm::capture::{MAX_FRAMES, PhaseValue, bound_body};
+use crate::llm::capture::{MAX_FRAMES, bound_body};
 use crate::llm::capture_record::{CapturedBody, CapturedFrames, TimingJson};
 use crate::llm::failure::{FailureKind, classify};
-use crate::llm::upstream::{ConnFacts, ceil_ms, provider_message};
+use crate::llm::upstream::provider_message;
 use crate::llm::usage::{CostUsage, PriceResolution, cost, estimate_tokens};
-use spanbay_base::secrets::mask_secrets;
 
 /// Output tokens from which a tokens-per-second figure is shown (D-44).
 const TPS_MIN_TOKENS: u64 = 300;

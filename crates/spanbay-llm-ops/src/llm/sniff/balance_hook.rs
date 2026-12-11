@@ -8,6 +8,7 @@
 use futures_util::future::BoxFuture;
 
 use spanbay_base::cancel::CancelToken;
+use spanbay_llm_domain::llm::balance_state::BalanceReport;
 use spanbay_model::wire::GatewayFamily;
 
 use super::{
@@ -19,7 +20,7 @@ use super::{
     types::BalanceFinding,
 };
 use crate::llm::{
-    balance::{BalanceOutcome, BalanceReport, BalanceTarget, query_balance, select_adapter},
+    balance::{BalanceOutcome, BalanceTarget, query_balance, select_adapter},
     safe_http::{SafeHttp, SafeRequest, SafeResponse, SafeTransportError},
 };
 

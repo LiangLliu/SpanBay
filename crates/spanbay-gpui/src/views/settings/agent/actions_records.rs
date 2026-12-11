@@ -2,11 +2,11 @@
 //! permission rules, safety rules, shell env passthrough, and skills.
 
 use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
-use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
     agent_folder_trust_revoke_impl, agent_folder_trust_set_impl, agent_permission_rule_delete_impl,
     agent_tool_policy_set_impl,
 };
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 
 use crate::ui::Tone;
 

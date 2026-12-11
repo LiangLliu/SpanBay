@@ -2,11 +2,11 @@
 //! runs on or waits for a resume is the run registry's state, not stored here.
 
 use spanbay_agent::agent::dto::ContextRef;
-use spanbay_agent::agent::model::{QueuedContent, QueuedTurn};
 use spanbay_agent::agent::registry::SteerMessage;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::{QueuedContent, QueuedTurn};
 use spanbay_store::agent;
 
 use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;

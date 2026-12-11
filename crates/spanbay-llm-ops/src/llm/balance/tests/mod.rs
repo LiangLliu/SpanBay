@@ -4,6 +4,9 @@
 use serde_json::{Value, json};
 
 use spanbay_base::cancel::CancelToken;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceAlt, BalanceReport, BalanceScope, BalanceUnit, BalanceWindow,
+};
 use spanbay_model::wire::GatewayFamily;
 
 use super::*;

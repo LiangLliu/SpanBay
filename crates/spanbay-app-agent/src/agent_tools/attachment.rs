@@ -11,14 +11,14 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::model::{AgentAttachment, AttachmentKind};
 use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
 };
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_attachments::count_lines;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{AgentAttachment, AttachmentKind};
 use spanbay_store::agent;
 
 /// Name of the tool.

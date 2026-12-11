@@ -7,6 +7,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     PaginationBar, Tone, UiIcon, badge, btn_ghost, card, data_row, empty_inline, h_row, icon_xs,
     page_slice, pagination_bar, palette, tab_bar_underline, tab_item, table_header, to_hsla, v_col,
@@ -73,7 +75,7 @@ pub fn render_breakdown_card(view: &UsageView, cx: &mut Context<UsageView>) -> A
         .is_some_and(|s| !s.models_without_price.is_empty());
     let pricing_link = btn_ghost(
         "usage-go-pricing",
-        crate::ui::Tr(view.lang).usage().usage_breakdown_pricing(),
+        Tr(view.lang).usage().usage_breakdown_pricing(),
     )
     .icon(icon_xs(UiIcon::ExternalLink))
     .on_click(cx.listener(move |this, _, _, cx| {
@@ -117,7 +119,7 @@ fn render_model_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
         .map_or(&[][..], |s| s.by_model.as_slice());
     if rows.is_empty() {
         return empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .usage()
                 .usage_breakdown_no_model_usage_in_range(),
             None,
@@ -129,35 +131,17 @@ fn render_model_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
     let mut list = v_col().w_full().gap(px(4.0)).child(table_header(
         &[
             (
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .usage()
                     .usage_breakdown_model_click_to_inspect(),
                 None,
             ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_dim_provider(),
-                Some(120.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_kpi_calls(),
-                Some(70.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_fail(),
-                Some(60.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_avg_lat(),
-                Some(80.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_tokens(),
-                Some(100.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_cost(),
-                Some(96.0),
-            ),
+            (Tr(view.lang).usage().usage_dim_provider(), Some(120.0)),
+            (Tr(view.lang).usage().usage_kpi_calls(), Some(70.0)),
+            (Tr(view.lang).usage().usage_breakdown_fail(), Some(60.0)),
+            (Tr(view.lang).usage().usage_breakdown_avg_lat(), Some(80.0)),
+            (Tr(view.lang).usage().usage_breakdown_tokens(), Some(100.0)),
+            (Tr(view.lang).usage().usage_breakdown_cost(), Some(96.0)),
         ],
         cx,
     ));
@@ -171,7 +155,7 @@ fn render_model_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
             .filter(|(_, c)| *c > 0)
             .map_or_else(|| "—".to_owned(), |(s, c)| fmt_latency(s / c));
         let cost = if row.free {
-            crate::ui::Tr(view.lang).common().free().to_owned()
+            Tr(view.lang).common().free().to_owned()
         } else {
             fmt_cost_map(&row.usage.cost_micro)
         };
@@ -256,7 +240,7 @@ fn render_group_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
         .map_or(&[][..], |s| s.groups.as_slice());
     if groups.is_empty() {
         return empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .usage()
                 .usage_breakdown_no_rows_for_this_breakdown(),
             None,
@@ -269,26 +253,11 @@ fn render_group_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
     let mut list = v_col().w_full().gap(px(4.0)).child(table_header(
         &[
             (dim.label(view.lang), None),
-            (
-                crate::ui::Tr(view.lang).usage().usage_kpi_calls(),
-                Some(80.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_kpi_failed(),
-                Some(70.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_input(),
-                Some(100.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_output(),
-                Some(100.0),
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_cost(),
-                Some(100.0),
-            ),
+            (Tr(view.lang).usage().usage_kpi_calls(), Some(80.0)),
+            (Tr(view.lang).usage().usage_kpi_failed(), Some(70.0)),
+            (Tr(view.lang).usage().usage_breakdown_input(), Some(100.0)),
+            (Tr(view.lang).usage().usage_breakdown_output(), Some(100.0)),
+            (Tr(view.lang).usage().usage_breakdown_cost(), Some(100.0)),
         ],
         cx,
     ));
@@ -378,9 +347,7 @@ fn render_failure_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEle
     let p = palette(cx);
     if view.failures.is_empty() {
         return empty_inline(
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_breakdown_no_failures_in_range(),
+            Tr(view.lang).usage().usage_breakdown_no_failures_in_range(),
             None,
             None,
             cx,
@@ -393,16 +360,8 @@ fn render_failure_table(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEle
     }
     let mut list = v_col().w_full().gap(px(4.0)).child(table_header(
         &[
-            (
-                crate::ui::Tr(view.lang)
-                    .usage()
-                    .usage_breakdown_failure_kind(),
-                None,
-            ),
-            (
-                crate::ui::Tr(view.lang).usage().usage_breakdown_count(),
-                Some(90.0),
-            ),
+            (Tr(view.lang).usage().usage_breakdown_failure_kind(), None),
+            (Tr(view.lang).usage().usage_breakdown_count(), Some(90.0)),
         ],
         cx,
     ));

@@ -9,6 +9,7 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::model::items::FlowStepKind;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{FlowGraphNode, ProcessNodeStatus};
 
 use crate::ui::{
@@ -25,7 +26,7 @@ pub(super) fn render_flow_graph_card(
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let step = &node.step;
     let selected = view.selected_step_id.as_deref() == Some(step.id.as_str());
     let (shape, tone) = status_visual(node.overlay.status);
@@ -337,7 +338,7 @@ fn status_pill(
     lang: spanbay_desktop::core::model::settings::Language,
     cx: &App,
 ) -> Option<AnyElement> {
-    let fl = crate::ui::Tr(lang).flows();
+    let fl = Tr(lang).flows();
     if node.overlay.skipped {
         return Some(badge(fl.steps_pane_skip(), Tone::Warning, cx).into_any_element());
     }

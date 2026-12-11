@@ -7,9 +7,10 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use spanbay_base::secrets::redact_url_path;
+use spanbay_llm_domain::llm::capture_record::{CapturedBody, CapturedExchange};
 use spanbay_model::wire::{Protocol, rewrite_model};
 
-use super::model::{CapturedBody, CapturedExchange, RowFacts};
+use super::model::RowFacts;
 use super::redact::userinfo_at;
 
 /// Why a row has no request body to copy or replay.

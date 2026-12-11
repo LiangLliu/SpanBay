@@ -24,8 +24,12 @@ use hyper::Response;
 use hyper::header::HeaderValue;
 use serde_json::Value;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_model::settings::limits::CaptureMode;
+
 use crate::llm::adapters::{ChatCodec, InboundHint, StreamEncoder, codec};
-use crate::llm::capture::{BoundedBody, CaptureMode, bound_body};
+use crate::llm::capture::{BoundedBody, bound_body};
 use crate::llm::capture_record::{TranslationKind, TranslationNote};
 use crate::llm::client::recover::{cache_refused, refuse_cache, refuses_cache_hint};
 use crate::llm::client::{capped_output, encode_for};
@@ -38,8 +42,6 @@ use crate::llm::upstream::{
     remaining_timeout, send_measured_bytes,
 };
 use crate::llm::wire::{Protocol, rewrite_model};
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 use super::ending::{exhausted, fail, plan_failed, stopped};
 use super::exchange::Sent;

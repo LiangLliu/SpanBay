@@ -9,13 +9,15 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
+use spanbay_llm::llm::hub::{HubDocumentSource, HubImage, HubPart};
+use spanbay_model::agent::tools::FileChangeKind;
+use spanbay_model::settings::Settings;
+
 use super::paths::{approval_reason, canonical_workspace};
 use super::*;
 use crate::agent::runtime::AgentRuntime;
 use crate::agent::test_dir::TempDir;
-use crate::agent::tools::{FileChangeKind, TestParts};
-use spanbay_llm::llm::hub::{HubDocumentSource, HubImage, HubPart};
-use spanbay_model::settings::Settings;
+use crate::agent::tools::TestParts;
 
 /// A workspace, an in-memory state and a cancel token.
 struct Fixture {

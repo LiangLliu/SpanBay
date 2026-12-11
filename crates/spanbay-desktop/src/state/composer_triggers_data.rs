@@ -4,17 +4,18 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::i18n::Tr;
 use spanbay_core::agent::dto::ContextRef;
-use spanbay_core::agent::model::AgentSessionFilter;
 use spanbay_core::app::{
     AppState, agent_session_list_impl, environment_list_impl, flow_list_impl, history_page_impl,
     mock_server_list_impl, mock_server_status_list_impl, request_list_impl,
 };
 use spanbay_core::logging::{LogLevel, log_line};
 use spanbay_core::model::HttpMethod;
+use spanbay_core::model::agent::AgentSessionFilter;
 use spanbay_core::model::history_filter::HistoryFilter;
 use spanbay_core::model::settings::Language;
+
+use crate::i18n::Tr;
 
 use super::composer_triggers::{
     ComposerChipMeta, SpanBayObjectGroup, context_ref_cache_key, sanitize_token_field,
@@ -601,10 +602,11 @@ pub fn resolve_context_ref_metas(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_core::app::{SaveRequestInput, request_save_impl, workspace_create_impl};
     use spanbay_core::model::ai_request::RequestMode;
     use spanbay_core::model::{AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody};
+
+    use super::*;
 
     #[test]
     fn load_spanbay_objects_snapshot_loads_beyond_old_truncation_caps() {
@@ -658,11 +660,11 @@ mod tests {
 
     #[test]
     fn load_snapshot_sanitizes_control_chars_and_resolve_includes_archived_chats() {
-        use spanbay_core::agent::model::{AgentSessionInput, AgentSessionPatch};
         use spanbay_core::app::{
             SaveEnvironmentInput, agent_session_create_impl, agent_session_update_impl,
             environment_save_impl, flow_save_impl, mock_server_save_impl,
         };
+        use spanbay_core::model::agent::{AgentSessionInput, AgentSessionPatch};
         use spanbay_core::model::{ExecutionHistoryEntry, Flow, MockServer, Request, WorkspaceId};
 
         let rt = crate::runtime::DesktopRuntime::open_in_memory().expect("in-memory runtime");
@@ -877,10 +879,11 @@ mod tests {
 
     #[test]
     fn truncated_history_and_chat_snapshots_remain_searchable_via_server_search() {
-        use super::super::composer_triggers_at::{RankAtInput, rank_at_groups};
-        use spanbay_core::agent::model::AgentSessionInput;
         use spanbay_core::app::agent_session_create_impl;
+        use spanbay_core::model::agent::AgentSessionInput;
         use spanbay_core::model::{ExecutionHistoryEntry, Request};
+
+        use super::super::composer_triggers_at::{RankAtInput, rank_at_groups};
 
         let rt = crate::runtime::DesktopRuntime::open_in_memory().expect("in-memory runtime");
         workspace_create_impl(rt.state(), "ws-trunc".into(), "Trunc WS".into())

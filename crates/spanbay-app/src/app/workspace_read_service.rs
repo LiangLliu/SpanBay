@@ -4,12 +4,12 @@
 //! single-request lookups (with optimistic-concurrency revisions) behind [`AppState`] so UI shells
 //! never reach into [`AppState::store`] directly.
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::hierarchy::SidebarRequest;
 use spanbay_model::{Folder, Request, RequestId, WorkspaceId};
 use spanbay_store::workspace;
 
-use super::AppState;
 use super::workspace_service::{with_folder_revision, with_request_revision};
 
 /// Lists all folders in `workspace_id` with optimistic-concurrency revision hashes attached.
@@ -77,11 +77,11 @@ pub fn request_get_any_workspace_impl(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_model::{Collection, Folder, Request};
     use spanbay_store::write;
 
     use super::*;
     use crate::app::{folder_revision, request_revision, workspace_create_impl};
-    use spanbay_model::{Collection, Folder, Request};
 
     fn seed_two_workspaces(state: &AppState) {
         workspace_create_impl(state, "ws-alpha".into(), "Alpha".into()).unwrap();

@@ -6,15 +6,15 @@ use std::time::Instant;
 use gpui_kit::{Context, FollowMode, Window};
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
 use spanbay_desktop::core::agent::dto::{AgentRunInput, ContextRef, ContextUse};
-use spanbay_desktop::core::agent::model::{
-    AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, AgentTarget, ApprovalDecision,
-    ApprovalScope,
-};
 use spanbay_desktop::core::app::{
     AgentPageRequest, AppState, agent_approval_answer_impl, agent_plan_set_impl,
     agent_run_continue_impl, agent_run_start_impl, agent_run_stop_impl, agent_session_create_impl,
     agent_session_get_impl, agent_session_update_impl, agent_workspace_info_impl,
     environment_list_impl, llm_model_list_impl, llm_provider_list_impl,
+};
+use spanbay_desktop::core::model::agent::{
+    AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, AgentTarget, ApprovalDecision,
+    ApprovalScope,
 };
 use spanbay_desktop::state::{ChatThreadState, RunError, provisional_run_summary};
 

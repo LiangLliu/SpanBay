@@ -7,6 +7,7 @@ use spanbay_desktop::core::model::KeyValue;
 use spanbay_desktop::core::model::items::{
     MockResponse, MockRuleOperator, MockRuleTarget, MockRulesOperator,
 };
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_icon, btn_secondary, checkbox, data_row, h_row, icon_xs, meta_pill,
@@ -44,9 +45,7 @@ pub fn render_resp_headers(
 ) -> AnyElement {
     let p = palette(cx);
     let mut box_el = v_col().w_full().gap(px(6.0)).child(section_header(
-        crate::ui::Tr(view.lang)
-            .mock()
-            .tab_route_rules_response_headers(),
+        Tr(view.lang).mock().tab_route_rules_response_headers(),
         Some(badge(headers.len().to_string(), Tone::Neutral, cx).into_any_element()),
         cx,
     ));
@@ -115,32 +114,29 @@ pub fn render_resp_headers(
                     .child(text_input(&view.kv_val_input)),
             )
             .child(
-                btn_secondary(
-                    "mock-rh-add",
-                    crate::ui::Tr(view.lang).mock().tab_route_rules_header(),
-                )
-                .icon(icon_xs(UiIcon::Plus))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let k = this.kv_key_input.read(cx).value().trim().to_owned();
-                    let v = this.kv_val_input.read(cx).value().to_string();
-                    if k.is_empty() {
-                        return;
-                    }
-                    if let Some(rp) = this.selected_response_mut() {
-                        rp.headers.push(KeyValue {
-                            key: k,
-                            value: v,
-                            enabled: true,
-                            description: None,
-                        });
-                        this.dirty = true;
-                    }
-                    this.kv_key_input
-                        .update(cx, |s, cx| s.set_value("", window, cx));
-                    this.kv_val_input
-                        .update(cx, |s, cx| s.set_value("", window, cx));
-                    cx.notify();
-                })),
+                btn_secondary("mock-rh-add", Tr(view.lang).mock().tab_route_rules_header())
+                    .icon(icon_xs(UiIcon::Plus))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let k = this.kv_key_input.read(cx).value().trim().to_owned();
+                        let v = this.kv_val_input.read(cx).value().to_string();
+                        if k.is_empty() {
+                            return;
+                        }
+                        if let Some(rp) = this.selected_response_mut() {
+                            rp.headers.push(KeyValue {
+                                key: k,
+                                value: v,
+                                enabled: true,
+                                description: None,
+                            });
+                            this.dirty = true;
+                        }
+                        this.kv_key_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        this.kv_val_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        cx.notify();
+                    })),
             ),
     );
     box_el.into_any_element()
@@ -180,9 +176,7 @@ pub fn render_matching_rules(
     .into_any_element();
 
     let mut box_el = v_col().w_full().gap(px(6.0)).child(section_header(
-        crate::ui::Tr(view.lang)
-            .mock()
-            .tab_route_rules_matching_rules(),
+        Tr(view.lang).mock().tab_route_rules_matching_rules(),
         Some(op_toggle),
         cx,
     ));
@@ -304,13 +298,10 @@ pub fn render_matching_rules(
                     .child(text_input(&view.rule_val_input)),
             )
             .child(
-                btn_secondary(
-                    "mock-rule-add",
-                    crate::ui::Tr(view.lang).mock().tab_route_rules_rule(),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.add_rule_to_response(window, cx);
-                })),
+                btn_secondary("mock-rule-add", Tr(view.lang).mock().tab_route_rules_rule())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_rule_to_response(window, cx);
+                    })),
             ),
     );
     box_el.into_any_element()

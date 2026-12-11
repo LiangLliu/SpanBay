@@ -8,16 +8,15 @@ use memchr::memmem;
 use serde_json::Value;
 use url::Url;
 
+use spanbay_base::{crypto::sha256_hex, secrets::redact_secrets};
+use spanbay_llm_domain::llm::sniff_summary::PROXY_DNS_NOTE;
+use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, clean_field};
+
 use super::{Call, Exec, Shared, StopReason, path_without_query};
 use crate::llm::{
     safe_http::{SafeResponse, SafeTransportError},
-    sniff::{
-        identify::clean_field,
-        types::{EvidenceItem, SniffEvent, SniffWarning},
-    },
+    sniff::types::{SniffEvent, SniffWarning},
 };
-use spanbay_base::{crypto::sha256_hex, secrets::redact_secrets};
-use spanbay_llm_domain::llm::sniff_summary::PROXY_DNS_NOTE;
 
 /// Longest evidence note.
 const NOTE_CHARS: usize = 200;

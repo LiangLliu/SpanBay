@@ -24,13 +24,13 @@ use gpui_kit::{
 use spanbay_desktop::core::agent::mcp::{
     AgentMcpServerView, McpServerStatus, McpStreamEvent, McpTrustState,
 };
-use spanbay_desktop::core::agent::model::AgentMcpServer;
-use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
     AgentToolEntry, AppState, agent_mcp_last_seq, agent_mcp_subscribe_impl,
     agent_mcp_unsubscribe_impl, settings_get_impl,
 };
 use spanbay_desktop::core::model::Sequenced;
+use spanbay_desktop::core::model::agent::AgentMcpServer;
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 use spanbay_desktop::state::{
     McpEditMode, McpJsonSecretMask, McpModal, McpPageRoute, McpTransportKind,
     apply_mcp_status_event,

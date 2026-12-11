@@ -8,9 +8,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use spanbay_app::app::{AppState, current_time_ms, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_base::time;
 use spanbay_llm::llm::gateway::GatewayState;
-use spanbay_llm::llm::store::{self, LogWrite, RequestLogEntry};
+use spanbay_llm::llm::{
+    records::RequestLogEntry,
+    store::{self, LogWrite},
+};
 use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
@@ -160,7 +164,7 @@ async fn the_delay_hook_with_autostart_off_schedules_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_retention_pass_prunes_rows_older_than_thirty_days() {
     let fx = Fx::new();
-    let now = current_time_ms();
+    let now = time::now_ms();
     let day = 86_400_000;
     {
         let store = fx.state.db().conn().unwrap();

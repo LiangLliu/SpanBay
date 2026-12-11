@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, Context, Div, FollowMode, IntoElement, ListOffset, ParentElement as _,
     SharedString, Styled as _, div, list, px,
 };
-use spanbay_desktop::core::agent::model::AgentFailureKind;
+use spanbay_desktop::core::model::agent::AgentFailureKind;
 use spanbay_desktop::state::{ThreadTurnEntry, TurnViewCache};
 use spanbay_desktop::streams::AGENT_RESUBSCRIBE_BACKOFF;
 

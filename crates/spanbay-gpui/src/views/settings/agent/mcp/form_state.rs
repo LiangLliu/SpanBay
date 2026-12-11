@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::{AppContext as _, Context, Window};
-use spanbay_desktop::core::agent::mcp::{
-    AgentMcpServerView, McpTransportConfig, mask_secret_last4,
-};
-use spanbay_desktop::core::agent::model::AgentMcpServer;
+use spanbay_desktop::core::model::agent::AgentMcpServer;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::{
+    agent::mcp::AgentMcpServerView,
+    model::agent::mcp::{McpTransportConfig, mask_secret_last4},
+};
+use spanbay_desktop::state::DEFAULT_MCP_TIMEOUT_S;
 use spanbay_desktop::state::{
     McpEditMode, McpPageRoute, McpTransportKind, export_detail_editor_json, format_command_display,
     is_secret_placeholder, join_args_display, parse_mcp_detail_json, parse_mcp_editor_json,
@@ -130,7 +132,7 @@ impl McpSettingsView {
         let timeout_str = self
             .timeouts
             .get(&sv.server.id)
-            .filter(|&&secs| secs != spanbay_desktop::state::DEFAULT_MCP_TIMEOUT_S)
+            .filter(|&&secs| secs != DEFAULT_MCP_TIMEOUT_S)
             .map(u32::to_string)
             .unwrap_or_default();
         self.suppress_cmd_split = true;

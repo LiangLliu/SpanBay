@@ -15,7 +15,6 @@
 mod tests;
 
 use std::path::Path;
-use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +24,8 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::services::clear_captured_bodies;
 use spanbay_store::workspace;
 
-use super::{AppState, AppStateInner, current_time_ms};
+use spanbay_app_state::AppState;
+use spanbay_base::time;
 /// How often the retention job looks for chats to delete.
 const RETENTION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -234,7 +234,7 @@ pub fn chat_retention_preview_impl(
     state: &AppState,
     days: u32,
 ) -> Result<ChatRetentionPreviewDto, AppError> {
-    let chats = retention::chat_retention_preview(state.db(), days, current_time_ms())?;
+    let chats = retention::chat_retention_preview(state.db(), days, time::now_ms())?;
     Ok(ChatRetentionPreviewDto { chats })
 }
 
@@ -263,7 +263,7 @@ fn configured_retention_days(state: &AppState) -> u32 {
 /// # Errors
 /// As [`chat_retention_apply_impl`].
 pub fn chat_retention_run_impl(state: &AppState) -> Result<u64, AppError> {
-    chat_retention_apply_impl(state, configured_retention_days(state), current_time_ms())
+    chat_retention_apply_impl(state, configured_retention_days(state), time::now_ms())
 }
 
 /// Starts the chat-retention job: one run now, then one every 24 hours, until the state is
@@ -275,10 +275,9 @@ pub fn chat_retention_run_impl(state: &AppState) -> Result<u64, AppError> {
 pub fn start_chat_retention_job(state: &AppState) -> Result<(), AppError> {
     let runtime = tokio::runtime::Handle::try_current()
         .map_err(|_| AppError::internal("the chat retention job needs a Tokio runtime"))?;
-    let weak: Weak<AppStateInner> = Arc::downgrade(&state.0);
+    let weak = state.downgrade();
     runtime.spawn(async move {
-        while let Some(inner) = weak.upgrade() {
-            let state = AppState(inner);
+        while let Some(state) = weak.upgrade() {
             // The closure owns the only strong handle, so it is gone before the sleep.
             let _ = tokio::task::spawn_blocking(move || chat_retention_run_impl(&state)).await;
             tokio::time::sleep(RETENTION_INTERVAL).await;
@@ -310,7 +309,7 @@ pub fn clear_attachments_impl(
         open_dir.as_deref(),
         options.older_than_days,
         options.dry_run,
-        current_time_ms(),
+        time::now_ms(),
     )?;
     Ok(DataClearReportDto {
         removed: summary.removed,

@@ -8,13 +8,15 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::{CaptureStats, from_json, json_text, to_i64, to_u64};
-use crate::write;
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::capture_record::{
     CapturedBody, CapturedExchange, CapturedFrames, RedactedHeader, TimingJson, TranslationNote,
 };
+use spanbay_llm_domain::llm::records::CaptureStats;
 use spanbay_model::wire::Protocol;
+
+use super::{from_json, json_text, to_i64, to_u64};
+use crate::write;
+use crate::{StorageError, Tx};
 
 mod search;
 

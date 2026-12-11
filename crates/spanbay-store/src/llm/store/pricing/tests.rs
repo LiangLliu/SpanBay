@@ -1,14 +1,15 @@
 use rusqlite::Connection;
 use spanbay_base::error::AppError;
-
-use super::*;
-use crate::llm::store::test_support::connection;
-use crate::llm::store::tests::provider;
-use crate::llm::store::{Provider, save_provider};
-use crate::write;
+use spanbay_llm_domain::llm::providers::Provider;
 use spanbay_llm_domain::llm::usage::{CostUsage, PriceSource, cost, request_cost};
 use spanbay_model::model_catalog::{ModelAlias, PriceBasisKind};
 use spanbay_model::wire::AuthStyle;
+
+use super::*;
+use crate::llm::store::save_provider;
+use crate::llm::store::test_support::connection;
+use crate::llm::store::tests::provider;
+use crate::write;
 
 fn catalog_row(c: &Connection, family: &str, id: &str, input: Option<f64>, output: Option<f64>) {
     c.execute(

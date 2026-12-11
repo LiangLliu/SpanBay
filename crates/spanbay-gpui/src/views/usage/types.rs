@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use spanbay_desktop::core::llm::store::{RequestLogEntry, UsageLatency};
 use spanbay_desktop::core::llm::usage::UsageGroup;
+use spanbay_desktop::core::llm::{records::RequestLogEntry, store::UsageLatency};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::{
     local_day_start_ms, local_month_bounds_ms, local_prev_month_bounds_ms,
 };
@@ -69,7 +70,7 @@ impl RangePreset {
 
     #[must_use]
     pub const fn short_label(self, lang: Language) -> &'static str {
-        let u = crate::ui::Tr(lang).usage();
+        let u = Tr(lang).usage();
         match self {
             Self::Today => u.usage_range_today(),
             Self::ThisMonth => u.usage_range_month(),
@@ -127,7 +128,7 @@ impl ChartMetric {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let u = crate::ui::Tr(lang).usage();
+        let u = Tr(lang).usage();
         match self {
             Self::Calls => u.usage_kpi_calls(),
             Self::Tokens => "Token",
@@ -185,7 +186,7 @@ impl BreakdownDim {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let u = crate::ui::Tr(lang).usage();
+        let u = Tr(lang).usage();
         match self {
             Self::Model => u.usage_dim_model(),
             Self::Provider => u.usage_dim_provider(),
@@ -228,7 +229,7 @@ impl CallsQuickFilter {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let u = crate::ui::Tr(lang).usage();
+        let u = Tr(lang).usage();
         match self {
             Self::All => u.usage_filter_all(),
             Self::FailedOnly => u.usage_types_failed(),
@@ -292,7 +293,7 @@ pub fn fmt_latency(ms: u64) -> String {
 
 #[must_use]
 pub fn source_label(src: &str, lang: Language) -> &'static str {
-    let u = crate::ui::Tr(lang).usage();
+    let u = Tr(lang).usage();
     match src {
         "gateway" => u.usage_vocab_source_gateway(),
         "agent" => u.usage_vocab_source_agent(),

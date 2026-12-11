@@ -4,9 +4,10 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceUnit;
 use spanbay_response::response_viewer::{JsonPathFilterOutcomeDto, filter_response_jsonpath};
 
-use super::{BalanceUnit, MAX_BODY_BYTES};
+use super::MAX_BODY_BYTES;
 
 /// A finite number from a JSON number or a numeric string (`"86.40"`); anything else is `None`.
 pub(super) fn decimal(value: &Value) -> Option<f64> {

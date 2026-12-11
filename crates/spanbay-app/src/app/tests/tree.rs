@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::{
     Collection, EnvironmentVariable, Folder, FolderId, Request, RequestId, WorkspaceId,
@@ -10,8 +11,8 @@ use spanbay_store::{workspace, write};
 
 use crate::app::tree_service::{DeletedKind, delete_at, restore_at};
 use crate::app::{
-    AppState, collection_delete_impl, folder_delete_impl, request_delete_impl,
-    restore_deleted_impl, workspace_create_impl,
+    collection_delete_impl, folder_delete_impl, request_delete_impl, restore_deleted_impl,
+    workspace_create_impl,
 };
 
 const SECRET: &str = "col-s3cr3t-value";
@@ -299,7 +300,7 @@ fn the_hold_lasts_sixty_seconds() {
     let expired = delete_at(&state, "ws1", DeletedKind::Collection, "col_a", t0).unwrap();
     let late = restore_at(&state, "ws1", &expired, t0 + secs(61)).unwrap_err();
     assert!(matches!(late, AppError::NotFound { .. }), "{late}");
-    assert_eq!(state.delete_undo.len(), 0);
+    assert_eq!(state.delete_undo.held_count(), 0);
 
     // The expired collection is gone for good: seed it afresh. Still held at 59 s.
     seed(&state);
@@ -319,12 +320,12 @@ fn the_timer_drops_an_expired_hold_without_anyone_asking() {
     // Held since 61 s ago: already past its limit when the timer starts.
     let long_ago = Instant::now() - Duration::from_secs(61);
     let token = delete_at(&state, "ws1", DeletedKind::Request, "req_at_root", long_ago).unwrap();
-    assert_eq!(state.delete_undo.len(), 1);
+    assert_eq!(state.delete_undo.held_count(), 1);
     state.delete_undo.arm_timer();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while state.delete_undo.len() > 0 && Instant::now() < deadline {
+    while state.delete_undo.held_count() > 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(state.delete_undo.len(), 0);
+    assert_eq!(state.delete_undo.held_count(), 0);
     assert!(restore_deleted_impl(&state, "ws1".into(), token).is_err());
 }

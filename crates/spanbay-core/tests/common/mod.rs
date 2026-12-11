@@ -23,15 +23,16 @@ use spanbay_core::app::{
     llm_model_save_impl, llm_provider_save_impl, llm_subscribe_impl, settings_update_impl,
 };
 use spanbay_core::llm::events::LlmEvent;
-use spanbay_core::llm::store::{
-    ModelSource, Provider, ProviderKey, ProviderModel, RequestLogEntry,
-};
 use spanbay_core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use spanbay_core::model::events::Sequenced;
 use spanbay_core::model::models::{
     AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
 };
 use spanbay_core::model::settings::SettingsSection;
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{ModelSource, ProviderKey, ProviderModel, RequestLogEntry},
+};
 use spanbay_store::write;
 
 /// Gateway client token every smoke test configures.

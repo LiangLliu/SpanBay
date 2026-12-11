@@ -20,6 +20,8 @@ use bytes::Bytes;
 use hyper::Response;
 use serde_json::{Value, json};
 
+use spanbay_base::error::AppError;
+
 use crate::llm::adapters::{decision, embeddings};
 use crate::llm::capture::{BoundedBody, bound_body};
 use crate::llm::failure::FailureKind;
@@ -29,7 +31,6 @@ use crate::llm::upstream::{
     Call, bad_body, parse_json, read_body, remaining_timeout, send_measured_bytes,
 };
 use crate::llm::wire::{Protocol, gemini_embed_url, rewrite_model};
-use spanbay_base::error::AppError;
 
 use super::chat::{Inbound, VERSION_HEADER, capture_wanted, with_client_headers};
 use super::ending::{exhausted, fail, plan_failed, stopped};

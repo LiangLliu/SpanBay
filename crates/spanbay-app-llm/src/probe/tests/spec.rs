@@ -3,8 +3,8 @@
 use spanbay_llm::llm::probe::ProbeStatus;
 use spanbay_llm::llm::probe::listing::ModelKind;
 use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet, PlanItem, SkipReason, plan_run};
-use spanbay_llm::llm::store::{ProbeResult, ProbeRunRow};
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{probe::ProbeResult, store::ProbeRunRow};
 
 use super::super::spec::{RunDoc, RunSpec};
 
@@ -85,7 +85,7 @@ fn run_spec_and_doc_round_trip_and_convert_stored_rows() {
 
 #[test]
 fn planned_protocols_exclude_disabled_endpoints() {
-    let provider = spanbay_llm::llm::store::Provider {
+    let provider = spanbay_llm::llm::providers::Provider {
         id: "p".to_owned(),
         endpoints: vec![
             spanbay_llm::llm::wire::ProviderEndpoint {
@@ -103,7 +103,7 @@ fn planned_protocols_exclude_disabled_endpoints() {
                 enabled: false,
             },
         ],
-        ..spanbay_llm::llm::store::Provider::default()
+        ..spanbay_llm::llm::providers::Provider::default()
     };
     let mut snapshot = spanbay_llm::llm::router::RoutingSnapshot::default();
     snapshot.providers.insert(provider.id.clone(), provider);

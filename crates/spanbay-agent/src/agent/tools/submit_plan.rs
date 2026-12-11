@@ -15,16 +15,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
 use spanbay_model::agent::{
     AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, validate_task_graph_dependencies,
 };
+use spanbay_model::agent::{HumanGateBody, HumanGateDto, HumanGateKind};
 use spanbay_model::settings::ToolApproval;
 
-use super::super::model::{HumanGateBody, HumanGateDto, HumanGateKind};
-use super::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
-};
+use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 
 /// The tool's function name.
 pub const SUBMIT_PLAN: &str = "submit_plan";

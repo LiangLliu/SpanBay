@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::assertion::AssertionResult;
+use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
+
 use crate::llm::capture_record::{CapturedBody, CapturedFrame, CapturedFrames, TimingJson};
 use crate::llm::router::Target;
 use crate::llm::safe_http::client::ReqwestSafeHttp;
 use crate::llm::usage::{Cost, Price, PriceResolution};
 use crate::llm::wire::Protocol;
-use spanbay_model::assertion::AssertionResult;
-use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
 
 /// How a run ended (the status words of the compare table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

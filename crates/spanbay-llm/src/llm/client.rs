@@ -24,21 +24,22 @@ use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use serde_json::Value;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+
 use crate::llm::adapters::{EncodeCtx, codec};
 use crate::llm::events::{announce_health, keys_changed_soon};
-use crate::llm::failover::{Failure, FailureObservation, FailureScope};
 use crate::llm::failure::FailureKind;
+use crate::llm::failure::{Failure, FailureObservation, FailureScope};
 use crate::llm::health::{CircuitConfig, HealthBook, Outcome};
 use crate::llm::hub::{HubEvent, HubRequest, HubResponse};
+use crate::llm::records::ModelRef;
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::store::ModelRef;
 use crate::llm::upstream::{
     AttemptError, Call, bad_body, read_json, remaining_timeout, send_measured,
 };
 use crate::llm::wire::Protocol;
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 pub(crate) use attempts::retry_wait;
 use attempts::{Run, Spent};

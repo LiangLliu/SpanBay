@@ -288,7 +288,7 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
 
 fn render_client_row(
     view: &GatewayView,
-    client: &spanbay_desktop::core::llm::store::GatewayClient,
+    client: &spanbay_desktop::core::llm::records::GatewayClient,
     cx: &mut Context<GatewayView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);

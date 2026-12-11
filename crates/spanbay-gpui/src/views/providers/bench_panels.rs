@@ -5,7 +5,7 @@ use gpui_kit::{
     div, px,
 };
 use spanbay_desktop::core::app::{settings_reset_section_impl, settings_update_impl};
-use spanbay_desktop::core::llm::store::ProviderKey;
+use spanbay_desktop::core::llm::records::ProviderKey;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{

@@ -16,6 +16,7 @@ use serde_json::Value;
 use spanbay_base::error::AppError;
 use spanbay_base::proxy_url;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY, SecretHint};
+use spanbay_base::time;
 use spanbay_model::StoredSetting;
 use spanbay_model::credentials::SETTINGS_PASSWORD_SECRET;
 use spanbay_model::events::EventSink;
@@ -25,9 +26,9 @@ use spanbay_model::settings::{
 use spanbay_store::{StorageError, workspace, write};
 use spanbay_workbench::mock::MockServerManager;
 
-use super::{AppState, current_time_ms};
+use crate::AppState;
 
-pub use spanbay_model::settings::policy::{SettingsSecret, local_only_fields};
+use spanbay_model::settings::policy::{SettingsSecret, local_only_fields};
 
 mod role_checks;
 pub use role_checks::{load_routing_facts, role_kind_of};
@@ -174,7 +175,7 @@ fn commit_many(
             .map(|&section| stored_section(section, &next))
             .collect();
         write(&store, |tx| {
-            workspace::save_app_settings(tx, &rows, current_time_ms())
+            workspace::save_app_settings(tx, &rows, time::now_ms())
         })?;
     }
     apply_to_mocks(&state.mocks, &next);

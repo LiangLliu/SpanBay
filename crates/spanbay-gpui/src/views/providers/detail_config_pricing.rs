@@ -10,7 +10,7 @@ use spanbay_desktop::core::app::{
     llm_provider_list_impl, llm_provider_pricing_save_impl, llm_provider_save_view_impl,
 };
 use spanbay_desktop::core::error::AppError;
-use spanbay_desktop::core::llm::store::SaveProviderOptions;
+use spanbay_desktop::core::llm::providers::SaveProviderOptions;
 use spanbay_desktop::core::llm::wire::AuthStyle;
 use spanbay_desktop::core::model::model_catalog::{
     ModelCatalogFamily, RelayPricing, SUPPORTED_CURRENCIES,

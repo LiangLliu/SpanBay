@@ -1,7 +1,7 @@
 //! Settings › 智能体 › 默认 (`SettingsSection::Agent`, prototype `ai/agent`).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::model::AgentTarget;
+use spanbay_desktop::core::model::agent::AgentTarget;
 use spanbay_desktop::core::model::settings::{Language, PromptCacheMode, ReasoningEffortOrAuto};
 
 use crate::ui::{

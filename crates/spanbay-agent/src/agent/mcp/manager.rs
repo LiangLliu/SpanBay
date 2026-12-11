@@ -16,15 +16,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::super::model::AgentMcpServer;
+use spanbay_base::error::AppError;
+use spanbay_base::secrets::redact_secrets;
+use spanbay_model::agent::AgentMcpServer;
+use spanbay_model::agent::mcp::McpTransportConfig;
+use spanbay_model::events::{EventHub, EventSink, Sequenced};
+
 use super::http::is_auth_rejection;
 use super::{
     LogSink, McpConnection, McpServerStatus, McpStatusEvent, McpStreamEvent, McpTool,
-    McpTransportConfig, TEST_ID_PREFIX, lock, scrub, secret_values, timed_out,
+    TEST_ID_PREFIX, lock, scrub, secret_values, timed_out,
 };
-use spanbay_base::error::AppError;
-use spanbay_base::secrets::redact_secrets;
-use spanbay_model::events::{EventHub, EventSink, Sequenced};
 
 /// How long a failed connect is answered with the same error instead of retrying.
 const CONNECT_BACKOFF: Duration = Duration::from_secs(60);

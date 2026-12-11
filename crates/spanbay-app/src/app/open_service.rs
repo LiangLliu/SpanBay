@@ -12,11 +12,11 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::HostOs;
 use spanbay_store::workspace;
 
-use super::AppState;
 use super::reveal_service::{is_allowed, launch, resolve_absolute, reveal_command};
 
 /// Extensions (lowercase) of plain documents and images that are opened with the default
@@ -125,9 +125,10 @@ pub fn open_path_impl(state: &AppState, path: &str) -> Result<(), AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use spanbay_agent::agent::model::AgentSession;
+    use spanbay_model::agent::AgentSession;
     use spanbay_model::settings::ToolApproval;
+
+    use super::*;
 
     fn write(path: &Path, text: &str) -> PathBuf {
         std::fs::write(path, text).unwrap();

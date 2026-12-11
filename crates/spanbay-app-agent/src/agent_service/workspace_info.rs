@@ -21,7 +21,7 @@ use spanbay_agent::agent::skills::discover_skills;
 use spanbay_agent::agent::tools::fs::{
     PathGuard, approval_reason, canonical_workspace, check_workspace,
 };
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_store::{agent, workspace};
 
@@ -712,7 +712,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 workspace_dir: Some(folder.path().to_owned()),
                 ..Default::default()
             },
@@ -1032,7 +1032,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput {
+            spanbay_model::agent::AgentSessionInput {
                 workspace_dir: Some(sub_str.to_owned()),
                 ..Default::default()
             },

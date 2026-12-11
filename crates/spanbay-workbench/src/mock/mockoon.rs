@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use spanbay_base::time::now_ms;
 use spanbay_model::items::{
     MockBodySource, MockCallback, MockDataBucket, MockResponse, MockResponseMode, MockRoute,
     MockRouteType, MockRule, MockRuleOperator, MockRuleTarget, MockRulesOperator, MockServer,
@@ -11,7 +12,6 @@ use spanbay_model::items::{
 };
 use spanbay_model::models::{HttpMethod, KeyValue, WorkspaceId};
 
-use super::logs::now_ms;
 use super::reply::MAX_LATENCY_MS;
 use super::routing::route_method_supported;
 use super::template::unknown_helpers;

@@ -9,9 +9,9 @@ use serde_json::Value;
 use spanbay_store::workspace;
 
 use super::GatewayNoticeCode;
+use crate::llm::records::ClientHashEntry;
 use crate::llm::router::RoutingSnapshot;
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::store::ClientHashEntry;
 
 /// The forced-tokens part of the notice.
 pub(super) const FORCED_TOKEN_NOTICE: &str = "Tokens are required: extra allowed hosts are set, \

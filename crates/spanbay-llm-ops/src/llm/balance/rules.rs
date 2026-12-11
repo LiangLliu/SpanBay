@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::UnitName;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
+
 use super::extract::{decimal, path_decimal, path_value};
 use super::report::usd_of;
-use super::{BalanceReport, BalanceScope, BalanceUnit};
-pub(super) use spanbay_llm_domain::llm::balance_state::UnitName;
 
 /// A host-dependent unit: the longest `by_host` suffix of the request host wins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

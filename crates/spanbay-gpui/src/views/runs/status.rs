@@ -6,8 +6,8 @@ use gpui_kit::{
     AnyElement, App, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::{AgentBoard, TopologyToolStep};
-use spanbay_desktop::core::agent::model::{AgentRunStatus, FileChangeStatus, SubagentRole};
 use spanbay_desktop::core::agent::tools::process::ProcessState;
+use spanbay_desktop::core::model::agent::{AgentRunStatus, FileChangeStatus, SubagentRole};
 use spanbay_desktop::state::{GraphNodeKind, map_tool_status};
 
 use crate::ui::{StatusShape, exit_code_badge, palette, status_row, to_hsla, v_col};

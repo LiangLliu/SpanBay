@@ -20,13 +20,18 @@ mod scope;
 
 use std::collections::{BTreeMap, HashMap};
 
+use spanbay_base::error::AppError;
+
 use crate::llm::capabilities::Capability;
 use crate::llm::key_book::KeyBook;
 use crate::llm::presets::ModelRole;
 use crate::llm::probe::listing::{ModelKind, is_decision_model, model_kind};
-use crate::llm::store::{ModelRef, Provider, ProviderModel, ResolvedKey};
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks, endpoint_url};
-use spanbay_base::error::AppError;
+use crate::llm::{
+    providers::Provider,
+    records::{ModelRef, ProviderModel},
+    store::ResolvedKey,
+};
 
 pub use plan::{
     NOT_REVIEWED, OUTSIDE_CLIENT_SCOPE, Plan, PlanAnswer, PlanError, PlanFailure, RequestNeeds,

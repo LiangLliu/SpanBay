@@ -8,8 +8,6 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
 
-use super::{Provider, ProviderKey, ProviderModel, list_keys, list_models, list_providers, to_u64};
-use crate::StorageError;
 use spanbay_llm_domain::llm::failure::FailureKind;
 use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_llm_domain::llm::records::{balance_signal, decisive_test};
@@ -17,7 +15,14 @@ use spanbay_llm_domain::llm::status::{
     BalanceSignal, FRESH_MS, GatewayAttempt, GatewayOutcome, ModelEvidence, OUTAGE_WINDOW_MS,
     StatusInputs,
 };
+use spanbay_llm_domain::llm::{
+    providers::Provider,
+    records::{ProviderKey, ProviderModel},
+};
 use spanbay_model::wire::AuthStyle;
+
+use super::{list_keys, list_models, list_providers, to_u64};
+use crate::StorageError;
 
 /// Forwarded traffic of a provider, newest first (`?1` provider, `?2` earliest start).
 /// The reader stops once the success, outage and TTFT samples are complete.

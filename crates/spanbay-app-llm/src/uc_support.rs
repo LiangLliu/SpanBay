@@ -12,10 +12,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
-use spanbay_app::app::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update_impl};
 use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse, free_port};
-use spanbay_llm::llm::store::{self, ModelRef, ModelSource, Provider, ProviderModel};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{ModelRef, ModelSource, ProviderModel},
+    store,
+};
 use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
@@ -210,13 +214,13 @@ pub(super) fn chat(model: &str) -> Value {
 
 /// The stored log rows the gateway announced since [`watch_rows`] was called.
 pub(super) struct RowWatch {
-    rows: std::sync::mpsc::Receiver<spanbay_llm::llm::store::RequestLogEntry>,
-    leftover: std::cell::RefCell<Vec<spanbay_llm::llm::store::RequestLogEntry>>,
+    rows: std::sync::mpsc::Receiver<spanbay_llm::llm::records::RequestLogEntry>,
+    leftover: std::cell::RefCell<Vec<spanbay_llm::llm::records::RequestLogEntry>>,
 }
 
 impl RowWatch {
     /// Blocks (event-driven, 10 s deadline) until `count` rows arrived in total, oldest first.
-    pub(super) fn rows(&self, count: usize) -> Vec<spanbay_llm::llm::store::RequestLogEntry> {
+    pub(super) fn rows(&self, count: usize) -> Vec<spanbay_llm::llm::records::RequestLogEntry> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut seen = self.leftover.borrow_mut();
         while seen.len() < count {

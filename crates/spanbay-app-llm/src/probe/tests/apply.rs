@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
 use spanbay_llm::llm::probe::apply::ApplySelection;
 use spanbay_llm::llm::probe::test_support::{Reply, Seen, openai_fake};
-use spanbay_llm::llm::store::ModelSource;
+use spanbay_llm::llm::records::ModelSource;
 
 use super::support::{
     Upstream, add_model, healthy, model_of, open_state, quick, run_ok, standard, upstream,

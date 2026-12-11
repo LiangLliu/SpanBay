@@ -6,6 +6,8 @@ use gpui_kit::{
     div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     BarChart, UiIcon, card, currency_symbol, empty_state, h_row, palette, section_header,
     segmented_toggle, to_hsla,
@@ -206,40 +208,36 @@ pub fn render_trend_chart(view: &UsageView, cx: &mut Context<UsageView>) -> AnyE
         let (glyph, title, sub) = if total_reqs > 0 && view.chart_metric == ChartMetric::FailRate {
             (
                 UiIcon::CircleCheck,
-                crate::ui::Tr(view.lang)
-                    .usage()
-                    .usage_chart_0_failures_0_0_in(),
-                crate::ui::Tr(view.lang)
+                Tr(view.lang).usage().usage_chart_0_failures_0_0_in(),
+                Tr(view.lang)
                     .usage()
                     .usage_chart_all_routed_provider_calls_completed(),
             )
         } else if total_reqs > 0 && view.chart_metric == ChartMetric::Cost {
             (
                 UiIcon::Usage,
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .usage()
                     .usage_chart_0_estimated_cost_in_range(),
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .usage()
                     .usage_chart_calls_used_free_models_or(),
             )
         } else if total_reqs > 0 && view.chart_metric == ChartMetric::Latency {
             (
                 UiIcon::Usage,
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .usage()
                     .usage_chart_no_latency_samples_in_range(),
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .usage()
                     .usage_chart_only_calls_with_recorded_latency(),
             )
         } else {
             (
                 UiIcon::Usage,
-                crate::ui::Tr(view.lang)
-                    .usage()
-                    .usage_chart_no_trend_data_in_range(),
-                crate::ui::Tr(view.lang)
+                Tr(view.lang).usage().usage_chart_no_trend_data_in_range(),
+                Tr(view.lang)
                     .usage()
                     .usage_chart_send_ai_calls_via_gateway(),
             )
@@ -288,9 +286,7 @@ pub fn render_trend_chart(view: &UsageView, cx: &mut Context<UsageView>) -> AnyE
         .p(px(14.0))
         .gap(px(10.0))
         .child(section_header(
-            crate::ui::Tr(view.lang)
-                .usage()
-                .usage_chart_usage_trend_routed_calls(),
+            Tr(view.lang).usage().usage_chart_usage_trend_routed_calls(),
             Some(metric_bar.into_any_element()),
             cx,
         ))

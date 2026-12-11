@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use gpui_kit::{App, Context, SharedString, Window};
 use spanbay_desktop::core::agent::dto::ContextRef;
-use spanbay_desktop::core::agent::model::{AgentAttachment, QueuedTurn};
 use spanbay_desktop::core::app::agent_attachment_get_impl;
+use spanbay_desktop::core::model::agent::{AgentAttachment, QueuedTurn};
 use spanbay_desktop::core::model::hub::{HubDocumentSource, HubImage, HubPart};
 use spanbay_desktop::persistence::PersistedDraftToken;
 use spanbay_desktop::state::{

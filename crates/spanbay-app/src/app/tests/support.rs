@@ -9,6 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::items::{
     MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRulesOperator,
@@ -16,8 +17,8 @@ use spanbay_model::items::{
 use spanbay_model::{MockServer, Request, WorkspaceId};
 
 use crate::app::{
-    AppState, EnvironmentDto, EnvironmentVariableInput, SaveEnvironmentInput,
-    environment_save_impl, workspace_create_impl,
+    EnvironmentDto, EnvironmentVariableInput, SaveEnvironmentInput, environment_save_impl,
+    workspace_create_impl,
 };
 
 /// Placeholder secret value shared by the environment and secret-host tests.
@@ -26,7 +27,7 @@ pub(super) const SECRET: &str = "s3cr3t-value-aaa";
 /// One page of a workspace's history through the shipped `history_page_impl` (newest first);
 /// `cursor` is a previous page's `next_cursor`.
 pub(super) fn history_list(
-    state: &crate::app::AppState,
+    state: &spanbay_app_state::AppState,
     workspace_id: String,
     limit: Option<u32>,
     cursor: Option<String>,

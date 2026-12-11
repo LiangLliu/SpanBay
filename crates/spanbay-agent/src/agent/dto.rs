@@ -7,8 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::agent::{AgentRunSummary, CurrencyCost};
+
 use super::attention::PendingApprovalSummary;
-use super::model::{AgentRunSummary, CurrencyCost};
 
 /// What the user sends to start a run: a turn in an existing chat.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,7 +336,7 @@ pub struct AgentRunTopology {
     /// Structured Task Graph (`任务图`) persisted on the session (`todos_json`), overlaid with
     /// live sub-agent runtime bindings when present.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub task_graph: Vec<super::model::AgentTodoItem>,
+    pub task_graph: Vec<spanbay_model::agent::AgentTodoItem>,
     /// User prompt text that triggered this run when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_prompt: Option<String>,

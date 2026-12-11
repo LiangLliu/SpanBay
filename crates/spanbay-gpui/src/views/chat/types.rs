@@ -5,10 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{Context, ListState, SharedString, Task, WeakEntity};
-use spanbay_desktop::core::agent::model::{
-    AgentSession, AgentSessionFilter, AgentSkill, AgentTarget, ApprovalDecision, ApprovalScope,
-    FileChange, QueuedTurn,
-};
 use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
 use spanbay_desktop::core::app::{
     AppState, EnvironmentDto, WorkspaceInfo, agent_changes_list_impl, agent_process_list_impl,
@@ -16,7 +12,11 @@ use spanbay_desktop::core::app::{
     agent_skill_list_impl, agent_workspace_info_impl, environment_list_impl,
 };
 use spanbay_desktop::core::llm::wire::{Protocol, ReasoningStyle};
-pub use spanbay_desktop::state::TranscriptDensity;
+use spanbay_desktop::core::model::agent::{
+    AgentSession, AgentSessionFilter, AgentSkill, AgentTarget, ApprovalDecision, ApprovalScope,
+    FileChange, QueuedTurn,
+};
+use spanbay_desktop::state::TranscriptDensity;
 use spanbay_desktop::state::{
     LiveApproval, SettingsSection, context_ref_cache_key, parse_at_query, search_spanbay_objects,
 };

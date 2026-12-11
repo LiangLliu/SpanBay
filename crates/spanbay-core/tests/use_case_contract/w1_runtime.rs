@@ -1,7 +1,7 @@
 //! Wire shapes of the optional fields the AI runtime added (not in the frozen samples).
 
 use serde_json::json;
-use spanbay_core::agent::model::{
+use spanbay_model::agent::{
     AgentMessageMeta, QueuedContent, ReasoningEffort, SkillUndelivered, SkillUndeliveredReason,
 };
 

@@ -8,7 +8,9 @@ use spanbay_desktop::core::app::{DataClearReportDto, SyncFolderKind};
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::core::sync::SyncPreview;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::SettingsSection;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{InputState, SliderState};
 
@@ -429,12 +431,10 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
     }
     let zh_lbl = section.label(spanbay_desktop::core::model::settings::Language::ZhCn);
     let en_lbl = section.label(spanbay_desktop::core::model::settings::Language::En);
-    if crate::ui::contains_case_insensitive(zh_lbl, query)
-        || crate::ui::contains_case_insensitive(en_lbl, query)
-    {
+    if contains_case_insensitive(zh_lbl, query) || contains_case_insensitive(en_lbl, query) {
         return true;
     }
-    let s = crate::ui::Tr(spanbay_desktop::core::model::settings::Language::En).settings();
+    let s = Tr(spanbay_desktop::core::model::settings::Language::En).settings();
     let keywords: &'static str = match section {
         SettingsSection::General => s.kw_general(),
         SettingsSection::Appearance => s.kw_appearance(),
@@ -457,7 +457,7 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
         SettingsSection::Advanced => s.kw_advanced(),
         SettingsSection::About => s.kw_about(),
     };
-    crate::ui::contains_case_insensitive(keywords, query)
+    contains_case_insensitive(keywords, query)
 }
 
 /// Formats a byte size into compact human-readable units (`B`, `KiB`, `MiB`, `GiB`).

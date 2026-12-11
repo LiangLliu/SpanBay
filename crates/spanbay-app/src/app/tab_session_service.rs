@@ -20,12 +20,12 @@ use std::collections::HashMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::proxy_url;
 use spanbay_model::{Request, WorkspaceId};
 use spanbay_store::workspace::{self, MAX_TAB_SESSION_BYTES};
 
-use super::AppState;
 use super::request_model_service::draft_normalize;
 use super::workspace_service::{load_tab_session_impl, save_tab_session_impl};
 

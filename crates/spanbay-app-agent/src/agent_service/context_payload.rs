@@ -33,21 +33,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spanbay_agent::agent::attachments::INLINE_TEXT_LIMIT;
 use spanbay_agent::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
-use spanbay_agent::agent::model::{
-    AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label, sanitize_attr,
-};
 use spanbay_agent::agent::tools::fs::{
     PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
     relative_display,
 };
 use spanbay_agent::agent::tools::fs_safe;
 use spanbay_agent::agent::untrusted::{envelope_tags, sanitize_untrusted};
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_attachments::count_lines;
 use spanbay_base::error::AppError;
 use spanbay_base::proxy_url;
 use spanbay_base::secrets::redact_secrets;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::{
+    AgentMessage, AgentRole, AgentSession, MessageContextRef, context_block_label, sanitize_attr,
+};
 use spanbay_model::items::{Flow, FlowStepKind, MockRouteType, MockServer};
 use spanbay_model::models::{
     Environment, ExecutionHistoryEntry, FormPart, KeyValue, Request, RequestBody,
@@ -2204,7 +2204,7 @@ mod tests {
 
     #[test]
     fn environment_flow_mock_and_chat_session_render_redacted_summaries() {
-        use spanbay_agent::agent::model::AgentSessionInput;
+        use spanbay_model::agent::AgentSessionInput;
         use spanbay_model::items::{
             Flow, FlowOptions, FlowStep, FlowStepKind, MockResponse, MockResponseMode, MockRoute,
             MockRouteType, MockRulesOperator, MockServer,
@@ -2874,7 +2874,7 @@ mod tests {
 
     #[test]
     fn cross_workspace_and_unbound_object_refs_are_rejected() {
-        use spanbay_agent::agent::model::AgentSessionInput;
+        use spanbay_model::agent::AgentSessionInput;
         use spanbay_model::items::{Flow, FlowOptions, MockServer};
         use spanbay_model::models::{Environment, Workspace};
 

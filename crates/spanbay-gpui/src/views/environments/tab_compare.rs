@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::app::CompareState;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Anchor, ScrollableElement as _, Tone, badge, card, data_row, empty_inline, h_row, palette,
@@ -18,7 +19,7 @@ pub fn render_compare_tab(
     view: &EnvironmentsView,
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let p = palette(cx);
     let current_id = view.selected_env_id.as_deref().unwrap_or_default();
     let others: Vec<_> = view

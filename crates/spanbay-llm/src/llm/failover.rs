@@ -18,10 +18,7 @@ use crate::llm::hub::HubRequest;
 use crate::llm::upstream::{AttemptError, TRUNCATED_STREAM};
 use crate::llm::wire::Protocol;
 
-pub use crate::llm::failure::{
-    Failure, FailureObservation, FailureScope, KeyRest, Transport, Verdict, assess,
-    names_context_limit,
-};
+use crate::llm::failure::{Failure, FailureObservation, FailureScope, Transport, Verdict, assess};
 
 /// Longest `Retry-After` that is waited out.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(10);

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::ai_run::{AiResultDto, AiRunStatus, protocol_label, run_ai_request};
@@ -33,7 +34,7 @@ use super::compare_frames::LiveFrames;
 use super::prepare::{Call, Loaded, load, make_spec, resolve_call};
 use super::run::record;
 use super::{AiCompareRunInput, AiRequestRunInput};
-use crate::app::{AppState, new_run_id};
+use crate::app::new_run_id;
 
 /// Longest first line of a reply in the table.
 const REPLY_LINE_CHARS: usize = 80;

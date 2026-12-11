@@ -5,8 +5,9 @@
 use serde_json::json;
 
 use spanbay_agent::agent::limits::GET_REQUEST_BODY_BYTES;
-use spanbay_agent::agent::tools::{AgentTool, ToolClass};
+use spanbay_agent::agent::tools::AgentTool;
 use spanbay_llm::llm::probe::test_support::Reply;
+use spanbay_model::agent::tools::ToolClass;
 use spanbay_store::{agent, workspace, write};
 
 use super::super::{

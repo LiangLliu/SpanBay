@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::{AgentTarget, FileChangeStatus};
+use spanbay_desktop::core::model::agent::{AgentTarget, FileChangeStatus};
 use spanbay_desktop::services::clipboard;
 
 use crate::ui::{

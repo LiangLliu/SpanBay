@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
@@ -27,7 +28,7 @@ use super::super::secret_hosts::{
     carried_secret, ensure_secret_hosts_declared, host_of_url, sent_credential_values,
 };
 use super::super::{
-    AppState, clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
+    clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
     execution_history_timestamp,
 };
 use super::context::{ExecutionContext, ExecutionMeta, SentCredentials, blocking};

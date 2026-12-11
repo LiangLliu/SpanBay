@@ -1,17 +1,19 @@
 //! Settings › 智能体 › 项目指令与信任 (`SettingsSection::Memory`, prototype `ai/memory`).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::time;
 
 use crate::ui::{
     Tone, UiIcon, btn_danger, btn_ghost, btn_primary, empty_state, h_row, icon_xs, inline_tag,
     mono_font_family, palette, settings_sub_well, to_hsla, v_col,
 };
 
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::state::models_settings::format_ago;
+
 use super::AgentSettingsView;
 use super::widgets::{render_load_state_card, section_card_flush, section_card_padded};
-use spanbay_desktop::state::models_settings::format_ago;
 
 pub(super) fn render_memory(
     view: &AgentSettingsView,
@@ -19,7 +21,7 @@ pub(super) fn render_memory(
     cx: &mut Context<AgentSettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
 
     let add_btn = btn_primary(
         "agent-trust-add",
@@ -32,12 +34,10 @@ pub(super) fn render_memory(
         .settings()
         .page_memory_trusted_project_folders();
 
-    let intro = div().text_xs().text_color(to_hsla(p.muted)).child(
-        crate::ui::Tr(lang)
-            .settings()
-            .sec_memory_trusted_d()
-            .to_owned(),
-    );
+    let intro = div()
+        .text_xs()
+        .text_color(to_hsla(p.muted))
+        .child(Tr(lang).settings().sec_memory_trusted_d().to_owned());
 
     if view.config.is_none() && (view.loading_block || view.load_error().is_some()) {
         return v_col()
@@ -63,10 +63,7 @@ pub(super) fn render_memory(
                     crate::ui::tr(cx)
                         .settings()
                         .page_memory_no_trusted_folders_yet(),
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .agent_trusted_empty()
-                        .to_owned(),
+                    Tr(lang).settings().agent_trusted_empty().to_owned(),
                     cx,
                 )),
             ),
@@ -177,10 +174,7 @@ pub(super) fn render_memory(
                 let mut warns = h_row().gap(px(6.0));
                 if dir_missing {
                     warns = warns.child(inline_tag(
-                        crate::ui::Tr(lang)
-                            .settings()
-                            .agent_trusted_gone()
-                            .to_owned(),
+                        Tr(lang).settings().agent_trusted_gone().to_owned(),
                         Tone::Warning,
                         cx,
                     ));

@@ -9,16 +9,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::model::{AgentTarget, SubagentRole};
-use spanbay_app::app::AppState;
-use spanbay_app::app::settings_service::{load_routing_facts, role_kind_of};
+use spanbay_app_state::AppState;
+use spanbay_app_state::settings_service::{load_routing_facts, role_kind_of};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::{Capability, ModelCapabilities};
 use spanbay_llm::llm::key_book::KeyBook;
 use spanbay_llm::llm::presets::ModelRole;
 use spanbay_llm::llm::price_book::PriceBook;
+use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::router::{CallKind, PlanError, RequestNeeds, RoutingSnapshot};
-use spanbay_llm::llm::store::ModelRef;
+use spanbay_model::agent::{AgentTarget, SubagentRole};
 use spanbay_model::settings::RoleModels;
 
 use crate::agent_tools::subagent::role_purpose;

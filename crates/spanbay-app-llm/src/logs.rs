@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capture::{
@@ -25,11 +25,15 @@ use spanbay_llm::llm::capture_record::{
     CapturedBody, CapturedExchange, CapturedFrames, TimingJson,
 };
 use spanbay_llm::llm::gateway::replay::{ReplayEvent, ReplayMode, ReplayRequest, replay};
-use spanbay_llm::llm::store::{
-    self, ClearReport, DEFAULT_LOG_PAGE, LogDetail, LogFilter, LogPage, LogPageResult,
-    MAX_LOG_PAGE, RequestLogEntry,
-};
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{
+    records::{
+        ClearReport, DEFAULT_LOG_PAGE, LogDetail, LogFilter, LogPage, LogPageResult, MAX_LOG_PAGE,
+        RequestLogEntry,
+    },
+    store,
+};
 use spanbay_model::events::EventSink;
 use spanbay_model::settings::Language;
 
@@ -232,7 +236,9 @@ pub async fn llm_log_delete_captures_impl(state: &AppState) -> Result<u64, AppEr
 ///
 /// # Errors
 /// [`AppError::Database`] on failure.
-pub async fn llm_log_capture_stats_impl(state: &AppState) -> Result<store::CaptureStats, AppError> {
+pub async fn llm_log_capture_stats_impl(
+    state: &AppState,
+) -> Result<records::CaptureStats, AppError> {
     state.db_blocking(store::capture_stats).await
 }
 

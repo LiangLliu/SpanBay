@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::{
     AgentMessage, AgentMessageMeta, AgentRole, FileChange, FileChangeKind, FileChangeStatus,
     ReasoningEffort,
 };
@@ -440,8 +440,9 @@ fn older_turns_auto_collapse_unless_failed_and_failed_todo_is_not_hidden() {
 
 #[test]
 fn shell_non_zero_exit_code_marks_failure_and_audit_upsert_with_same_len_updates_status() {
+    use spanbay_core::model::agent::AgentToolCallRecord;
+
     use super::super::run_graph::GraphNodeStatus;
-    use spanbay_core::agent::model::AgentToolCallRecord;
 
     let mut thread = ChatThreadState::new("s-3", "Shell");
     let u1 = mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("Build")]);
@@ -637,9 +638,9 @@ fn tool_output_starting_with_context_tag_is_not_stripped_while_user_contexts_are
             }],
         ),
         AgentMessage {
-            meta: spanbay_core::agent::model::AgentMessageMeta {
+            meta: spanbay_core::model::agent::AgentMessageMeta {
                 steered: true,
-                contexts: vec![spanbay_core::agent::model::MessageContextRef {
+                contexts: vec![spanbay_core::model::agent::MessageContextRef {
                     kind: "file".into(),
                     label: "src/bar.rs".into(),
                     id: None,
@@ -664,11 +665,11 @@ fn tool_output_starting_with_context_tag_is_not_stripped_while_user_contexts_are
     thread.tool_calls.push(crate::state::LiveToolCall {
         call_id: "tc-live".into(),
         name: "read_file".into(),
-        source: spanbay_core::agent::model::ToolSource::Builtin,
+        source: spanbay_core::model::agent::ToolSource::Builtin,
         arguments: r#"{"path":"src/live.rs"}"#.into(),
         output: Vec::new(),
         result_parts: vec![HubPart::text(ctx_like_output)],
-        status: Some(spanbay_core::agent::model::ToolCallStatus::Ok),
+        status: Some(spanbay_core::model::agent::ToolCallStatus::Ok),
         duration_ms: Some(5),
         exit_code: None,
         resolution: None,
@@ -728,7 +729,7 @@ fn tool_output_starting_with_context_tag_is_not_stripped_while_user_contexts_are
 
 #[test]
 fn tail_tool_step_via_reducer_preserves_prefix_cache_and_prefix_changes_invalidate() {
-    use spanbay_core::agent::model::{AgentEnvelope, AgentEvent, ToolCallStatus};
+    use spanbay_core::model::agent::{AgentEnvelope, AgentEvent, ToolCallStatus};
     let mut thread = ChatThreadState::new("s-prefix-hit", "PrefixHit");
     thread.replace_snapshot(
         "PrefixHit".into(),
@@ -896,7 +897,7 @@ fn tail_tool_step_via_reducer_preserves_prefix_cache_and_prefix_changes_invalida
 
 #[test]
 fn cache_invalidates_on_version_bump_even_when_side_slices_mutate_in_place_and_on_session_switch() {
-    use spanbay_core::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
+    use spanbay_core::model::agent::{FileChange, FileChangeKind, FileChangeStatus};
     let mut thread_a = ChatThreadState::new("s-a", "Session A");
     thread_a.replace_snapshot(
         "Session A".into(),

@@ -10,14 +10,16 @@ use std::time::Instant;
 
 use spanbay_core::{
     agent::attention::{AgentAttention, GateSignal, PendingApprovalSummary},
-    agent::model::AgentRunStatus,
     app::{
         AppState, agent_attention_subscribe_impl, agent_session_title_impl, set_window_focused,
         settings_get_impl, window_focused,
     },
     logging::{LogLevel, log_line},
-    model::events::Sequenced,
-    model::settings::{Language, NotifyWhenAway},
+    model::{
+        agent::AgentRunStatus,
+        events::Sequenced,
+        settings::{Language, NotifyWhenAway},
+    },
 };
 
 use crate::i18n::tr;

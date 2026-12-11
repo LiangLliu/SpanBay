@@ -15,7 +15,7 @@ use super::{
 use crate::llm::client::encode_for;
 use crate::llm::failure::{FailureKind, classify};
 use crate::llm::hub::{HubEvent, HubRequest, HubUsage};
-use crate::llm::store::ProbeResult;
+use crate::llm::probe::ProbeResult;
 use crate::llm::upstream::{AttemptError, Call, UpstreamStream, send_measured};
 
 /// The stream check's prompt: it asks for a long answer so most models generate at least

@@ -7,8 +7,9 @@
 
 use bytes::Bytes;
 
+use spanbay_base::time::now_ms;
+
 use super::http::ParsedRequest;
-use super::logs::now_ms;
 use super::reply::MockReply;
 
 /// Most recordings a server keeps; the oldest leave first.

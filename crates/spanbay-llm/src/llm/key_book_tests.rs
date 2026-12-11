@@ -77,7 +77,7 @@ fn upstream_trouble_and_a_switched_off_cooldown_rest_nothing_but_record_the_erro
         assert_eq!(book.cooling_until("k", "m"), None, "{code}");
     }
     let timeout = FailureObservation {
-        transport: Some(crate::llm::failover::Transport::Timeout),
+        transport: Some(crate::llm::failure::Transport::Timeout),
         ..FailureObservation::default()
     };
     book.failed("k", "m", &timeout, "the upstream timed out".into(), true);

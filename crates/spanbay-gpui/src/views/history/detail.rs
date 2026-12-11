@@ -3,7 +3,8 @@
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::current_time_ms;
+use spanbay_desktop::core::time;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::format_smart_timestamp;
 
 use crate::ui::{
@@ -28,13 +29,10 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                     .history()
                     .detail_deleted_history_entry_undo_available(count),
                 Some(
-                    btn_secondary(
-                        "hist-undo-btn",
-                        crate::ui::Tr(view.lang).history().detail_undo(),
-                    )
-                    .icon(icon_xs(UiIcon::RotateCcw))
-                    .on_click(cx.listener(|this, _, _, cx| this.undo_delete(cx)))
-                    .into_any_element(),
+                    btn_secondary("hist-undo-btn", Tr(view.lang).history().detail_undo())
+                        .icon(icon_xs(UiIcon::RotateCcw))
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_delete(cx)))
+                        .into_any_element(),
                 ),
                 cx,
             )),
@@ -74,10 +72,8 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
             .child(
                 div().flex_1().min_h_0().child(empty_state(
                     UiIcon::History,
-                    crate::ui::Tr(view.lang)
-                        .history()
-                        .detail_select_a_history_entry(),
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang).history().detail_select_a_history_entry(),
+                    Tr(view.lang)
                         .history()
                         .detail_inspect_response_body_headers_wire(),
                     cx,
@@ -188,28 +184,22 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                 .gap(px(6.0))
                 .flex_shrink_0()
                 .child(
-                    btn_primary(
-                        "hist-open-req",
-                        crate::ui::Tr(view.lang).history().toast_open(),
-                    )
-                    .icon(icon_xs(UiIcon::Send))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(entry) = this.active_entry().cloned() {
-                            this.open_in_requests(&entry, cx);
-                        }
-                    })),
+                    btn_primary("hist-open-req", Tr(view.lang).history().toast_open())
+                        .icon(icon_xs(UiIcon::Send))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(entry) = this.active_entry().cloned() {
+                                this.open_in_requests(&entry, cx);
+                            }
+                        })),
                 )
                 .child(
-                    btn_secondary(
-                        "hist-ask-agent",
-                        crate::ui::Tr(view.lang).history().detail_ask_agent(),
-                    )
-                    .icon(icon_xs(UiIcon::Sparkles))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(entry) = this.active_entry().cloned() {
-                            this.ask_agent(&entry, cx);
-                        }
-                    })),
+                    btn_secondary("hist-ask-agent", Tr(view.lang).history().detail_ask_agent())
+                        .icon(icon_xs(UiIcon::Sparkles))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(entry) = this.active_entry().cloned() {
+                                this.ask_agent(&entry, cx);
+                            }
+                        })),
                 )
                 .child(
                     btn_ghost("hist-single-har", "HAR")
@@ -220,7 +210,7 @@ pub fn render_detail(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyEl
                 )
                 .child(
                     btn_icon("hist-del-one", UiIcon::Trash)
-                        .tooltip(crate::ui::Tr(view.lang).history().detail_delete_entry())
+                        .tooltip(Tr(view.lang).history().detail_delete_entry())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.delete_entry(eid_del.clone(), cx);
                         })),
@@ -281,7 +271,7 @@ pub fn format_timestamp(
     lang: spanbay_desktop::core::model::settings::Language,
 ) -> String {
     if let Ok(ms) = raw.trim().parse::<i64>() {
-        return format_smart_timestamp(ms, current_time_ms() as i64, lang);
+        return format_smart_timestamp(ms, time::now_ms() as i64, lang);
     }
     raw.to_owned()
 }

@@ -19,12 +19,13 @@ use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::client::{ChatError, ChatErrorKind};
 use spanbay_llm::llm::hub::{HubAttempt, HubEvent, HubEventCollector, HubPart, HubRequest};
+use spanbay_llm::llm::records::ModelRef;
+use spanbay_model::agent::AgentEvent;
 
 use super::super::limits::TRANSIENT_RETRIES;
-use super::super::model::AgentEvent;
 use super::{
-    CallIds, ChatBackend, PARTIAL_SAVE_INTERVAL, RunHost, RunInput, STALL_TIMEOUT, ServedModel,
-    TurnFailure, TurnOutcome, WAKE_STALL_TIMEOUT,
+    CallIds, ChatBackend, PARTIAL_SAVE_INTERVAL, RunHost, RunInput, STALL_TIMEOUT, TurnFailure,
+    TurnOutcome, WAKE_STALL_TIMEOUT,
 };
 
 /// The stall timer before the first event: long enough that only the wake rule ends it.
@@ -205,7 +206,7 @@ pub(super) async fn stream_turn<B: ChatBackend, H: RunHost>(
 
 /// The note that a fallback answered: the first attempt that ran on another model, `None` when
 /// the call's own target served (an in-place retry is not a fallback).
-fn fallback_notice(served: &ServedModel, attempts: &[HubAttempt]) -> Option<AgentEvent> {
+fn fallback_notice(served: &ModelRef, attempts: &[HubAttempt]) -> Option<AgentEvent> {
     let failed = attempts.iter().find(|attempt| {
         attempt.action != "skipped"
             && (attempt.provider_id != served.provider_id || attempt.model != served.model)
@@ -250,7 +251,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
     let mut content_started = false;
     let started = host.clock().now();
     let mut first_content: Option<Instant> = None;
-    let mut served: Option<ServedModel> = None;
+    let mut served: Option<ModelRef> = None;
     let mut last_save: Instant = started;
     let mut first_event = false;
     loop {
@@ -349,7 +350,7 @@ async fn attempt<B: ChatBackend, H: RunHost>(
                 model,
                 attempts,
             } => {
-                let answered = ServedModel {
+                let answered = ModelRef {
                     provider_id: provider_id.clone(),
                     model: model.clone(),
                 };
@@ -396,9 +397,10 @@ async fn attempt<B: ChatBackend, H: RunHost>(
 
 #[cfg(test)]
 mod stream_collector_tests {
-    use super::*;
     use spanbay_llm::llm::hub::{HubCitation, HubFinish, HubUsage, collect_events};
     use spanbay_llm::llm::wire::Protocol;
+
+    use super::*;
 
     fn reference_partial_parts(events: &[HubEvent]) -> Vec<HubPart> {
         let usable: Vec<HubEvent> = events

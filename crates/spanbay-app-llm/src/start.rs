@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_llm::llm::catalog;
 use spanbay_llm::llm::gateway::GatewayError;
 use spanbay_llm::llm::store::{self, PruneLimits};
@@ -23,7 +24,7 @@ use spanbay_model::model_catalog::MODELS_DEV_URL;
 use spanbay_store::write;
 
 use super::model_catalog::{AUTO_SYNC_FIRST_DELAY, AUTO_SYNC_RECHECK, spawn_auto_sync};
-use super::{current_time_ms, llm_probe_recover_impl, start_balance_scheduler};
+use super::{llm_probe_recover_impl, start_balance_scheduler};
 
 /// How the shell (or a test) drives [`llm_start_routine_impl`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -151,10 +152,10 @@ pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> 
     match state
         .db_blocking(move |connection| -> Result<_, AppError> {
             let pruned = write(connection, |tx| {
-                store::prune_log(tx, &PruneLimits::default(), current_time_ms())
+                store::prune_log(tx, &PruneLimits::default(), time::now_ms())
             })?;
             write(connection, |tx| {
-                store::prune_usage(tx, retention_days, current_time_ms())
+                store::prune_usage(tx, retention_days, time::now_ms())
             })?;
             Ok(pruned)
         })

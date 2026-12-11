@@ -1,8 +1,8 @@
 //! HTTP Response header, status/timing waterfall popover, error/warning banners, and tab dispatch.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::executor::BodyIncomplete;
+use spanbay_desktop::core::time;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::time::format_relative_age;
 
@@ -146,7 +146,7 @@ pub fn render_http_response(
                 .child(badge(proto_text, Tone::Neutral, cx))
                 .children(tab.last_http_at_ms.map(|ts| {
                     let lang = crate::ui::active_language(cx);
-                    let age = format_relative_age(ts, current_time_ms(), lang);
+                    let age = format_relative_age(ts, time::now_ms(), lang);
                     div()
                         .text_size(px(11.0))
                         .text_color(to_hsla(p.faint))

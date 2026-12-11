@@ -7,11 +7,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(super) use spanbay_llm_domain::llm::capture_record::{
-    CapturedBody, CapturedExchange, CapturedFrame, CapturedFrames, RedactedHeader, TimingJson,
-    TranslationNote,
+use spanbay_llm_domain::llm::capture_record::{
+    CapturedBody, CapturedFrames, TimingJson, TranslationNote,
 };
-pub use spanbay_model::phase::PhaseValue;
 use spanbay_model::wire::Protocol;
 
 use super::bound::BoundedBody;

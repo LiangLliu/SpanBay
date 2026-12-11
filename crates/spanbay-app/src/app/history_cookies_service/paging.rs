@@ -6,7 +6,7 @@ use spanbay_base::error::AppError;
 use spanbay_model::{ExecutionHistoryEntry, HistoryCursor, HistoryFilter, HistoryRunSummary};
 use spanbay_store::workspace;
 
-use super::super::AppState;
+use spanbay_app_state::AppState;
 
 /// Default history page size.
 pub const HISTORY_PAGE_SIZE: u32 = 50;

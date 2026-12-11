@@ -13,9 +13,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::mcp::McpServerStatus;
-use spanbay_agent::agent::model::AgentRunKind;
 use spanbay_agent::agent::tools::ProcessState;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
+use spanbay_model::agent::AgentRunKind;
 
 /// How long cancelled runs may take to store what they have before the stop goes on.
 const RUN_DRAIN: Duration = Duration::from_secs(2);

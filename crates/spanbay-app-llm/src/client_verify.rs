@@ -16,21 +16,23 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_base::time;
 use spanbay_client_config::DetectEnv;
 use spanbay_llm::llm::client_watch::VERIFY_HEADER;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::gateway::GatewayState;
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::records::ClientApp;
-use spanbay_llm::llm::store::{self, RequestLogEntry};
+use spanbay_llm::llm::{records::RequestLogEntry, store};
 use spanbay_model::events::Sequenced;
 use spanbay_store::write;
 
 use super::client_writers::llm_client_inspect_in;
-use super::{current_time_ms, llm_subscribe_impl, llm_unsubscribe_impl};
+use super::{llm_subscribe_impl, llm_unsubscribe_impl};
 
 /// How long the loopback connect may take: a stopped gateway answers "stopped" within 3 s.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -201,7 +203,7 @@ fn classify(status: u16, message: &str) -> VerifyOutcome {
 fn alias_to_use(
     state: &AppState,
     configured: Option<String>,
-    client: &store::GatewayClient,
+    client: &records::GatewayClient,
 ) -> Result<String, AppError> {
     if let Some(model) = configured {
         return Ok(model);
@@ -339,7 +341,7 @@ pub(crate) async fn llm_client_verify_in(
                 let marked = state
                     .db_blocking(move |connection| {
                         write(connection, |tx| {
-                            store::mark_client_verified(tx, &verified_id, current_time_ms())
+                            store::mark_client_verified(tx, &verified_id, time::now_ms())
                         })
                     })
                     .await

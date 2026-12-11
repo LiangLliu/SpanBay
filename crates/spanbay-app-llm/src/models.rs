@@ -9,9 +9,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use spanbay_app::app::current_time_ms;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::{AppError, ErrorCode};
+use spanbay_base::time;
 use spanbay_llm::llm::catalog::CatalogIndex;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::probe::listing::{KeyListFailure, ModelDrift};
@@ -19,10 +19,12 @@ use spanbay_llm::llm::safe_http::{
     SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError,
 };
 use spanbay_llm::llm::sniff::{ListCursor, MAX_PAGES, parse_list_page};
-use spanbay_llm::llm::store::{
-    self, BulkEnableReport, ListedModel, Provider, ProviderKey, UndoReport,
-};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, Quirks, models_url, request_headers};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{BulkEnableReport, ProviderKey, UndoReport},
+    store::{self, ListedModel},
+};
 use spanbay_store::write;
 
 use super::{AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
@@ -512,7 +514,7 @@ pub(crate) async fn llm_models_refresh_in(
     let mut drift = state
         .db_blocking(move |connection| {
             write(connection, |tx| -> Result<_, AppError> {
-                let now = current_time_ms();
+                let now = time::now_ms();
                 let mut listed: Vec<ListedModel> = Vec::new();
                 let mut refreshed: HashSet<String> = HashSet::new();
                 let mut confirmed: BTreeSet<String> = BTreeSet::new();
@@ -579,7 +581,7 @@ pub fn llm_models_drift_ack_impl(state: &AppState, provider_id: &str) -> Result<
             return Err(provider_not_found(provider_id));
         }
         write(connection, |tx| {
-            store::ack_model_drift(tx, provider_id, current_time_ms())
+            store::ack_model_drift(tx, provider_id, time::now_ms())
         })?
     };
     state.llm.emit(LlmEvent::ModelsChanged {
@@ -606,7 +608,7 @@ pub fn llm_models_set_enabled_impl(
             return Err(provider_not_found(provider_id));
         }
         write(connection, |tx| {
-            store::set_models_enabled_bulk(tx, provider_id, changes, current_time_ms())
+            store::set_models_enabled_bulk(tx, provider_id, changes, time::now_ms())
         })?
     };
     if !report.previous.is_empty() {
@@ -643,9 +645,10 @@ pub fn llm_models_undo_impl(state: &AppState, op_id: &str) -> Result<UndoReport,
 
 #[cfg(test)]
 mod tests {
+    use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};
+
     use super::*;
     use crate::test_support::{deepseek, open};
-    use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};
 
     async fn refresh_with(reply: Reply) -> AppError {
         let state = open();

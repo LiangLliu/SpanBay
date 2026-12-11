@@ -13,11 +13,11 @@
 use std::collections::HashSet;
 
 use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
-use spanbay_agent::agent::model::{
+use spanbay_app_state::AppState;
+use spanbay_base::error::AppError;
+use spanbay_model::agent::{
     AgentTodoItem, AgentTodoStatus, FileChangeStatus, NodeRecoveryAction, downstream_dependents,
 };
-use spanbay_app::app::AppState;
-use spanbay_base::error::AppError;
 use spanbay_store::agent;
 
 use super::changes::agent_change_undo_impl;
@@ -158,7 +158,7 @@ pub async fn agent_task_node_recover_impl(
     if started.is_ok()
         && let Some(active) = state.agent.runs.active_for_session(session_id)
     {
-        active.emit(spanbay_agent::agent::model::AgentEvent::TodosUpdated {
+        active.emit(spanbay_model::agent::AgentEvent::TodosUpdated {
             todos: updated_todos,
         });
     }
@@ -233,8 +233,9 @@ fn build_recovery_prompt(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_model::agent::AgentTodoStatus;
+
     use super::*;
-    use spanbay_agent::agent::model::AgentTodoStatus;
 
     #[test]
     fn recovery_prompt_preserves_completed_siblings_and_lists_downstream_scope() {

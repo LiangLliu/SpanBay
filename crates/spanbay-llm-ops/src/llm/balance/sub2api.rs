@@ -4,12 +4,17 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::{
+    BalanceReport, BalanceScope, BalanceUnit, BalanceWindow,
+};
+
+use super::BalanceTarget;
 use super::error::BalanceError;
 use super::extract::{dig, dig_decimal, dig_str, parse_rfc3339_ms};
-use super::fetch::{BalanceAuth, Session, bearer};
+use super::fetch::{Session, bearer};
 use super::report::{seal, usd_of};
 use super::target::require_key;
-use super::{BalanceReport, BalanceScope, BalanceTarget, BalanceUnit, BalanceWindow};
 
 const PATH: &str = "/v1/usage";
 /// The subscription windows in report order: name, limit field, usage field.

@@ -1027,7 +1027,7 @@ async fn the_card_counts_a_credential_the_request_inherits_from_its_collection()
         json!({"request_id": "req_inv"}),
     )
     .unwrap();
-    let Some(spanbay_agent::agent::tools::ToolApprovalPreview::Summary { text }) =
+    let Some(spanbay_model::agent::tools::ToolApprovalPreview::Summary { text }) =
         inspection.preview
     else {
         panic!("a summary card");

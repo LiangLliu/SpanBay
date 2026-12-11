@@ -20,21 +20,22 @@ use spanbay_agent::agent::dto::{
 };
 use spanbay_agent::agent::failure::error_kind_name;
 use spanbay_agent::agent::gate::{GateAnswer, GateKind};
-use spanbay_agent::agent::model::{
-    AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
-    AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
-    FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn, SkillUndelivered,
-};
 use spanbay_agent::agent::registry::{ActiveRun, CostDecision, SteerMessage};
 use spanbay_agent::agent::runner::{
     CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput, run_agent,
 };
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
 use spanbay_llm::llm::client::ChatTarget;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::{
+    AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
+    AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
+    FileChangeStatus, MessageContextRef, QueuedContent, QueuedTurn, SkillUndelivered,
+};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_model::settings::AgentFallbacks;
 use spanbay_store::{agent, agent::SpanBayBinding};
@@ -157,7 +158,7 @@ pub(super) fn initial_summary(
     target: &AgentTarget,
 ) -> AgentRunSummary {
     AgentRunSummary {
-        run_id: prefixed_uuid_id("ar"),
+        run_id: prefixed_uuid("ar"),
         session_id: session_id.to_owned(),
         kind,
         parent_run_id: None,
@@ -168,7 +169,7 @@ pub(super) fn initial_summary(
         iterations: 0,
         usage: spanbay_llm::llm::hub::HubUsage::default(),
         cost_micro_usd: 0,
-        started_at_ms: current_time_ms(),
+        started_at_ms: time::now_ms(),
         finished_at_ms: None,
         last_event_ms: None,
         last_step: None,
@@ -250,7 +251,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                         let named = title_of(&parts);
                         if !named.is_empty() {
                             session.title.clone_from(&named);
-                            session.updated_at_ms = current_time_ms();
+                            session.updated_at_ms = time::now_ms();
                             state
                                 .db()
                                 .write(|tx| agent::save_agent_session(tx, &session))?;
@@ -1104,7 +1105,7 @@ pub(super) async fn finish(
     let failure = run.take_failure();
     let summary = run.update(|summary| {
         summary.status = status;
-        summary.finished_at_ms = Some(current_time_ms());
+        summary.finished_at_ms = Some(time::now_ms());
         summary.stop_reason = Some(stop_reason.to_owned());
         summary.failure.clone_from(&failure);
         if let Some((kind, message)) = &error {
@@ -1198,7 +1199,7 @@ async fn record_end(state: &AppState, run: &Arc<ActiveRun>, status: AgentRunStat
         session_id: run.session_id.clone(),
         status,
         duration_ms: run.awake_ms(),
-        finished_at_ms: current_time_ms(),
+        finished_at_ms: time::now_ms(),
     });
     if state.agent.runs.watchers(&run.session_id) == 0 {
         state.agent.runs.mark_unseen(&run.run_id, &run.session_id);
@@ -1207,7 +1208,7 @@ async fn record_end(state: &AppState, run: &Arc<ActiveRun>, status: AgentRunStat
         let _ = blocking(state, move |state| {
             state
                 .db()
-                .write(|tx| agent::mark_agent_run_seen(tx, &id, current_time_ms()))
+                .write(|tx| agent::mark_agent_run_seen(tx, &id, time::now_ms()))
         })
         .await;
     }

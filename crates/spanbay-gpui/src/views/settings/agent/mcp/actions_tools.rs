@@ -4,12 +4,12 @@
 
 use gpui_kit::Context;
 use spanbay_desktop::core::agent::mcp::McpServerStatus;
-use spanbay_desktop::core::agent::model::AgentMcpServer;
-use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::{
     agent_mcp_server_delete_impl, agent_mcp_server_log_impl, agent_mcp_server_restart_impl,
     agent_mcp_server_test_impl, agent_mcp_tool_review_impl, agent_tool_policy_set_impl,
 };
+use spanbay_desktop::core::model::agent::AgentMcpServer;
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 use spanbay_desktop::state::{McpModal, McpPageRoute, export_redacted_mcp_json};
 
 use super::McpSettingsView;
@@ -230,8 +230,8 @@ mod mcp_testing_guard_tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus};
-    use spanbay_desktop::core::agent::model::{AgentMcpServer, McpTransportConfig};
     use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::model::agent::{AgentMcpServer, McpTransportConfig};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::state::{McpPageRoute, SettingsSection};
     use spanbay_desktop::theme::PaletteId;

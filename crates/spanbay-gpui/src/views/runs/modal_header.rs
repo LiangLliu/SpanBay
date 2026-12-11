@@ -6,7 +6,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::SessionRunHistoryItem;
-use spanbay_desktop::core::agent::model::AgentRunStatus;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
 
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, Tone, UiIcon, badge, btn_danger, btn_ghost,
@@ -170,7 +170,7 @@ fn render_history_popover(
     cx: &mut Context<WorkflowMonitorModal>,
 ) -> impl IntoElement {
     let ch = crate::ui::tr(cx).chat();
-    let now_ms = spanbay_desktop::core::app::current_time_ms();
+    let now_ms = spanbay_desktop::core::time::now_ms();
     let total = view.session_history.len();
     let trigger_label = match current_idx.and_then(|i| view.session_history.get(i)) {
         Some(item) => {

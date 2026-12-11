@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use spanbay_agent::agent::model::AgentToolCallRecord;
 use spanbay_agent::agent::tools::ProcessState;
+use spanbay_model::agent::AgentToolCallRecord;
 use spanbay_store::agent;
 
 use super::super::{agent_process_kill_impl, agent_process_list_impl, agent_tool_output_read_impl};
@@ -241,7 +241,7 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
     let export_err = crate::agent_service::agent_session_export_redacted_impl(
         &state,
         &owner.id,
-        spanbay_agent::agent::model::AgentExportFormat::Markdown,
+        spanbay_model::agent::AgentExportFormat::Markdown,
         None,
     )
     .expect_err("redacted session export must fail closed when secret store is unreadable");

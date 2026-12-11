@@ -14,8 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use spanbay_core::agent::mcp::{McpConnection, McpTransportConfig};
-use spanbay_core::agent::model::AgentMcpServer;
+use spanbay_core::agent::mcp::McpConnection;
 use spanbay_core::app::{
     AppState, EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput,
     SaveEnvironmentInput, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
@@ -36,6 +35,8 @@ use spanbay_core::model::settings::SettingsSection;
 use spanbay_core::model::{Flow, HistoryFilter, MockServer, WorkspaceId};
 use spanbay_core::platform::create_private_dir_all;
 use spanbay_core::sync::{SyncChange, SyncImportOptions, SyncKind};
+use spanbay_model::agent::AgentMcpServer;
+use spanbay_model::agent::mcp::McpTransportConfig;
 
 use super::common::{
     FAKE_MCP_SERVER, Reply, TempDir, Upstream, free_port, python_available, request_input,

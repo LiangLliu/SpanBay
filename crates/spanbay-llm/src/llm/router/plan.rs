@@ -7,13 +7,18 @@
 //! capability pre-filter, the open circuits, and answers an empty result with the typed
 //! [`PlanError`] the gateway maps to a status.
 
+use spanbay_base::error::AppError;
+
 use crate::llm::capabilities::Capability;
 use crate::llm::health::HealthBook;
 use crate::llm::hub::{HubPart, HubRequest};
 use crate::llm::key_book::KeyBook;
-use crate::llm::store::{MAX_FALLBACKS, ModelRef, Provider, ProviderModel};
 use crate::llm::wire::Protocol;
-use spanbay_base::error::AppError;
+use crate::llm::{
+    providers::Provider,
+    records::{ModelRef, ProviderModel},
+    store::MAX_FALLBACKS,
+};
 
 use super::{RoutingSnapshot, Target};
 

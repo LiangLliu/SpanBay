@@ -3,7 +3,7 @@
 //! Config sync use-cases: the sync file format, merge rules, folder export and import, and
 //! secret clean-up.
 //!
-//! The sync runtime `AppState` holds lives in `spanbay_app::app::sync_runtime`;
+//! The sync runtime `AppState` holds lives in `spanbay_app_state::sync_runtime`;
 //! [`attach_auto_export`] installs the export job into it.
 
 pub mod sync;

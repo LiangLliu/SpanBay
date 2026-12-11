@@ -70,7 +70,7 @@ pub use dialog::{
 pub use feedback::{
     alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,
 };
-pub use i18n::{Tr, active_language, apply_language, resolve_language, tr};
+pub use i18n::{active_language, apply_language, tr};
 pub use icons::{UiIcon, app_icon, icon, icon_px, icon_xs};
 pub use layout::{
     doc_tab, master_pane, meta_pill, number_field, number_field_disabled, pane_footer, pane_header,
@@ -108,7 +108,7 @@ pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,
     process_zoom_stepper,
 };
-pub use spanbay_desktop::state::{contains_ascii_case_insensitive, contains_case_insensitive};
+use spanbay_desktop::state::{contains_ascii_case_insensitive, contains_case_insensitive};
 pub use status::{
     WaitKind, run_status_meta, status_badge, status_label, status_row, status_row_wait,
     status_visual, status_word_color, wait_kind,

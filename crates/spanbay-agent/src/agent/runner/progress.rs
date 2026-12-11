@@ -17,8 +17,9 @@ use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use spanbay_model::agent::ToolCallStatus;
+
 use super::super::limits::REPEAT_NOTICE_AFTER;
-use super::super::model::ToolCallStatus;
 
 /// Polling tools that legitimately repeat a few times before hitting an identical-EOF loop.
 const POLLING_TOOLS: [&str; 2] = ["shell_output", "read_output"];

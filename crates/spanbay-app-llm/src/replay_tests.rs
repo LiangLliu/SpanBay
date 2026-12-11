@@ -14,8 +14,12 @@ use spanbay_llm::llm::capture_record::{
 };
 use spanbay_llm::llm::gateway::replay::{ReplayEvent, ReplayMode};
 use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step, canned_json, canned_sse};
-use spanbay_llm::llm::store::{self, LogFilter, LogWrite, RequestLogEntry};
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{
+    records::{LogFilter, RequestLogEntry},
+    store::{self, LogWrite},
+};
 use spanbay_model::events::EventSink;
 use spanbay_store::write;
 
@@ -223,9 +227,9 @@ async fn a_replay_runs_with_the_gateway_stopped_and_links_its_row() {
         let store = fx.state.db().conn().unwrap();
         store::list_log(
             &store,
-            &store::LogPage {
+            &records::LogPage {
                 limit: 10,
-                ..store::LogPage::default()
+                ..records::LogPage::default()
             },
         )
         .unwrap()

@@ -1,4 +1,4 @@
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::{
     AgentRunKind, AgentTarget, AgentTodoStatus, HumanGateBody, HumanGateKind,
     LiveToolCall as CoreToolCall, RiskLevel, ToolClass,
 };

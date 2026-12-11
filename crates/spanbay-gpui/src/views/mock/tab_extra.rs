@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 use spanbay_desktop::core::model::KeyValue;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     PayloadBlockOptions, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon,
@@ -25,11 +26,9 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
     if srv.data_buckets.is_empty() {
         list = list.child(empty_inline(
-            crate::ui::Tr(view.lang).mock().tab_extra_no_data_buckets(),
+            Tr(view.lang).mock().tab_extra_no_data_buckets(),
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_extra_use_json_buckets_in_crud(),
+                Tr(view.lang).mock().tab_extra_use_json_buckets_in_crud(),
             )),
             None,
             cx,
@@ -43,51 +42,48 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
                 .live_data
                 .as_ref()
                 .and_then(|ld| ld.buckets.iter().find(|lb| lb.id == b.id));
-            list = list.child(
-                list_row(
-                    SharedString::from(format!("mock-bkt-{}", b.id)),
-                    active,
-                    cx,
-                    cx.listener(move |this, _, _, cx| {
-                        this.snapshot_inputs(cx);
-                        this.selected_bucket_id = Some(bid.clone());
-                        this.pending_sync = true;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(to_hsla(p.ink))
-                        .truncate()
-                        .child(b.name.clone()),
-                )
-                .children(live_b.filter(|lb| lb.changed).map(|_| {
-                    badge(
-                        crate::ui::Tr(view.lang).mock().tab_extra_modified(),
-                        Tone::Warning,
+            list =
+                list.child(
+                    list_row(
+                        SharedString::from(format!("mock-bkt-{}", b.id)),
+                        active,
                         cx,
-                    )
-                }))
-                .child(
-                    btn_icon(
-                        SharedString::from(format!("mock-bkt-del-{}", b.id)),
-                        UiIcon::Trash,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.snapshot_inputs(cx);
-                        if let Some(s) = this.draft.as_mut() {
-                            s.data_buckets.retain(|x| x.id != bid_del);
-                            this.dirty = true;
+                        cx.listener(move |this, _, _, cx| {
+                            this.snapshot_inputs(cx);
+                            this.selected_bucket_id = Some(bid.clone());
                             this.pending_sync = true;
                             cx.notify();
-                        }
-                    })),
-                ),
-            );
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(to_hsla(p.ink))
+                            .truncate()
+                            .child(b.name.clone()),
+                    )
+                    .children(live_b.filter(|lb| lb.changed).map(|_| {
+                        badge(Tr(view.lang).mock().tab_extra_modified(), Tone::Warning, cx)
+                    }))
+                    .child(
+                        btn_icon(
+                            SharedString::from(format!("mock-bkt-del-{}", b.id)),
+                            UiIcon::Trash,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.snapshot_inputs(cx);
+                            if let Some(s) = this.draft.as_mut() {
+                                s.data_buckets.retain(|x| x.id != bid_del);
+                                this.dirty = true;
+                                this.pending_sync = true;
+                                cx.notify();
+                            }
+                        })),
+                    ),
+                );
         }
     }
 
@@ -111,14 +107,11 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
-                        .child(crate::ui::Tr(view.lang).mock().tab_extra_buckets()),
+                        .child(Tr(view.lang).mock().tab_extra_buckets()),
                 )
                 .child(
-                    btn_secondary(
-                        "mock-add-bucket",
-                        crate::ui::Tr(view.lang).mock().tab_extra_add(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.add_bucket(cx))),
+                    btn_secondary("mock-add-bucket", Tr(view.lang).mock().tab_extra_add())
+                        .on_click(cx.listener(|this, _, _, cx| this.add_bucket(cx))),
                 ),
         )
         .child(
@@ -141,7 +134,7 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
                 .p(px(14.0))
                 .gap(px(10.0))
                 .child(section_header(
-                    crate::ui::Tr(view.lang).mock().tab_extra_saved_seed_json(),
+                    Tr(view.lang).mock().tab_extra_saved_seed_json(),
                     None,
                     cx,
                 ))
@@ -170,24 +163,19 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
         );
         if running {
             let mut live_card = card(cx).p(px(14.0)).gap(px(8.0)).child(section_header(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_extra_live_runtime_data(),
+                Tr(view.lang).mock().tab_extra_live_runtime_data(),
                 Some(
                     h_row()
                         .gap(px(6.0))
                         .child(
-                            btn_ghost(
-                                "mock-live-refresh",
-                                crate::ui::Tr(view.lang).common().refresh(),
-                            )
-                            .icon(icon_xs(UiIcon::Refresh))
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_live_data(cx))),
+                            btn_ghost("mock-live-refresh", Tr(view.lang).common().refresh())
+                                .icon(icon_xs(UiIcon::Refresh))
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_live_data(cx))),
                         )
                         .child(
                             btn_secondary(
                                 "mock-live-reset-one",
-                                crate::ui::Tr(view.lang).mock().tab_extra_reset_bucket(),
+                                Tr(view.lang).mock().tab_extra_reset_bucket(),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -198,7 +186,7 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
                         .child(
                             btn_ghost(
                                 "mock-live-reset-all",
-                                crate::ui::Tr(view.lang).mock().tab_extra_reset_all(),
+                                Tr(view.lang).mock().tab_extra_reset_all(),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.reset_live_data(None, cx);
@@ -209,7 +197,7 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
                 cx,
             ));
             if let Some(lb) = live_b {
-                let m_tr = crate::ui::Tr(view.lang).mock();
+                let m_tr = Tr(view.lang).mock();
                 let head = lb
                     .items
                     .map_or_else(|| m_tr.bucket_object().to_owned(), |n| m_tr.bucket_items(n));
@@ -240,10 +228,8 @@ pub fn render_data_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElemen
     } else {
         empty_state(
             UiIcon::Layers,
-            crate::ui::Tr(view.lang)
-                .mock()
-                .tab_extra_select_or_create_a_data(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).mock().tab_extra_select_or_create_a_data(),
+            Tr(view.lang)
                 .mock()
                 .tab_extra_buckets_back_crud_routes_and(),
             cx,
@@ -270,12 +256,10 @@ pub fn render_headers_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
         .gap(px(14.0))
         .child(
             card(cx).p(px(14.0)).child(setting_row(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .tab_extra_enable_cors_automatically(),
+                Tr(view.lang).mock().tab_extra_enable_cors_automatically(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .mock()
                         .tab_extra_answers_options_preflight_requests_and(),
                 )),
@@ -291,7 +275,7 @@ pub fn render_headers_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
         )
         .child(render_kv_card(
             view,
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .mock()
                 .tab_extra_global_default_response_headers(),
             &srv.headers,
@@ -401,7 +385,7 @@ pub(super) fn render_kv_card(
             .child(
                 btn_secondary(
                     SharedString::from(format!("mock-{prefix}-add")),
-                    crate::ui::Tr(view.lang).mock().tab_extra_add_2(),
+                    Tr(view.lang).mock().tab_extra_add_2(),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let (k_ent, v_ent) = match target {

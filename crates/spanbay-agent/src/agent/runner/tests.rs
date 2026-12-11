@@ -11,6 +11,18 @@ use futures_util::FutureExt;
 use serde_json::json;
 use tokio::sync::Barrier;
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
+use spanbay_llm::llm::client::{AttemptSummary, ChatError, ChatErrorKind, ChatTarget};
+use spanbay_llm::llm::hub::{HubEvent, HubFinish, HubPart, HubRole};
+use spanbay_llm::llm::usage::{Price, PriceResolution, PriceSource};
+use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::{
+    AgentEvent, AgentRole, AgentRunResult, AgentStopReason, ApprovalDecision, ApprovalScope,
+    ReasoningEffort, ToolCallStatus,
+};
+
 use super::fakes::{
     Behavior, FakeBackend, FakeHost, ManualClock, Step, Stored, call_turn, context_length_failure,
     finish, says, start, text, text_turn, until, usage,
@@ -20,18 +32,8 @@ use super::{
     approval_timed_out_text, run_agent,
 };
 use crate::agent::approvals::{ApprovalAnswer, ApprovalOutcome};
-use crate::agent::model::{
-    AgentEvent, AgentRole, AgentRunResult, AgentStopReason, ApprovalDecision, ApprovalScope,
-    ReasoningEffort, ToolCallStatus,
-};
 use crate::agent::registry::CostDecision;
-use crate::agent::tools::{ToolClass, ToolOutput, ToolSpec};
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
-use spanbay_llm::llm::client::{AttemptSummary, ChatError, ChatErrorKind, ChatTarget};
-use spanbay_llm::llm::hub::{HubEvent, HubFinish, HubPart, HubRole};
-use spanbay_llm::llm::usage::{Price, PriceResolution, PriceSource};
+use crate::agent::tools::{ToolOutput, ToolSpec};
 
 fn input() -> RunInput {
     RunInput {
@@ -185,7 +187,7 @@ async fn text_streaming_partial_saves_usage_timings_and_stop_reasons() {
         input_schema: json!({"type": "object"}),
         read_only: true,
         destructive: false,
-        source: crate::agent::tools::ToolSource::Builtin,
+        source: spanbay_model::agent::tools::ToolSource::Builtin,
         class: ToolClass::Read,
         parallel_safe: true,
     }];
@@ -917,7 +919,7 @@ async fn the_last_step_forbids_tool_calls_and_ends_at_the_step_limit() {
         input_schema: json!({"type": "object"}),
         read_only: true,
         destructive: false,
-        source: crate::agent::tools::ToolSource::Builtin,
+        source: spanbay_model::agent::tools::ToolSource::Builtin,
         class: ToolClass::Read,
         parallel_safe: true,
     }];

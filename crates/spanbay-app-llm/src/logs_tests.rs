@@ -10,9 +10,13 @@ use spanbay_llm::llm::capture::CurlKind;
 use spanbay_llm::llm::capture_record::{
     CapturedBody, CapturedExchange, RedactedHeader, TimingJson,
 };
-use spanbay_llm::llm::store::{self, LogFilter, LogWrite, RequestLogEntry, StatusClass};
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::usage::{RollupDelta, local_day};
 use spanbay_llm::llm::wire::Protocol;
+use spanbay_llm::llm::{
+    records::{LogFilter, RequestLogEntry, StatusClass},
+    store::{self, LogWrite},
+};
 use spanbay_store::write;
 
 use super::uc_support::Fx;
@@ -164,7 +168,7 @@ fn detail_merges_reply_and_provides_redacted_curl_and_api_client_draft() {
 async fn search_clear_and_capture_deletion_preserve_rollups_and_escape_wildcards() {
     let fx = Fx::new();
     fx.state.llm().set_tz_offset_minutes(0);
-    let day = local_day(spanbay_app::app::current_time_ms(), 0);
+    let day = local_day(spanbay_base::time::now_ms(), 0);
     let delta = RollupDelta {
         day,
         source: "gateway".to_owned(),
@@ -205,7 +209,7 @@ async fn search_clear_and_capture_deletion_preserve_rollups_and_escape_wildcards
     );
     assert_eq!(
         llm_log_capture_stats_impl(&fx.state).await.unwrap(),
-        store::CaptureStats {
+        records::CaptureStats {
             count: 2,
             bytes: 2_000
         }

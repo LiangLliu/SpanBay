@@ -27,11 +27,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::limits::SENDS_PER_RUN;
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
 use spanbay_agent::agent::untrusted::sanitize_untrusted;
-use spanbay_app::app::AppState;
 use spanbay_app::app::execution_service::{
     ExecutionContext, ExecutionMeta, Persistence, SentCredentials, execute_request_pipeline_traced,
     execution_context_for, response_cookie_entries, runs_pre_request_scripts,
@@ -41,9 +38,11 @@ use spanbay_app::app::secret_hosts::{
     environment_hosts, host_listed, host_of_url,
 };
 use spanbay_app::app::unresolved_scan::request_tokens;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::net_guard::{self, HostClass};
 use spanbay_executor::executor::ExecutionResult;
+use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass};
 use spanbay_model::models::{NetworkOptions, Request};
 use spanbay_model::variables::resolve_template_lenient;
 use spanbay_model::{

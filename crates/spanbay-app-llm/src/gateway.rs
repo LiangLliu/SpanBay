@@ -8,15 +8,15 @@
 
 use std::sync::Arc;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::gateway::{GatewayError, GatewayStatus, RestartReport};
 use spanbay_llm::llm::store;
 use spanbay_llm::llm::usage::{SummaryContext, UsageQuery, UsageSource, summarize};
 use spanbay_model::events::{EventSink, Sequenced};
 
-use super::current_time_ms;
 use super::overview::{GatewayOverviewDto, OverviewInputs, build_overview};
 
 // ------------------------------------------------------------------ lifecycle
@@ -89,7 +89,7 @@ pub fn llm_gateway_autostart_impl(state: &AppState) -> Option<GatewayError> {
 /// # Errors
 /// [`AppError::Database`] when the routing data or clients cannot be read.
 pub fn llm_gateway_overview_impl(state: &AppState) -> Result<GatewayOverviewDto, AppError> {
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let settings = state.llm.settings();
     let status = state.llm.gateway.status(&state.llm);
     let snapshot = state.llm.snapshot_blocking()?;

@@ -2,11 +2,11 @@
 //! `AgentSettingsView`.
 
 use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
-use spanbay_desktop::core::agent::model::SubagentRole;
 use spanbay_desktop::core::app::{
     AppState, settings_get_impl, settings_reset_section_impl, settings_update_impl,
 };
 use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::model::agent::SubagentRole;
 use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
 
 use crate::bridge::runtime;

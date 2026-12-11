@@ -8,12 +8,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::model::AgentToolPolicy;
-use spanbay_agent::agent::permissions::{
-    NO_TOOL_ALLOW, PINNED_RULES, PermissionAction, PermissionRule,
-};
-use spanbay_app::app::AppState;
+use spanbay_agent::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::AgentToolPolicy;
+use spanbay_model::agent::permissions::{PermissionAction, PermissionRule};
 use spanbay_store::agent;
 
 /// One safety rule as the settings page lists it.

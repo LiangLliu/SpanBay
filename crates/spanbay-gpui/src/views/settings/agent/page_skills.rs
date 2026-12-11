@@ -2,6 +2,7 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 
 use super::AgentSettingsView;
 use super::widgets::{
@@ -31,7 +32,7 @@ pub(super) fn render_skills(
         .child(
             btn_secondary(
                 "skills-rescan",
-                crate::ui::Tr(lang).settings().skills_rescan().to_owned(),
+                Tr(lang).settings().skills_rescan().to_owned(),
             )
             .icon(icon_xs(UiIcon::Refresh))
             .disabled(view.loading_block)
@@ -72,16 +73,13 @@ pub(super) fn render_skills(
         let path_rm = f.path.clone();
         let status_badge = if !f.scanned {
             inline_tag(
-                crate::ui::Tr(lang).settings().skills_not_found().to_owned(),
+                Tr(lang).settings().skills_not_found().to_owned(),
                 Tone::Warning,
                 cx,
             )
         } else if f.skill_count == 0 {
             inline_tag(
-                crate::ui::Tr(lang)
-                    .settings()
-                    .skills_folder_empty()
-                    .to_owned(),
+                Tr(lang).settings().skills_folder_empty().to_owned(),
                 Tone::Neutral,
                 cx,
             )
@@ -130,7 +128,7 @@ pub(super) fn render_skills(
                     .children(f.scanned.then(|| {
                         btn_ghost(
                             SharedString::from(format!("skill-dir-open-{idx}")),
-                            crate::ui::Tr(lang).settings().skills_open().to_owned(),
+                            Tr(lang).settings().skills_open().to_owned(),
                         )
                         .icon(icon_xs(UiIcon::FolderOpen))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -173,12 +171,10 @@ pub(super) fn render_skills(
                 section_card_padded(
                     crate::ui::tr(cx).settings().page_skills_skill_folders(),
                     Some(toolbar.into_any_element()),
-                    div().text_xs().text_color(to_hsla(p.muted)).child(
-                        crate::ui::Tr(lang)
-                            .settings()
-                            .sec_skills_folders_d()
-                            .to_owned(),
-                    ),
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(Tr(lang).settings().sec_skills_folders_d().to_owned()),
                     cx,
                 )
             } else {
@@ -195,12 +191,7 @@ pub(super) fn render_skills(
                 .px(px(4.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .sec_skills_folders_d()
-                        .to_owned(),
-                )
+                .child(Tr(lang).settings().sec_skills_folders_d().to_owned())
         }));
 
     // ── Section 2: Discovered & imported skills table ────────────────────────
@@ -220,10 +211,7 @@ pub(super) fn render_skills(
             None,
             settings_sub_well(cx).h(px(168.0)).child(empty_state(
                 UiIcon::Sparkles,
-                crate::ui::Tr(lang)
-                    .settings()
-                    .skills_empty_title()
-                    .to_owned(),
+                Tr(lang).settings().skills_empty_title().to_owned(),
                 crate::ui::tr(cx)
                     .settings()
                     .page_skills_put_a_folder_holding_skill(),
@@ -357,7 +345,7 @@ pub(super) fn render_skills(
                         .children(is_managed.then(|| {
                             btn_danger(
                                 SharedString::from(format!("skill-rm-{idx}")),
-                                crate::ui::Tr(lang).settings().skills_remove().to_owned(),
+                                Tr(lang).settings().skills_remove().to_owned(),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -384,12 +372,9 @@ pub(super) fn render_skills(
                 item_wrap = item_wrap.child(confirm_strip(
                     format!("skill-rm-{idx}"),
                     true,
-                    crate::ui::Tr(lang).settings().skills_remove_title(&sk.name),
-                    crate::ui::Tr(lang)
-                        .settings()
-                        .skills_remove_body()
-                        .to_owned(),
-                    crate::ui::Tr(lang).settings().skills_remove().to_owned(),
+                    Tr(lang).settings().skills_remove_title(&sk.name),
+                    Tr(lang).settings().skills_remove_body().to_owned(),
+                    Tr(lang).settings().skills_remove().to_owned(),
                     cx.listener(|this, _, _, cx| {
                         this.skill_confirm_delete_name = None;
                         cx.notify();
@@ -451,12 +436,7 @@ pub(super) fn render_skills(
                     .px(px(4.0))
                     .text_xs()
                     .text_color(to_hsla(p.faint))
-                    .child(
-                        crate::ui::Tr(lang)
-                            .settings()
-                            .skills_toggle_hint()
-                            .to_owned(),
-                    ),
+                    .child(Tr(lang).settings().skills_toggle_hint().to_owned()),
             )
     };
 

@@ -4,8 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+
 use crate::llm::safe_http::{SafeResponse, SafeTransportError};
-pub(super) use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
 
 /// A failed balance request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

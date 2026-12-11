@@ -11,15 +11,16 @@ use std::sync::Arc;
 use spanbay_agent::agent::mcp::{
     CONNECT_TIMEOUT, McpResourceTool, McpTool, McpToolAdapter, resolve_transport_with_globals,
 };
-use spanbay_agent::agent::model::{
-    AgentMcpServer, AgentSession, SubagentRole, ToolErrorCode, coded_error_text,
-};
 use spanbay_agent::agent::prompt::PromptKind;
 use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_agent::agent::skills::SkillInfo;
-use spanbay_agent::agent::tools::{ToolClass, ToolRegistry, ToolSource, ToolSpec, fs, shell};
-use spanbay_app::app::AppState;
+use spanbay_agent::agent::tools::{ToolRegistry, ToolSpec, fs, shell};
+use spanbay_app_state::AppState;
 use spanbay_llm::llm::capabilities::Capability;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{
+    AgentMcpServer, AgentSession, SubagentRole, ToolErrorCode, coded_error_text,
+};
 use spanbay_store::agent;
 
 use crate::agent_tools::skill::READ_SKILL;
@@ -45,7 +46,7 @@ async fn resolved_servers(
     state: &AppState,
 ) -> Vec<(
     AgentMcpServer,
-    spanbay_agent::agent::mcp::McpTransportConfig,
+    spanbay_model::agent::mcp::McpTransportConfig,
 )> {
     let secrets = Arc::clone(state.secrets());
     let state = state.clone();
@@ -256,7 +257,7 @@ fn register_mcp(
     state: &AppState,
     registry: &mut ToolRegistry,
     server: &AgentMcpServer,
-    transport: &spanbay_agent::agent::mcp::McpTransportConfig,
+    transport: &spanbay_model::agent::mcp::McpTransportConfig,
     tools: Vec<McpTool>,
 ) {
     let drifted = super::config::drifted_tools(state, server, &tools);

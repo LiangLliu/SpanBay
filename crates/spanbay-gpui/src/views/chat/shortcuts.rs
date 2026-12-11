@@ -3,10 +3,11 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Div, FollowMode, InteractiveElement as _, KeyContext, Window};
-use spanbay_desktop::core::agent::model::{ApprovalDecision, ApprovalScope};
 use spanbay_desktop::core::app::{agent_plan_set_impl, agent_run_stop_impl};
 use spanbay_desktop::core::logging::{LogLevel, log_line};
+use spanbay_desktop::core::model::agent::{ApprovalDecision, ApprovalScope};
 use spanbay_desktop::core::model::settings::ToolApproval;
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::LiveApproval;
 
 use super::ChatView;
@@ -15,7 +16,7 @@ use super::types::{ChatModal, ChatSidebarMode};
 use crate::app::actions::{
     ApproveOnce, ComposerPopupNext, ComposerPopupPrev, CycleChatMode, CycleTranscriptDensity,
     DenyOrCloseFeedback, FocusComposer, OpenApproveScope, SteerOrSend, StopAndSend,
-    ToggleDenyFeedback, ToggleReviewPanel, contexts,
+    ToggleDenyFeedback, ToggleReviewPanel,
 };
 use crate::bridge::runtime;
 use crate::ui::{Tone, textarea_is_composing};

@@ -6,12 +6,13 @@ use gpui_kit::{
     Context, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::{FileChangeKind, FileChangeStatus};
+use spanbay_desktop::core::model::agent::{FileChangeKind, FileChangeStatus};
 use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::services::clipboard;
-use spanbay_desktop::state::{
-    AssistantTurnView, GraphNodeStatus, PlanOutcomeKind, TurnFileChangeSummary, plan_outcome,
+use spanbay_desktop::{
+    core::agent::tools::submit_plan::PlanOutcomeKind,
+    state::{AssistantTurnView, GraphNodeStatus, TurnFileChangeSummary, plan_outcome},
 };
 
 use crate::ui::{

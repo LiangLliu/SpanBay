@@ -10,13 +10,13 @@
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{HubMessage, text_of};
+use spanbay_model::agent::AgentEvent;
 
 use super::context::{
     CompactionCut, compact_history_at_with_options, compaction_cut, compaction_request,
     estimate_context_tokens, transcript_cap_for_window,
 };
 use super::limits::UNKNOWN_WINDOW_TOKENS;
-use super::model::AgentEvent;
 use super::runner::{ChatBackend, HistoryEntry, RunHost, RunInput};
 use super::tools::ToolSpec;
 

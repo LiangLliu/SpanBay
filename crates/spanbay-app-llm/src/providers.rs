@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
 use spanbay_llm::llm::balance::RefreshTrigger;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
 use spanbay_llm::llm::catalog::CatalogIndex;
@@ -16,12 +17,17 @@ use spanbay_llm::llm::key_book::KeyState;
 use spanbay_llm::llm::presets::{self, PresetCatalog, PresetCategory, ProviderPreset};
 use spanbay_llm::llm::price_book::EffectivePriceState;
 use spanbay_llm::llm::probe::listing::{ModelKind, model_kind, role_kind};
+use spanbay_llm::llm::providers;
 use spanbay_llm::llm::router::KeyScopes;
-use spanbay_llm::llm::store::{
-    self, FactSource, KeyRunState, KeyRuntime, ModelSource, ModelsListing, ModelsListingState,
-    Provider, ProviderKey, ProviderModel,
-};
 use spanbay_llm::llm::wire::{GatewayFamily, Protocol};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{
+        FactSource, KeyRunState, KeyRuntime, ModelSource, ModelsListing, ModelsListingState,
+        ProviderKey, ProviderModel,
+    },
+    store,
+};
 
 use super::balance::llm_balance_refresh_if_due_impl;
 use super::models::llm_models_refresh_impl;
@@ -133,7 +139,7 @@ pub fn llm_provider_create_from_preset_impl(
     let preset = catalog
         .provider(&input.preset_id)
         .ok_or_else(|| AppError::not_found(format!("preset {} not found", input.preset_id)))?;
-    let now = current_time_ms();
+    let now = time::now_ms();
     let mut draft = preset_draft(preset, &input, now)?;
     // One transaction: a failure after the provider row leaves nothing behind, so a retry does
     // not create `<preset>-2`.
@@ -193,7 +199,7 @@ pub fn llm_provider_list_impl(state: &AppState) -> Result<Vec<Provider>, AppErro
 /// # Errors
 /// [`AppError::Validation`] for an unusable provider.
 pub fn llm_provider_save_impl(state: &AppState, provider: Provider) -> Result<Provider, AppError> {
-    llm_provider_save_guarded_impl(state, provider, store::SaveProviderOptions::default())
+    llm_provider_save_guarded_impl(state, provider, providers::SaveProviderOptions::default())
 }
 
 /// [`llm_provider_save_impl`] refused with `stale_write` when the stored provider is not the
@@ -207,12 +213,12 @@ pub fn llm_provider_save_impl(state: &AppState, provider: Provider) -> Result<Pr
 pub fn llm_provider_save_guarded_impl(
     state: &AppState,
     mut provider: Provider,
-    options: store::SaveProviderOptions,
+    options: providers::SaveProviderOptions,
 ) -> Result<Provider, AppError> {
     if !provider.id.trim().is_empty() {
         check_id("provider", &provider.id)?;
     }
-    let now = current_time_ms();
+    let now = time::now_ms();
     // The free id and position are picked inside the write: two creates cannot take the same.
     let saved = state.db().write(|tx| -> Result<_, AppError> {
         if provider.id.trim().is_empty() {
@@ -239,7 +245,7 @@ fn clear_default_target(state: &AppState, names_it: impl Fn(&serde_json::Value) 
     let current = serde_json::to_value(&state.settings().ai.agent.default_target)
         .unwrap_or(serde_json::Value::Null);
     if names_it(&current)
-        && let Err(error) = spanbay_app::app::settings_update_impl(
+        && let Err(error) = spanbay_app_state::settings_update_impl(
             state,
             spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({"agent": {"default_target": null}}),
@@ -295,7 +301,7 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
         agent_patch.insert("role_models".to_owned(), serde_json::Value::Object(roles));
     }
     let patch = serde_json::json!({ "agent": agent_patch });
-    if let Err(error) = spanbay_app::app::settings_update_impl(
+    if let Err(error) = spanbay_app_state::settings_update_impl(
         state,
         spanbay_model::settings::SettingsSection::Ai,
         &patch,
@@ -570,10 +576,10 @@ pub fn llm_key_save_guarded_impl(
     input: SaveProviderKeyInput,
     expected_updated_at_ms: Option<i64>,
 ) -> Result<ProviderKey, AppError> {
-    let now = current_time_ms();
+    let now = time::now_ms();
     let creating = input.id.trim().is_empty();
     let id = if creating {
-        prefixed_uuid_id("key")
+        prefixed_uuid("key")
     } else {
         input.id.clone()
     };
@@ -972,9 +978,10 @@ pub fn llm_model_delete_impl(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync};
+    use spanbay_llm::llm::{catalog::apply_sync, model_catalog::ModelRecord};
     use spanbay_store::write;
+
+    use super::*;
 
     fn index(modalities: &[&str], context: Option<u64>) -> CatalogIndex {
         let connection = spanbay_store::test_support::memory_connection();

@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_executor::executor::with_default_scheme;
 use spanbay_model::models::MAX_DECLARED_HOSTS;
@@ -25,7 +26,6 @@ use spanbay_model::{
 };
 use spanbay_store::workspace;
 
-use super::AppState;
 use super::unresolved_scan::request_tokens_with_auth;
 
 /// Where a declared host comes from.
@@ -565,8 +565,9 @@ pub fn ensure_secret_hosts_declared(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_model::FormPart;
+
+    use super::*;
 
     fn request_with(auth: AuthConfig, body: RequestBody) -> Request {
         let mut request = Request::new("r", "ws", "R", "https://api.example.test").unwrap();
@@ -697,8 +698,9 @@ mod tests {
 
 #[cfg(test)]
 mod inherited_auth_tests {
-    use super::*;
     use spanbay_model::EnvironmentVariable;
+
+    use super::*;
 
     #[test]
     fn inherited_auth_is_scanned_without_changing_the_request() {

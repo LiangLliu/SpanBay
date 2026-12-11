@@ -5,7 +5,7 @@
 //! `spanbay_agent::agent::tools::process`.
 
 use spanbay_agent::agent::tools::{BackgroundProcess, ProcessState};
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 
 /// The tracked processes (running ones, and finished ones for 30 minutes), oldest first, of one

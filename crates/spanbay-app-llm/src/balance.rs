@@ -10,9 +10,10 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::balance::{
     BalanceError, BalanceOutcome, BalanceTarget, RefreshInput, RefreshTrigger, StoredBalanceMerge,
     ThrottleVerdict, query_balance, refresh_due, select_adapter,
@@ -22,7 +23,10 @@ use spanbay_llm::llm::balance_state::{
 };
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::safe_http::SafeHttp;
-use spanbay_llm::llm::store::{self, Provider, ResolvedKey};
+use spanbay_llm::llm::{
+    providers::Provider,
+    store::{self, ResolvedKey},
+};
 use spanbay_store::write;
 
 use super::status::llm_status_recompute_impl;
@@ -404,7 +408,7 @@ pub async fn llm_provider_balance_impl(
         key_id.as_deref(),
         trigger,
         guard.token(),
-        current_time_ms(),
+        time::now_ms(),
         None,
     )
     .await
@@ -428,7 +432,7 @@ pub async fn llm_balance_refresh_if_due_impl(
         None,
         trigger,
         cancel,
-        current_time_ms(),
+        time::now_ms(),
         None,
     )
     .await
@@ -557,7 +561,7 @@ pub fn start_balance_scheduler(state: &AppState) -> Result<(), AppError> {
             .is_some()
         {
             // Failures are stored per key; a database error here retries at the next tick.
-            let _ = tick(&state, current_time_ms(), &token, None).await;
+            let _ = tick(&state, time::now_ms(), &token, None).await;
         }
     });
     Ok(())

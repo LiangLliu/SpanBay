@@ -1,5 +1,6 @@
 use tokio::task::spawn_blocking;
 
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_executor::executor::ExecutionResult;
@@ -11,7 +12,6 @@ use spanbay_model::script_result::{ConsoleEntry, ScriptError, ScriptTestResult};
 use spanbay_model::{EnvironmentVariable, Request, WorkspaceId, folder_chain};
 use spanbay_store::{workspace, write};
 
-use super::super::AppState;
 use super::context::{ExecutionContext, ExecutionMeta, blocking};
 
 /// Collects the non-empty scripts of `phase` in execution order: collection, folders, request.

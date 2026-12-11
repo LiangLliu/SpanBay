@@ -9,7 +9,7 @@ use spanbay_desktop::core::app::{
     llm_provider_mark_reviewed_impl, llm_provider_save_impl, settings_update_impl,
 };
 use spanbay_desktop::core::llm::providers::KeyStrategy;
-use spanbay_desktop::core::llm::store::ProviderKey;
+use spanbay_desktop::core::llm::records::ProviderKey;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::Tone;

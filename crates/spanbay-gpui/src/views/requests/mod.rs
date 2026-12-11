@@ -64,16 +64,18 @@ use gpui_kit::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
-use spanbay_desktop::core::app::{
-    CollectionDto, EnvironmentDto, ProviderView, ResolvedVariable, UndoToken, current_time_ms,
-    settings_get_impl,
-};
-use spanbay_desktop::core::llm::store::ProviderModel;
+use spanbay_desktop::core::id::prefixed_uuid;
+use spanbay_desktop::core::llm::records::ProviderModel;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::model::{Folder, Request, SidebarRequest};
 use spanbay_desktop::core::snippets::SnippetLanguage;
+use spanbay_desktop::core::{
+    app::{
+        CollectionDto, EnvironmentDto, ProviderView, ResolvedVariable, UndoToken, settings_get_impl,
+    },
+    time,
+};
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -329,7 +331,7 @@ impl RequestsView {
         detail: Option<String>,
     ) {
         self.console_entries.push(ConsoleRecord {
-            ts_ms: current_time_ms(),
+            ts_ms: time::now_ms(),
             tag,
             level,
             summary: summary.into(),
@@ -366,7 +368,7 @@ impl RequestsView {
         cx: &mut Context<Self>,
     ) {
         self.snapshot_active_tab(cx);
-        let tab_id = prefixed_uuid_id("tab-ext");
+        let tab_id = prefixed_uuid("tab-ext");
         let tab = RequestTabState::from_request(tab_id.clone(), req, false);
         self.tabs.push(OpenTab::Request(Box::new(tab)));
         self.active_tab_id = Some(tab_id);

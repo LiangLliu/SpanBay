@@ -6,6 +6,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     Tone, UiIcon, badge, btn_icon, btn_primary, checkbox, data_row, h_row, palette, text_input,
     text_tooltip, to_hsla,
@@ -24,8 +26,8 @@ pub(super) fn render_var_row(
     cx: &mut Context<EnvironmentsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
-    let common = crate::ui::Tr(view.lang).common();
+    let ev = Tr(view.lang).environments();
+    let common = Tr(view.lang).common();
     let slug = target.slug();
 
     if view.inline_edit_row == Some((target, idx)) && !row.is_secret {

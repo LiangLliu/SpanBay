@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet};
 use spanbay_llm::llm::probe::test_support::{Fake, Reply, Seen, openai_fake, spawn_fake};
 use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_llm::llm::store::Provider;
+use spanbay_llm::llm::providers::Provider;
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use spanbay_model::events::EventSink;
 

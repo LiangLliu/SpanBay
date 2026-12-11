@@ -6,13 +6,11 @@
 use serde_json::Value;
 
 use spanbay_llm_domain::llm::presets::KnownHost;
-pub(crate) use spanbay_llm_domain::llm::sniff_summary::clean_field;
+use spanbay_llm_domain::llm::sniff_summary::RunnerUp;
+use spanbay_llm_domain::llm::sniff_summary::clean_field;
 use spanbay_model::wire::GatewayFamily;
 
-use super::{
-    local::LocalHit,
-    types::{IdentityLabel, RunnerUp},
-};
+use super::{local::LocalHit, types::IdentityLabel};
 
 /// The lowest score a winner is accepted at.
 const ACCEPT_MIN_SCORE: i32 = 3;

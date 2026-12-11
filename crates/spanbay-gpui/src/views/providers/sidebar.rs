@@ -4,6 +4,7 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::llm::status::ProviderStatus;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary, card,
@@ -47,9 +48,9 @@ pub fn render_sidebar(view: &ProvidersView, cx: &mut Context<ProvidersView>) -> 
                 return true;
             }
             let pr_rec = &pv.provider;
-            crate::ui::contains_case_insensitive(&pr_rec.name, query)
-                || crate::ui::contains_case_insensitive(&pr_rec.base_url, query)
-                || crate::ui::contains_case_insensitive(&pr_rec.category, query)
+            contains_case_insensitive(&pr_rec.name, query)
+                || contains_case_insensitive(&pr_rec.base_url, query)
+                || contains_case_insensitive(&pr_rec.category, query)
         })
         .collect();
 

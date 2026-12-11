@@ -11,7 +11,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::AgentRunTopology;
-use spanbay_desktop::core::agent::model::AgentTodoItem;
+use spanbay_desktop::core::model::agent::AgentTodoItem;
+use spanbay_desktop::i18n::Chat;
 use spanbay_desktop::state::{
     ExecutionGraphLayout, GRAPH_GROUP_TAB_H, GraphBuildLabels, GraphEdgeTone, GuideOrientation,
     PositionedNode, PositionedProcessNode, ProcessEdgeTone, SelectedGraphTarget,
@@ -116,7 +117,7 @@ impl WorkflowMonitorModal {
     }
 }
 
-pub(super) fn graph_labels(ch: spanbay_desktop::i18n::Chat) -> GraphBuildLabels<'static> {
+pub(super) fn graph_labels(ch: Chat) -> GraphBuildLabels<'static> {
     GraphBuildLabels {
         trigger_title: ch.graph_trigger_node(),
         summary_title: ch.graph_summary_node(),
@@ -140,7 +141,7 @@ pub fn build_modal_graph_layout(
 ) -> ExecutionGraphLayout {
     let ch = crate::ui::tr(cx).chat();
     let now_ref = if topo.run.status.is_active() {
-        spanbay_desktop::core::app::current_time_ms().max(topo.snapshot_ms)
+        spanbay_desktop::core::time::now_ms().max(topo.snapshot_ms)
     } else {
         topo.run.finished_at_ms.unwrap_or(topo.snapshot_ms)
     };

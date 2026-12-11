@@ -7,16 +7,18 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_base::time::now_ms;
+
 use super::RequestLog;
 use crate::llm::router::Target;
-use crate::llm::runtime::{LlmRuntime, now_ms};
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{
     AttemptError, ERROR_READ_TIMEOUT, ERROR_TOTAL_TIMEOUT, map_reqwest, read_json, read_text,
     remaining_timeout,
 };
 use crate::llm::wire::{Protocol, models_url, request_headers};
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
 
 /// Pages followed when listing models.
 pub(super) const MAX_LIST_PAGES: usize = 5;

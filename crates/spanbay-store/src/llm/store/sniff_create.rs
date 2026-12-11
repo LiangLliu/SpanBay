@@ -7,7 +7,17 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::ProbeResult;
+use spanbay_llm_domain::llm::balance_state::StoredBalance;
+use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::ProbeResult;
+use spanbay_llm_domain::llm::probe::run::CellRecord;
+use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_llm_domain::llm::{
+    providers::{Provider, SniffPersist},
+    records::{ModelSource, ProviderKey, ProviderModel},
+};
+use spanbay_model::model_catalog::ModelPricing;
+
 use super::keys::{save_key, set_key_balance};
 use super::model_listing::{ListedModel, insert_models_from_sniff};
 use super::models::save_model;
@@ -15,13 +25,7 @@ use super::pricing::save_pricing;
 use super::probe::persist_cell;
 use super::provider_state::set_provider_sniff;
 use super::providers::{get_provider, save_provider};
-use super::{ModelSource, Provider, ProviderKey, ProviderModel, SniffPersist};
 use crate::{StorageError, Tx};
-use spanbay_llm_domain::llm::balance_state::StoredBalance;
-use spanbay_llm_domain::llm::failure::FailureKind;
-use spanbay_llm_domain::llm::probe::run::CellRecord;
-use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_model::model_catalog::ModelPricing;
 
 /// What one of the scan's key checks found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

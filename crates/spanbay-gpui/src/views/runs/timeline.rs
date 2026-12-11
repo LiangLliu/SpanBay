@@ -9,17 +9,18 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::{AgentRunTopology, ExecutionWave};
-use spanbay_desktop::core::agent::model::AgentRunStatus;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
 
 use crate::ui::{
     UiIcon, badge, h_row, icon_xs, palette, section_heading, status_indicator, to_hsla, v_col,
 };
 
+use spanbay_desktop::state::{GraphNodeStatus, aggregate_statuses, map_tool_status};
+
 use super::modal::WorkflowMonitorModal;
 use super::status::{compute_bar_span, format_elapsed_short, format_model_short, waterfall_bar};
 use super::timeline_rows::{TimelineAxis, render_subagent_lane, render_tool_row};
 use crate::ui::{run_status_meta, status_visual};
-use spanbay_desktop::state::{GraphNodeStatus, aggregate_statuses, map_tool_status};
 
 pub fn render_timeline_view(
     view: &WorkflowMonitorModal,
@@ -29,7 +30,7 @@ pub fn render_timeline_view(
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
     let now_ref = if topo.run.status.is_active() {
-        spanbay_desktop::core::app::current_time_ms().max(topo.snapshot_ms)
+        spanbay_desktop::core::time::now_ms().max(topo.snapshot_ms)
     } else {
         topo.run.finished_at_ms.unwrap_or(topo.snapshot_ms)
     };

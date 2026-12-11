@@ -36,12 +36,14 @@ pub use types::{
 };
 pub use wire::{missing_endpoint, protocol_label};
 
-use crate::llm::adapters::codec;
-use crate::llm::capture::bound_body;
-use crate::llm::runtime::{LlmRuntime, now_ms};
 use spanbay_base::cancel::CancelToken;
+use spanbay_base::time::now_ms;
 use spanbay_model::events::EventSink;
 use spanbay_model::models::bounded_body_preview;
+
+use crate::llm::adapters::codec;
+use crate::llm::capture::bound_body;
+use crate::llm::runtime::LlmRuntime;
 
 /// Longest error body kept to explain a rejection.
 const ERROR_BODY_BYTES: usize = 64 * 1024;

@@ -15,7 +15,7 @@ use spanbay_response::response_viewer::{
     format_response_body_with_indent, format_response_bytes_with_indent,
 };
 
-use super::AppState;
+use spanbay_app_state::AppState;
 
 /// Where the bytes of a body view come from. Serializes as `{"text": …}`, `{"base64": …}` or
 /// `{"handle": …}`.
@@ -196,7 +196,7 @@ mod tests {
     fn the_response_body_cap_setting_sets_what_the_views_format_and_refuse() {
         use serde_json::json;
 
-        use crate::app::settings_update_impl;
+        use spanbay_app_state::settings_update_impl;
         use spanbay_model::settings::SettingsSection::Data;
 
         let state = AppState::open_in_memory().unwrap();
@@ -240,7 +240,7 @@ mod tests {
     fn response_formatting_follows_editor_tab_size_and_indent_style() {
         use serde_json::json;
 
-        use crate::app::settings_update_impl;
+        use spanbay_app_state::settings_update_impl;
         use spanbay_model::settings::SettingsSection::Editor;
 
         let state = AppState::open_in_memory().unwrap();

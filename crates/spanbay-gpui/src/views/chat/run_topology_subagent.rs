@@ -8,7 +8,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::AgentRunStatus;
+use spanbay_desktop::core::model::agent::AgentRunStatus;
 use spanbay_desktop::state::{
     GraphNodeStatus, LiveToolCall, TranscriptDensity, map_run_status, map_tool_call_status,
 };

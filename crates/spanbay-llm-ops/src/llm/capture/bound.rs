@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use super::model::{CapturedFrame, CapturedFrames};
+use spanbay_llm_domain::llm::capture_record::{CapturedFrame, CapturedFrames};
 
 /// The most body text one capture slot stores.
 pub const MAX_BODY_BYTES: usize = 256 * 1024;

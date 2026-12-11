@@ -16,8 +16,8 @@ use super::tests::{Canned, Fake, Harness, Reply, Step, TOKEN, canned_sse, mac_la
 use crate::llm::events::LlmEvent;
 use crate::llm::gateway::{GatewayManager, GatewayState, GatewayStatus};
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::store::{self, ClientInput};
 use crate::llm::wire::Protocol;
+use crate::llm::{records::ClientInput, store};
 
 fn plain_client() -> reqwest::Client {
     reqwest::Client::builder().no_proxy().build().unwrap()

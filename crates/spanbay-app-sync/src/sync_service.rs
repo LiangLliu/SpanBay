@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::{AppState, current_time_ms};
 use spanbay_app_agent::agent_service::agent_skill_refs_discover;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_model::settings::Settings;
 use spanbay_store::{workspace, write};
 
@@ -145,7 +146,7 @@ fn export_docs(
         dir,
         docs,
         settings.sync.include_secrets,
-        current_time_ms(),
+        time::now_ms(),
         &ledger.files,
         known_on_disk.as_ref(),
     )?;
@@ -165,7 +166,7 @@ fn export_docs(
 /// Keeps the outcome of an export of `dir` in the ledger (best effort: a failure to record it
 /// must not turn a finished export into an error, so it is logged).
 fn record_outcome<T>(access: &impl StoreAccess, dir: &Path, outcome: &Result<T, AppError>) {
-    let now = current_time_ms();
+    let now = time::now_ms();
     // Reading the status and writing it back are one transaction: a concurrent import's status
     // change is not overwritten with the stale copy.
     let recorded = access.conn().map_err(AppError::from).and_then(|store| {
@@ -235,7 +236,7 @@ pub fn sync_export_with_impl(
             .as_ref()
             .map(drop)
             .map_err(|e| e.message().to_owned()),
-        current_time_ms(),
+        time::now_ms(),
     );
     outcome
 }

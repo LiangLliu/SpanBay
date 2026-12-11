@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::SecretStore;
+use spanbay_llm_ops::llm::timing::ConnLedger;
 use spanbay_model::events::EventSink;
 use spanbay_model::models::{EffectiveNetworkConfig, GlobalProfile};
 use spanbay_model::settings::{
@@ -25,16 +26,13 @@ use crate::llm::gateway::{GatewayManager, SeenTokens, TzOffset};
 use crate::llm::health::{CircuitConfig, HealthBook};
 use crate::llm::key_book::KeyBook;
 use crate::llm::price_book::PriceBook;
+use crate::llm::providers;
 use crate::llm::router::{KeyScopes, ProviderHeaders, RoutingSnapshot};
 use crate::llm::services::LlmServices;
-use crate::llm::store::{self, ClientHashEntry};
-use crate::llm::upstream::ConnLedger;
+use crate::llm::{records::ClientHashEntry, store};
 
 mod http;
 use self::http::SharedClients;
-
-/// Current wall clock in Unix milliseconds.
-pub use spanbay_base::time::now_ms;
 
 #[derive(Debug)]
 struct Cached {
@@ -470,7 +468,7 @@ pub fn circuit_config(settings: &AiGatewaySettings) -> CircuitConfig {
 /// [`AppError::Database`] on SQLite failure.
 pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppError> {
     let mut global_scopes = None;
-    let mut providers: std::collections::HashMap<String, store::Provider> =
+    let mut providers: std::collections::HashMap<String, providers::Provider> =
         std::collections::HashMap::new();
     let mut headers = ProviderHeaders::default();
     for raw_provider in store::list_providers(connection)? {
@@ -608,8 +606,8 @@ mod tests {
 
     #[test]
     fn the_snapshot_carries_each_keys_stored_secret_into_its_targets() {
-        use crate::llm::store::{Provider, ProviderKey};
         use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+        use crate::llm::{providers::Provider, records::ProviderKey};
 
         let c = spanbay_store::test_support::memory_connection();
         write(&c, |tx| {
@@ -689,7 +687,7 @@ mod tests {
     }
 
     fn provider_with_header(c: &DbConnection) {
-        use crate::llm::store::Provider;
+        use crate::llm::providers::Provider;
         use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
         let mut quirks = Quirks::default();
         quirks
@@ -723,7 +721,7 @@ mod tests {
 
     #[test]
     fn the_snapshot_resolves_provider_header_secrets_into_targets() {
-        use crate::llm::store::ProviderKey;
+        use crate::llm::records::ProviderKey;
         let c = spanbay_store::test_support::memory_connection();
         provider_with_header(&c);
         let key = ProviderKey {
@@ -749,7 +747,7 @@ mod tests {
 
     #[test]
     fn a_missing_header_secret_breaks_only_that_provider_and_names_the_header() {
-        use crate::llm::store::ProviderKey;
+        use crate::llm::records::ProviderKey;
         let c = spanbay_store::test_support::memory_connection();
         provider_with_header(&c);
         write(&c, |tx| {

@@ -5,7 +5,7 @@
 
 use gpui_kit::{App, Global};
 use spanbay_desktop::core::model::settings::Language;
-pub use spanbay_desktop::i18n::{Tr, resolve_language};
+use spanbay_desktop::i18n::Tr;
 
 /// GPUI global holding the active interface [`Language`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -33,22 +33,22 @@ mod tests;
 use std::collections::HashMap;
 use std::path::Path;
 
-pub use spanbay_model::agent::permissions::{
-    ApprovalCard, PermissionAction, PermissionRule, RiskTag,
+use spanbay_model::agent::permissions::{
+    ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag,
 };
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::agent::ApprovalScope;
+use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
 use spanbay_model::settings::ToolApproval;
 
-use super::model::ApprovalScope;
 use super::tools::shell::SHELL;
-use super::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec};
+use super::tools::{CallInspection, ToolSpec};
 
 pub use safety::{
-    BlockedBy, CommandRisk, MAX_EXTRA_RULES, OperatorHit, PINNED_RULES, PinnedRule, RiskLevel,
-    SafetyContext, assess as assess_command, blocked_by as blocked_by_safety_rules,
-    chain_operators, remote_hosts,
+    BlockedBy, CommandRisk, MAX_EXTRA_RULES, PINNED_RULES, PinnedRule, SafetyContext,
+    assess as assess_command, blocked_by as blocked_by_safety_rules, chain_operators, remote_hosts,
 };
 /// The rule pattern to offer for approving a shell command for good (`cargo clippy -p x` →
 /// `cargo clippy *`): its leading words up to the first flag, at most three. An error naming the

@@ -4,7 +4,7 @@
 
 ## 1. 系统上下文与信任边界
 
-SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 17 个 crate，工作区共 20 个 `spanbay-*` crate）。核心另外运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，也不共用一个异步运行时。
+SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 18 个 crate）。核心另外运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，也不共用一个异步运行时。
 
 ```mermaid
 flowchart LR
@@ -37,13 +37,14 @@ flowchart LR
 flowchart TD
   GP[spanbay-gpui] --> DH[spanbay-desktop]
   DH --> C[spanbay-core]
-  C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app]
+  C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app] & X[spanbay-app-state]
   C --> A[spanbay-agent] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
   C --> K[spanbay-client-config] & T[spanbay-attachments] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
-  Y --> G & U & P & L & S & M & B
-  G --> U & P & A & L & E & S & T & R & M & B
-  U --> P & L & K & S & M & B
-  P --> A & L & W & E & S & T & R & M & B
+  Y --> G & U & P & X & L & S & M & B
+  G --> U & P & X & A & L & E & S & T & R & M & B
+  U --> X & L & K & S & M & B
+  P --> X & A & L & W & E & S & T & R & M & B
+  X --> A & L & W & S & T & M & B
   A --> L & S & T & M & B
   L --> O[spanbay-llm-ops] & D[spanbay-llm-domain] & Q[spanbay-llm-protocol] & S & T & M & B
   O --> D & Q & R & M & B
@@ -72,7 +73,8 @@ flowchart TD
 | `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock（注入历史写方）与 Flow 引擎；不碰 SQLite |
 | `spanbay-llm` | 路由与故障转移、探针执行（`probe` 并发调度）、本地网关，并转出 llm 底层模块 |
 | `spanbay-agent` | 运行循环、权限、MCP、技能、文件/shell 工具、崩溃恢复、保留清理与附件桥接 |
-| `spanbay-app` | 组合根、大正文缓存（`BodyStore`），及请求、工作区、Flow、Mock、历史/校验、设置与系统用例 |
+| `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与大正文缓存 |
+| `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
 | `spanbay-app-llm` | 服务商、嗅探编排、探针用例（`probe` 持久与事件）、网关、目录、余额与用量用例 |
 | `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开与搜索检测及 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
@@ -84,7 +86,7 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 
 ## 3. 组合根、桌面适配与 headless
 
-组合根在 `spanbay-app`：一个可克隆的状态句柄，装配仓储、秘密存储、设置快照、LLM 与智能体与同步的运行时、Mock 管理器、历史写线程、取消注册表和大正文缓存。后台任务持有克隆的句柄，可以活过发起它的界面调用。
+组合根在 `spanbay-app-state`：可克隆的状态句柄，装配仓储、秘密、设置、LLM、智能体与同步运行时、Mock、历史写线程、取消注册表和大正文缓存（D-391）。后台任务持有克隆句柄，能活过发起它的界面调用。
 
 界面层（`spanbay-gpui`）经 `spanbay-desktop` 直接调用核心，不经命令层或序列化边界：阻塞的 SQLite 与文件操作经 `bridge` 派发到 Tokio 阻塞线程池，不占 GPUI 主线程和异步运行时。原生选择器产生路径授权，界面不能按任意路径读文件。
 
@@ -322,7 +324,7 @@ LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户�
 
 ## 9. 文件夹配置同步
 
-`spanbay-app-sync` 借一次连接收集短快照，归还后再做文件 I/O 与比较。自动导出在专职线程运行，经同一个 `Db` 借连接，变更通知先防抖。防抖线程与上次导出结果由 `AppState` 持有（`spanbay-app` 的 `sync_runtime`），导出任务由 `spanbay-app-sync` 以闭包注入。同步文件格式由 `spanbay-app-sync` 自己定义，DTO 不直接当同步格式。
+`spanbay-app-sync` 借一次连接收集短快照，归还后再做文件 I/O 与比较。自动导出在专职线程运行，经同一个 `Db` 借连接，变更通知先防抖。防抖线程与上次导出结果由 `AppState` 持有（`spanbay-app-state` 的 `sync_runtime`），导出任务由 `spanbay-app-sync` 以闭包注入。同步文件格式由 `spanbay-app-sync` 自己定义，DTO 不直接当同步格式。
 
 ```mermaid
 flowchart LR
@@ -428,7 +430,7 @@ Full access 仅在运行期对话内跳过已信任调用询问，不可设为�
 
 附件与结果图片可用系统程序打开（`agent_attachment_open_impl`、`agent_image_open_impl`）：核心把以 SHA-256 命名、仅属主可读写的副本写入数据目录 `tmp` 下的 `open`，扩展名只按嗅探 MIME 的白名单取（否则 `txt`），内联图片先重嗅并限大小；启动与清理附件时清空。
 
-运行看板分三层：`spanbay-app-agent` 的 `topology` 产出 `AgentRunTopology` 与历史；`spanbay-desktop` 的 `state::run_graph` 负责三视图路由与 DAG 布局；`spanbay-gpui` 入口是 `NavModule::Runs`（`views/runs/`）与 90% 视口 `WorkflowMonitorModal`（复用 `ui::viewport_modal`、`ui::dag_canvas`），审批仍回对话关卡区（[决策 §136](decisions.md#136-运行看板采用三视图自适应与左向右执行图)）。
+运行看板分三层：`spanbay-app-agent` 的 `topology` 产出 `AgentRunTopology` 与历史；`spanbay-desktop` 的 `state::run_graph` 负责三视图路由与 DAG 布局；`spanbay-gpui` 入口是 `NavModule::Runs`（`views/runs/`）与 90% 视口 `WorkflowMonitorModal`，审批仍回对话关卡区（[决策 §136](decisions.md#136-运行看板采用三视图自适应与左向右执行图)）。
 
 结构化任务图随计划批准写入 `todos_json`，`agent_task_node_recover_impl` 对失败节点支持重试、安全撤销后重试或跳过继续（[决策 §137](decisions.md#137-计划与待办扩展为向后兼容的结构化任务图)）。
 

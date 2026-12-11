@@ -1,11 +1,11 @@
 //! Session use-case tests: create, get, list, update, tombstone delete and restore, search,
 //! export, and the message-tree edits.
 
-use spanbay_agent::agent::model::{
+use spanbay_llm::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
+use spanbay_model::agent::{
     AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSessionDetail, AgentSessionFilter,
     AgentTodoItem, AgentTodoStatus, ReasoningEffort,
 };
-use spanbay_llm::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, workspace, write};
 
@@ -64,7 +64,7 @@ fn text_part(text: &str) -> Vec<HubPart> {
 }
 
 fn put_attachment(state: &AppState, attachment_id: &str, name: &str) {
-    use spanbay_agent::agent::model::{AgentAttachment, AttachmentKind};
+    use spanbay_model::agent::{AgentAttachment, AttachmentKind};
     state
         .db()
         .write(|tx| {
@@ -215,9 +215,9 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
 
 #[test]
 fn list_search_and_get_page_turns_live_run_and_attachments() {
-    use spanbay_agent::agent::model::AgentEvent;
     use spanbay_agent::agent::registry::ActiveRun;
     use spanbay_base::cancel::CancelToken;
+    use spanbay_model::agent::AgentEvent;
 
     let state = state();
     let made = session(&state, "Long");
@@ -520,9 +520,10 @@ fn an_export_is_redacted_by_default_unless_redaction_is_disabled() {
 
 #[test]
 fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
-    use crate::agent_service::agent_session_bind_spanbay_impl;
     use spanbay_model::Environment;
     use spanbay_model::models::Workspace;
+
+    use crate::agent_service::agent_session_bind_spanbay_impl;
     let state = state();
     {
         let store = state.db().conn().unwrap();
@@ -587,7 +588,7 @@ async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
         &state,
         &made.id,
         AgentSessionPatch {
-            target: Some(spanbay_agent::agent::model::AgentTarget::Named {
+            target: Some(spanbay_model::agent::AgentTarget::Named {
                 name: "fast".into(),
             }),
             ..AgentSessionPatch::default()

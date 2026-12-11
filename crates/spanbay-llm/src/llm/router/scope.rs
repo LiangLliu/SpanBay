@@ -9,8 +9,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::llm::store::{KeyModel, ProviderKey, ProviderModel};
 use crate::llm::wire::{Protocol, ProviderEndpoint};
+use crate::llm::{
+    records::{ProviderKey, ProviderModel},
+    store::KeyModel,
+};
 
 /// What the keys' own lists returned, as routing needs it.
 #[derive(Debug, Clone, Default)]

@@ -11,8 +11,9 @@ use std::sync::PoisonError;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::capture_record::TimingJson;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::health::{CircuitState, HealthSnapshot};
@@ -140,7 +141,7 @@ async fn statuses(state: &AppState, now_ms: i64) -> Result<Vec<ProviderStatusDto
 pub async fn llm_provider_status_list_impl(
     state: &AppState,
 ) -> Result<Vec<ProviderStatusDto>, AppError> {
-    let list = statuses(state, current_time_ms()).await?;
+    let list = statuses(state, time::now_ms()).await?;
     *state
         .llm
         .services
@@ -166,7 +167,7 @@ pub async fn llm_status_recompute_impl(
     state: &AppState,
     provider_id: &str,
 ) -> Result<(), AppError> {
-    let current = statuses(state, current_time_ms())
+    let current = statuses(state, time::now_ms())
         .await?
         .into_iter()
         .find(|status| status.provider_id == provider_id);
@@ -272,7 +273,7 @@ pub async fn llm_provider_health_impl(
     provider_id: &str,
 ) -> Result<ProviderHealthDto, AppError> {
     let id = provider_id.to_owned();
-    let now_ms = current_time_ms();
+    let now_ms = time::now_ms();
     let (stats, keys) = state
         .db_blocking(move |connection| {
             if store::get_provider(connection, &id)?.is_none() {

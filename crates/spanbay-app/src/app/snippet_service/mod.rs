@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::ai_run::missing_endpoint;
 use spanbay_llm::llm::store::get_provider;
@@ -15,7 +16,6 @@ use spanbay_workbench::snippets::{
     request_code_snippet,
 };
 
-use super::AppState;
 use super::execution_service::{ExecutionContext, execution_scopes_context};
 
 /// [`request_code_snippet`] with the store behind it: resolves inherited auth, scopes and

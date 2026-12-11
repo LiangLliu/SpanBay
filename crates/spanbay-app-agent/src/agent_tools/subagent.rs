@@ -14,14 +14,14 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::model::{AgentRunKind, SubagentRole};
 use spanbay_agent::agent::registry::ActiveRun;
 use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
 };
 use spanbay_agent::agent::untrusted::sanitize_untrusted;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{AgentRunKind, SubagentRole};
 
 /// The tool's function name.
 pub const TASK: &str = "task";

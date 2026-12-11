@@ -10,7 +10,7 @@ use spanbay_desktop::core::app::{
     Impact, ProviderView, llm_provider_delete_impl, llm_provider_impact_impl,
     llm_provider_save_view_impl,
 };
-use spanbay_desktop::core::llm::store::SaveProviderOptions;
+use spanbay_desktop::core::llm::providers::SaveProviderOptions;
 use spanbay_desktop::core::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
 
 use crate::ui::{

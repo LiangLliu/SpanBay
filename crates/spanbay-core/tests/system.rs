@@ -9,19 +9,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
-use spanbay_core::agent::mcp::McpTransportConfig;
-use spanbay_core::agent::model::AgentMcpServer;
-use spanbay_core::agent::tools::ToolClass;
 use spanbay_core::app::{
-    AppState, ProviderFromPresetInput, SaveCollectionInput, SettingsSecret, ShellInfo,
-    agent_mcp_server_save_impl, ai_config_get_impl, app_info_impl, collection_save_impl,
-    llm_gateway_client_create_impl, llm_provider_create_from_preset_impl, reveal_path_validate,
-    settings_secret_set_impl, settings_update_impl, workspace_create_impl,
+    AppState, ProviderFromPresetInput, SaveCollectionInput, ShellInfo, agent_mcp_server_save_impl,
+    ai_config_get_impl, app_info_impl, collection_save_impl, llm_gateway_client_create_impl,
+    llm_provider_create_from_preset_impl, reveal_path_validate, settings_secret_set_impl,
+    settings_update_impl, workspace_create_impl,
 };
 use spanbay_core::error::AppError;
-use spanbay_core::llm::store::ClientInput;
 use spanbay_core::model::AuthConfig;
 use spanbay_core::model::settings::SettingsSection;
+use spanbay_llm::llm::records::ClientInput;
+use spanbay_model::agent::AgentMcpServer;
+use spanbay_model::agent::mcp::McpTransportConfig;
+use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::settings::policy::SettingsSecret;
 fn temp_path(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

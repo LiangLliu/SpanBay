@@ -4,9 +4,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use spanbay_agent::agent::model::{AgentEvent, AgentQuestionAnswer, GateOutcomeDto, HumanGateBody};
 use spanbay_agent::agent::tools::ask_user::{ASK_USER, NOT_AN_APPROVAL};
 use spanbay_llm::llm::hub::text_of;
+use spanbay_model::agent::{AgentEvent, AgentQuestionAnswer, GateOutcomeDto, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 
 use super::super::{

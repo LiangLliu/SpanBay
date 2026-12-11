@@ -6,8 +6,9 @@ use gpui_kit::{
 };
 
 use spanbay_desktop::core::app::HISTORY_PAGE_SIZE;
-use spanbay_desktop::core::app::current_time_ms;
 use spanbay_desktop::core::model::HistorySource;
+use spanbay_desktop::core::time;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::{date_bucket, format_local_time};
 
 use super::state::{HistoryModal, HistoryView};
@@ -21,7 +22,7 @@ use crate::views::global_ref_picker::env_color_hsla;
 
 pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyElement {
     let p = palette(cx);
-    let h = crate::ui::Tr(view.lang).history();
+    let h = Tr(view.lang).history();
     let total_shown = view.total.unwrap_or(view.entries.len() as u64);
 
     let sources = [
@@ -61,7 +62,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
     st_row = st_row.child(
         choice_chip(
             "hist-st-fail",
-            crate::ui::Tr(view.lang).history().sidebar_failed(),
+            Tr(view.lang).history().sidebar_failed(),
             view.filter.include_failed,
             cx,
         )
@@ -69,11 +70,8 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
     );
     if !view.filter.is_empty() {
         st_row = st_row.child(
-            btn_ghost(
-                "hist-filter-reset",
-                crate::ui::Tr(view.lang).history().sidebar_reset(),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx))),
+            btn_ghost("hist-filter-reset", Tr(view.lang).history().sidebar_reset())
+                .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx))),
         );
     }
 
@@ -93,7 +91,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         let (trigger_dot, trigger_label) = match selected_envs.as_slice() {
             [] => (
                 None,
-                SharedString::from(crate::ui::Tr(view.lang).shell().nav_environments()),
+                SharedString::from(Tr(view.lang).shell().nav_environments()),
             ),
             [only] => (
                 Some(env_color_hsla(only.color, cx)),
@@ -174,7 +172,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         .child(
             btn_icon("hist-export-har", UiIcon::Download)
                 .tooltip(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .history()
                         .sidebar_export_filtered_entries_as_har(),
                 )
@@ -182,11 +180,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         )
         .child(
             btn_icon("hist-clear-filtered", UiIcon::Trash)
-                .tooltip(
-                    crate::ui::Tr(view.lang)
-                        .history()
-                        .sidebar_clear_filtered_history(),
-                )
+                .tooltip(Tr(view.lang).history().sidebar_clear_filtered_history())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if total_shown == 0 {
                         return;
@@ -197,13 +191,13 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
         )
         .child(
             btn_icon("hist-refresh-top", UiIcon::Refresh)
-                .tooltip(crate::ui::Tr(view.lang).history().sidebar_refresh_history())
+                .tooltip(Tr(view.lang).history().sidebar_refresh_history())
                 .on_click(cx.listener(|this, _, _, cx| this.reload_page(true, cx))),
         )
         .into_any_element();
 
     let header = pane_header(
-        crate::ui::Tr(view.lang).history().sidebar_history(),
+        Tr(view.lang).history().sidebar_history(),
         Some(right_actions),
         Some(filter_box.into_any_element()),
         cx,
@@ -213,16 +207,14 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
     if view.entries.is_empty() {
         list = list.child(empty_inline(
             if view.workspace_total == Some(0) {
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .sidebar_no_requests_recorded_yet()
+                Tr(view.lang).history().sidebar_no_requests_recorded_yet()
             } else {
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .history()
                     .sidebar_no_entries_match_this_filter()
             },
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .history()
                     .sidebar_requests_flows_runner_mock_and(),
             )),
@@ -230,7 +222,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
             cx,
         ));
     } else {
-        let now_ms = current_time_ms() as i64;
+        let now_ms = time::now_ms() as i64;
         let mut last_bucket: Option<u8> = None;
         for entry in &view.entries {
             let parsed_ms = entry.executed_at.trim().parse::<i64>().ok();
@@ -299,7 +291,7 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
                                         .child(badge(st_text, st_tone, cx))
                                         .children(checks_failed.then(|| {
                                             badge(
-                                                crate::ui::Tr(view.lang).history().sidebar_checks(),
+                                                Tr(view.lang).history().sidebar_checks(),
                                                 Tone::Danger,
                                                 cx,
                                             )
@@ -401,7 +393,7 @@ pub fn source_label(
     src: HistorySource,
     lang: spanbay_desktop::core::model::settings::Language,
 ) -> &'static str {
-    let h = crate::ui::Tr(lang).history();
+    let h = Tr(lang).history();
     match src {
         HistorySource::Request => h.src_req(),
         HistorySource::Runner => "Runner",

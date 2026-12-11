@@ -18,17 +18,19 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use spanbay_agent::agent::model::{
-    AgentEvent, FileChange, FileChangeKind as JournalKind, FileChangeStatus,
-};
 use spanbay_agent::agent::tools::fs::{
     FileChangeRecord, RevertHunkOutcome, UndoOutcome, apply_write, revert_file_hunk,
     undo_file_change,
 };
-use spanbay_agent::agent::tools::{FileChangeKind, ToolContext, ToolOutput};
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_agent::agent::tools::{ToolContext, ToolOutput};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
+use spanbay_model::agent::tools::FileChangeKind;
+use spanbay_model::agent::{
+    AgentEvent, FileChange, FileChangeKind as JournalKind, FileChangeStatus,
+};
 use spanbay_store::agent;
 
 use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
@@ -49,7 +51,7 @@ fn journal(
         .map(|bytes| agent_blob_put_impl(state, bytes))
         .transpose()?;
     let row = FileChange {
-        id: prefixed_uuid_id("fc"),
+        id: prefixed_uuid("fc"),
         session_id: ctx.session_id.clone(),
         run_id: ctx.run_id.clone(),
         call_id: ctx.call_id.clone(),
@@ -64,7 +66,7 @@ fn journal(
         added: change.added,
         removed: change.removed,
         status,
-        created_at_ms: current_time_ms(),
+        created_at_ms: time::now_ms(),
     };
     state.db().write(|tx| agent::insert_file_change(tx, &row))?;
     Ok(row)

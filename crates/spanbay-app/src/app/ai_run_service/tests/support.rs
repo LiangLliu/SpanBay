@@ -9,20 +9,23 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
+use spanbay_app_state::{AppState, settings_update_impl};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::ai_run::{AiResultDto, AiRunEvent};
 use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse};
 use spanbay_llm::llm::model_catalog::ModelPricing;
-use spanbay_llm::llm::store::{self, LogDetail, Provider, ProviderKey};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{LogDetail, ProviderKey},
+    store,
+};
 use spanbay_model::ai_request::{AiRequestConfig, AiTarget, non_routable_label};
 use spanbay_model::settings::SettingsSection;
 use spanbay_model::{HttpMethod, Request, RequestBody};
 use spanbay_store::{workspace, write};
 
-use crate::app::{
-    AiRequestRunInput, AppState, ai_request_run_impl, settings_update_impl, workspace_create_impl,
-};
+use crate::app::{AiRequestRunInput, ai_request_run_impl, workspace_create_impl};
 
 /// The provider key every fixture provider uses.
 pub(super) const KEY: &str = "sk-ai-run-secret-0123456789abcdef";

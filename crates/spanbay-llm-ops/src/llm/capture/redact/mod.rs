@@ -20,17 +20,19 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
-use super::bound::{
-    BoundedBody, MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_FRAMES, cut_text, elide_text,
-};
-use super::model::{
-    CapturedBody, CapturedExchange, CapturedFrames, RawExchange, RedactedHeader, TranslationNote,
-};
-use json_keys::mask_json_keys;
 use spanbay_base::secrets::{
     ELIDED, REDACT_QUERY_KEYS, REDACTED, is_secret_header_name, mask_secret_hint, redact_json,
     redact_secrets,
 };
+use spanbay_llm_domain::llm::capture_record::{
+    CapturedBody, CapturedExchange, CapturedFrames, RedactedHeader, TranslationNote,
+};
+
+use super::bound::{
+    BoundedBody, MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_FRAMES, cut_text, elide_text,
+};
+use super::model::RawExchange;
+use json_keys::mask_json_keys;
 use split_frames::redact_split_frames;
 
 pub(in crate::llm::capture) use url::{redact_url, userinfo_at};

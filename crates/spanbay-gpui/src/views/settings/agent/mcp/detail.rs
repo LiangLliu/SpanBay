@@ -6,8 +6,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
 use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, McpTrustState};
-use spanbay_desktop::core::agent::permissions::PermissionAction;
 use spanbay_desktop::core::app::AgentToolEntry;
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 
 use crate::ui::{
     Disableable as _, PaginationBar, Tone, btn_danger_link, h_row, inline_tag, mcp_btn_primary_sm,

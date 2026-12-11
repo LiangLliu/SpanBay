@@ -1,15 +1,16 @@
-//! Cross-domain startup and shutdown orchestration for [`spanbay_app::app::AppState`].
+//! Cross-domain startup and shutdown orchestration for [`spanbay_app_state::AppState`].
 
 use spanbay_agent::agent::tool_output_files::sweep_old_files;
 use spanbay_agent::agent::tools::shell::{
     remove_session_temp_dir, sweep_session_temp_dirs, warm_login_path,
 };
-use spanbay_app::app::{AppState, current_time_ms};
 use spanbay_app_agent::{agent_attachment_gc_impl, agent_work_stop_impl};
 use spanbay_app_llm::{
     GatewayStart, StartOptions, StartReport, llm_start_routine_impl, stop_balance_scheduler,
 };
+use spanbay_app_state::AppState;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_store::agent;
 
 /// What [`AppLifecycleExt::bootstrap_ai`] did.
@@ -110,7 +111,7 @@ pub fn startup_notices(report: &BootstrapReport) -> Vec<String> {
 }
 
 fn bootstrap_ai_blocking(state: &AppState) -> Vec<String> {
-    let now = current_time_ms();
+    let now = time::now_ms();
     let mut warnings = Vec::new();
     let dirs = state.data_dirs();
     if let Some(dirs) = dirs

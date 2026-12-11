@@ -3,13 +3,14 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::flows::{check_flow_dag_cycles, has_dag_topology};
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::factories::flow_step_new;
 use spanbay_desktop::core::model::items::{
     FlowBranch, FlowLaneDef, FlowLayoutDirectionPref, FlowStepKind,
 };
 use spanbay_desktop::core::model::{HttpMethod, Request};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::FlowViewMode;
 
 use super::state::{FlowStepTab, FlowsView};
@@ -81,20 +82,20 @@ impl FlowsView {
             flow.options.layout.swimlanes = enabling;
             if enabling {
                 if flow.options.lanes.is_empty() {
-                    let fl = crate::ui::Tr(self.lang).flows();
+                    let fl = Tr(self.lang).flows();
                     flow.options.lanes = vec![
                         FlowLaneDef {
-                            id: prefixed_uuid_id("lane"),
+                            id: prefixed_uuid("lane"),
                             title: fl.lane_default_auth().to_owned(),
                             accent_index: 0,
                         },
                         FlowLaneDef {
-                            id: prefixed_uuid_id("lane"),
+                            id: prefixed_uuid("lane"),
                             title: fl.lane_default_core().to_owned(),
                             accent_index: 1,
                         },
                         FlowLaneDef {
-                            id: prefixed_uuid_id("lane"),
+                            id: prefixed_uuid("lane"),
                             title: fl.lane_default_verify().to_owned(),
                             accent_index: 2,
                         },
@@ -147,7 +148,7 @@ impl FlowsView {
         if let Some(flow) = self.draft.as_mut() {
             let accent = flow.options.lanes.len();
             flow.options.lanes.push(FlowLaneDef {
-                id: prefixed_uuid_id("lane"),
+                id: prefixed_uuid("lane"),
                 title,
                 accent_index: accent,
             });
@@ -187,19 +188,19 @@ impl FlowsView {
             .or_else(|| flow.steps.last().map(|s| s.id.clone()));
         let mut step = flow_step_new(flow);
         step.step_kind = kind;
-        let fl = crate::ui::Tr(self.lang).flows();
+        let fl = Tr(self.lang).flows();
         match kind {
             FlowStepKind::Condition => {
                 step.name = fl.kind_condition_default_name().to_owned();
                 step.branches = vec![
                     FlowBranch {
-                        id: prefixed_uuid_id("br"),
+                        id: prefixed_uuid("br"),
                         label: fl.branch_default_true().to_owned(),
                         expression: "{{status}} == 200".to_owned(),
                         target_step_ids: Vec::new(),
                     },
                     FlowBranch {
-                        id: prefixed_uuid_id("br"),
+                        id: prefixed_uuid("br"),
                         label: fl.branch_default_else().to_owned(),
                         expression: String::new(),
                         target_step_ids: Vec::new(),
@@ -282,7 +283,7 @@ impl FlowsView {
         let is_dag = has_dag_topology(flow);
         let mut step = flow_step_new(flow);
         step.step_kind = kind;
-        let fl = crate::ui::Tr(self.lang).flows();
+        let fl = Tr(self.lang).flows();
         if let Some(req) = saved_req {
             step.name = req.name.clone();
             step.request_id = req.id.as_str().to_owned();
@@ -296,13 +297,13 @@ impl FlowsView {
                     step.name = fl.kind_condition_default_name().to_owned();
                     step.branches = vec![
                         FlowBranch {
-                            id: prefixed_uuid_id("br"),
+                            id: prefixed_uuid("br"),
                             label: fl.branch_default_true().to_owned(),
                             expression: "{{status}} == 200".to_owned(),
                             target_step_ids: vec![to_id.to_owned()],
                         },
                         FlowBranch {
-                            id: prefixed_uuid_id("br"),
+                            id: prefixed_uuid("br"),
                             label: fl.branch_default_else().to_owned(),
                             expression: String::new(),
                             target_step_ids: Vec::new(),
@@ -368,19 +369,19 @@ impl FlowsView {
         if kind != FlowStepKind::Request {
             self.materialize_linear_edges_if_needed();
         }
-        let fl = crate::ui::Tr(self.lang).flows();
+        let fl = Tr(self.lang).flows();
         if let Some(step) = self.selected_step_mut() {
             step.step_kind = kind;
             if kind == FlowStepKind::Condition && step.branches.is_empty() {
                 step.branches = vec![
                     FlowBranch {
-                        id: prefixed_uuid_id("br"),
+                        id: prefixed_uuid("br"),
                         label: fl.branch_default_true().to_owned(),
                         expression: "{{status}} == 200".to_owned(),
                         target_step_ids: Vec::new(),
                     },
                     FlowBranch {
-                        id: prefixed_uuid_id("br"),
+                        id: prefixed_uuid("br"),
                         label: fl.branch_default_else().to_owned(),
                         expression: String::new(),
                         target_step_ids: Vec::new(),
@@ -423,9 +424,7 @@ impl FlowsView {
         if let Err(cyclic) = check_flow_dag_cycles(&candidate) {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
-                    .flows()
-                    .topo_cycle_blocked(cyclic.join(" → ")),
+                Tr(self.lang).flows().topo_cycle_blocked(cyclic.join(" → ")),
             ));
             cx.notify();
             return;
@@ -443,7 +442,7 @@ impl FlowsView {
         }
         if let Some(step) = self.selected_step_mut() {
             step.branches.push(FlowBranch {
-                id: prefixed_uuid_id("br"),
+                id: prefixed_uuid("br"),
                 label,
                 expression: expr,
                 target_step_ids: Vec::new(),
@@ -493,9 +492,7 @@ impl FlowsView {
         if let Err(cyclic) = check_flow_dag_cycles(&candidate) {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
-                    .flows()
-                    .topo_cycle_blocked(cyclic.join(" → ")),
+                Tr(self.lang).flows().topo_cycle_blocked(cyclic.join(" → ")),
             ));
             cx.notify();
             return;

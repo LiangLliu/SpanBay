@@ -11,20 +11,24 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use spanbay_app::app::{
-    AppState, EnvironmentVariableInput, SaveEnvironmentInput, SettingsSecret, TlsCertificateDto,
-    certificate_save_impl, environment_list_impl, environment_save_impl, flow_list_impl,
-    flow_save_impl, globals_get_impl, mock_server_list_impl, mock_server_save_impl,
-    request_list_impl, settings_get_impl, settings_secret_set_impl, settings_update_impl,
-    workspace_create_impl,
+    EnvironmentVariableInput, SaveEnvironmentInput, TlsCertificateDto, certificate_save_impl,
+    environment_list_impl, environment_save_impl, flow_list_impl, flow_save_impl, globals_get_impl,
+    mock_server_list_impl, mock_server_save_impl, request_list_impl, workspace_create_impl,
 };
 use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
 use spanbay_app_llm::{
     SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
     llm_provider_save_impl,
 };
+use spanbay_app_state::{
+    AppState, settings_get_impl, settings_secret_set_impl, settings_update_impl,
+};
 use spanbay_base::secrets::{SEARCH_TAVILY, SecretRef};
-use spanbay_llm::llm::store::{ModelRef, Provider, ProviderModel};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{ModelRef, ProviderModel},
+};
 use spanbay_model::agent::AgentMcpServer;
 use spanbay_model::agent::McpTransportConfig;
 use spanbay_model::ai_request::{AiRequestConfig, AiTarget, RequestMode, non_routable_label};
@@ -34,6 +38,7 @@ use spanbay_model::models::{
     RequestBody, TlsCertificateId, TlsCertificateKind,
 };
 use spanbay_model::settings::SettingsSection;
+use spanbay_model::settings::policy::SettingsSecret;
 use spanbay_model::{Flow, WorkspaceId};
 use spanbay_store::{workspace, write};
 
@@ -749,12 +754,12 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let switched_off: Vec<_> = llm_key_list_impl(&a, None)
         .unwrap()
         .into_iter()
-        .map(|key| spanbay_llm::llm::store::ProviderKey {
+        .map(|key| spanbay_llm::llm::records::ProviderKey {
             enabled: false,
             runtime: key
                 .runtime
-                .map(|runtime| spanbay_llm::llm::store::KeyRuntime {
-                    state: spanbay_llm::llm::store::KeyRunState::Disabled,
+                .map(|runtime| spanbay_llm::llm::records::KeyRuntime {
+                    state: spanbay_llm::llm::records::KeyRunState::Disabled,
                     ..runtime
                 }),
             ..key
@@ -1963,9 +1968,10 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
 
 #[test]
 fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_undoing_them() {
-    use crate::sync_service::{auto_export_job, sync_status_impl};
     use spanbay_app::app::environment_delete_impl;
     use spanbay_base::error::AppError;
+
+    use crate::sync_service::{auto_export_job, sync_status_impl};
     let root = temp_dir("two-machines");
     let folder = root.join("sync");
     let (db_a, db_b) = (root.join("a.sqlite"), root.join("b.sqlite"));
@@ -2281,9 +2287,12 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         llm_model_catalog_user_delete_impl, llm_model_catalog_user_save_impl,
         llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
     };
-    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync, list_user_models};
     use spanbay_llm::llm::store::{
         list_aliases, list_pricing, list_provider_pricing, save_alias, save_provider_pricing,
+    };
+    use spanbay_llm::llm::{
+        catalog::{apply_sync, list_user_models},
+        model_catalog::ModelRecord,
     };
     use spanbay_model::model_catalog::{
         CatalogKind, ModelAlias, ModelPricing, PricingMode, UserModelInput,

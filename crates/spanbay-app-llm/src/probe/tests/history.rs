@@ -1,6 +1,6 @@
 //! Run lists, the "Last run" line, a run's cells and recovery of interrupted runs.
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_store::write;
 
 use super::support::{empty_input, healthy, open_state, quick, run_ok, upstream};

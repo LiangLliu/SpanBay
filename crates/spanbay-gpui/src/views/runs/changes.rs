@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::{FileChangeKind, FileChangeStatus};
+use spanbay_desktop::core::model::agent::{FileChangeKind, FileChangeStatus};
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_ghost, btn_primary,

@@ -13,14 +13,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
-
-use super::super::model::{
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{
     AgentQuestionAnswer, HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
 };
-use super::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
-};
+
+use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 
 /// The tool's function name (a persisted identifier: never rename it).
 pub const ASK_USER: &str = "ask_user";

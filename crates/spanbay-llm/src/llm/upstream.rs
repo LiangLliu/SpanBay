@@ -15,8 +15,13 @@ use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use serde_json::Value;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_base::time::ceil_ms;
+use spanbay_llm_ops::llm::timing::ConnFacts;
+use spanbay_model::phase::PhaseValue;
+
 use crate::llm::adapters::{StreamDecoder, codec};
-use crate::llm::capture::PhaseValue;
 use crate::llm::capture_record::AttemptTiming;
 use crate::llm::failover::parse_retry_after;
 use crate::llm::failure::{FailureKind, is_retryable_status};
@@ -25,11 +30,6 @@ use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::sse::{OVERFLOW_EVENT, SseEvent, SseParser};
 use crate::llm::wire::{Protocol, request_headers};
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
-use spanbay_llm_ops::llm::timing;
-
-pub use timing::{AttemptWatch, ConnFacts, ConnLedger, ConnectTimer, TimedResolver, ceil_ms};
 
 /// Largest response body read into memory (32 MiB).
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
@@ -190,7 +190,7 @@ impl AttemptError {
             Self::Invalid(_) => FailureKind::ProtocolMismatch,
             other => crate::llm::failover::observe(other)
                 .map_or(FailureKind::Unknown, |observed| {
-                    crate::llm::failover::assess(&observed).kind
+                    crate::llm::failure::assess(&observed).kind
                 }),
         }
     }
@@ -551,7 +551,7 @@ async fn dispatch(
         }
     };
     // Rounded up: a measured headers time is at least the DNS time inside it.
-    meta.headers_ms = Some(timing::ceil_ms(meta.started.elapsed()));
+    meta.headers_ms = Some(ceil_ms(meta.started.elapsed()));
     meta.status = Some(response.status().as_u16());
     meta.record_headers(response.headers());
     let connection = response

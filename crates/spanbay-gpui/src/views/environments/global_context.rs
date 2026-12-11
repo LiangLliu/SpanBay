@@ -8,6 +8,7 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::error::ErrorCode;
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::clipboard;
 
 use crate::bridge::spawn_blocking_into;
@@ -92,7 +93,7 @@ impl EnvironmentsView {
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .global_profile_name_blank()
                     .to_owned(),
@@ -127,7 +128,7 @@ impl EnvironmentsView {
                         this.load_profile_into_draft(&saved);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .global_profile_saved()
                                 .to_owned(),
@@ -149,7 +150,7 @@ impl EnvironmentsView {
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .environments()
                     .global_profile_name_blank()
                     .to_owned(),
@@ -209,7 +210,7 @@ impl EnvironmentsView {
                         this.load_profile_into_draft(&saved);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .global_profile_saved()
                                 .to_owned(),
@@ -238,13 +239,9 @@ impl EnvironmentsView {
                         this.status_msg = Some((
                             Tone::Success,
                             if activating {
-                                crate::ui::Tr(this.lang)
-                                    .environments()
-                                    .global_profile_activated()
+                                Tr(this.lang).environments().global_profile_activated()
                             } else {
-                                crate::ui::Tr(this.lang)
-                                    .environments()
-                                    .global_profile_deactivated()
+                                Tr(this.lang).environments().global_profile_deactivated()
                             }
                             .to_owned(),
                         ));
@@ -269,7 +266,7 @@ impl EnvironmentsView {
                         this.profile_dirty = false;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .global_profile_deleted()
                                 .to_owned(),
@@ -304,10 +301,7 @@ impl EnvironmentsView {
                         this.app_globals_dirty = false;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
-                                .environments()
-                                .global_vault_saved()
-                                .to_owned(),
+                            Tr(this.lang).environments().global_vault_saved().to_owned(),
                         ));
                         this.refresh_env_analysis(cx);
                     }
@@ -340,7 +334,7 @@ impl EnvironmentsView {
                     Ok(()) => {
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .environments()
                                 .actions_copied_secret_directly_to_clipboard()
                                 .to_owned(),

@@ -3,6 +3,7 @@
 //! Single responsibility: everything the sidebar and request tree need to read
 //! or write saved configuration, with no UI or dialog code involved.
 
+use spanbay_app_state::AppState;
 use spanbay_base::crypto::{hex_lower, sha256};
 use spanbay_base::error::AppError;
 use spanbay_model::{
@@ -16,7 +17,7 @@ use spanbay_store::{
 
 use super::environment_service::{ensure_revision, redact_variables, variables_from_rows};
 use super::{
-    AppState, CollectionDto, GlobalsDto, GlobalsSaveInput, MoveRequestInput, SaveCollectionInput,
+    CollectionDto, GlobalsDto, GlobalsSaveInput, MoveRequestInput, SaveCollectionInput,
     SaveFolderInput, SaveRequestInput, ensure_workspace_exists,
 };
 

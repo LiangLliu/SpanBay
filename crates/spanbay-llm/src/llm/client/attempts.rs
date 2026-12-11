@@ -9,10 +9,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+
 use crate::llm::events::acquire_announcing;
-use crate::llm::failover::{
-    AttemptPlan, Failure, FailureScope, Step, Verdict, exhausted_status, observe,
-};
 use crate::llm::failure::FailureKind;
 use crate::llm::health::{CircuitConfig, Outcome, Permit};
 use crate::llm::hub::{HubAttempt, HubRequest};
@@ -21,8 +21,10 @@ use crate::llm::router::{Plan, RequestNeeds, RoutingSnapshot, Target};
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
+use crate::llm::{
+    failover::{AttemptPlan, Step, exhausted_status, observe},
+    failure::{Failure, FailureScope, Verdict},
+};
 
 use super::journal::{Ended, Journal};
 use super::{AttemptSummary, ChatError, ChatErrorKind, ChatTarget, HealthGuard};

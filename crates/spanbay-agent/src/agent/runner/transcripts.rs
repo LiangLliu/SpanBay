@@ -20,17 +20,18 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::fakes::{FakeBackend, FakeHost, ManualClock, Step, finish, says, start, text, until};
-use super::{AskInfo, CompactionPolicy, ModelInfo, RunInput, Verdict, run_agent};
-use crate::agent::approvals::{ApprovalAnswer, ApprovalOutcome};
-use crate::agent::model::{
-    AgentEvent, AgentRole, AgentRunResult, AgentStopReason, ApprovalDecision, ApprovalScope,
-};
-use crate::agent::tools::ToolClass;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::client::ChatTarget;
 use spanbay_llm::llm::hub::{HubEvent, HubFinish, HubUsage};
+use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::{
+    AgentEvent, AgentRole, AgentRunResult, AgentStopReason, ApprovalDecision, ApprovalScope,
+};
+
+use super::fakes::{FakeBackend, FakeHost, ManualClock, Step, finish, says, start, text, until};
+use super::{AskInfo, CompactionPolicy, ModelInfo, RunInput, Verdict, run_agent};
+use crate::agent::approvals::{ApprovalAnswer, ApprovalOutcome};
 
 /// What the user said, what the tools do, what the model streams and how the user answers.
 #[derive(Serialize)]

@@ -10,7 +10,7 @@ use spanbay_model::url_sync::map_outside_tokens;
 use spanbay_model::{effective_auth, folder_chain};
 use spanbay_store::workspace;
 
-use crate::app::AppState;
+use spanbay_app_state::AppState;
 
 /// Masks a literal credential in a preview; the same bullets the executor's trace uses.
 const MASKED: &str = "••••••";

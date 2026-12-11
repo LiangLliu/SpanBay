@@ -6,6 +6,8 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog, palette,
     setting_row, text_input, to_hsla, toned_modal_dialog, v_col,
@@ -17,7 +19,7 @@ impl EnvironmentsView {
     /// Returns a human label of the currently dirty scope if switching away would lose edits.
     #[must_use]
     pub fn dirty_scope_label(&self) -> Option<String> {
-        let ev = crate::ui::Tr(self.lang).environments();
+        let ev = Tr(self.lang).environments();
         match self.resource_tab {
             EnvResourceTab::Environments if self.env_dirty => {
                 Some(if self.env_draft_name.is_empty() {
@@ -133,7 +135,7 @@ pub fn render_create_profile_modal(
     cx: &mut Context<EnvironmentsView>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let body = v_col()
         .w_full()
         .gap(px(10.0))
@@ -150,14 +152,12 @@ pub fn render_create_profile_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary(
-                "prof-new-cancel",
-                crate::ui::Tr(view.lang).common().cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_modal = None;
-                cx.notify();
-            })),
+            btn_secondary("prof-new-cancel", Tr(view.lang).common().cancel()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }),
+            ),
         )
         .child(
             btn_primary("prof-new-confirm", ev.modals_create())
@@ -185,7 +185,7 @@ pub fn render_delete_profile_modal(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let body = div()
         .text_sm()
         .text_color(to_hsla(p.ink))
@@ -194,14 +194,12 @@ pub fn render_delete_profile_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary(
-                "prof-del-cancel",
-                crate::ui::Tr(view.lang).common().cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_modal = None;
-                cx.notify();
-            })),
+            btn_secondary("prof-del-cancel", Tr(view.lang).common().cancel()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }),
+            ),
         )
         .child(
             btn_danger("prof-del-confirm", ev.modals_delete()).on_click(cx.listener(
@@ -231,20 +229,18 @@ pub fn render_host_change_confirm_modal(
     cx: &mut Context<EnvironmentsView>,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let body =
         alert_banner(Tone::Warning, ev.global_host_confirm_desc(), None, cx).into_any_element();
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary(
-                "glob-host-cancel",
-                crate::ui::Tr(view.lang).common().cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_modal = None;
-                cx.notify();
-            })),
+            btn_secondary("glob-host-cancel", Tr(view.lang).common().cancel()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }),
+            ),
         )
         .child(
             btn_danger("glob-host-confirm", ev.global_host_confirm_btn()).on_click(cx.listener(
@@ -280,7 +276,7 @@ pub fn render_unsaved_guard_modal(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let next_save = next.clone();
     let next_discard = next;
     let body = div()
@@ -291,14 +287,12 @@ pub fn render_unsaved_guard_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary(
-                "env-unsaved-cancel",
-                crate::ui::Tr(view.lang).common().cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_modal = None;
-                cx.notify();
-            })),
+            btn_secondary("env-unsaved-cancel", Tr(view.lang).common().cancel()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }),
+            ),
         )
         .child(
             btn_danger("env-unsaved-discard", ev.unsaved_discard_switch()).on_click(cx.listener(

@@ -12,6 +12,7 @@ workspace = true
 spanbay-agent = { path = "../spanbay-agent" }
 spanbay-app = { path = "../spanbay-app" }
 spanbay-app-agent = { path = "../spanbay-app-agent" }
+spanbay-app-state = { path = "../spanbay-app-state" }
 spanbay-app-llm = { path = "../spanbay-app-llm" }
 spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-app-sync = { path = "../spanbay-app-sync" }

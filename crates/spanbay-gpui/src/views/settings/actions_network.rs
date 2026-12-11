@@ -6,8 +6,9 @@ use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::network_ca_test_impl;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
+use spanbay_desktop::shortcuts::{UNBOUND_KEY, spec_by_id};
 
-use crate::app::actions::{UNBOUND_KEY, current_shortcut_os, spec_by_id};
+use crate::app::actions::current_shortcut_os;
 use crate::ui::Tone;
 
 use super::SettingsView;

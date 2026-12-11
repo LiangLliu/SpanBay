@@ -7,15 +7,19 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::Evidence;
+use spanbay_llm_domain::llm::balance_state::UnitName;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceUnit};
 use spanbay_model::wire::GatewayFamily;
 
-use super::adapter_id::Evidence;
-use super::error::{BalanceError, BalanceErrorKind};
-use super::fetch::{BalanceAuth, Session};
+use super::error::BalanceError;
+use super::fetch::Session;
 use super::report::seal;
-use super::rules::{ExtractRules, UnitName, host_matches};
+use super::rules::{ExtractRules, host_matches};
 use super::target::{host_of, require_key};
-use super::{AdapterId, BalanceReport, BalanceTarget, BalanceUnit};
+use super::{AdapterId, BalanceTarget};
 
 /// The `verified_on` of an entry whose endpoint was never checked.
 const UNVERIFIED: &str = "unverified";
@@ -226,11 +230,13 @@ pub(super) async fn query(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::llm::balance::BalanceUnit;
-    use crate::llm::balance::rules::{UnitName, UnitSpec};
-    use crate::llm::balance::tests::is_iso_date;
+    use spanbay_llm_domain::llm::balance_state::BalanceUnit;
+    use spanbay_llm_domain::llm::balance_state::UnitName;
     use spanbay_llm_domain::llm::presets::presets;
+
+    use super::*;
+    use crate::llm::balance::rules::UnitSpec;
+    use crate::llm::balance::tests::is_iso_date;
 
     #[test]
     fn the_file_parses_and_has_the_four_declarative_adapters() {

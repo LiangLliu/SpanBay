@@ -3,10 +3,6 @@
 
 use gpui_kit::SharedString;
 use spanbay_desktop::core::app::request_model_service::EffectiveAuth;
-use spanbay_desktop::core::app::{
-    AiCompareEstimateDto, AiCompareResultDto, AiCompareRow, EnvironmentVariableDto, RunnerItem,
-    RunnerResult, SaveRequestInput, TokenInfoDto,
-};
 use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::llm::ai_run::AiResultDto;
 use spanbay_desktop::core::llm::capture_record::CapturedFrame;
@@ -14,6 +10,14 @@ use spanbay_desktop::core::model::ai_request::RequestMode;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::model::{AuthConfig, Request, RequestBodyFileValidationResult};
 use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
+use spanbay_desktop::core::{
+    app::{
+        AiCompareEstimateDto, AiCompareResultDto, AiCompareRow, EnvironmentVariableDto,
+        RunnerResult, SaveRequestInput, TokenInfoDto,
+    },
+    model::runner_item::RunnerItem,
+};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::SettingsSection;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -327,7 +331,7 @@ impl OpenTab {
 
     #[must_use]
     pub fn title(&self, lang: spanbay_desktop::core::model::settings::Language) -> String {
-        let r = crate::ui::Tr(lang).requests();
+        let r = Tr(lang).requests();
         match self {
             Self::Request(t) => {
                 if t.draft.name.trim().is_empty() {

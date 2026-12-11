@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::ai_request::{AiRequestConfig, AiTarget, RequestMode};
 use spanbay_model::{HttpMethod, KeyValue, ProtocolKind, Request, RequestBody};
@@ -13,7 +14,6 @@ use spanbay_workbench::snippets::{
 };
 
 use super::request_code_snippet_impl;
-use crate::app::AppState;
 #[derive(Deserialize)]
 struct Case {
     name: String,
@@ -169,7 +169,7 @@ fn provider_state() -> (AppState, String) {
         write(connection, |tx| {
             spanbay_llm::llm::store::save_provider(
                 tx,
-                &spanbay_llm::llm::store::Provider {
+                &spanbay_llm::llm::providers::Provider {
                     id: "relay".to_owned(),
                     name: "Relay".to_owned(),
                     base_url: "https://relay.test".to_owned(),

@@ -2,17 +2,6 @@
 
 use serde_json::json;
 
-use super::{connection, key, model, raw_text, seeded, single_endpoint_provider};
-use crate::llm::store::probe_runs::{delete_probe_apply, latest_probe_apply};
-use crate::llm::store::{
-    HISTORY_RUNS_PER_PAIR, LogPage, MAX_APPLY_LOG, ProbeResult, ResolvedKey, count_log, delete_key,
-    finish_probe_run, get_model, get_probe_apply, get_probe_run, list_log, list_probe_history,
-    list_probe_results, log_id_for_request_id, new_request_id, persist_cell, probe_run_results,
-    record_probe_apply, record_probe_request, save_key, save_model, save_probe_result,
-    save_provider, set_model_capabilities_override, start_probe_run, swap_capability_states,
-    undo_bulk,
-};
-use crate::write;
 use spanbay_base::error::AppError;
 use spanbay_llm_domain::llm::failure::FailureKind;
 use spanbay_llm_domain::llm::probe::apply::{
@@ -22,7 +11,19 @@ use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
 use spanbay_llm_domain::llm::probe::plan::SkipReason;
 use spanbay_llm_domain::llm::probe::run::{CellRecord, RequestRecord};
 use spanbay_llm_domain::llm::probe::{ProbeRequest, ProbeStatus, ProbeTest};
+use spanbay_llm_domain::llm::{probe::ProbeResult, records::LogPage};
 use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
+
+use super::{connection, key, model, raw_text, seeded, single_endpoint_provider};
+use crate::llm::store::probe_runs::{delete_probe_apply, latest_probe_apply};
+use crate::llm::store::{
+    HISTORY_RUNS_PER_PAIR, MAX_APPLY_LOG, ResolvedKey, count_log, delete_key, finish_probe_run,
+    get_model, get_probe_apply, get_probe_run, list_log, list_probe_history, list_probe_results,
+    log_id_for_request_id, new_request_id, persist_cell, probe_run_results, record_probe_apply,
+    record_probe_request, save_key, save_model, save_probe_result, save_provider,
+    set_model_capabilities_override, start_probe_run, swap_capability_states, undo_bulk,
+};
+use crate::write;
 
 fn result(test: ProbeTest, ok: bool, at: i64) -> ProbeResult {
     ProbeResult {
@@ -347,8 +348,9 @@ fn probe_requests_are_logged_linked_and_rolled_up_as_probe() {
 // cost above zero, on the local day of the offset passed in.
 #[test]
 fn a_priced_probe_is_booked_on_the_local_day() {
-    use crate::llm::store::save_pricing;
     use spanbay_model::model_catalog::{ModelPricing, PricingMode};
+
+    use crate::llm::store::save_pricing;
     let c = connection();
     seeded(&c, "p1", "k1");
     write(&c, |tx| {

@@ -11,14 +11,15 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::model::{AgentSkill, AgentToolInfo};
 use spanbay_agent::agent::permissions::{
-    NO_TOOL_ALLOW, PermissionRule, SafetyContext, blocked_by_safety_rules, glob_match,
+    NO_TOOL_ALLOW, SafetyContext, blocked_by_safety_rules, glob_match,
 };
-use spanbay_agent::agent::tools::ToolClass;
 use spanbay_agent::agent::tools::shell::SHELL;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::permissions::PermissionRule;
+use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::{AgentSkill, AgentToolInfo};
 use spanbay_store::agent;
 
 use super::config::{agent_skill_list_impl, agent_tool_list_impl};
@@ -270,8 +271,9 @@ pub fn agent_permission_rule_views_all_impl(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_model::agent::permissions::PermissionAction;
+
     use super::*;
-    use spanbay_agent::agent::permissions::PermissionAction;
 
     fn tool(name: &str, source: &str, read_only: bool) -> AgentToolInfo {
         AgentToolInfo {
@@ -350,7 +352,7 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
             &state,
-            spanbay_agent::agent::model::AgentSessionInput::default(),
+            spanbay_model::agent::AgentSessionInput::default(),
         )
         .unwrap();
         let temp = std::env::temp_dir();
@@ -419,7 +421,7 @@ mod tests {
             std::fs::write(root.join(dir).join("SKILL.md"), text).unwrap();
         }
         let state = AppState::open_in_memory().unwrap();
-        spanbay_app::app::settings_update_impl(
+        spanbay_app_state::settings_update_impl(
             &state,
             spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({ "agent": { "skill_dirs": [root.to_string_lossy()] } }),

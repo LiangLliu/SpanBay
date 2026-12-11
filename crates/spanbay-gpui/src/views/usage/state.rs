@@ -5,19 +5,25 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
-use spanbay_desktop::core::app::{
-    AppState, LogDetailDto, current_time_ms, llm_log_search_bodies_impl,
-};
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::core::llm::status::ProviderStatusDto;
-use spanbay_desktop::core::llm::store::{
-    CaptureStats, GatewayClient, LogFilter, Provider, ProviderKey, ProviderModel, RequestLogEntry,
-    StatusClass, UsageFailure,
-};
 use spanbay_desktop::core::llm::usage::{
     UsageGroup, UsageLatencyMode, UsageQuery, UsageRow, UsageSource, UsageSummary,
 };
+use spanbay_desktop::core::llm::{
+    providers::Provider,
+    records::{
+        CaptureStats, GatewayClient, LogFilter, ProviderKey, ProviderModel, RequestLogEntry,
+        StatusClass,
+    },
+    store::UsageFailure,
+};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::{
+    app::{AppState, LogDetailDto, llm_log_search_bodies_impl},
+    time,
+};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::local_tz_offset_minutes;
 
 use crate::bridge::{TaskBag, runtime};
@@ -302,10 +308,7 @@ impl UsageView {
             .map(|c| c.name.clone())
             .unwrap_or_else(|| {
                 if id.is_empty() {
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_state_direct()
-                        .to_owned()
+                    Tr(self.lang).usage().usage_state_direct().to_owned()
                 } else {
                     id.to_owned()
                 }
@@ -346,7 +349,7 @@ impl UsageView {
         };
 
         if self.range != RangePreset::All {
-            let (from_ms, to_ms, _) = self.range.bounds(current_time_ms());
+            let (from_ms, to_ms, _) = self.range.bounds(time::now_ms());
             filter.since_ms = Some(from_ms);
             filter.until_ms = Some(to_ms);
         }

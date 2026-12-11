@@ -9,14 +9,14 @@ use spanbay_desktop::core::model::settings::{
     Language, SettingsSection as CoreSettingsSection, Theme as SettingsTheme,
 };
 use spanbay_desktop::core::proxy_url;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::state::{NavModule, SettingsSection, ToastKind};
 use spanbay_desktop::theme::ThemePreferences;
 
 use super::AppShell;
 use super::module_host::ModuleHost;
 use crate::ui::{
-    InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette,
-    resolve_language, tr,
+    InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette, tr,
 };
 use crate::views::gateway::GatewayTab;
 use crate::views::runs::WorkflowTab;
@@ -234,7 +234,7 @@ impl AppShell {
         }
         self.new_workspace_input = None;
         self.new_workspace_sub = None;
-        let id = format!("ws-{}", spanbay_desktop::core::app::current_time_ms());
+        let id = format!("ws-{}", spanbay_desktop::core::time::now_ms());
         self.run_blocking(
             cx,
             move |state| workspace_create_impl(state, id, name),

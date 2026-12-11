@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::logging::{LogLevel, log_line};
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::runtime::{DesktopRuntime, SET_ASIDE_DIALOG_TITLE};
 use spanbay_desktop::services::{
     DialogKind, HostDialog as _, RfdDialog, start_dock, start_notifications,
@@ -21,8 +22,8 @@ use spanbay_desktop::services::{
 use crate::bridge::CoreBridge;
 use crate::platform::{GpuiHostWindow, HostCommand, apply_app_icon, create_host_dock};
 use crate::ui::{
-    SpanBayAssets, apply_language, apply_theme, resolve_is_dark, resolve_language,
-    sync_window_scale, title_bar_options, wrap_root,
+    SpanBayAssets, apply_language, apply_theme, resolve_is_dark, sync_window_scale,
+    title_bar_options, wrap_root,
 };
 use crate::views::shell::AppShell;
 

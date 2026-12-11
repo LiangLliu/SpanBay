@@ -19,14 +19,12 @@ use spanbay_agent::agent::limits::FETCHES_PER_RUN;
 use spanbay_agent::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
 #[cfg(test)]
 use spanbay_agent::agent::tools::ToolRegistry;
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolOutput, ToolSource,
-    ToolSpec,
-};
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
 use spanbay_agent::agent::untrusted::sanitize_untrusted;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
+use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
 use spanbay_model::settings::{AiSearchSettings, SearchBackend};
 use spanbay_store::agent;
 
@@ -431,11 +429,12 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
-    use super::*;
     use spanbay_agent::agent::tools::TestParts;
     use spanbay_base::cancel::CancelToken;
     use spanbay_llm::llm::hub::HubPart;
     use spanbay_model::settings::Settings;
+
+    use super::*;
 
     struct Harness {
         state: AppState,

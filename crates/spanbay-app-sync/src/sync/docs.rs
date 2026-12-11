@@ -9,14 +9,18 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use spanbay_app::app::settings_service::local_only_fields;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::catalog;
-use spanbay_llm::llm::store::{self, KeyStrategy, Provider, ProviderModel};
+use spanbay_llm::llm::{
+    providers::{KeyStrategy, Provider},
+    records::ProviderModel,
+    store,
+};
 use spanbay_model::agent::{AgentMcpServer, McpTransportConfig};
 use spanbay_model::model_catalog::{
     MAX_ID_CHARS, ModelAlias, ModelPricing, ProviderPricing, UNLISTED_PREFIX, UserModelInput,
 };
+use spanbay_model::settings::policy::local_only_fields;
 use spanbay_model::settings::{Settings, SettingsSection, remove_path};
 use spanbay_model::{
     Collection, Environment, EnvironmentVariable, Flow, Folder, GlobalProfile, MockServer, Request,

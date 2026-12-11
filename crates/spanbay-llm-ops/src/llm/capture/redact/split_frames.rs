@@ -12,9 +12,10 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{redact_text, saturating_u32};
-use crate::llm::capture::model::CapturedFrame;
 use spanbay_base::secrets::{ELIDED, REDACTED};
+use spanbay_llm_domain::llm::capture_record::CapturedFrame;
+
+use super::{redact_text, saturating_u32};
 
 /// String fields that carry streamed text across the four chat protocols.
 const TEXT_KEYS: [&str; 8] = [

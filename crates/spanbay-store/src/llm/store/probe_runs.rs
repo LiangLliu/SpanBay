@@ -7,15 +7,17 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::log::{LogWrite, insert_log};
-use super::{ProbeApplyRecord, RequestLogEntry, book_entry, from_json, json_text, to_u64};
-use crate::sql::i64_from_usize;
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::failure::FailureKind;
 use spanbay_llm_domain::llm::probe::ProbeRequest;
 use spanbay_llm_domain::llm::probe::apply::ApplyReport;
 use spanbay_llm_domain::llm::probe::run::RequestRecord;
+use spanbay_llm_domain::llm::records::{ProbeApplyRecord, RequestLogEntry, book_entry};
 use spanbay_llm_domain::llm::usage::CostUsage;
+
+use super::log::{LogWrite, insert_log};
+use super::{from_json, json_text, to_u64};
+use crate::sql::i64_from_usize;
+use crate::{StorageError, Tx};
 
 /// Applies the log keeps; older ones can no longer be undone.
 pub(crate) const MAX_APPLY_LOG: usize = 5;

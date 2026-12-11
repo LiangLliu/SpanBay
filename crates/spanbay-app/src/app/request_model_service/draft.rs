@@ -7,7 +7,7 @@
 use spanbay_base::error::AppError;
 use spanbay_model::models::{Request, RequestId, WorkspaceId};
 
-use crate::app::factory_service::prefixed_uuid_id;
+use spanbay_base::id::prefixed_uuid;
 
 /// Name of a request whose name is blank.
 const UNTITLED_REQUEST: &str = "Untitled Request";
@@ -17,7 +17,7 @@ const UNTITLED_REQUEST: &str = "Untitled Request";
 pub fn draft_normalize(mut request: Request, workspace_id: &str) -> Result<Request, AppError> {
     request.workspace_id = WorkspaceId::new(workspace_id)?;
     if request.id.as_str().trim().is_empty() {
-        request.id = RequestId::new(prefixed_uuid_id("req"))?;
+        request.id = RequestId::new(prefixed_uuid("req"))?;
     }
     if request.name.trim().is_empty() {
         UNTITLED_REQUEST.clone_into(&mut request.name);

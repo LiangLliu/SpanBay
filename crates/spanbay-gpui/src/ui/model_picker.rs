@@ -18,7 +18,7 @@ use gpui_kit::{
     div, point, px,
 };
 use spanbay_desktop::core::app::ProviderModelView;
-use spanbay_desktop::core::llm::store::ProviderModel;
+use spanbay_desktop::core::llm::records::ProviderModel;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::format_tokens_compact;

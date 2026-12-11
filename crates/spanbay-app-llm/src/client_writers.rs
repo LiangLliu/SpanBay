@@ -17,23 +17,27 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_client_config::{
     ApplyResult, ClientConfigPlan, ClientConfigRequest, ClientStatus, Clock, DetectEnv,
     DetectedClient, DetectedSnippetClient, InspectContext, Inspection, KeptCopy, ModelFacts,
     NO_REQUEST_AFTER_MS, RestoreEnv, RestoreOutcome, StatusFacts,
 };
 use spanbay_llm::llm::capabilities::Capability;
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::records::{AppliedFile, ClientApp};
-use spanbay_llm::llm::store::{self, ClientInput, GatewayClient, ModelGrant};
+use spanbay_llm::llm::{
+    records::{ClientInput, GatewayClient},
+    store::{self, ModelGrant},
+};
 use spanbay_store::write;
 
 use super::client_rotation::{
     Applier, apps_of, commit, drop_stale, restore_all, rewrite_others, rotated_files, system_apply,
     tidy_kept, with_leftovers,
 };
-use super::current_time_ms;
 use super::overview::token_hint;
 
 // ------------------------------------------------------------------ DTOs
@@ -212,7 +216,7 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 /// a legacy client without a last four masks as a pending token.
 fn masked_standin(client: &GatewayClient) -> String {
     if client.token_last4.is_empty() {
-        return spanbay_client_config::pending_token(&store::token_tag(&client.name));
+        return spanbay_client_config::pending_token(&records::token_tag(&client.name));
     }
     format!(
         "{}{}{}",
@@ -222,7 +226,7 @@ fn masked_standin(client: &GatewayClient) -> String {
     )
 }
 
-fn active_hashes(state: &AppState) -> Result<Vec<store::ClientHashEntry>, AppError> {
+fn active_hashes(state: &AppState) -> Result<Vec<records::ClientHashEntry>, AppError> {
     Ok(store::client_hashes_snapshot(&*state.db().conn()?)?)
 }
 
@@ -319,7 +323,7 @@ pub(crate) fn llm_client_inspect_in(
         facts.verified_at_ms = progress.verified_at;
         facts.waited_out = progress.first_status.is_none()
             && progress.written_at.is_some_and(|written| {
-                current_time_ms().saturating_sub(written) >= NO_REQUEST_AFTER_MS
+                time::now_ms().saturating_sub(written) >= NO_REQUEST_AFTER_MS
             });
         // Dry run: can this client use every model the file names?
         facts.model_allowed = spanbay_client_config::config_models(env, app)?
@@ -423,7 +427,7 @@ pub(crate) fn llm_client_preview_in(
         }
         None => {
             let name = input.app.display_name().to_owned();
-            let token = spanbay_client_config::pending_token(&store::token_tag(&name));
+            let token = spanbay_client_config::pending_token(&records::token_tag(&name));
             (name, token)
         }
     };
@@ -458,7 +462,7 @@ enum Subject {
     /// a revoked record of the same name.
     New(ClientInput, bool),
     /// An existing client whose token is rotated.
-    Existing(Box<store::ClientHashEntry>),
+    Existing(Box<records::ClientHashEntry>),
 }
 
 /// A model a tool's config names, resolved.
@@ -508,7 +512,7 @@ fn resolve_model(
 }
 
 /// The first of `name`, `name 2`, `name 3`, … that no client has (case-insensitively).
-fn second_client_name(clients: &[store::ClientHashEntry], name: &str) -> String {
+fn second_client_name(clients: &[records::ClientHashEntry], name: &str) -> String {
     let taken = |candidate: &str| {
         clients
             .iter()
@@ -536,7 +540,7 @@ fn discard_client(state: &AppState, client: &GatewayClient) {
     };
     match state
         .db()
-        .write(|tx| store::revoke_client(tx, &client.id, current_time_ms()))
+        .write(|tx| store::revoke_client(tx, &client.id, time::now_ms()))
     {
         Err(error) => warn("revoke", &error),
         Ok(_) => {
@@ -569,14 +573,14 @@ fn connect_new(
     apply: Applier<'_>,
 ) -> Result<ClientConnectResult, AppError> {
     let created = state.db().write(|tx| -> Result<_, AppError> {
-        let now = current_time_ms();
+        let now = time::now_ms();
         let created = if replace_revoked {
             store::create_client_replacing_revoked(tx, input, now)?
         } else {
             store::create_client(tx, input, now)?
         };
         let client = store::grant_model(tx, &created.client.id, grant)?;
-        Ok(store::ClientWithToken { client, ..created })
+        Ok(records::ClientWithToken { client, ..created })
     })?;
     state.llm.touch();
     request.token = created.token;
@@ -603,7 +607,7 @@ fn connect_new(
                     &created.client.id,
                     request.app,
                     &applied.files,
-                    current_time_ms(),
+                    time::now_ms(),
                 )
             })
             .map_err(AppError::from)
@@ -639,7 +643,7 @@ fn connect_new(
 fn connect_existing(
     state: &AppState,
     home: &Path,
-    entry: store::ClientHashEntry,
+    entry: records::ClientHashEntry,
     grant: &ModelGrant,
     mut request: ClientConfigRequest,
     reviewed: Option<&ClientConfigPlan>,
@@ -649,7 +653,7 @@ fn connect_existing(
         return Err(AppError::validation("A revoked client cannot be rotated"));
     }
     let (client, old) = (entry.client, entry.token_sha256);
-    let minted = store::mint_token(&client.name)?;
+    let minted = records::mint_token(&client.name)?;
     request.token.clone_from(&minted.token);
     request.client_name.clone_from(&client.name);
     let mut done = rewrite_others(
@@ -741,7 +745,7 @@ fn connect_core(
     let (name, preflight_token) = match &subject {
         Subject::New(input, _) => (
             input.name.clone(),
-            spanbay_client_config::pending_token(&store::token_tag(&input.name)),
+            spanbay_client_config::pending_token(&records::token_tag(&input.name)),
         ),
         Subject::Existing(entry) => (entry.client.name.clone(), masked_standin(&entry.client)),
     };
@@ -869,7 +873,7 @@ pub(crate) fn llm_client_connect_with(
 /// failure (the files are written; the Access page still offers the switch).
 fn start_on_launch(state: &AppState) {
     let on = serde_json::json!({"gateway": {"enabled_on_start": true}});
-    if let Err(error) = spanbay_app::app::settings_update_impl(
+    if let Err(error) = spanbay_app_state::settings_update_impl(
         state,
         spanbay_model::settings::SettingsSection::Ai,
         &on,
@@ -938,9 +942,7 @@ pub(crate) fn llm_client_rewrite_address_in(
     if !applied.files.is_empty() {
         state
             .db()
-            .write(|tx| {
-                store::record_applied(tx, &client.id, app, &applied.files, current_time_ms())
-            })
+            .write(|tx| store::record_applied(tx, &client.id, app, &applied.files, time::now_ms()))
             .map(|_| ())?;
         tidy_kept(state, home, &[app]);
     }

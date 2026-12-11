@@ -6,15 +6,16 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
 
+use spanbay_app_state::AppState;
 use spanbay_model::{AuthConfig, Environment, EnvironmentVariable, OAuth2GrantType, Request};
 use spanbay_store::{workspace, write};
 
 use super::support::TestServer;
 use crate::app::oauth_service::{BrowserOpener, fetch_with};
 use crate::app::{
-    AppState, ExecuteRequestInput, OAuthTokenInput, oauth_token_clear_impl,
-    oauth_token_refresh_impl, oauth_token_status_impl, oauth_token_store_as_impl,
-    request_execute_impl, workspace_create_impl,
+    ExecuteRequestInput, OAuthTokenInput, oauth_token_clear_impl, oauth_token_refresh_impl,
+    oauth_token_status_impl, oauth_token_store_as_impl, request_execute_impl,
+    workspace_create_impl,
 };
 
 const CC_TOKEN: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 94\r\n\r\n{\"access_token\":\"cc_access_token_1234\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\"}";

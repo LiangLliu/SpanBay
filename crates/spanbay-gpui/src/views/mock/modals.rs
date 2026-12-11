@@ -5,6 +5,8 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary,
     code_editor, form_input, form_input_with_prefix, h_row, icon_xs, modal_dialog,
@@ -31,7 +33,7 @@ pub fn render_modal(
 
     let el = match modal {
         MockModal::CreateServer => {
-            let m = crate::ui::Tr(view.lang).mock();
+            let m = Tr(view.lang).mock();
             let name_ok = !view.new_srv_name_input.read(cx).value().trim().is_empty();
             let port_ok =
                 parse_mock_port(view.new_srv_port_input.read(cx).value().as_ref()).is_some();
@@ -65,14 +67,12 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "mock-new-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("mock-new-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_primary("mock-new-confirm", m.modals_create_server())
@@ -101,7 +101,7 @@ pub fn render_modal(
                 .gap(px(10.0))
                 .child(
                     div().text_sm().text_color(to_hsla(p.ink)).child(
-                        crate::ui::Tr(view.lang)
+                        Tr(view.lang)
                             .mock()
                             .modals_permanently_delete_mock_server_and(name),
                     ),
@@ -110,19 +110,17 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "mock-del-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("mock-del-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_danger(
                         "mock-del-confirm",
-                        crate::ui::Tr(view.lang).mock().modals_delete_server(),
+                        Tr(view.lang).mock().modals_delete_server(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.delete_server(id.clone(), cx);
@@ -131,7 +129,7 @@ pub fn render_modal(
                 .into_any_element();
             toned_modal_dialog(
                 "mock-delete-modal",
-                crate::ui::Tr(view.lang).mock().modals_delete_mock_server(),
+                Tr(view.lang).mock().modals_delete_mock_server(),
                 Some(Tone::Danger),
                 440.0,
                 body,
@@ -169,14 +167,11 @@ pub fn render_modal(
                 ))
                 .child(div().flex_1())
                 .child(
-                    btn_secondary(
-                        "mock-imp-file",
-                        crate::ui::Tr(view.lang).mock().modals_load_file(),
-                    )
-                    .icon(icon_xs(UiIcon::Upload))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.load_import_from_file(window, cx);
-                    })),
+                    btn_secondary("mock-imp-file", Tr(view.lang).mock().modals_load_file())
+                        .icon(icon_xs(UiIcon::Upload))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.load_import_from_file(window, cx);
+                        })),
                 );
             let body = v_col()
                 .w_full()
@@ -184,7 +179,7 @@ pub fn render_modal(
                 .child(fmt_row)
                 .child(alert_banner(
                     Tone::Neutral,
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .mock()
                         .modals_imported_servers_start_stopped_with(),
                     None,
@@ -200,28 +195,24 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "mock-imp-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("mock-imp-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
-                    btn_primary(
-                        "mock-imp-submit",
-                        crate::ui::Tr(view.lang).mock().modals_import(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_import(format, cx);
-                    })),
+                    btn_primary("mock-imp-submit", Tr(view.lang).mock().modals_import()).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.run_import(format, cx);
+                        }),
+                    ),
                 )
                 .into_any_element();
             modal_dialog(
                 "mock-import-modal",
-                crate::ui::Tr(view.lang).mock().modals_import_mock_server(),
+                Tr(view.lang).mock().modals_import_mock_server(),
                 620.0,
                 body,
                 footer,
@@ -237,14 +228,12 @@ pub fn render_modal(
                 .w_full()
                 .gap(px(10.0))
                 .child(setting_row(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .mock()
                         .modals_include_literal_credential_headers(),
                     None,
                     Some(SharedString::from(
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .modals_when_off_sensitive_proxy_and(),
+                        Tr(view.lang).mock().modals_when_off_sensitive_proxy_and(),
                     )),
                     toggle_switch("mock-exp-creds", include_credentials).on_click(cx.listener(
                         move |this, _, _, cx| {
@@ -260,28 +249,23 @@ pub fn render_modal(
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "mock-exp-cancel",
-                        crate::ui::Tr(view.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("mock-exp-cancel", Tr(view.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
-                    btn_primary(
-                        "mock-exp-confirm",
-                        crate::ui::Tr(view.lang).mock().modals_save_as(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.export_selected(include_credentials, cx);
-                    })),
+                    btn_primary("mock-exp-confirm", Tr(view.lang).mock().modals_save_as())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.export_selected(include_credentials, cx);
+                        })),
                 )
                 .into_any_element();
             modal_dialog(
                 "mock-export-modal",
-                crate::ui::Tr(view.lang).mock().modals_export_mock_server(),
+                Tr(view.lang).mock().modals_export_mock_server(),
                 460.0,
                 body,
                 footer,

@@ -1,6 +1,16 @@
 //! Lightweight workflow handoff, plan-gate toggle, board badge refresh, and single-run stop
 //! controller actions for [`ChatView`].
 
+use spanbay_desktop::core::app::{
+    agent_board_impl, agent_message_edit_impl, agent_message_retry_impl, agent_run_stop_impl,
+    agent_session_delete_impl, agent_session_export_redacted_impl, environment_list_impl,
+};
+use spanbay_desktop::core::model::agent::{
+    AgentExportFormat, AgentRole, AgentRunStatus, AgentStopReason, ApprovalDecision, ApprovalScope,
+};
+use spanbay_desktop::services::{FileFilter, HostDialog, RfdDialog, SaveFileSpec};
+use spanbay_desktop::state::{ApprovalResolution, GraphNodeStatus};
+
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     Tone, btn_ghost, h_row, palette, status_indicator, status_label, status_visual, to_hsla,
@@ -10,15 +20,6 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::{
-    AgentExportFormat, AgentRole, AgentRunStatus, AgentStopReason, ApprovalDecision, ApprovalScope,
-};
-use spanbay_desktop::core::app::{
-    agent_board_impl, agent_message_edit_impl, agent_message_retry_impl, agent_run_stop_impl,
-    agent_session_delete_impl, agent_session_export_redacted_impl, environment_list_impl,
-};
-use spanbay_desktop::services::{FileFilter, HostDialog, RfdDialog, SaveFileSpec};
-use spanbay_desktop::state::{ApprovalResolution, GraphNodeStatus};
 
 use super::ChatView;
 use super::metrics::{format_cost_micro, format_duration_ms, stop_reason_label};
@@ -174,7 +175,7 @@ impl ChatView {
     /// (non-undone) file changes that can be reverted before retrying or editing.
     #[must_use]
     pub fn turn_has_active_changes(&self, message_id: &str) -> bool {
-        use spanbay_desktop::core::agent::model::FileChangeStatus;
+        use spanbay_desktop::core::model::agent::FileChangeStatus;
         self.cached_turn_entries().iter().any(|entry| match entry {
             spanbay_desktop::state::ThreadTurnEntry::AssistantTurn(turn) => {
                 let matches_turn = turn.user_message_id.as_deref() == Some(message_id)

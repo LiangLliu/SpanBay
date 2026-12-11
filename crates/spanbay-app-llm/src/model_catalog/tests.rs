@@ -10,7 +10,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use spanbay_app::app::settings_update_impl;
+use spanbay_app_state::settings_update_impl;
 use spanbay_model::model_catalog::{
     CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
 };
@@ -362,11 +362,12 @@ async fn live_sync_against_models_dev() {
 
 #[tokio::test]
 async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
+    use spanbay_llm::llm::{catalog::apply_sync, model_catalog::ModelRecord};
+    use spanbay_llm::llm::{records::ProviderModel, store::get_provider};
+    use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
+
     use crate::models::llm_models_set_enabled_impl;
     use crate::providers::{llm_model_save_impl, llm_provider_save_impl};
-    use spanbay_llm::llm::catalog::{ModelRecord, apply_sync};
-    use spanbay_llm::llm::store::{ProviderModel, get_provider};
-    use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
 
     let fx = Fx::new();
     fx.state

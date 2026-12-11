@@ -9,13 +9,15 @@
 
 use std::path::Path;
 
-use super::diff::change_counts;
-use super::ops::{FOLDER_CHANGED, io_error, read_existing_file};
-use super::{AppliedWrite, BeforeWrite, DeleteArgs, Env, FileChangeRecord, MoveArgs};
-use crate::agent::tools::{FileChangeKind, ToolOutput, fs_safe};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::crypto::sha256_hex;
+use spanbay_base::diff::change_counts;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::FileChangeKind;
+
+use super::ops::{FOLDER_CHANGED, io_error, read_existing_file};
+use super::{AppliedWrite, BeforeWrite, DeleteArgs, Env, FileChangeRecord, MoveArgs};
+use crate::agent::tools::{ToolOutput, fs_safe};
 
 /// Refuses a delete of anything but an existing regular file.
 pub(super) fn check_deletable(path: &Path, rel: &str) -> Result<(), AppError> {

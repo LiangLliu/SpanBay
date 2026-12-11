@@ -1,12 +1,12 @@
 //! Core actions and async/blocking task orchestration for `McpSettingsView`.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::agent::model::AgentMcpServer;
 use spanbay_desktop::core::app::{
     AppState, agent_mcp_server_list_impl, agent_mcp_server_save_impl, agent_tool_entries_impl,
     ai_config_get_impl, settings_get_impl, settings_update_impl,
 };
 use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::model::agent::AgentMcpServer;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::state::{
     McpEditMode, McpModal, McpPageRoute, parse_mcp_detail_json, parse_mcp_editor_json,

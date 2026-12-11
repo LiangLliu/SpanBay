@@ -31,6 +31,8 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::items::{MockRuleOperator, MockRuleTarget};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::clipboard;
 
 use crate::bridge::runtime;
@@ -47,7 +49,7 @@ use state::{MockModal, MockSubTab, TrafficFilter};
 impl MockView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
-        let lang = crate::ui::resolve_language(settings.general.language);
+        let lang = resolve_language(settings.general.language);
         let m_tr = crate::ui::tr(cx).mock();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
@@ -304,8 +306,7 @@ impl MockView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload(ws, cx);
         }
@@ -390,15 +391,12 @@ impl Render for MockView {
                         )
                         .child(
                             btn_icon("mock-copy-url", UiIcon::Copy)
-                                .tooltip(crate::ui::Tr(self.lang).mock().mock_copy_local_url())
+                                .tooltip(Tr(self.lang).mock().mock_copy_local_url())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let _ = clipboard::set_text(&url_copy);
                                     this.status_msg = Some((
                                         Tone::Success,
-                                        crate::ui::Tr(this.lang)
-                                            .mock()
-                                            .mock_copied_local_url()
-                                            .to_owned(),
+                                        Tr(this.lang).mock().mock_copied_local_url().to_owned(),
                                     ));
                                     cx.notify();
                                 })),
@@ -409,49 +407,39 @@ impl Render for MockView {
                         .gap(px(6.0))
                         .flex_shrink_0()
                         .child(if self.dirty {
-                            btn_primary("mock-save-btn", crate::ui::Tr(self.lang).common().save())
+                            btn_primary("mock-save-btn", Tr(self.lang).common().save())
                                 .icon(icon_xs(UiIcon::Check))
                                 .on_click(cx.listener(|this, _, _, cx| this.save_draft(cx)))
                         } else {
-                            btn_secondary(
-                                "mock-save-btn",
-                                crate::ui::Tr(self.lang).common().save_saved(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.save_draft(cx)))
+                            btn_secondary("mock-save-btn", Tr(self.lang).common().save_saved())
+                                .on_click(cx.listener(|this, _, _, cx| this.save_draft(cx)))
                         })
                         .child(if running {
-                            btn_danger("mock-run-btn", crate::ui::Tr(self.lang).mock().mock_stop())
+                            btn_danger("mock-run-btn", Tr(self.lang).mock().mock_stop())
                                 .icon(icon_xs(UiIcon::Stop))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_start_stop(cx)))
                         } else {
-                            btn_primary(
-                                "mock-run-btn",
-                                crate::ui::Tr(self.lang).mock().mock_start(),
-                            )
-                            .icon(icon_xs(UiIcon::Play))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_start_stop(cx)))
+                            btn_primary("mock-run-btn", Tr(self.lang).mock().mock_start())
+                                .icon(icon_xs(UiIcon::Play))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_start_stop(cx)))
                         })
                         .children(running.then(|| {
                             btn_icon("mock-reset-state", UiIcon::RotateCcw)
-                                .tooltip(
-                                    crate::ui::Tr(self.lang)
-                                        .mock()
-                                        .mock_reset_counters_cursors(),
-                                )
+                                .tooltip(Tr(self.lang).mock().mock_reset_counters_cursors())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.reset_runtime_state(cx);
                                 }))
                         }))
                         .child(
                             btn_icon("mock-dup-srv", UiIcon::Copy)
-                                .tooltip(crate::ui::Tr(self.lang).mock().mock_duplicate_server())
+                                .tooltip(Tr(self.lang).mock().mock_duplicate_server())
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.duplicate_selected(cx)),
                                 ),
                         )
                         .child(
                             btn_icon("mock-del-srv", UiIcon::Trash)
-                                .tooltip(crate::ui::Tr(self.lang).mock().settings_delete())
+                                .tooltip(Tr(self.lang).mock().settings_delete())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_modal = Some(MockModal::DeleteServer {
                                         id: srv_id_del.clone(),
@@ -528,19 +516,15 @@ impl Render for MockView {
         } else {
             v_col().size_full().child(empty_state_with_actions(
                 UiIcon::Server,
-                crate::ui::Tr(self.lang)
-                    .mock()
-                    .mock_no_mock_server_selected(),
-                crate::ui::Tr(self.lang)
-                    .mock()
-                    .mock_run_local_loopback_http_crud(),
+                Tr(self.lang).mock().mock_no_mock_server_selected(),
+                Tr(self.lang).mock().mock_run_local_loopback_http_crud(),
                 Some(
                     h_row()
                         .gap(px(8.0))
                         .child(
                             btn_primary(
                                 "mock-empty-new",
-                                crate::ui::Tr(self.lang).mock().mock_new_mock_server(),
+                                Tr(self.lang).mock().mock_new_mock_server(),
                             )
                             .icon(icon_xs(UiIcon::Plus))
                             .on_click(cx.listener(
@@ -551,16 +535,11 @@ impl Render for MockView {
                             )),
                         )
                         .child(
-                            btn_secondary(
-                                "mock-empty-imp",
-                                crate::ui::Tr(self.lang).mock().empty_import(),
-                            )
-                            .icon(icon_xs(UiIcon::Upload))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
+                            btn_secondary("mock-empty-imp", Tr(self.lang).mock().empty_import())
+                                .icon(icon_xs(UiIcon::Upload))
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_import_modal(window, cx);
-                                },
-                            )),
+                                })),
                         )
                         .into_any_element(),
                 ),

@@ -5,11 +5,14 @@
 
 use serde_json::Value;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceUnit};
+
+use super::BalanceTarget;
+use super::error::BalanceError;
 use super::extract::{currency_unit, dig, dig_decimal, dig_str};
 use super::fetch::{Session, bearer};
 use super::report::{seal, usd_of};
-use super::{BalanceReport, BalanceTarget, BalanceUnit};
 
 const PATH: &str = "/api/user/info";
 

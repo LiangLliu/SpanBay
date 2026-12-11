@@ -1159,10 +1159,11 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn flows_workbench_full_lifecycle(cx: &mut TestAppContext) {
-        use crate::views::flows::FlowsView;
-        use crate::views::flows::state::{FlowModal, FlowStepTab};
         use spanbay_desktop::core::model::items::{FlowLayoutDirectionPref, FlowStepKind};
         use spanbay_desktop::state::FlowViewMode;
+
+        use crate::views::flows::FlowsView;
+        use crate::views::flows::state::{FlowModal, FlowStepTab};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -1788,7 +1789,7 @@ mod gpui_integration {
 
             // Exercise 2-row header, simplified 6-item metrics footer, and stick-to-bottom toggle.
             view.update(cx, |v, cx| {
-                use spanbay_desktop::core::agent::model::{AgentMessage, AgentRole};
+                use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole};
                 use spanbay_desktop::core::model::hub::{HubPart, HubUsage};
                 v.thread.title = "修复网关 429 熔断与退避".into();
                 v.thread.context_limit_tokens = Some(128_000);
@@ -1851,15 +1852,16 @@ mod gpui_integration {
     /// panel with a failed task, search hits, and Esc on the focused approval card denying it.
     #[gpui_kit::test]
     fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext) {
-        use crate::views::chat::ChatView;
-        use spanbay_desktop::core::agent::model::permissions::OperatorHit;
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::model::agent::permissions::OperatorHit;
+        use spanbay_desktop::core::model::agent::{
             AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoItem,
             AgentTodoStatus, ApprovalCard, ApprovalScope, LiveApprovalRequest, RiskLevel, RiskTag,
             SessionSearchHit, ToolApprovalPreview, ToolClass,
         };
         use spanbay_desktop::core::model::hub::{HubPart, HubUsage};
         use spanbay_desktop::state::LiveApproval;
+
+        use crate::views::chat::ChatView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -2036,16 +2038,17 @@ mod gpui_integration {
     /// viewer actual-size toggle, Esc on plan card = keep planning, digit keys on question gate.
     #[gpui_kit::test]
     fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContext) {
-        use crate::views::chat::{ChatModal, ChatView, ImageViewerSource};
-        use gpui_kit::Focusable as _;
-        use spanbay_desktop::core::agent::approvals::RuleContext;
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::approvals::RuleContext;
+        use spanbay_desktop::core::model::agent::{
             AgentSessionInput, ApprovalCard, ApprovalDecision, ApprovalScope, HumanGateBody,
             HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
         };
-        use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::state::LiveApproval;
+
+        use crate::views::chat::{ChatModal, ChatView, ImageViewerSource};
+        use gpui_kit::Focusable as _;
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
         let settings = settings_get_impl(rt.state());
@@ -2366,7 +2369,7 @@ mod gpui_integration {
         // 5. Search scroll (3a): a hit pointing at a Tool message maps to the nearest preceding
         //    rendered message, and a missing target id still clears `pending_scroll_message_id`.
         visual.update(|window, cx| {
-            use spanbay_desktop::core::agent::model::{AgentMessage, AgentRole};
+            use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole};
             use spanbay_desktop::core::model::hub::HubPart;
             view.update(cx, |v, cx| {
                 v.thread.open_gates.clear();
@@ -2810,12 +2813,15 @@ mod gpui_integration {
     #[gpui_kit::test]
     fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
         use spanbay_desktop::core::app::{llm_model_save_impl, llm_provider_save_impl};
-        use spanbay_desktop::core::llm::store::{ModelSource, Provider, ProviderModel};
         use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+        use spanbay_desktop::core::llm::{
+            providers::Provider,
+            records::{ModelSource, ProviderModel},
+        };
+        use spanbay_desktop::state::models_settings::{ModelsScope, UnlistedPriceFilter};
 
         use crate::views::providers::{ProviderTab, ProvidersView};
         use crate::views::settings::catalog::CatalogSettingsView;
-        use spanbay_desktop::state::models_settings::{ModelsScope, UnlistedPriceFilter};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -3374,13 +3380,14 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn code_editor_fills_response_pane_and_usage_gateway_scope_filters(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::llm::usage::UsageSource;
+
         use crate::ui::{EditorState, code_editor, v_col};
         use crate::views::usage::{UsageView, state::RangePreset};
         use gpui_kit::{
             AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
             Window, div, px,
         };
-        use spanbay_desktop::core::llm::usage::UsageSource;
 
         struct ResponsePaneHarness {
             editor: Entity<EditorState>,
@@ -3453,10 +3460,11 @@ mod gpui_integration {
 
         // 3. Verify unified `PayloadViewer` (auto-detect, Pretty/Raw, Wrap) & `payload_block`.
         {
+            use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
+
             use crate::ui::{
                 PayloadBlockOptions, PayloadViewer, highlighter_for_format, payload_block,
             };
-            use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 
             let (viewer, pv_visual) =
                 cx.add_window_view(|window, cx| PayloadViewer::new("test-pv", true, window, cx));
@@ -3521,21 +3529,22 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn run_monitor_adaptive_three_views_and_execution_graph_inspector(cx: &mut TestAppContext) {
-        use crate::views::chat::{ChatSidebarMode, ChatView};
-        use crate::views::runs::{
-            RunsFilter, RunsHandoff, RunsScope, RunsView, WorkflowMonitorModal, WorkflowTab,
-        };
         use spanbay_desktop::core::agent::dto::{
             AgentBoard, AgentBoardRow, AgentRunTopology, BoardChanges, BoardLimits,
             BoardSubagentCounts, ExecutionWave, SessionRunHistoryItem, TokensToday,
             TopologySubagent, TopologyToolStep,
         };
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::llm::hub::HubUsage;
+        use spanbay_desktop::core::model::agent::{
             AgentRunKind, AgentRunStatus, AgentRunSummary, FileChange, FileChangeKind,
             FileChangeStatus, SubagentRole,
         };
-        use spanbay_desktop::core::llm::hub::HubUsage;
         use spanbay_desktop::state::is_graph_available;
+
+        use crate::views::chat::{ChatSidebarMode, ChatView};
+        use crate::views::runs::{
+            RunsFilter, RunsHandoff, RunsScope, RunsView, WorkflowMonitorModal, WorkflowTab,
+        };
 
         let make_run = |id: &str, kind: AgentRunKind, status: AgentRunStatus| AgentRunSummary {
             run_id: id.to_owned(),
@@ -3924,41 +3933,41 @@ mod gpui_integration {
         // 3. Phase 2: Structured Task Graph renders node recovery UI inside WorkflowMonitorModal
         //    and Plan approval gate with embedded Task Graph preview inside ChatView.
         let planned_tasks = vec![
-            spanbay_desktop::core::agent::model::AgentTodoItem {
+            spanbay_desktop::core::model::agent::AgentTodoItem {
                 id: "n1".to_owned(),
                 content: "Audit router".to_owned(),
-                status: spanbay_desktop::core::agent::model::AgentTodoStatus::Completed,
-                kind: Some(spanbay_desktop::core::agent::model::TaskNodeKind::Explore),
+                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Completed,
+                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Explore),
                 role: Some(SubagentRole::Fast),
                 group: Some("Audit".to_owned()),
                 summary: Some("Router inspected".to_owned()),
                 ..Default::default()
             },
-            spanbay_desktop::core::agent::model::AgentTodoItem {
+            spanbay_desktop::core::model::agent::AgentTodoItem {
                 id: "n2".to_owned(),
                 content: "Audit store".to_owned(),
-                status: spanbay_desktop::core::agent::model::AgentTodoStatus::Completed,
-                kind: Some(spanbay_desktop::core::agent::model::TaskNodeKind::Explore),
+                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Completed,
+                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Explore),
                 role: Some(SubagentRole::Fast),
                 group: Some("Audit".to_owned()),
                 ..Default::default()
             },
-            spanbay_desktop::core::agent::model::AgentTodoItem {
+            spanbay_desktop::core::model::agent::AgentTodoItem {
                 id: "n3".to_owned(),
                 content: "Implement fix".to_owned(),
-                status: spanbay_desktop::core::agent::model::AgentTodoStatus::Failed,
+                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Failed,
                 depends_on: vec!["n1".to_owned(), "n2".to_owned()],
-                kind: Some(spanbay_desktop::core::agent::model::TaskNodeKind::Implement),
+                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Implement),
                 attempt: 1,
                 error: Some("borrow check failed".to_owned()),
                 ..Default::default()
             },
-            spanbay_desktop::core::agent::model::AgentTodoItem {
+            spanbay_desktop::core::model::agent::AgentTodoItem {
                 id: "n4".to_owned(),
                 content: "Run tests".to_owned(),
-                status: spanbay_desktop::core::agent::model::AgentTodoStatus::Blocked,
+                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Blocked,
                 depends_on: vec!["n3".to_owned()],
-                kind: Some(spanbay_desktop::core::agent::model::TaskNodeKind::Verify),
+                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Verify),
                 ..Default::default()
             },
         ];
@@ -4032,13 +4041,13 @@ mod gpui_integration {
                 v.sidebar_mode = ChatSidebarMode::Time;
                 v.thread.open_gates.push((
                     "run_plan".to_owned(),
-                    spanbay_desktop::core::agent::model::HumanGateDto {
+                    spanbay_desktop::core::model::agent::HumanGateDto {
                         id: "gate_plan_1".to_owned(),
                         run_id: "run_plan".to_owned(),
                         call_id: "tc_plan_1".to_owned(),
-                        kind: spanbay_desktop::core::agent::model::HumanGateKind::Plan,
+                        kind: spanbay_desktop::core::model::agent::HumanGateKind::Plan,
                         created_at_ms: 5_000,
-                        body: spanbay_desktop::core::agent::model::HumanGateBody::Plan {
+                        body: spanbay_desktop::core::model::agent::HumanGateBody::Plan {
                             markdown: "1. Audit\n2. Fix\n3. Verify".to_owned(),
                             title: Some("Auth Task Graph".to_owned()),
                             steps: 4,
@@ -4406,10 +4415,11 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn chat_workspace_and_folder_binding_lifecycle(cx: &mut TestAppContext) {
-        use crate::views::chat::ChatView;
         use spanbay_desktop::core::app::{
             SaveEnvironmentInput, environment_save_impl, workspace_create_impl,
         };
+
+        use crate::views::chat::ChatView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -4453,7 +4463,7 @@ mod gpui_integration {
 
         let folder = std::env::temp_dir().join(format!(
             "spanbay-chat-bind-{}",
-            spanbay_desktop::core::app::current_time_ms()
+            spanbay_desktop::core::time::now_ms()
         ));
         std::fs::create_dir_all(&folder).expect("create temp project dir");
         let canonical_folder = std::fs::canonicalize(&folder)
@@ -4595,12 +4605,13 @@ mod gpui_integration {
     fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use crate::views::chat::ChatView;
-        use spanbay_desktop::core::agent::model::{AgentMessage, AgentRole, AgentSessionInput};
         use spanbay_desktop::core::agent::untrusted::envelope_tags;
         use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole, AgentSessionInput};
         use spanbay_desktop::core::model::hub::HubPart;
         use spanbay_desktop::state::format_tool_trace;
+
+        use crate::views::chat::ChatView;
 
         // `ChatView::new` starts `reload_sessions` on the real `spanbay-core` Tokio runtime, whose
         // completion wakes a GPUI foreground future from a Tokio thread: opt into the parking
@@ -4610,7 +4621,7 @@ mod gpui_integration {
         let settings = rt.state().settings();
         let folder = std::env::temp_dir().join(format!(
             "spanbay-trace-ui-test-{}",
-            spanbay_desktop::core::app::current_time_ms()
+            spanbay_desktop::core::time::now_ms()
         ));
         std::fs::create_dir_all(&folder).expect("create temp workspace folder");
         std::fs::write(folder.join("Cargo.toml"), "[package]\nname = \"demo\"\n")
@@ -4796,14 +4807,16 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut TestAppContext) {
-        use crate::views::chat::{ChatView, TranscriptDensity};
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::app::{agent_blob_put_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::agent::{
             AgentRunStatus, AgentSessionInput, FileChange, FileChangeKind, FileChangeStatus,
             QueuedContent,
         };
-        use spanbay_desktop::core::app::{agent_blob_put_impl, agent_session_create_impl};
         use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::state::TranscriptDensity;
         use spanbay_desktop::state::provisional_run_summary;
+
+        use crate::views::chat::ChatView;
 
         cx.background_executor.allow_parking();
         let folder =
@@ -5050,20 +5063,22 @@ mod gpui_integration {
     fn chat_turn_fold_explore_merge_failure_auto_expand_and_deny_with_feedback(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::chat::thread::is_turn_collapsed;
-        use crate::views::chat::trace::is_tool_call_expanded;
-        use crate::views::chat::{ChatView, TranscriptDensity as Density};
-        use spanbay_desktop::core::agent::approvals::RuleContext;
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::approvals::RuleContext;
+        use spanbay_desktop::core::model::agent::{
             AgentMessage, AgentRole, AgentSessionInput, ApprovalDecision, ApprovalScope,
             LiveApprovalRequest, RiskLevel, ToolCallStatus, ToolClass,
         };
-        use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::state::TranscriptDensity as Density;
         use spanbay_desktop::state::{
             LiveApproval, LiveToolMeta, ThreadTurnEntry, TurnActivityItem,
         };
+
+        use crate::views::chat::ChatView;
+        use crate::views::chat::thread::is_turn_collapsed;
+        use crate::views::chat::trace::is_tool_call_expanded;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -5398,16 +5413,17 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn execution_graph_node_click_and_drag_discrimination(cx: &mut TestAppContext) {
-        use crate::views::runs::graph::build_modal_graph_layout;
-        use crate::views::runs::{WorkflowMonitorModal, WorkflowTab};
-        use gpui_kit::{Modifiers, MouseButton, point, px};
         use spanbay_desktop::core::agent::dto::{
             AgentRunTopology, BoardChanges, BoardSubagentCounts, ExecutionWave, TopologySubagent,
         };
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::llm::hub::HubUsage;
+        use spanbay_desktop::core::model::agent::{
             AgentRunKind, AgentRunStatus, AgentRunSummary, SubagentRole,
         };
-        use spanbay_desktop::core::llm::hub::HubUsage;
+
+        use crate::views::runs::graph::build_modal_graph_layout;
+        use crate::views::runs::{WorkflowMonitorModal, WorkflowTab};
+        use gpui_kit::{Modifiers, MouseButton, point, px};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -5643,11 +5659,12 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn flow_graph_step_click_and_drag_discrimination(cx: &mut TestAppContext) {
-        use crate::views::flows::FlowsView;
-        use gpui_kit::{Modifiers, MouseButton, point, px};
         use spanbay_desktop::core::app::factory_service::flow_new;
         use spanbay_desktop::core::model::factories::flow_step_new;
         use spanbay_desktop::state::FlowViewMode;
+
+        use crate::views::flows::FlowsView;
+        use gpui_kit::{Modifiers, MouseButton, point, px};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -5920,7 +5937,7 @@ mod gpui_integration {
         cx: &mut TestAppContext,
     ) {
         use spanbay_desktop::core::app::llm_provider_save_impl;
-        use spanbay_desktop::core::llm::store::Provider;
+        use spanbay_desktop::core::llm::providers::Provider;
         use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
         use spanbay_desktop::core::model::settings::Language;
         use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
@@ -6538,11 +6555,13 @@ mod gpui_integration {
     }
     #[gpui_kit::test]
     fn chat_composer_triggers_slash_at_chips_keys_and_contexts(cx: &mut TestAppContext) {
-        use crate::views::chat::{ChatView, TranscriptDensity};
         use spanbay_desktop::core::agent::dto::ContextRef;
-        use spanbay_desktop::core::agent::model::{AgentRunStatus, AgentSessionInput, AgentSkill};
         use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput, AgentSkill};
+        use spanbay_desktop::state::TranscriptDensity;
         use spanbay_desktop::state::{TriggerKind, provisional_run_summary};
+
+        use crate::views::chat::ChatView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -6934,17 +6953,18 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn chat_queued_turn_request_chip_edit_roundtrip_warm_and_cold_cache(cx: &mut TestAppContext) {
-        use crate::views::chat::ChatView;
         use spanbay_desktop::core::agent::dto::ContextRef;
-        use spanbay_desktop::core::agent::model::{AgentRunStatus, AgentSessionInput};
         use spanbay_desktop::core::app::{
             SaveRequestInput, agent_session_create_impl, request_save_impl,
         };
+        use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput};
         use spanbay_desktop::core::model::ai_request::RequestMode;
         use spanbay_desktop::core::model::{
             AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
         };
         use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
+
+        use crate::views::chat::ChatView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -7213,13 +7233,14 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn chat_user_bubble_separates_context_xml_from_user_text_and_edit(cx: &mut TestAppContext) {
-        use crate::views::chat::{ChatModal, ChatView};
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::app::MAX_CONTEXTS_PER_MESSAGE;
+        use spanbay_desktop::core::model::agent::{
             AgentMessage, AgentMessageMeta, AgentRole, MessageContextRef,
         };
-        use spanbay_desktop::core::app::MAX_CONTEXTS_PER_MESSAGE;
         use spanbay_desktop::core::model::hub::HubPart;
         use spanbay_desktop::state::{ComposerChipMeta, split_agent_message_display};
+
+        use crate::views::chat::{ChatModal, ChatView};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -7363,19 +7384,20 @@ mod gpui_integration {
     fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
         cx: &mut TestAppContext,
     ) {
-        use crate::ui::InlineToken;
-        use crate::views::chat::{ChatView, DiffCommentChip};
         use spanbay_desktop::core::agent::dto::ContextRef;
-        use spanbay_desktop::core::agent::model::{
-            AgentRunStatus, AgentSessionInput, HumanGateBody, HumanGateDto, HumanGateKind,
-            MAX_QUEUED_TURNS,
-        };
         use spanbay_desktop::core::app::{
             agent_attachment_put_bytes_impl, agent_queue_add_impl, agent_queue_remove_impl,
             agent_session_create_impl,
         };
+        use spanbay_desktop::core::model::agent::{
+            AgentRunStatus, AgentSessionInput, HumanGateBody, HumanGateDto, HumanGateKind,
+            MAX_QUEUED_TURNS,
+        };
         use spanbay_desktop::core::model::hub::{HubDocument, HubDocumentSource, HubPart};
         use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
+
+        use crate::ui::InlineToken;
+        use crate::views::chat::{ChatView, DiffCommentChip};
 
         cx.background_executor.allow_parking();
         let data_dir = std::env::temp_dir().join(format!(
@@ -7672,12 +7694,13 @@ mod gpui_integration {
     fn chat_composer_ime_guards_selection_slash_button_tab_and_category_back(
         cx: &mut TestAppContext,
     ) {
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::AgentSessionInput;
+        use spanbay_desktop::state::SpanBayObjectGroup;
+
         use crate::app::actions::bind_app_shortcuts;
         use crate::ui::WindowExt as _;
         use gpui_kit::EntityInputHandler as _;
-        use spanbay_desktop::core::agent::model::AgentSessionInput;
-        use spanbay_desktop::core::app::agent_session_create_impl;
-        use spanbay_desktop::state::SpanBayObjectGroup;
         use std::collections::BTreeMap;
 
         cx.background_executor.allow_parking();
@@ -7955,11 +7978,12 @@ mod gpui_integration {
     fn chat_session_switch_during_pending_submit_and_approve_plan_preserves_draft_and_chips(
         cx: &mut TestAppContext,
     ) {
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::AgentSessionInput;
+        use spanbay_desktop::state::ComposerChipMeta;
+
         use crate::ui::{InlineToken, InputContent};
         use crate::views::chat::ChatView;
-        use spanbay_desktop::core::agent::model::AgentSessionInput;
-        use spanbay_desktop::core::app::agent_session_create_impl;
-        use spanbay_desktop::state::ComposerChipMeta;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -8133,9 +8157,10 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn chat_file_chip_disambiguation_caches_by_chip_ids_at_50_chips(cx: &mut TestAppContext) {
+        use spanbay_desktop::state::{ComposerChipMeta, disambiguate_file_labels};
+
         use crate::ui::{InlineToken, InputContent};
         use crate::views::chat::ChatView;
-        use spanbay_desktop::state::{ComposerChipMeta, disambiguate_file_labels};
         use std::time::Instant;
 
         cx.background_executor.allow_parking();
@@ -8289,13 +8314,14 @@ mod gpui_integration {
     fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
         cx: &mut TestAppContext,
     ) {
+        use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentEvent, AgentSessionInput};
+        use spanbay_desktop::core::model::hub::HubPart;
+        use spanbay_desktop::state::{ComposerChipMeta, SpanBayObjectGroup};
+
         use crate::ui::{InlineToken, InputContent};
         use crate::views::chat::ChatView;
         use gpui_kit::EntityInputHandler as _;
-        use spanbay_desktop::core::agent::model::{AgentEnvelope, AgentEvent, AgentSessionInput};
-        use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
-        use spanbay_desktop::core::model::hub::HubPart;
-        use spanbay_desktop::state::{ComposerChipMeta, SpanBayObjectGroup};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -8565,10 +8591,11 @@ mod gpui_integration {
     fn chat_queue_remove_and_clear_notify_when_paused_idle_and_not_editing(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::chat::ChatView;
-        use spanbay_desktop::core::agent::model::AgentSessionInput;
         use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::agent::AgentSessionInput;
         use spanbay_desktop::core::model::hub::HubPart;
+
+        use crate::views::chat::ChatView;
         use std::cell::Cell;
         use std::rc::Rc;
 
@@ -8689,22 +8716,23 @@ mod gpui_integration {
     fn chat_cold_cache_fold_safety_clipboard_ime_focus_undo_and_cross_session_save(
         cx: &mut TestAppContext,
     ) {
-        use crate::ui::{Copy, InlineToken, InputContent, Paste};
-        use crate::views::chat::ChatView;
-        use crate::views::chat::composer_triggers_tokens::extract_payload_from_content;
-        use gpui_kit::component::input::Undo;
-        use gpui_kit::{ClipboardItem, EntityInputHandler as _, Focusable as _};
         use spanbay_desktop::core::agent::dto::ContextRef;
-        use spanbay_desktop::core::agent::model::AgentSessionInput;
         use spanbay_desktop::core::app::{
             SaveRequestInput, agent_queue_add_impl, agent_session_create_impl, request_save_impl,
         };
+        use spanbay_desktop::core::model::agent::AgentSessionInput;
         use spanbay_desktop::core::model::ai_request::RequestMode;
         use spanbay_desktop::core::model::hub::HubPart;
         use spanbay_desktop::core::model::{
             AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
         };
         use spanbay_desktop::state::{ComposerChipMeta, SYNTHETIC_CHIP_SENTINEL};
+
+        use crate::ui::{Copy, InlineToken, InputContent, Paste};
+        use crate::views::chat::ChatView;
+        use crate::views::chat::composer_triggers_tokens::extract_payload_from_content;
+        use gpui_kit::component::input::Undo;
+        use gpui_kit::{ClipboardItem, EntityInputHandler as _, Focusable as _};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -9076,7 +9104,9 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn all_shortcut_specs_parse_cleanly_in_gpui_on_mac_and_linux(cx: &mut TestAppContext) {
-        use crate::app::actions::{SHORTCUT_SPECS, ShortcutOs, bind_keys_and_menus};
+        use spanbay_desktop::shortcuts::{SHORTCUT_SPECS, ShortcutOs};
+
+        use crate::app::actions::bind_keys_and_menus;
         use gpui_kit::{KeyBindingContextPredicate, Keystroke, OperatingSystem};
         use std::collections::BTreeMap;
 
@@ -9117,11 +9147,12 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn shortcuts_w1_w2_full_shell_contracts(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput};
+        use spanbay_desktop::state::provisional_run_summary;
+
         use crate::app::actions::bind_keys_and_menus;
         use gpui_kit::{EntityInputHandler as _, Focusable as _};
-        use spanbay_desktop::core::agent::model::{AgentRunStatus, AgentSessionInput};
-        use spanbay_desktop::core::app::agent_session_create_impl;
-        use spanbay_desktop::state::provisional_run_summary;
         use std::collections::BTreeMap;
 
         let sec = |tail: &str| {
@@ -9515,10 +9546,12 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn shortcuts_w5_key_recorder_full_shell_lifecycle(cx: &mut TestAppContext) {
-        use crate::app::actions::{UNBOUND_KEY, bind_keys_and_menus};
+        use spanbay_desktop::shortcuts::UNBOUND_KEY;
+        use spanbay_desktop::state::{NavModule, SettingsSection};
+
+        use crate::app::actions::bind_keys_and_menus;
         use crate::views::settings::page_shortcuts::{RecorderDraft, RecorderValidation};
         use gpui_kit::Focusable as _;
-        use spanbay_desktop::state::{NavModule, SettingsSection};
         use std::collections::BTreeMap;
 
         let sec = |rest: &str| {
@@ -9800,14 +9833,14 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn shortcuts_w4_overlay_and_palette_reflect_live_overrides(cx: &mut TestAppContext) {
-        use crate::app::actions::{
-            ShortcutCategory, ShortcutOs, bind_keys_and_menus, format_key_display,
-        };
-        use crate::views::shell::shortcuts_overlay::CheatsheetGroup;
-        use gpui_kit::Focusable as _;
         use spanbay_desktop::core::app::settings_update_impl;
         use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+        use spanbay_desktop::shortcuts::{ShortcutCategory, ShortcutOs, format_key_display};
         use spanbay_desktop::state::{NavModule, SettingsSection};
+
+        use crate::app::actions::bind_keys_and_menus;
+        use crate::views::shell::shortcuts_overlay::CheatsheetGroup;
+        use gpui_kit::Focusable as _;
         use std::collections::BTreeMap;
 
         let os = ShortcutOs::current();
@@ -9990,18 +10023,20 @@ mod gpui_integration {
     /// end to end; Esc in composer never stops a running turn.
     #[gpui_kit::test]
     fn shortcuts_w3_chat_full_shell_cards_composer_and_verbs(cx: &mut TestAppContext) {
-        use crate::app::actions::bind_app_shortcuts;
-        use crate::views::chat::{ChatModal, TranscriptDensity};
-        use gpui_kit::Focusable as _;
-        use spanbay_desktop::core::agent::approvals::RuleContext;
         use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-        use spanbay_desktop::core::agent::model::{
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::approvals::RuleContext;
+        use spanbay_desktop::core::model::agent::{
             AgentRunStatus, AgentSessionInput, ApprovalDecision, ApprovalScope, HumanGateBody,
             HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
         };
-        use spanbay_desktop::core::app::agent_session_create_impl;
         use spanbay_desktop::core::model::settings::ToolApproval;
+        use spanbay_desktop::state::TranscriptDensity;
         use spanbay_desktop::state::{LiveApproval, LiveCostPause, provisional_run_summary};
+
+        use crate::app::actions::bind_app_shortcuts;
+        use crate::views::chat::ChatModal;
+        use gpui_kit::Focusable as _;
         use std::collections::BTreeMap;
 
         let sec = |tail: &str| {
@@ -10602,13 +10637,6 @@ mod gpui_integration {
     /// W3 Requests, Flows, Mock, Environments, Gateway, and Providers full-shell shortcut contracts.
     #[gpui_kit::test]
     fn shortcuts_w3_requests_and_modules_full_shell(cx: &mut TestAppContext) {
-        use crate::app::actions::bind_app_shortcuts;
-        use crate::views::environments::state::EnvModal;
-        use crate::views::flows::state::FlowModal;
-        use crate::views::gateway::GatewayTab;
-        use crate::views::mock::state::{MockModal, MockSubTab};
-        use crate::views::requests::ActiveModal as ReqModal;
-        use gpui_kit::Focusable as _;
         use spanbay_desktop::core::app::factory_service::{flow_new, mock_server_new};
         use spanbay_desktop::core::app::{
             SaveEnvironmentInput, environment_save_impl, flow_save_impl, mock_server_save_impl,
@@ -10616,6 +10644,14 @@ mod gpui_integration {
         use spanbay_desktop::core::mock::routes::mock_server_add_route;
         use spanbay_desktop::core::model::HttpMethod;
         use spanbay_desktop::core::model::factories::{environment_new, flow_step_new};
+
+        use crate::app::actions::bind_app_shortcuts;
+        use crate::views::environments::state::EnvModal;
+        use crate::views::flows::state::FlowModal;
+        use crate::views::gateway::GatewayTab;
+        use crate::views::mock::state::{MockModal, MockSubTab};
+        use crate::views::requests::ActiveModal as ReqModal;
+        use gpui_kit::Focusable as _;
         use std::collections::BTreeMap;
 
         let sec = |tail: &str| {
@@ -11085,8 +11121,9 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn settings_agent_8_pages_validation_and_draft_guard(cx: &mut TestAppContext) {
-        use crate::views::settings::SettingsView;
         use spanbay_desktop::state::SettingsGroup;
+
+        use crate::views::settings::SettingsView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -11272,11 +11309,12 @@ mod gpui_integration {
     fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::settings::agent::AgentSettingsView;
-        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
-        use spanbay_desktop::core::agent::model::AgentMcpServer;
         use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+        use spanbay_desktop::core::model::agent::AgentMcpServer;
+        use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
         use spanbay_desktop::state::{McpEditMode, McpModal};
+
+        use crate::views::settings::agent::AgentSettingsView;
         use std::collections::BTreeMap;
 
         cx.background_executor.allow_parking();
@@ -11380,10 +11418,11 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestAppContext) {
-        use crate::views::settings::agent::AgentSettingsView;
-        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
         use spanbay_desktop::core::app::agent_mcp_server_list_impl;
+        use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
         use spanbay_desktop::state::{McpModal, McpPageRoute, McpTransportKind};
+
+        use crate::views::settings::agent::AgentSettingsView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -11594,11 +11633,12 @@ mod gpui_integration {
     fn mcp_batch_stale_cache_reprompts_per_entry_and_new_imports_default_disabled(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::settings::agent::AgentSettingsView;
-        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
-        use spanbay_desktop::core::agent::model::AgentMcpServer;
         use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+        use spanbay_desktop::core::model::agent::AgentMcpServer;
+        use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
         use spanbay_desktop::state::{McpModal, McpPageRoute};
+
+        use crate::views::settings::agent::AgentSettingsView;
         use std::collections::BTreeMap;
 
         cx.background_executor.allow_parking();
@@ -11848,14 +11888,15 @@ mod gpui_integration {
     fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
         cx: &mut TestAppContext,
     ) {
-        use crate::views::settings::agent::AgentSettingsView;
-        use spanbay_desktop::core::agent::mcp::McpTransportConfig;
-        use spanbay_desktop::core::agent::model::AgentMcpServer;
         use spanbay_desktop::core::app::{
             agent_mcp_server_list_impl, agent_mcp_server_save_impl, settings_update_impl,
         };
+        use spanbay_desktop::core::model::agent::AgentMcpServer;
+        use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
         use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
         use spanbay_desktop::state::{McpEditMode, McpModal, McpPageRoute};
+
+        use crate::views::settings::agent::AgentSettingsView;
         use std::collections::BTreeMap;
 
         cx.background_executor.allow_parking();
@@ -12147,10 +12188,6 @@ mod gpui_integration {
     fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use crate::ui::IndentInline;
-        use crate::views::requests::RequestsView;
-        use crate::views::requests::model::{HttpEdTab, NewRequestKind};
-        use crate::views::settings::SettingsView;
         use spanbay_desktop::core::app::settings_update_impl;
         use spanbay_desktop::core::executor::{CookieReport, ExecutionResult, SuggestedView};
         use spanbay_desktop::core::model::NetworkField;
@@ -12160,6 +12197,11 @@ mod gpui_integration {
         use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
         use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
         use spanbay_desktop::state::SettingsSection;
+
+        use crate::ui::IndentInline;
+        use crate::views::requests::RequestsView;
+        use crate::views::requests::model::{HttpEdTab, NewRequestKind};
+        use crate::views::settings::SettingsView;
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));

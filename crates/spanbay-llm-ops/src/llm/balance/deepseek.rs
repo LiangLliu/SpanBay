@@ -4,12 +4,15 @@
 
 use serde_json::Value;
 
+use spanbay_llm_domain::llm::balance_state::BalanceAuth;
+use spanbay_llm_domain::llm::balance_state::{BalanceAlt, BalanceReport, BalanceUnit};
+
+use super::BalanceTarget;
 use super::error::BalanceError;
 use super::extract::{currency_unit, decimal, dig, dig_str};
-use super::fetch::{BalanceAuth, Session, bearer};
+use super::fetch::{Session, bearer};
 use super::report::{seal, usd_of};
 use super::target::require_key;
-use super::{BalanceAlt, BalanceReport, BalanceTarget, BalanceUnit};
 
 const PATH: &str = "/user/balance";
 

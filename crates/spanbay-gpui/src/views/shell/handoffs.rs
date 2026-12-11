@@ -196,7 +196,7 @@ impl AppShell {
             .entry(item_id)
             .or_insert((0, 0));
         entry.0 = entry.0.saturating_add(1);
-        entry.1 = spanbay_desktop::core::app::current_time_ms();
+        entry.1 = spanbay_desktop::core::time::now_ms();
         self.state.palette_open = false;
         let ws_id = self.state.active_workspace_id.clone();
         let active_env_id = self.state.active_environment_id.clone();
@@ -338,7 +338,7 @@ impl AppShell {
             self.modules.poll_mock_handoff(cx)
             && let Some(ws_id) = self.state.active_workspace_id.clone()
             && let Ok(mut req) = spanbay_desktop::core::model::Request::new(
-                spanbay_desktop::core::app::factory_service::prefixed_uuid_id("req"),
+                spanbay_desktop::core::id::prefixed_uuid("req"),
                 &ws_id,
                 name,
                 url,

@@ -9,8 +9,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::dto::AgentSubscribeTarget;
-use spanbay_agent::agent::model::{AgentEnvelope, AgentEvent};
 use spanbay_app::test_upstream::sse;
+use spanbay_model::agent::{AgentEnvelope, AgentEvent};
 use spanbay_model::settings::ToolApproval;
 
 use super::super::{agent_run_start_impl, agent_run_subscribe_impl};

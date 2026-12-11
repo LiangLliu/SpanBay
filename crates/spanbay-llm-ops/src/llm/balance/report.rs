@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use spanbay_base::secrets::{redact_json, redact_secrets};
 
-use super::{BalanceReport, BalanceUnit};
+use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceUnit};
 
 /// `remaining` in USD: the amount itself for USD, `remaining / quota_per_unit` for quota with a
 /// positive divisor that was read, nothing otherwise.
@@ -79,8 +79,9 @@ pub(super) fn raw_of(mut parts: Vec<(&str, Value)>) -> Value {
 mod tests {
     use serde_json::json;
 
+    use spanbay_llm_domain::llm::balance_state::BalanceWindow;
+
     use super::*;
-    use crate::llm::balance::BalanceWindow;
 
     #[test]
     fn usd_needs_a_usd_unit_or_a_read_divisor() {

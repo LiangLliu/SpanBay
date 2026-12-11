@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::model::items::{FlowBodyKind, FlowExtractionSource, FlowStep};
 use spanbay_desktop::core::model::{HttpMethod, KeyValue};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, card, checkbox,
@@ -37,7 +38,7 @@ const BODY_KINDS: [(Option<FlowBodyKind>, &str); 5] = [
 
 pub fn render_step_inspector(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let Some(step) = view.selected_step().cloned() else {
         return empty_state(
             UiIcon::Workflow,
@@ -167,7 +168,7 @@ fn render_request_tab(
     step: &FlowStep,
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let p = palette(cx);
     let linked = view.request_of(&step.request_id);
     // Overrides cover the chained-call methods; a linked request keeps any other method.
@@ -442,7 +443,7 @@ fn render_extractions_tab(
     step: &FlowStep,
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     let p = palette(cx);
     let mut box_el = card(cx).p(px(12.0)).gap(px(8.0)).child(section_header(
         fl.inspector_variable_extractions(),

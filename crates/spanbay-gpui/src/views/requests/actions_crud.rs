@@ -3,13 +3,13 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::{
     CopyItemInput, CopyItemKind, MoveRequestInput, SaveCollectionInput, SaveFolderInput,
     collection_delete_impl, collection_save_impl, folder_delete_impl, folder_save_impl,
     request_delete_impl, request_move_impl, request_save_impl, restore_deleted_impl,
     tree_copy_impl,
 };
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::AuthConfig;
 use spanbay_desktop::core::model::url_sync::{
     UrlSyncEdit, UrlSyncInput, sync_request_url, url_with_query_params,
@@ -39,7 +39,7 @@ impl RequestsView {
         let ws_reload = ws_id.clone();
         let submit_gen = self.modal_submit_gen;
         let input = SaveCollectionInput {
-            id: prefixed_uuid_id("col"),
+            id: prefixed_uuid("col"),
             workspace_id: ws_id,
             name: trimmed,
             description: String::new(),
@@ -105,7 +105,7 @@ impl RequestsView {
         }
         let submit_gen = self.modal_submit_gen;
         let input = SaveFolderInput {
-            id: prefixed_uuid_id("fld"),
+            id: prefixed_uuid("fld"),
             collection_id,
             parent_folder_id,
             name: trimmed,

@@ -15,7 +15,7 @@ use crate::llm::capture::{BoundedBody, RawExchange, bound_body};
 use crate::llm::capture_record::CapturedFrames;
 use crate::llm::gateway::logwriter::LogJob;
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::store::{self, RequestLogEntry};
+use crate::llm::{records::RequestLogEntry, store};
 
 /// The wire side of a kept exchange.
 pub(super) struct Wirelog {

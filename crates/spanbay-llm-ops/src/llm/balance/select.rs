@@ -3,15 +3,17 @@
 //! goes through one [`Session`], so the budget and the safety rules hold for every adapter alike.
 
 use spanbay_base::cancel::CancelToken;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::BalanceReport;
 use spanbay_model::wire::GatewayFamily;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use super::error::BalanceError;
 use super::fetch::Session;
 use super::rules::host_matches;
 use super::target::{host_of, normalise_origin};
 use super::{
-    AdapterId, BalanceOutcome, BalanceReport, BalanceTarget, custom, declarative, deepseek,
-    litellm, newapi, oneapi, openrouter, sub2api, voapi,
+    AdapterId, BalanceOutcome, BalanceTarget, custom, declarative, deepseek, litellm, newapi,
+    oneapi, openrouter, sub2api, voapi,
 };
 use crate::llm::safe_http::SafeHttp;
 

@@ -30,6 +30,7 @@ use spanbay_base::{
     cancel::{CancelToken, until_cancelled},
     secrets::redact_url_path,
 };
+use spanbay_llm_domain::llm::sniff_summary::EvidenceItem;
 use spanbay_model::events::EventSink;
 use spanbay_model::wire::Protocol;
 
@@ -43,7 +44,7 @@ use self::{
 };
 use super::{
     route_verdict::route_conclusion,
-    types::{EvidenceItem, PlannedRow, SkippedItem, SniffEvent, SniffPhase, SniffWarning},
+    types::{PlannedRow, SkippedItem, SniffEvent, SniffPhase, SniffWarning},
 };
 use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse, SafeTransportError};
 

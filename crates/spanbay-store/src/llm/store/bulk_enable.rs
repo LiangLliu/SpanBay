@@ -14,10 +14,11 @@ use rusqlite::params;
 
 use spanbay_base::id::uuid_v4;
 use spanbay_llm_domain::llm::probe::apply::{ApplyReport, CurrentModel, PreviousState, plan_undo};
+use spanbay_llm_domain::llm::records::{BulkEnableReport, UndoReport};
 
 use super::model_capabilities::swap_capability_states;
 use super::probe_runs::{delete_probe_apply, get_probe_apply, record_probe_apply};
-use super::{BulkEnableReport, UndoReport, flag, list_models};
+use super::{flag, list_models};
 use crate::{StorageError, Tx};
 
 /// One `enabled` change of [`set_models_enabled`].

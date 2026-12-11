@@ -8,20 +8,22 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app::app::ensure_workspace_exists;
+use spanbay_app_state::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::platform::normalize_display_path;
+use spanbay_base::time;
+use spanbay_llm::llm::hub::{
+    HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage,
+};
 #[cfg(test)]
-use spanbay_agent::agent::model::MessageDeletion;
-use spanbay_agent::agent::model::{
+use spanbay_model::agent::MessageDeletion;
+use spanbay_model::agent::{
     AgentExportFormat, AgentMessage, AgentMessageMeta, AgentPathWindow, AgentRole, AgentRunSummary,
     AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput, AgentSessionPage,
     AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, ReasoningEffort,
     SessionSearchHit,
-};
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms, ensure_workspace_exists};
-use spanbay_base::error::AppError;
-use spanbay_base::platform::normalize_display_path;
-use spanbay_llm::llm::hub::{
-    HubCitation, HubDocument, HubDocumentSource, HubImage, HubPart, HubUsage,
 };
 use spanbay_model::settings::{ReasoningEffortOrAuto, ToolApproval};
 use spanbay_model::{EnvironmentId, WorkspaceId};
@@ -85,8 +87,7 @@ fn validate_todos(todos: &[AgentTodoItem]) -> Result<(), AppError> {
              1 to {MAX_TODO_CHARS} characters of text"
         )));
     }
-    spanbay_agent::agent::model::validate_task_graph_dependencies(todos)
-        .map_err(AppError::validation)?;
+    spanbay_model::agent::validate_task_graph_dependencies(todos).map_err(AppError::validation)?;
     Ok(())
 }
 
@@ -195,9 +196,7 @@ pub(super) fn no_model() -> AppError {
 }
 
 /// The model of the newest chat that has one.
-fn newest_target(
-    state: &AppState,
-) -> Result<Option<spanbay_agent::agent::model::AgentTarget>, AppError> {
+fn newest_target(state: &AppState) -> Result<Option<spanbay_model::agent::AgentTarget>, AppError> {
     let page =
         agent::list_agent_sessions(&*state.db().conn()?, &Default::default(), Some(20), None)?;
     Ok(page.sessions.into_iter().find_map(|session| session.target))
@@ -206,9 +205,9 @@ fn newest_target(
 /// Whether `target` names a provider that a sync import brought in and the user has not reviewed
 /// (C-S1): such a provider is not taken as the default target. Unreadable routing facts count as
 /// reviewed; the run itself reports a broken target.
-fn awaits_review(state: &AppState, target: &spanbay_agent::agent::model::AgentTarget) -> bool {
-    use spanbay_agent::agent::model::AgentTarget;
-    let Ok((snapshot, _)) = spanbay_app::app::settings_service::load_routing_facts(state) else {
+fn awaits_review(state: &AppState, target: &spanbay_model::agent::AgentTarget) -> bool {
+    use spanbay_model::agent::AgentTarget;
+    let Ok((snapshot, _)) = spanbay_app_state::settings_service::load_routing_facts(state) else {
         return false;
     };
     match target {
@@ -256,9 +255,9 @@ pub fn agent_session_create_impl(
     if target.is_none() && input.require_model == Some(true) {
         return Err(no_model());
     }
-    let now = current_time_ms();
+    let now = time::now_ms();
     let session = AgentSession {
-        id: prefixed_uuid_id("as"),
+        id: prefixed_uuid("as"),
         title: clean_title(input.title.as_deref().unwrap_or_default()),
         target,
         workspace_dir,
@@ -531,7 +530,7 @@ pub fn agent_session_update_impl(
         ));
     }
 
-    let now = current_time_ms();
+    let now = time::now_ms();
     if let Some(title) = patch.title {
         session.title = clean_title(&title);
         session.title_locked = true;
@@ -593,7 +592,7 @@ pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(
     if state.db().write(|tx| {
         state
             .agent
-            .cancel_and_soft_delete(tx, session_id, current_time_ms())
+            .cancel_and_soft_delete(tx, session_id, time::now_ms())
     })? {
         Ok(())
     } else {
@@ -786,9 +785,9 @@ pub fn agent_session_branch_impl(
             "a steer or a system message is not a turn: branch from the message that opened it",
         ));
     }
-    let now = current_time_ms();
+    let now = time::now_ms();
     let branch = AgentSession {
-        id: prefixed_uuid_id("as"),
+        id: prefixed_uuid("as"),
         title: clean_title(&title.unwrap_or_else(|| branch_title(&source.title).to_owned())),
         title_locked: true,
         permission_mode: match source.permission_mode {

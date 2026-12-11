@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::llm::gateway::tests::{Fake, Harness, Reply, TOKEN};
-use crate::llm::store::KeyStrategy;
+use crate::llm::providers::KeyStrategy;
 
 #[test]
 fn responses_paths_route_to_their_call_and_reject_unsafe_ids() {

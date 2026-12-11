@@ -9,20 +9,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-#[cfg(test)]
-#[cfg(test)]
-use super::providers::get_provider;
-use super::{Provider, json_text};
-use crate::secrets;
-use crate::workspace::resolve_global_scopes;
-use crate::{StorageError, Tx};
 use spanbay_base::secrets::SecretRef;
 use spanbay_llm_domain::llm::balance_state::{
     CustomBalanceQuery, CustomHeaderRef, ResolvedHeaders,
 };
+use spanbay_llm_domain::llm::providers::Provider;
 use spanbay_llm_domain::llm::providers::origin_label;
 use spanbay_model::variables::{contains_global_ref, resolve_global_template};
 use spanbay_model::wire::Quirks;
+
+use super::json_text;
+#[cfg(test)]
+#[cfg(test)]
+use super::providers::get_provider;
+use crate::secrets;
+use crate::workspace::resolve_global_scopes;
+use crate::{StorageError, Tx};
 
 /// What opens a placeholder; a header value holding it must be exactly this provider's own.
 pub(super) const PLACEHOLDER_OPEN: &str = "{{secret:";

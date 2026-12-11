@@ -3,9 +3,6 @@
 
 use std::path::Path;
 
-use crate::ui::Tone;
-use gpui_kit::Context;
-use spanbay_desktop::core::agent::model::AgentSessionFilter;
 use spanbay_desktop::core::app::{
     AgentPageRequest, agent_change_keep_impl, agent_change_undo_impl, agent_changes_list_impl,
     agent_context_compact_impl, agent_process_kill_impl, agent_process_list_impl,
@@ -13,8 +10,12 @@ use spanbay_desktop::core::app::{
     agent_session_delete_message_impl, agent_session_get_impl, agent_session_list_impl,
     agent_tool_output_read_impl, open_path_impl,
 };
+use spanbay_desktop::core::model::agent::AgentSessionFilter;
 use spanbay_desktop::services::resolve_workspace_open_target;
 use spanbay_desktop::state::clean_tool_output_for_modal;
+
+use crate::ui::Tone;
+use gpui_kit::Context;
 
 use super::ChatView;
 use super::types::ReviewToolOutput;

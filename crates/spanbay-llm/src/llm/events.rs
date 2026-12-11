@@ -11,12 +11,13 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::events::EventHub;
+
 use crate::llm::balance_state::BalanceReport;
 use crate::llm::gateway::{GatewayNoticeCode, GatewayStatus};
 use crate::llm::health::{HealthSnapshot, Permit};
+use crate::llm::records::RequestLogEntry;
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::store::RequestLogEntry;
-use spanbay_model::events::EventHub;
 
 /// Most simultaneous subscribers of the hub.
 const MAX_SUBSCRIBERS: usize = 16;
@@ -240,8 +241,9 @@ pub(crate) fn keys_changed_soon(runtime: &Arc<LlmRuntime>, provider_id: &str) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::*;
     use spanbay_model::events::{EventSink, Sequenced};
+
+    use super::*;
 
     #[test]
     fn a_late_subscriber_replays_the_ring_in_order_and_then_hears_live_events() {

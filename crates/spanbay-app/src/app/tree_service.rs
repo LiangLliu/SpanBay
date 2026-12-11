@@ -2,7 +2,7 @@
 //!
 //! Single responsibility: everything the collection tree needs that is not a plain save. A
 //! delete lifts the removed subtree (a deleted collection's secret variable values included) into
-//! the in-memory [`DeleteUndoStore`] for up to 60 s (the toast dismissal shortens it to 1 s, as for
+//! the in-memory `DeleteUndoStore` for up to 60 s (the toast dismissal shortens it to 1 s, as for
 //! environments), and `restore_deleted` writes it back. Folder deletes cascade to subfolders but
 //! only unlink their requests (`folder_id` is `ON DELETE SET NULL`); a restore re-links them.
 //! A collection delete removes everything below it. The history rows that pointed at a deleted
@@ -13,12 +13,13 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
+use spanbay_app_state::undo_store::{DeletedSubtree, Held, UndoToken};
 use spanbay_base::error::AppError;
 use spanbay_model::{Collection, CollectionId, Folder, FolderId, Request, RequestId, WorkspaceId};
 use spanbay_store::{StorageError, workspace, write};
 
-use super::undo_store::{UndoHeld, UndoStore, UndoToken};
-use super::{AppState, ensure_workspace_exists};
+use super::ensure_workspace_exists;
 
 /// What a delete removed, and what a restore brought back or failed to bring back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,49 +53,6 @@ pub struct RestoreReportDto {
     /// Everything that could not be brought back.
     pub failed: Vec<RestoreFailureDto>,
 }
-
-/// What is held for one delete.
-#[derive(Clone)]
-enum Held {
-    Request(Box<Request>),
-    /// The folder and its subfolders (parents first) and the requests that were in any of them.
-    Folder {
-        folders: Vec<Folder>,
-        links: Vec<(RequestId, FolderId)>,
-    },
-    /// The collection with its secret values, every folder (parents first) and every request.
-    Collection {
-        collection: Box<Collection>,
-        folders: Vec<Folder>,
-        requests: Vec<Request>,
-    },
-    /// An import's "Update" (or id-keeping "Replace") into a stored collection: that collection
-    /// as it was (a `Collection`, not deleted), what the import added, which a restore deletes
-    /// before it writes the old state back, and the other collections of the same name a
-    /// "Replace" removed.
-    Updated {
-        before: Box<Held>,
-        added_folders: Vec<FolderId>,
-        added_requests: Vec<RequestId>,
-        removed: Vec<Held>,
-    },
-}
-
-/// A deleted request, folder or collection, secret values included, held for the Undo toast.
-#[derive(Clone)]
-pub(crate) struct DeletedSubtree {
-    workspace_id: WorkspaceId,
-    held: Held,
-}
-
-impl UndoHeld for DeletedSubtree {
-    fn workspace_id(&self) -> &WorkspaceId {
-        &self.workspace_id
-    }
-}
-
-/// Deleted requests, folders and collections restorable for up to 60 s.
-pub(crate) type DeleteUndoStore = UndoStore<DeletedSubtree>;
 
 fn not_found(kind: &str, id: &str, workspace_id: &str) -> AppError {
     AppError::not_found(format!("{kind} {id} not found in workspace {workspace_id}"))

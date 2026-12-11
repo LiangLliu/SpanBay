@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::factory_service::{flow_new, prefixed_uuid_id};
 use spanbay_desktop::core::app::flow_service::flow_save_async_impl;
 use spanbay_desktop::core::app::{
     environment_list_impl, execution_cancel_impl, flow_delete_impl, flow_list_impl, flow_run_impl,
@@ -16,6 +15,9 @@ use spanbay_desktop::core::model::factories::{
     flow_duplicate, flow_step_duplicate, flow_step_new, flow_step_remove, flow_steps_reorder,
 };
 use spanbay_desktop::core::model::{HttpMethod, Request};
+use spanbay_desktop::core::{app::factory_service::flow_new, id::prefixed_uuid};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::streams::channel_sink;
 
 use super::state::{FlowModal, FlowStepTab, FlowsView};
@@ -28,14 +30,13 @@ impl FlowsView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = crate::ui::resolve_language(settings.general.language);
+        self.lang = resolve_language(settings.general.language);
         crate::ui::sync_editors_tab_size(&[&self.step_body_editor], settings.editor.tab_size, cx);
         cx.notify();
     }
 
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
@@ -175,10 +176,7 @@ impl FlowsView {
                         this.pending_sync = true;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
-                                .flows()
-                                .actions_created_flow()
-                                .to_owned(),
+                            Tr(this.lang).flows().actions_created_flow().to_owned(),
                         ));
                         this.reload(ws_reload, cx);
                     }
@@ -209,10 +207,7 @@ impl FlowsView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
-                                .flows()
-                                .actions_saved_flow()
-                                .to_owned(),
+                            Tr(this.lang).flows().actions_saved_flow().to_owned(),
                         ));
                         if let Some(ws) = ws_reload {
                             this.reload(ws, cx);
@@ -244,10 +239,7 @@ impl FlowsView {
                         this.pending_sync = true;
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
-                                .flows()
-                                .actions_duplicated_flow()
-                                .to_owned(),
+                            Tr(this.lang).flows().actions_duplicated_flow().to_owned(),
                         ));
                         if let Some(ws) = ws_reload {
                             this.reload(ws, cx);
@@ -280,10 +272,7 @@ impl FlowsView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
-                                .flows()
-                                .actions_deleted_flow()
-                                .to_owned(),
+                            Tr(this.lang).flows().actions_deleted_flow().to_owned(),
                         ));
                         this.reload(ws_reload, cx);
                     }
@@ -425,7 +414,7 @@ impl FlowsView {
         let flow_id = flow.id.clone();
         let env_id = self.selected_env_id.clone();
         let dirty_save = self.dirty.then_some(flow.clone());
-        let token = prefixed_uuid_id("flow_cancel");
+        let token = prefixed_uuid("flow_cancel");
 
         // When running a single step, seed from the previous run's captured variables if any.
         let seed_vars: Option<BTreeMap<String, String>> = if only_step.is_some() {
@@ -516,18 +505,16 @@ impl FlowsView {
                     Ok(run) => {
                         this.dirty = false;
                         let summary_msg = if run.cancelled {
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .flows()
                                 .actions_flow_run_cancelled()
                                 .to_owned()
                         } else if run.passed {
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .flows()
                                 .actions_flow_passed_steps_ms(run.steps.len(), run.elapsed_ms)
                         } else {
-                            crate::ui::Tr(this.lang)
-                                .flows()
-                                .run_failed_ms(run.elapsed_ms)
+                            Tr(this.lang).flows().run_failed_ms(run.elapsed_ms)
                         };
                         let tone = if run.cancelled {
                             Tone::Warning
@@ -579,7 +566,7 @@ impl FlowsView {
             let _ = execution_cancel_impl(runtime(cx).state(), tok);
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .flows()
                     .actions_cancelling_flow_run()
                     .to_owned(),

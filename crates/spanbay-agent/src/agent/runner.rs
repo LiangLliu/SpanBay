@@ -42,22 +42,26 @@ use spanbay_llm::llm::hub::{
     CacheBreakpoint, CacheHint, HubEvent, HubFinish, HubMessage, HubNativeTool, HubReasoning,
     HubRequest, HubResponse, HubRole, HubTool, HubToolChoice, HubUsage, lower_native_tools,
 };
+use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::usage::{BookedCost, CostUsage, PriceResolution, book_cost};
+use spanbay_model::agent::context::repair_orphan_tool_calls;
+use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{
+    AgentEvent, AgentMessage, AgentRunResult, AgentStopReason, ReasoningEffort, ToolCallStatus,
+};
 
 use super::approvals::ApprovalOutcome;
 use super::compaction;
 use super::context::{
     ContextState, PRUNE_AT_PCT, ResultScope, advance_watermark_by_ref,
-    estimate_context_tokens_iter, full_result_text_by_ref, prune_calls, repair_orphan_tool_calls,
-    result_cap_bytes, scoped_result_bytes, shorten_scoped_results, shorten_turn_results,
-    turn_cap_bytes, window_from_error,
+    estimate_context_tokens_iter, full_result_text_by_ref, prune_calls, result_cap_bytes,
+    scoped_result_bytes, shorten_scoped_results, shorten_turn_results, turn_cap_bytes,
+    window_from_error,
 };
-use super::failure::{AgentFailure, error_kind_name};
-use super::model::{
-    AgentEvent, AgentMessage, AgentRunResult, AgentStopReason, ReasoningEffort, ToolCallStatus,
-};
+use super::failure::error_kind_name;
 use super::registry::CostDecision;
-use super::tools::{ToolClass, ToolOutput, ToolSource, ToolSpec};
+use super::tools::{ToolOutput, ToolSpec};
 
 pub(crate) use super::limits::{STALL_TIMEOUT, WAKE_STALL_TIMEOUT};
 /// How often a streaming answer is saved as a partial row.
@@ -96,11 +100,8 @@ pub trait ChatBackend: Sync {
         target: &ChatTarget,
         request: HubRequest,
         cancel: Option<&CancelToken>,
-    ) -> impl Future<Output = Result<(HubResponse, Option<ServedModel>), AppError>> + Send;
+    ) -> impl Future<Output = Result<(HubResponse, Option<ModelRef>), AppError>> + Send;
 }
-
-/// The provider model that answered a call (a fallback may differ from the run's model).
-pub use spanbay_llm::llm::store::ModelRef as ServedModel;
 
 impl ChatBackend for LlmClient {
     fn stream(
@@ -126,7 +127,7 @@ impl ChatBackend for LlmClient {
         target: &ChatTarget,
         request: HubRequest,
         cancel: Option<&CancelToken>,
-    ) -> impl Future<Output = Result<(HubResponse, Option<ServedModel>), AppError>> + Send {
+    ) -> impl Future<Output = Result<(HubResponse, Option<ModelRef>), AppError>> + Send {
         let client = self.for_call(meta);
         let target = target.clone();
         let cancel = cancel.cloned();
@@ -278,10 +279,10 @@ pub struct AskInfo {
     pub class: ToolClass,
     pub read_only: bool,
     pub destructive: bool,
-    pub preview: Option<super::tools::ToolApprovalPreview>,
+    pub preview: Option<spanbay_model::agent::tools::ToolApprovalPreview>,
     /// Everything the card shows about the call (risk, tags, scopes, why it asks); it also decides
     /// which rule an answer may leave behind.
-    pub card: Option<Box<super::permissions::ApprovalCard>>,
+    pub card: Option<Box<spanbay_model::agent::permissions::ApprovalCard>>,
     /// `low`, `medium` or `high`.
     pub risk: &'static str,
 }
@@ -424,7 +425,7 @@ pub trait RunHost: Sync {
     ) -> impl Future<Output = Result<RunTotals, AppError>> + Send;
     /// What the loop needs to know about `served`, a model that answered instead of the run's
     /// (a fallback): read like the run's own model.
-    fn model_info(&self, served: &ServedModel) -> impl Future<Output = ModelInfo> + Send;
+    fn model_info(&self, served: &ModelRef) -> impl Future<Output = ModelInfo> + Send;
     /// What the run has cost so far in `currency`, sub-agents included.
     fn run_cost_micro(&self, currency: &str) -> i64;
     /// Tokens (input and output) the run tree has used so far (`ai.agent.max_run_tokens`).
@@ -659,12 +660,12 @@ pub struct TurnOutcome {
     /// Milliseconds from the first answer content to the end of the stream.
     pub stream_ms: Option<u64>,
     /// The provider model that answered, when the backend said.
-    pub served: Option<ServedModel>,
+    pub served: Option<ModelRef>,
 }
 
 /// Whether `served` is the model `target` names itself (a `provider_id/model` reference or a
 /// pinned model); a name-form or legacy reference does not match and is looked up instead.
-fn is_primary(target: &ChatTarget, served: &ServedModel) -> bool {
+fn is_primary(target: &ChatTarget, served: &ModelRef) -> bool {
     match target {
         ChatTarget::Pinned {
             provider_id, model, ..
@@ -684,7 +685,7 @@ fn is_primary(target: &ChatTarget, served: &ServedModel) -> bool {
 pub(crate) async fn fallback_info<H: RunHost>(
     host: &H,
     input: &RunInput,
-    served: Option<&ServedModel>,
+    served: Option<&ModelRef>,
 ) -> Option<ModelInfo> {
     let served = served.filter(|served| !is_primary(&input.target, served))?;
     Some(host.model_info(served).await)
@@ -709,8 +710,8 @@ pub fn add_usage(total: &mut HubUsage, more: &HubUsage) {
 }
 
 /// The result text of a call that ended without running.
-pub fn unrun_text(status: crate::agent::model::ToolCallStatus) -> &'static str {
-    use crate::agent::model::ToolCallStatus;
+pub fn unrun_text(status: spanbay_model::agent::ToolCallStatus) -> &'static str {
+    use spanbay_model::agent::ToolCallStatus;
     match status {
         ToolCallStatus::Superseded => {
             "Not run: the user sent a new message first. Read it and decide again."
@@ -1211,7 +1212,7 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
             cost: call_cost,
             served_model: fallback
                 .is_some()
-                .then(|| turn.served.as_ref().map(ServedModel::id_form))
+                .then(|| turn.served.as_ref().map(ModelRef::id_form))
                 .flatten(),
             reasoning_effort: self.sent_effort(),
             ttft_ms: turn.ttft_ms,
@@ -1482,8 +1483,8 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
 /// The hub message of a stored message: a summary reads as a user message, so the model treats it
 /// as context rather than something it said.
 #[must_use]
-pub fn hub_role(role: super::model::AgentRole) -> HubRole {
-    use super::model::AgentRole;
+pub fn hub_role(role: spanbay_model::agent::AgentRole) -> HubRole {
+    use spanbay_model::agent::AgentRole;
     match role {
         AgentRole::User | AgentRole::Summary => HubRole::User,
         AgentRole::Assistant => HubRole::Assistant,

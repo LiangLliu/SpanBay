@@ -14,11 +14,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time;
 use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::models_dev;
 use spanbay_llm::llm::price_book::{
     ModelPriceDetail, PriceBook, ProviderPricingView, UnlistedModel,
 };
@@ -140,7 +142,7 @@ pub async fn llm_model_alias_save_impl(
                 )));
             }
             Ok(write(connection, |tx| {
-                store::save_alias_clearing_pricing(tx, alias, current_time_ms())
+                store::save_alias_clearing_pricing(tx, alias, time::now_ms())
             })?)
         })
         .await?;
@@ -212,7 +214,7 @@ pub async fn llm_provider_pricing_save_impl(
                     tx,
                     &provider_id,
                     catalog_family.as_deref(),
-                    current_time_ms(),
+                    time::now_ms(),
                 )
             })?)
         })
@@ -245,8 +247,8 @@ async fn sync_from(
         let body = catalog_fetch::download(client, url, cancel).await?;
         state
             .db_blocking(move |connection| {
-                let now = current_time_ms();
-                let parsed = catalog::parse_remote(&body, now)?;
+                let now = time::now_ms();
+                let parsed = models_dev::parse_remote(&body, now)?;
                 let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 write(connection, |tx| {
                     catalog::apply_sync(tx, &parsed.records, now, elapsed)
@@ -269,7 +271,7 @@ async fn sync_from(
                 let _ = state
                     .db_blocking(move |connection| {
                         write(connection, |tx| {
-                            catalog::record_failure(tx, &message, current_time_ms())
+                            catalog::record_failure(tx, &message, time::now_ms())
                         })
                     })
                     .await;
@@ -314,7 +316,7 @@ pub(super) async fn auto_sync_tick(state: &AppState, url: &str, cancel: &CancelT
         return false;
     }
     let due = state
-        .db_blocking(|connection| catalog::auto_sync_due(connection, current_time_ms()))
+        .db_blocking(|connection| catalog::auto_sync_due(connection, time::now_ms()))
         .await;
     if !matches!(due, Ok(true)) {
         return false;
@@ -362,7 +364,7 @@ async fn next_wait(state: &AppState, recheck: Duration) -> Duration {
     let Some(next_due) = next_due else {
         return recheck;
     };
-    let left = u64::try_from(next_due.saturating_sub(current_time_ms())).unwrap_or(0);
+    let left = u64::try_from(next_due.saturating_sub(time::now_ms())).unwrap_or(0);
     Duration::from_millis(left).clamp(AUTO_SYNC_MIN_WAIT.min(recheck), recheck)
 }
 
@@ -424,7 +426,7 @@ pub fn llm_model_catalog_user_save_impl(
 ) -> Result<ModelCatalogRow, AppError> {
     let row = state
         .db()
-        .write(|tx| catalog::save_user_model(tx, model, current_time_ms()))?;
+        .write(|tx| catalog::save_user_model(tx, model, time::now_ms()))?;
     state.llm.touch();
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::CatalogChanged);
@@ -444,7 +446,7 @@ pub fn llm_model_catalog_user_save_with_pricing_impl(
     fixed_pricing: Option<ModelPricing>,
 ) -> Result<ModelCatalogRow, AppError> {
     let row = state.db().write(|tx| {
-        catalog::save_user_model_with_pricing(tx, model, fixed_pricing, current_time_ms())
+        catalog::save_user_model_with_pricing(tx, model, fixed_pricing, time::now_ms())
     })?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -495,7 +497,7 @@ pub fn llm_model_pricing_save_impl(
             )));
         }
         write(connection, |tx| {
-            store::save_pricing(tx, pricing, current_time_ms())
+            store::save_pricing(tx, pricing, time::now_ms())
         })?
     };
     state.llm.touch();

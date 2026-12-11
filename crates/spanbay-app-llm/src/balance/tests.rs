@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use spanbay_app::app::settings_update_impl;
+use spanbay_app_state::settings_update_impl;
 use spanbay_llm::llm::balance_state::{BalanceScope, BalanceUnit};
 use spanbay_llm::llm::safe_http::SafeMethod;
 use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};

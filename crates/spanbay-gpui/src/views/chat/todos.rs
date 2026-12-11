@@ -10,7 +10,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::AgentTodoStatus;
+use spanbay_desktop::core::model::agent::AgentTodoStatus;
 use spanbay_desktop::state::{GraphNodeStatus, map_todo_status};
 
 use crate::ui::{

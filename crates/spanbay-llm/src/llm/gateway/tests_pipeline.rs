@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use spanbay_model::settings::limits::CaptureMode;
 use spanbay_store::write;
 
 use super::tests::{
@@ -15,7 +16,6 @@ use super::tests::{
     sse_bytes,
 };
 use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
-use crate::llm::capture::CaptureMode;
 use crate::llm::health::CircuitState;
 use crate::llm::hub::collect_events;
 use crate::llm::store;

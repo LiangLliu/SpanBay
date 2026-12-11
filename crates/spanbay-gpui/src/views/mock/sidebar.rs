@@ -5,6 +5,9 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::state::contains_case_insensitive;
+
 use crate::ui::{
     ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline,
     h_row, icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header,
@@ -25,8 +28,8 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
         .iter()
         .filter(|srv| {
             query.is_empty()
-                || crate::ui::contains_case_insensitive(&srv.name, query)
-                || crate::ui::contains_case_insensitive(&srv.endpoint_prefix, query)
+                || contains_case_insensitive(&srv.name, query)
+                || contains_case_insensitive(&srv.endpoint_prefix, query)
                 || srv.port.to_string().contains(query)
         })
         .collect();
@@ -41,17 +44,13 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
         .gap(px(4.0))
         .child(
             btn_icon("mock-import-btn", UiIcon::Upload)
-                .tooltip(
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .sidebar_import_mock_openapi_mockoon(),
-                )
+                .tooltip(Tr(view.lang).mock().sidebar_import_mock_openapi_mockoon())
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_import_modal(window, cx);
                 })),
         )
         .child(
-            btn_primary("mock-new-btn", crate::ui::Tr(view.lang).mock().pane_new())
+            btn_primary("mock-new-btn", Tr(view.lang).mock().pane_new())
                 .icon(icon_xs(UiIcon::Plus))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_create_server_modal(window, cx);
@@ -60,7 +59,7 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
         .into_any_element();
 
     let header = pane_header(
-        crate::ui::Tr(view.lang).mock().sidebar_mock_servers(),
+        Tr(view.lang).mock().sidebar_mock_servers(),
         Some(header_actions),
         Some(search_input(&view.search_input, cx).into_any_element()),
         cx,
@@ -70,18 +69,12 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
     if filtered.is_empty() {
         list = list.child(empty_inline(
             if view.servers.is_empty() {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .sidebar_no_mock_servers_yet()
+                Tr(view.lang).mock().sidebar_no_mock_servers_yet()
             } else {
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .sidebar_no_matching_mock_servers()
+                Tr(view.lang).mock().sidebar_no_matching_mock_servers()
             },
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
-                    .mock()
-                    .sidebar_create_a_local_mock_server(),
+                Tr(view.lang).mock().sidebar_create_a_local_mock_server(),
             )),
             None,
             cx,
@@ -95,7 +88,7 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
             let hits = st.map_or(0, |s| s.hit_count);
             let recording = st.is_some_and(|s| s.recording);
             let port_str = format!(":{}", srv.port);
-            let m_tr = crate::ui::Tr(view.lang).mock();
+            let m_tr = Tr(view.lang).mock();
             let sub = if running {
                 m_tr.sidebar_routes_hits_count(srv.routes.len(), hits)
             } else {
@@ -153,11 +146,7 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
                                     .child(sub),
                             )
                             .children(recording.then(|| {
-                                badge(
-                                    crate::ui::Tr(view.lang).mock().sidebar_rec(),
-                                    Tone::Danger,
-                                    cx,
-                                )
+                                badge(Tr(view.lang).mock().sidebar_rec(), Tone::Danger, cx)
                             })),
                     ),
             );

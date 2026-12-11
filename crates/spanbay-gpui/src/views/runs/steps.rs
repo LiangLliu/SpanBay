@@ -17,13 +17,14 @@ use crate::ui::{
     status_word_color, to_hsla, v_col,
 };
 
+use spanbay_desktop::state::{GraphNodeStatus, map_tool_status};
+
 use super::modal::WorkflowMonitorModal;
 use super::status::{
     format_elapsed_short, format_model_short, format_tokens_compact, subagent_kind_label,
     subagent_role_label,
 };
 use crate::ui::{run_status_meta, status_visual};
-use spanbay_desktop::state::{GraphNodeStatus, map_tool_status};
 
 const ROUND_GROUP_THRESHOLD: usize = 8;
 const STEPS_PER_ROUND: usize = 4;
@@ -126,7 +127,7 @@ fn render_direct_answer_summary(
         cx,
     );
     let elapsed_ms = if topo.run.status.is_active() {
-        let now = spanbay_desktop::core::app::current_time_ms();
+        let now = spanbay_desktop::core::time::now_ms();
         (now - topo.run.started_at_ms).max(topo.awake_ms as i64) as u64
     } else {
         topo.awake_ms

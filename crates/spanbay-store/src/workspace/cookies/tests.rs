@@ -1,8 +1,9 @@
 //! Storage tests for the cookie jar.
 
+use spanbay_model::models::COOKIE_MAX_BYTES;
 use spanbay_model::{CookieJarEntry, CookieJarEntryId, Request, Workspace, WorkspaceId};
 
-use super::{COOKIE_JAR_MAX_ROWS, COOKIE_MAX_BYTES};
+use super::COOKIE_JAR_MAX_ROWS;
 use crate::Db;
 use crate::{workspace, write};
 

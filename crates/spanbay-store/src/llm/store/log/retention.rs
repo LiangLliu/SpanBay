@@ -3,12 +3,13 @@
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use crate::llm::store::LOG_ROWS_PER_SOURCE;
-use crate::llm::store::captures::{prune_capture_age, prune_capture_bytes};
-use crate::{StorageError, Tx};
+use spanbay_llm_domain::llm::records::LOG_ROWS_PER_SOURCE;
 use spanbay_model::settings::limits::{
     CAPTURE_MAX_BYTES, CAPTURE_MAX_DAYS, LOG_MAX_DAYS, LOG_MAX_ROWS,
 };
+
+use crate::llm::store::captures::{prune_capture_age, prune_capture_bytes};
+use crate::{StorageError, Tx};
 
 const MS_PER_DAY: i64 = 86_400_000;
 

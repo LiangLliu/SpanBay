@@ -30,6 +30,8 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::{execution_cancel_impl, settings_get_impl};
 use spanbay_desktop::core::model::items::FlowExtractionSource;
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::state::flow_graph::flow_graph_layout_fingerprint;
 use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 
@@ -48,7 +50,7 @@ pub use state::{FlowsHandoff, FlowsView};
 impl FlowsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = settings_get_impl(runtime(cx).state());
-        let lang = crate::ui::resolve_language(settings.general.language);
+        let lang = resolve_language(settings.general.language);
         let f_tr = crate::ui::tr(cx).flows();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
@@ -242,8 +244,7 @@ impl FlowsView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload(ws, cx);
         }
@@ -285,7 +286,7 @@ impl Render for FlowsView {
             self.sync_inputs(window, cx);
         }
         let p = palette(cx);
-        let fl = crate::ui::Tr(self.lang).flows();
+        let fl = Tr(self.lang).flows();
         let left = sidebar::render_sidebar(self, cx);
 
         if let Some(flow) = self.draft.as_ref() {

@@ -6,6 +6,7 @@ use spanbay_desktop::core::app::settings_update_impl;
 use spanbay_desktop::core::model::settings::{
     AppearanceSettings, SettingsSection as CoreSettingsSection,
 };
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{NavModule, ToastKind};
 
 use super::AppShell;
@@ -15,7 +16,7 @@ use crate::app::actions::{
     Nav8, Nav9, NavBack, NavForward, NavUsage, NewItem, NewTab, NextTab, OpenCommandPalette,
     OpenSettings, PrevTab, QuitApp, RenameItem, RunPrimary, SaveActive, SaveAs, StopActive,
     ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay, ToggleSidebar,
-    ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, contexts, current_shortcut_os,
+    ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, current_shortcut_os,
 };
 use crate::ui::{WindowExt as _, sync_window_scale};
 const UI_FONT_MIN: u8 = 10;

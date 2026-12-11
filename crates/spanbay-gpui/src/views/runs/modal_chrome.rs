@@ -74,7 +74,7 @@ pub fn render_modal_telemetry(
         cx,
     );
     let elapsed_ms = if topo.run.status.is_active() {
-        let now = spanbay_desktop::core::app::current_time_ms();
+        let now = spanbay_desktop::core::time::now_ms();
         (now - topo.run.started_at_ms).max(topo.awake_ms as i64) as u64
     } else {
         topo.awake_ms

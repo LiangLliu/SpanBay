@@ -3,7 +3,7 @@
 //! unified Model · Reasoning Effort · Web Search selector.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::model::ReasoningEffort;
+use spanbay_desktop::core::model::agent::ReasoningEffort;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
@@ -211,10 +211,10 @@ pub fn render_model_popover(
         .session
         .as_ref()
         .and_then(|s| match s.target.as_ref()? {
-            spanbay_desktop::core::agent::model::AgentTarget::Pinned {
+            spanbay_desktop::core::model::agent::AgentTarget::Pinned {
                 provider_id, model, ..
             } => Some(format!("{provider_id}/{model}")),
-            spanbay_desktop::core::agent::model::AgentTarget::Named { name } => Some(name.clone()),
+            spanbay_desktop::core::model::agent::AgentTarget::Named { name } => Some(name.clone()),
         });
     let effort = view.session.as_ref().and_then(|s| s.reasoning_effort);
     let web_on = view.session.as_ref().is_some_and(|s| s.web_enabled);
@@ -273,7 +273,7 @@ pub fn render_model_popover(
         &view.model_picker,
         move |choice, _window, cx| {
             if let ModelPickerChoice::Model(item) = choice {
-                let target = spanbay_desktop::core::agent::model::AgentTarget::Pinned {
+                let target = spanbay_desktop::core::model::agent::AgentTarget::Pinned {
                     provider_id: item.provider_id,
                     key_id: None,
                     model: item.model_id,

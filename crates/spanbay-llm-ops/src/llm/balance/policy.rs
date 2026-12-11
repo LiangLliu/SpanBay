@@ -4,9 +4,11 @@
 
 use std::collections::HashMap;
 
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::balance_state::{BalanceErrorRecord, StoredBalance};
+
 use super::BalanceOutcome;
-use super::error::{BalanceError, BalanceErrorKind};
-pub(super) use spanbay_llm_domain::llm::balance_state::{BalanceErrorRecord, StoredBalance};
+use super::error::BalanceError;
 
 /// The same key's balance endpoint is called at most once per this long.
 pub(super) const THROTTLE_MS: i64 = 30_000;
@@ -179,8 +181,9 @@ pub fn refresh_due(input: &RefreshInput) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use spanbay_llm_domain::llm::balance_state::{BalanceReport, BalanceUnit};
+
     use super::*;
-    use crate::llm::balance::{BalanceReport, BalanceUnit};
 
     const MIN: i64 = 60_000;
 

@@ -13,12 +13,14 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::paths::PathGuard;
-use super::{DeleteArgs, EditArgs, Env, MoveArgs, WriteArgs, manage, ops, parse};
-use crate::agent::tools::{FileChangeKind, ReadHashes, ToolOutput, fs_safe};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::FileChangeKind;
+
+use super::paths::PathGuard;
+use super::{DeleteArgs, EditArgs, Env, MoveArgs, WriteArgs, manage, ops, parse};
+use crate::agent::tools::{ReadHashes, ToolOutput, fs_safe};
 
 /// Called with the finished journal record right before the file is written; an error aborts the
 /// write with nothing changed. The run loop stores the previous bytes and an `applying` row here.

@@ -4,8 +4,9 @@ use gpui_kit::{
     Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, relative,
 };
-use spanbay_desktop::core::agent::mcp::{
-    AgentMcpServerView, McpServerStatus, McpTransportConfig, McpTrustState,
+use spanbay_desktop::core::{
+    agent::mcp::{AgentMcpServerView, McpServerStatus, McpTrustState},
+    model::agent::mcp::McpTransportConfig,
 };
 use spanbay_desktop::state::{filter_mcp_servers, transport_summary};
 

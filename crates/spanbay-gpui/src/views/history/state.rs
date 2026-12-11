@@ -2,12 +2,14 @@
 
 use std::cell::Cell;
 
-use crate::ui::{InputState, PayloadViewer, Tone};
-use gpui_kit::{Context, Entity, Subscription, Task};
 use spanbay_desktop::core::app::{EnvironmentDto, UndoToken};
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistoryFilter, Request};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::models_settings::SearchDebounceState;
+
+use crate::ui::{InputState, PayloadViewer, Tone};
+use gpui_kit::{Context, Entity, Subscription, Task};
 
 /// Detail inspector sub-tabs for a selected history entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +58,7 @@ impl HistoryDetailTab {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let h = crate::ui::Tr(lang).history();
+        let h = Tr(lang).history();
         match self {
             Self::Body => h.tab_body(),
             Self::Headers => h.tab_headers(),

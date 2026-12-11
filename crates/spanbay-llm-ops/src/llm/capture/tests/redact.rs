@@ -3,10 +3,12 @@
 
 use serde_json::{Value, json};
 
+use spanbay_base::secrets::REDACTED;
+use spanbay_llm_domain::llm::capture_record::RedactedHeader;
+
 use super::{PD_TOKEN, Rng, SK_KEY, bounded, pairs, random_secret, raw};
 use crate::llm::capture::redact::{mask_value, redact_url};
-use crate::llm::capture::{RedactedHeader, redact_exchange, redact_exchange_hiding, redact_text};
-use spanbay_base::secrets::REDACTED;
+use crate::llm::capture::{redact_exchange, redact_exchange_hiding, redact_text};
 
 fn header_of(headers: &[RedactedHeader], name: &str) -> RedactedHeader {
     headers

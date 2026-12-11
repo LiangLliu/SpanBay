@@ -7,16 +7,17 @@
 //! and pushes the new gateway status (the active client count). Connecting a
 //! tool's config file (which creates or rotates clients too) is `client_writers`.
 
-use spanbay_app::app::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update_impl};
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_llm::llm::events::LlmEvent;
-use spanbay_llm::llm::store::{
-    self, ClientInput, ClientPolicyInput, ClientWithToken, GatewayClient,
+use spanbay_llm::llm::{
+    records::{ClientInput, ClientPolicyInput, ClientWithToken, GatewayClient},
+    store,
 };
 use spanbay_model::settings::SettingsSection;
 
-use super::current_time_ms;
+use spanbay_base::time;
 
 /// Refreshes what depends on the client list after a change: the gateway's token cache, the LAN
 /// rule (when no active client is left LAN serving is turned off, restarted on loopback and
@@ -59,7 +60,7 @@ pub fn llm_gateway_client_create_impl(
 ) -> Result<ClientWithToken, AppError> {
     let created = state
         .db()
-        .write(|tx| store::create_client(tx, &input, current_time_ms()))?;
+        .write(|tx| store::create_client(tx, &input, time::now_ms()))?;
     state
         .llm
         .services
@@ -141,7 +142,7 @@ pub fn llm_gateway_client_revoke_impl(
 ) -> Result<GatewayClient, AppError> {
     let client = state
         .db()
-        .write(|tx| store::revoke_client(tx, client_id, current_time_ms()))?;
+        .write(|tx| store::revoke_client(tx, client_id, time::now_ms()))?;
     clients_changed(state);
     Ok(client)
 }

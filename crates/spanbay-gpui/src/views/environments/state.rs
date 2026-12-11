@@ -12,6 +12,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::models::TlsCertificateKind;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::model::{CookieJarEntry, EnvColor, ProfileProxyMode};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{EditorState, InputState, Tone};
 
@@ -50,7 +51,7 @@ impl EnvResourceTab {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let e = crate::ui::Tr(lang).environments();
+        let e = Tr(lang).environments();
         match self {
             Self::GlobalProfiles => e.resource_global_profiles(),
             Self::GlobalVault => e.resource_global_vault(),
@@ -130,7 +131,7 @@ impl EnvDetailTab {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let e = crate::ui::Tr(lang).environments();
+        let e = Tr(lang).environments();
         match self {
             Self::Variables => e.detail_variables(),
             Self::Resolved => e.detail_resolved(),

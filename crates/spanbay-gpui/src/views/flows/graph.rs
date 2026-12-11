@@ -14,6 +14,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{
     DataFlowVisibility, FlowGraphLayout, GuideOrientation, ProcessEdgeLayer, ProcessEdgeTone,
     ProcessGraphGeometry, hit_test_lane, snap_drag_position,
@@ -138,7 +139,7 @@ pub fn render_flow_graph(
     cx: &mut Context<FlowsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let fl = crate::ui::Tr(view.lang).flows();
+    let fl = Tr(view.lang).flows();
     if layout.nodes.is_empty() {
         return div()
             .size_full()

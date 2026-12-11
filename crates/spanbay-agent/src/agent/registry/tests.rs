@@ -5,13 +5,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::*;
-use crate::agent::model::{
+use spanbay_llm::llm::hub::HubUsage;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{
     AgentMessage, AgentMessageMeta, AgentRole, AgentStopReason, ApprovalDecision, ApprovalScope,
     LiveToolState, ToolCallStatus,
 };
-use crate::agent::tools::{ToolClass, ToolSource};
-use spanbay_llm::llm::hub::HubUsage;
+
+use super::*;
 
 fn summary(
     run_id: &str,
@@ -832,8 +833,8 @@ fn a_tool_call_shows_its_arguments_approval_wait_and_result() {
 
 #[test]
 fn the_live_view_keeps_the_waiting_calls_card_and_the_runs_last_usage_across_steps() {
-    use crate::agent::model::{LiveApprovalRequest, LiveToolCall, ToolCallStatus};
-    use crate::agent::permissions::{ApprovalCard, RiskLevel};
+    use spanbay_model::agent::permissions::{ApprovalCard, RiskLevel};
+    use spanbay_model::agent::{LiveApprovalRequest, LiveToolCall, ToolCallStatus};
 
     let active = run("r1", "s");
     let usage = |input| AgentEvent::Usage {
@@ -1249,7 +1250,7 @@ async fn cancelling_one_of_two_waiting_children_leaves_slot_free_while_sibling_w
 fn folding_command_output_keeps_only_its_tail_so_the_ring_frees_room() {
     let delta = |text: String| AgentEvent::ToolOutputDelta {
         call_id: "c1".into(),
-        stream: crate::agent::tools::OutputStream::Stdout,
+        stream: spanbay_model::agent::tools::OutputStream::Stdout,
         text,
     };
     let mut folded = delta("a".repeat(FOLDED_OUTPUT_TAIL));
@@ -1274,7 +1275,7 @@ fn folding_command_output_keeps_only_its_tail_so_the_ring_frees_room() {
     // Another call's output, or the model's text, is never folded into it.
     let other = AgentEvent::ToolOutputDelta {
         call_id: "c2".into(),
-        stream: crate::agent::tools::OutputStream::Stdout,
+        stream: spanbay_model::agent::tools::OutputStream::Stdout,
         text: "x".into(),
     };
     assert!(!merge_events(&mut folded, &other, false));

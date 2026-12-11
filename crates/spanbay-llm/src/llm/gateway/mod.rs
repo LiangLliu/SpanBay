@@ -67,10 +67,12 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
 
-use crate::llm::events::LlmEvent;
-use crate::llm::runtime::{LlmRuntime, now_ms};
 use spanbay_base::error::AppError;
+use spanbay_base::time::now_ms;
 use spanbay_model::settings::AiGatewaySettings;
+
+use crate::llm::events::LlmEvent;
+use crate::llm::runtime::LlmRuntime;
 
 use lan::LanNames;
 use server::{Control, Shared};

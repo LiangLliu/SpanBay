@@ -18,6 +18,7 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::gateway::GatewayState;
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::clipboard;
 
 use crate::bridge::spawn_blocking_into;
@@ -166,10 +167,8 @@ impl AboutSettingsView {
 
     fn render_identity_card(&self, lang: Language, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let version_line = crate::ui::Tr(lang)
-            .settings()
-            .about_version(APP_VERSION, BUILD_DATE);
-        let licence_line = crate::ui::Tr(lang).settings().about_licence().to_owned();
+        let version_line = Tr(lang).settings().about_version(APP_VERSION, BUILD_DATE);
+        let licence_line = Tr(lang).settings().about_licence().to_owned();
         let release_notes = self
             .snapshot
             .as_ref()
@@ -238,7 +237,7 @@ impl AboutSettingsView {
 
         if cfg!(debug_assertions) {
             title_row = title_row.child(badge(
-                crate::ui::Tr(lang).settings().about_dev().to_owned(),
+                Tr(lang).settings().about_dev().to_owned(),
                 Tone::Warning,
                 cx,
             ));

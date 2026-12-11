@@ -22,6 +22,8 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::HistoryFilter;
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -34,8 +36,7 @@ pub use state::{HistoryHandoff, HistoryView};
 
 impl HistoryView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let ph = crate::ui::tr(cx).history().search_placeholder();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
@@ -97,7 +98,7 @@ impl HistoryView {
         settings: &spanbay_desktop::core::model::settings::Settings,
         cx: &mut Context<Self>,
     ) {
-        self.lang = crate::ui::resolve_language(settings.general.language);
+        self.lang = resolve_language(settings.general.language);
         self.history_retention = settings.data.history_retention;
         let spaces = settings.editor.tab_size;
         self.body_viewer
@@ -221,7 +222,7 @@ impl Render for HistoryView {
                 .text_sm()
                 .text_color(to_hsla(p.ink))
                 .child(
-                    crate::ui::Tr(self.lang)
+                    Tr(self.lang)
                         .history()
                         .history_permanently_clear_matching_history_entries(count),
                 )
@@ -229,28 +230,24 @@ impl Render for HistoryView {
             let footer = h_row()
                 .gap(px(8.0))
                 .child(
-                    btn_secondary(
-                        "hist-clr-cancel",
-                        crate::ui::Tr(self.lang).common().cancel(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
+                    btn_secondary("hist-clr-cancel", Tr(self.lang).common().cancel()).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.active_modal = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(
                     btn_danger(
                         "hist-clr-confirm",
-                        crate::ui::Tr(self.lang).history().history_clear_history(),
+                        Tr(self.lang).history().history_clear_history(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.clear_filtered(cx))),
                 )
                 .into_any_element();
             root = root.child(toned_modal_dialog(
                 "hist-clear-modal",
-                crate::ui::Tr(self.lang)
-                    .history()
-                    .history_clear_filtered_history(),
+                Tr(self.lang).history().history_clear_filtered_history(),
                 Some(Tone::Danger),
                 440.0,
                 body,

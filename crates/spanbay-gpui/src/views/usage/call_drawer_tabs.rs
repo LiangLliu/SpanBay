@@ -2,6 +2,7 @@
 
 use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use spanbay_desktop::core::llm::capture::MergedReply;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::time::format_local_datetime;
 
 use crate::ui::{
@@ -30,20 +31,18 @@ pub fn render_overview_section(
             .p(px(12.0))
             .gap(px(5.0))
             .child(section_header(
-                crate::ui::Tr(sheet.lang)
-                    .usage()
-                    .usage_call_drawer_tabs_summary(),
+                Tr(sheet.lang).usage().usage_call_drawer_tabs_summary(),
                 None,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(sheet.lang).usage().log_col_time(),
+                Tr(sheet.lang).usage().log_col_time(),
                 format_local_datetime(e.ts_ms),
                 120.0,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(sheet.lang)
+                Tr(sheet.lang)
                     .usage()
                     .usage_call_drawer_tabs_provider_upstream(),
                 format!(
@@ -55,7 +54,7 @@ pub fn render_overview_section(
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(sheet.lang).usage().log_more_protocol(),
+                Tr(sheet.lang).usage().log_more_protocol(),
                 format!(
                     "{} → {}{}",
                     e.protocol_in,
@@ -66,7 +65,7 @@ pub fn render_overview_section(
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(sheet.lang).usage().log_col_latency(),
+                Tr(sheet.lang).usage().log_col_latency(),
                 format!(
                     "TTFT {} · Total {}",
                     e.ttft_ms.map_or_else(|| "—".to_owned(), fmt_latency),
@@ -88,7 +87,7 @@ pub fn render_overview_section(
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(sheet.lang).usage().usage_breakdown_cost(),
+                Tr(sheet.lang).usage().usage_breakdown_cost(),
                 format!(
                     "{cost} ({})",
                     e.price_basis.as_deref().unwrap_or(&e.cost_currency)
@@ -101,7 +100,7 @@ pub fn render_overview_section(
         && !arr.is_empty()
     {
         let mut att_card = card(cx).p(px(12.0)).gap(px(5.0)).child(section_header(
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_attempts_chain(),
             Some(badge(arr.len().to_string(), Tone::Neutral, cx).into_any_element()),
@@ -118,7 +117,7 @@ pub fn render_overview_section(
 pub fn render_reply_section(sheet: &CallDetailSheet, cx: &Context<CallDetailSheet>) -> AnyElement {
     let Some(reply) = &sheet.detail.merged_reply else {
         return empty_inline(
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_no_captured_reply_for_this(),
             None,
@@ -129,9 +128,7 @@ pub fn render_reply_section(sheet: &CallDetailSheet, cx: &Context<CallDetailShee
     };
     render_merged_reply_card(
         sheet,
-        crate::ui::Tr(sheet.lang)
-            .usage()
-            .usage_call_drawer_tabs_client_reply(),
+        Tr(sheet.lang).usage().usage_call_drawer_tabs_client_reply(),
         reply,
         cx,
     )
@@ -153,11 +150,10 @@ fn render_merged_reply_card(
             v_col()
                 .gap(px(4.0))
                 .child(
-                    div().text_xs().text_color(to_hsla(p.muted)).child(
-                        crate::ui::Tr(sheet.lang)
-                            .usage()
-                            .usage_call_drawer_tabs_reasoning(),
-                    ),
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.muted))
+                        .child(Tr(sheet.lang).usage().usage_call_drawer_tabs_reasoning()),
                 )
                 .child(
                     div()
@@ -202,7 +198,7 @@ pub fn render_payloads_section(
 ) -> AnyElement {
     let Some(cap) = &sheet.detail.capture else {
         return empty_inline(
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_capture_was_off_or_deleted(),
             None,
@@ -212,16 +208,14 @@ pub fn render_payloads_section(
         .into_any_element();
     };
     let mut col = v_col().w_full().gap(px(10.0)).child(kv_line(
-        crate::ui::Tr(sheet.lang)
-            .usage()
-            .usage_call_drawer_tabs_upstream_url(),
+        Tr(sheet.lang).usage().usage_call_drawer_tabs_upstream_url(),
         cap.upstream_url.clone(),
         110.0,
         cx,
     ));
     if !cap.translation_notes.is_empty() {
         let mut n_card = card(cx).p(px(10.0)).gap(px(4.0)).child(section_header(
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_translation_notes(),
             None,
@@ -244,19 +238,19 @@ pub fn render_payloads_section(
     }
     for (idx, (title, body_opt)) in [
         (
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_client_request_body(),
             &cap.client_req_body,
         ),
         (
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_upstream_request_body(),
             &cap.upstream_req_body,
         ),
         (
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_response_body(),
             &cap.client_resp_body,
@@ -292,7 +286,7 @@ pub fn render_frames_section(sheet: &CallDetailSheet, cx: &Context<CallDetailShe
         .and_then(|c| c.client_frames.as_ref().or(c.upstream_frames.as_ref()));
     let Some(frames) = frames else {
         return empty_inline(
-            crate::ui::Tr(sheet.lang)
+            Tr(sheet.lang)
                 .usage()
                 .usage_call_drawer_tabs_no_sse_frames_captured(),
             None,

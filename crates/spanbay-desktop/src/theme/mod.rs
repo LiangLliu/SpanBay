@@ -82,7 +82,7 @@ impl PaletteId {
     }
 
     #[must_use]
-    pub const fn label(self, lang: crate::core::model::settings::Language) -> &'static str {
+    pub const fn label(self, lang: spanbay_core::model::settings::Language) -> &'static str {
         let s = crate::i18n::tr(lang).settings();
         match self {
             Self::Slate => s.palette_slate_name(),

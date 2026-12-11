@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
+use spanbay_model::events::{EventSink, StreamCoalescer};
+
 use super::types::AiRunEvent;
 use crate::llm::adapters::{ChatCodec, StreamDecoder};
 use crate::llm::capture::FrameRecorder;
@@ -18,7 +20,6 @@ use crate::llm::hub::{HubEvent, HubFinish};
 use crate::llm::safe_http::SafeTransportError;
 use crate::llm::safe_http::stream::SafeStream;
 use crate::llm::sse::{SseEvent, SseParser};
-use spanbay_model::events::{EventSink, StreamCoalescer};
 
 /// How reading ended.
 #[derive(Debug, Clone, PartialEq, Eq)]

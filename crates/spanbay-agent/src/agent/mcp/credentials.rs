@@ -10,9 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use super::McpTransportConfig;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SecretHint, SecretRef, SecretStore, resolve_placeholders};
+use spanbay_model::agent::mcp::McpTransportConfig;
 use spanbay_model::variables::{
     VariableScopes, contains_global_ref, extract_global_refs, resolve_global_template,
 };
@@ -321,8 +321,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use super::*;
     use spanbay_base::secrets::{SecretHint, mask_secret_hint};
+
+    use super::*;
 
     #[derive(Default)]
     struct MapStore(Mutex<HashMap<String, String>>);

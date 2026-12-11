@@ -2,9 +2,12 @@
 //! native anchored workspace popover, `⌘K` quick jump, 2-pillar navigation (API Workspace +
 //! Shared AI) with live status badges, and Running Work / Gateway / Settings footer.
 
+use spanbay_desktop::shortcuts::shortcut_label;
+use spanbay_desktop::state::NavModule;
+
 use super::AppShell;
 use super::sidebar_popovers::{render_running_work_popover, render_workspace_popover};
-use crate::app::actions::{current_shortcut_os, shortcut_label};
+use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_row, palette,
     section_heading, status_indicator, text_tooltip, to_hsla, tr, v_col,
@@ -13,7 +16,6 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::state::NavModule;
 
 fn module_icon(module: NavModule) -> UiIcon {
     match module {

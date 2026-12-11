@@ -25,9 +25,9 @@ mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use cookies::save_cookie_jar_entry;
 pub use cookies::{
-    COOKIE_MAX_BYTES, delete_cookie_jar_entries, delete_expired_cookie_jar_entries,
-    import_cookie_jar_entries, list_cookie_jar, restore_cookie_jar_entries,
-    save_cookie_jar_entries, update_cookie_jar_entry_flags, update_cookie_jar_entry_value,
+    delete_cookie_jar_entries, delete_expired_cookie_jar_entries, import_cookie_jar_entries,
+    list_cookie_jar, restore_cookie_jar_entries, save_cookie_jar_entries,
+    update_cookie_jar_entry_flags, update_cookie_jar_entry_value,
 };
 pub use data_usage::{
     CaptureUsage, ChatUsage, ClearableAttachment, attachment_count, capture_usage, chat_usage,

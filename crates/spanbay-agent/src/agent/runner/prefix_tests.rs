@@ -6,15 +6,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::fakes::{FakeBackend, FakeHost, ManualClock, call_turn, says, text_turn};
-use super::{CompactionPolicy, ModelInfo, RunInput, Verdict, run_agent};
-use crate::agent::model::{AgentEvent, AgentRole, AgentStopReason};
-use crate::agent::tools::{ToolClass, ToolSource, ToolSpec};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::capabilities::{CapabilitySource, CapabilityState};
 use spanbay_llm::llm::client::ChatTarget;
 use spanbay_llm::llm::hub::{CacheBreakpoint, HubRequest};
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::{AgentEvent, AgentRole, AgentStopReason};
+
+use super::fakes::{FakeBackend, FakeHost, ManualClock, call_turn, says, text_turn};
+use super::{CompactionPolicy, ModelInfo, RunInput, Verdict, run_agent};
+use crate::agent::tools::ToolSpec;
 
 fn input(prompt_cache: Option<&str>) -> RunInput {
     let mut model = ModelInfo::default();

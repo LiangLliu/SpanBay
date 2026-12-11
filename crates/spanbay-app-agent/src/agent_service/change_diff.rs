@@ -10,11 +10,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::model::FileChange;
 use spanbay_agent::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::FileChange;
 use spanbay_store::agent;
 
 use super::attachments::agent_blob_read_impl;
@@ -198,9 +198,10 @@ pub fn agent_change_net_diff_impl(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_model::agent::{AgentSessionInput, FileChangeKind, FileChangeStatus};
+
     use super::*;
     use crate::agent_service::{agent_blob_put_impl, agent_session_create_impl};
-    use spanbay_agent::agent::model::{AgentSessionInput, FileChangeKind, FileChangeStatus};
 
     struct Fixture {
         state: AppState,

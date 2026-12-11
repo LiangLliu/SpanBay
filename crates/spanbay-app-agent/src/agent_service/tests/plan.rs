@@ -4,11 +4,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use spanbay_agent::agent::model::{AgentEvent, AgentRunStatus, GateOutcomeDto, HumanGateBody};
 use spanbay_agent::agent::tools::submit_plan::{
     PLAN_APPROVED_RESULT, PLAN_REVISE_RESULT, SUBMIT_PLAN,
 };
 use spanbay_llm::llm::hub::text_of;
+use spanbay_model::agent::{AgentEvent, AgentRunStatus, GateOutcomeDto, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
@@ -174,8 +174,9 @@ async fn writing_instead_of_approving_keeps_the_run_planning() {
 
 #[test]
 fn a_plan_nobody_answered_reads_timed_out_on_its_first_line_and_ends_the_run() {
-    use super::super::host::plan_answer;
     use spanbay_agent::agent::gate::GateOutcome;
+
+    use super::super::host::plan_answer;
     let (text, resolved, ends) = plan_answer(GateOutcome::TimedOut);
     assert!(
         text.starts_with("{\"plan\":{\"outcome\":\"timed_out\"}}\n"),
@@ -191,8 +192,9 @@ fn a_plan_nobody_answered_reads_timed_out_on_its_first_line_and_ends_the_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn structured_task_graph_plan_persists_on_approval_and_supports_node_recovery() {
+    use spanbay_model::agent::{AgentTodoStatus, NodeRecoveryAction};
+
     use super::super::{agent_run_topology_impl, agent_task_node_recover_impl};
-    use spanbay_agent::agent::model::{AgentTodoStatus, NodeRecoveryAction};
 
     fn graph_planner(_: usize, request: &Recorded) -> Reply {
         if offers(request, SUBMIT_PLAN) && !has_tool_result(request) {

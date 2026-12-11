@@ -19,7 +19,7 @@ use spanbay_model::{
 };
 use spanbay_store::workspace;
 
-use super::AppState;
+use spanbay_app_state::AppState;
 
 /// A saved request that uses an unresolved token: enough to list it without a second lookup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

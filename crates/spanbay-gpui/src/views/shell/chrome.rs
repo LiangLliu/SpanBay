@@ -4,9 +4,10 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{NavModule, ToastKind, UtilityDialog};
 
-use crate::app::actions::{contexts, current_shortcut_os};
+use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     Disableable as _, StatusShape, Tone, UiIcon, btn_icon, btn_primary, btn_secondary,
     dismissible_banner, h_row, icon_xs, modal_dialog, palette, status_indicator, text_input,

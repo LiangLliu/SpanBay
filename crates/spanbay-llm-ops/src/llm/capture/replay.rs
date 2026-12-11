@@ -4,10 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_llm_domain::llm::capture_record::CapturedExchange;
 use spanbay_model::wire::Protocol;
 
 use super::bound::ELISION_PREFIX;
-use super::model::{CapturedExchange, RowFacts};
+use super::model::RowFacts;
 use super::redact::count_markers;
 use super::stored::{
     CUT_WARNING, NO_BODY, StoredBody, bare_url, client_body, gateway_path, gateway_url,

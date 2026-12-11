@@ -31,16 +31,13 @@ mod voapi;
 
 pub use adapter_id::AdapterId;
 pub use error::BalanceError;
-pub(crate) use spanbay_llm_domain::llm::balance_state::{
-    BalanceAlt, BalanceReport, BalanceScope, BalanceUnit, BalanceWindow,
-};
 // Named by the tests through the module.
 pub use policy::{
     BalanceThrottle, RefreshInput, RefreshTrigger, StoredBalanceMerge, ThrottleVerdict, refresh_due,
 };
 pub use select::{query_balance, select_adapter};
 #[cfg(test)]
-pub(crate) use spanbay_llm_domain::llm::balance_state::{
+use spanbay_llm_domain::llm::balance_state::{
     BalanceAuth, BalanceErrorKind, CustomBalanceQuery, CustomHeaderRef, Evidence, ResolvedHeaders,
     UnitName,
 };

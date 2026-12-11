@@ -5,6 +5,7 @@ use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::probe::listing::{ModelKind, Presence};
 use spanbay_desktop::core::llm::wire::AuthStyle;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     UiIcon, btn_ghost, btn_icon, btn_primary, btn_secondary, card, filter_chip, h_row, icon_xs,
@@ -41,7 +42,7 @@ pub fn render_models_tab(
         .collect();
     let mut latest_probe: std::collections::HashMap<
         &str,
-        &spanbay_desktop::core::llm::store::ProbeResult,
+        &spanbay_desktop::core::llm::probe::ProbeResult,
     > = std::collections::HashMap::new();
     for res in &view.probe_results {
         if !prov_key_ids.contains(res.key_id.as_str()) {
@@ -64,8 +65,7 @@ pub fn render_models_tab(
         .iter()
         .copied()
         .filter(|m| {
-            if !query.is_empty() && !crate::ui::contains_case_insensitive(&m.model.model_id, query)
-            {
+            if !query.is_empty() && !contains_case_insensitive(&m.model.model_id, query) {
                 return false;
             }
             match view.model_filter {

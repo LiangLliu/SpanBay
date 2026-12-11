@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use spanbay_base::error::AppError;
 
-use crate::app::current_time_ms;
+use spanbay_base::time;
 
 /// Default quiet window before an automatic config export fires.
 pub const AUTO_EXPORT_DEBOUNCE: Duration = Duration::from_secs(2);
@@ -76,7 +76,7 @@ impl AutoExporter {
                         let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
                         match outcome {
                             Ok(true) => {
-                                log.last_export_at_ms = Some(current_time_ms());
+                                log.last_export_at_ms = Some(time::now_ms());
                                 log.last_error = None;
                             }
                             Ok(false) => {}

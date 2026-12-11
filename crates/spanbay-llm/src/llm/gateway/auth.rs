@@ -13,11 +13,16 @@ use std::time::{Duration, Instant};
 
 use hyper::Response;
 use spanbay_base::error::AppError;
+use spanbay_base::time::now_ms;
 use spanbay_store::write;
 
-use crate::llm::runtime::{LlmRuntime, now_ms};
-use crate::llm::store::{self, GatewayClient, TokenLookup};
+use crate::llm::records;
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::wire::Protocol;
+use crate::llm::{
+    records::{GatewayClient, TokenLookup},
+    store,
+};
 
 use super::errors::{Refusal, error_response};
 use super::limiter::Verdict;
@@ -90,7 +95,7 @@ pub(super) struct TouchBook(Mutex<HashMap<String, Instant>>);
 impl TouchBook {
     /// Whether `client_id` is due for a write now (and records that it is being written).
     fn due(&self, client_id: &str, now: Instant) -> bool {
-        const EVERY: Duration = Duration::from_millis(store::TOUCH_INTERVAL_MS.unsigned_abs());
+        const EVERY: Duration = Duration::from_millis(records::TOUCH_INTERVAL_MS.unsigned_abs());
         let mut book = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         match book.get(client_id) {
             Some(at) if now.saturating_duration_since(*at) < EVERY => false,
@@ -223,7 +228,7 @@ pub(super) async fn authorize(
         PresentedToken::Missing => Ok(Err(Reason::Missing)),
         PresentedToken::Malformed => Ok(Err(Reason::Unknown)),
         PresentedToken::Token(token) => context.llm.client_hashes().await.map(|hashes| {
-            match store::match_token(&hashes, token) {
+            match records::match_token(&hashes, token) {
                 TokenLookup::Active(client) => Ok(client),
                 TokenLookup::Revoked => Err(Reason::Revoked),
                 TokenLookup::Unknown => Err(Reason::Unknown),

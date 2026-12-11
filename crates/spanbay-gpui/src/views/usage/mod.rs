@@ -26,8 +26,10 @@ use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::app::{current_time_ms, settings_get_impl};
 use spanbay_desktop::core::llm::usage::UsageSource;
+use spanbay_desktop::core::{app::settings_get_impl, time};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::time::format_local_time;
 
 use crate::bridge::runtime;
@@ -55,7 +57,7 @@ impl UsageView {
         );
 
         let mut view = Self {
-            lang: crate::ui::resolve_language(settings.general.language),
+            lang: resolve_language(settings.general.language),
             active_tab: UsageViewTab::Overview,
             range: RangePreset::Day7,
             scope_provider_id: None,
@@ -90,7 +92,7 @@ impl UsageView {
             breakdown_page: 0,
             capture_stats: None,
             retention_days: settings.ai.providers.usage_retention_days,
-            updated_at_ms: current_time_ms(),
+            updated_at_ms: time::now_ms(),
             active_modal: None,
             status_msg: None,
             pending_open_call_id: None,
@@ -233,12 +235,7 @@ impl Render for UsageView {
             .scope_provider_id
             .as_deref()
             .map(|id| self.provider_name(id))
-            .unwrap_or_else(|| {
-                crate::ui::Tr(self.lang)
-                    .usage()
-                    .usage_usage_all_providers()
-                    .to_owned()
-            });
+            .unwrap_or_else(|| Tr(self.lang).usage().usage_usage_all_providers().to_owned());
 
         let tabs = tab_bar_underline("usage-view-tabs")
             .selected_index(self.active_tab.index())
@@ -246,9 +243,7 @@ impl Render for UsageView {
                 this.active_tab = UsageViewTab::from_index(*idx);
                 cx.notify();
             }))
-            .child(tab_item(
-                crate::ui::Tr(self.lang).usage().usage_usage_overview(),
-            ))
+            .child(tab_item(Tr(self.lang).usage().usage_usage_overview()))
             .child(tab_item(
                 crate::ui::tr(cx)
                     .usage()
@@ -283,14 +278,14 @@ impl Render for UsageView {
                             .child(updated_lbl),
                     )
                     .child(
-                        btn_ghost("usage-refresh", crate::ui::Tr(self.lang).common().refresh())
+                        btn_ghost("usage-refresh", Tr(self.lang).common().refresh())
                             .icon(icon_xs(UiIcon::Refresh))
                             .on_click(cx.listener(|this, _, _, cx| this.reload_all(cx))),
                     )
                     .child(
                         btn_secondary(
                             "usage-export-csv",
-                            crate::ui::Tr(self.lang).usage().usage_usage_export_csv(),
+                            Tr(self.lang).usage().usage_usage_export_csv(),
                         )
                         .icon(icon_xs(UiIcon::Download))
                         .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
@@ -304,7 +299,7 @@ impl Render for UsageView {
             Some(UsageSource::Api) => 3,
             Some(UsageSource::Probe) => 4,
         };
-        let u_tr = crate::ui::Tr(self.lang).usage();
+        let u_tr = Tr(self.lang).usage();
         let src_seg = tab_bar_segmented("usage-source-seg")
             .selected_index(src_idx)
             .child(tab_item(u_tr.usage_overview_source_seg_all()))
@@ -391,9 +386,7 @@ impl Render for UsageView {
             };
             let (title, body_txt, confirm_id, is_logs) = match modal {
                 UsageModal::ClearLogs { count } => (
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_usage_clear_call_logs(),
+                    Tr(self.lang).usage().usage_usage_clear_call_logs(),
                     crate::ui::tr(cx)
                         .usage()
                         .usage_usage_permanently_delete_matching_call_log(count),
@@ -401,9 +394,7 @@ impl Render for UsageView {
                     true,
                 ),
                 UsageModal::ClearCaptures { stats } => (
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_usage_delete_stored_captures(),
+                    Tr(self.lang).usage().usage_usage_delete_stored_captures(),
                     crate::ui::tr(cx)
                         .usage()
                         .usage_usage_delete_captured_exchange_s_kb(stats.count, stats.bytes / 1024),
@@ -416,32 +407,27 @@ impl Render for UsageView {
                 .text_color(to_hsla(p.ink))
                 .child(body_txt)
                 .into_any_element();
-            let footer = h_row()
-                .gap(px(8.0))
-                .child(
-                    btn_secondary(
-                        "usage-modal-cancel",
-                        crate::ui::Tr(self.lang).common().cancel(),
+            let footer =
+                h_row()
+                    .gap(px(8.0))
+                    .child(
+                        btn_secondary("usage-modal-cancel", Tr(self.lang).common().cancel())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_modal = None;
+                                cx.notify();
+                            })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_modal = None;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    btn_danger(
-                        confirm_id,
-                        crate::ui::Tr(self.lang).usage().usage_usage_delete(),
+                    .child(
+                        btn_danger(confirm_id, Tr(self.lang).usage().usage_usage_delete())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if is_logs {
+                                    this.confirm_clear_logs(cx);
+                                } else {
+                                    this.confirm_clear_captures(cx);
+                                }
+                            })),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if is_logs {
-                            this.confirm_clear_logs(cx);
-                        } else {
-                            this.confirm_clear_captures(cx);
-                        }
-                    })),
-                )
-                .into_any_element();
+                    .into_any_element();
             root = root.child(toned_modal_dialog(
                 "usage-confirm-modal",
                 title,

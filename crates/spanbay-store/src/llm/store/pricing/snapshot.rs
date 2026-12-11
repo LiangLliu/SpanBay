@@ -4,13 +4,15 @@ use std::collections::HashMap;
 
 use rusqlite::Connection;
 
-use super::{KEYED_ALL, KeyedPricing, list_aliases, list_provider_pricing, read_keyed};
-use crate::StorageError;
-use crate::llm::catalog::{self, CatalogIndex, ModelOffers};
-use crate::llm::store::{Provider, list_models, list_providers};
+use spanbay_llm_domain::llm::providers::Provider;
 use spanbay_model::model_catalog::{
     ModelCatalogFamily, ModelCatalogQuery, ModelCatalogRow, UNLISTED_PREFIX,
 };
+
+use super::{KEYED_ALL, KeyedPricing, list_aliases, list_provider_pricing, read_keyed};
+use crate::StorageError;
+use crate::llm::catalog::{self, CatalogIndex, ModelOffers};
+use crate::llm::store::{list_models, list_providers};
 
 /// Most offer rows a model detail view lists.
 const DETAIL_OFFER_LIMIT: u32 = 500;

@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_model::ai_request::{AiRequestConfig, RequestMode};
 use spanbay_model::items::MockRoute;
 use spanbay_model::models::RequestExample;
-pub use spanbay_model::runner_item::{CollectionRunStatus, CollectionRunSummary, RunnerItem};
+use spanbay_model::runner_item::RunnerItem;
 use spanbay_model::{
     Assertion, AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, MockServer, NetworkOptions,
     ProtocolKind, RequestBody,
@@ -20,7 +21,6 @@ use spanbay_model::{
 use spanbay_workbench::mock::MockLiveBucket;
 
 use super::environment_service::effective_variable_id;
-use super::factory_service::prefixed_uuid_id;
 
 /// Input of `environment_save`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,7 +141,7 @@ impl EnvironmentVariableInput {
         variable.id = match (matched, given_id) {
             (Some(matched), _) if !matched.id.is_empty() => matched.id.clone(),
             (_, Some(id)) => id.to_owned(),
-            (_, None) => prefixed_uuid_id("var"),
+            (_, None) => prefixed_uuid("var"),
         };
         Ok(variable)
     }
@@ -357,7 +357,7 @@ pub struct PostmanImportResult {
     /// it was (and the replaced collections); `commit_delete_undo` once the undo is no longer
     /// offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undo_token: Option<super::undo_store::UndoToken>,
+    pub undo_token: Option<spanbay_app_state::undo_store::UndoToken>,
 }
 
 /// Live status of one mock server.

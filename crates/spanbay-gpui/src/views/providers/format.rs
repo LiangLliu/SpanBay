@@ -1,14 +1,15 @@
 //! Pure formatting and semantic-label helpers for the Providers, Gateway & Test Bench views.
 
-use spanbay_desktop::core::app::{EffectivePriceState, current_time_ms};
 use spanbay_desktop::core::client_config::{ClientStatus, Drift};
 use spanbay_desktop::core::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
+use spanbay_desktop::core::llm::records::ProviderKey;
 use spanbay_desktop::core::llm::router::RuleStatus;
 use spanbay_desktop::core::llm::status::{ProviderStatus, ReasonCode, StatusReason};
-use spanbay_desktop::core::llm::store::ProviderKey;
 use spanbay_desktop::core::llm::wire::{AuthStyle, GatewayFamily, Protocol, ReasoningStyle};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::core::{llm::price_book::EffectivePriceState, time};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{StatusShape, Tone, currency_symbol};
 
@@ -34,7 +35,7 @@ pub const fn provider_status_tone(status: ProviderStatus) -> Tone {
 
 #[must_use]
 pub const fn provider_status_label(status: ProviderStatus, lang: Language) -> &'static str {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match status {
         ProviderStatus::Healthy => p.prov_fmt_status_healthy(),
         ProviderStatus::NeedsAttention => p.prov_fmt_status_attention(),
@@ -46,7 +47,7 @@ pub const fn provider_status_label(status: ProviderStatus, lang: Language) -> &'
 
 #[must_use]
 pub fn format_reason(reason: &StatusReason, lang: Language) -> String {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     let get = |k: &str| reason.params.get(k).copied().unwrap_or(0);
     match reason.code {
         ReasonCode::NoKey => p.prov_fmt_reason_no_key().into(),
@@ -74,17 +75,13 @@ pub fn format_reason(reason: &StatusReason, lang: Language) -> String {
 #[must_use]
 pub const fn format_protocol(proto: Protocol, lang: Language) -> &'static str {
     match proto {
-        Protocol::OpenaiChat => crate::ui::Tr(lang).providers().prov_format_openai_chat(),
+        Protocol::OpenaiChat => Tr(lang).providers().prov_format_openai_chat(),
         Protocol::OpenaiResponses => "Responses",
         Protocol::AnthropicMessages => "Messages",
         Protocol::Gemini => "Gemini",
         Protocol::Embeddings => "Embeddings",
-        Protocol::DecisionSystemone => crate::ui::Tr(lang)
-            .providers()
-            .prov_format_decision_systemone(),
-        Protocol::DecisionOpenai => crate::ui::Tr(lang)
-            .providers()
-            .prov_format_decision_openai(),
+        Protocol::DecisionSystemone => Tr(lang).providers().prov_format_decision_systemone(),
+        Protocol::DecisionOpenai => Tr(lang).providers().prov_format_decision_openai(),
     }
 }
 
@@ -95,13 +92,13 @@ pub const fn format_auth(auth: AuthStyle, lang: Language) -> &'static str {
         AuthStyle::XApiKey => "x-api-key",
         AuthStyle::XGoogApiKey => "x-goog-api-key",
         AuthStyle::RawAuthorization => "Raw Authorization",
-        AuthStyle::None => crate::ui::Tr(lang).providers().prov_format_none(),
+        AuthStyle::None => Tr(lang).providers().prov_format_none(),
     }
 }
 
 #[must_use]
 pub const fn format_reasoning_style(style: ReasoningStyle, lang: Language) -> &'static str {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match style {
         ReasoningStyle::ReasoningEffort => p.prov_fmt_reasoning_effort(),
         ReasoningStyle::ReasoningObject => p.prov_fmt_reasoning_object(),
@@ -117,7 +114,7 @@ pub const fn format_reasoning_style(style: ReasoningStyle, lang: Language) -> &'
 #[must_use]
 pub const fn format_family(family: GatewayFamily, lang: Language) -> &'static str {
     match family {
-        GatewayFamily::Official => crate::ui::Tr(lang).providers().sniff_picker_official(),
+        GatewayFamily::Official => Tr(lang).providers().sniff_picker_official(),
         GatewayFamily::NewApi => "new-api",
         GatewayFamily::OneApi => "one-api",
         GatewayFamily::Veloera => "Veloera",
@@ -135,22 +132,17 @@ pub const fn format_family(family: GatewayFamily, lang: Language) -> &'static st
         GatewayFamily::LlamaCpp => "llama.cpp",
         GatewayFamily::Sglang => "SGLang",
         GatewayFamily::LocalAi => "LocalAI",
-        GatewayFamily::UnknownCompatible => {
-            crate::ui::Tr(lang).providers().prov_format_compatible()
-        }
+        GatewayFamily::UnknownCompatible => Tr(lang).providers().prov_format_compatible(),
     }
 }
 
 #[must_use]
 pub fn format_balance_report(rep: &BalanceReport, lang: Language) -> String {
     if !rep.supported {
-        return crate::ui::Tr(lang)
-            .providers()
-            .prov_format_no_balance_api()
-            .into();
+        return Tr(lang).providers().prov_format_no_balance_api().into();
     }
     match rep.unit {
-        BalanceUnit::Unlimited => crate::ui::Tr(lang).providers().prov_bal_unlimited().into(),
+        BalanceUnit::Unlimited => Tr(lang).providers().prov_bal_unlimited().into(),
         BalanceUnit::Usd => rep
             .remaining
             .map_or_else(|| "—".into(), |v| format!("${v:.2}")),
@@ -161,9 +153,7 @@ pub fn format_balance_report(rep: &BalanceReport, lang: Language) -> String {
             if let Some(usd) = rep.remaining_usd {
                 format!("${usd:.2}")
             } else if let Some(rem) = rep.remaining {
-                crate::ui::Tr(lang)
-                    .providers()
-                    .prov_format_quota(format!("{rem:.0}"))
+                Tr(lang).providers().prov_format_quota(format!("{rem:.0}"))
             } else {
                 "—".into()
             }
@@ -174,12 +164,7 @@ pub fn format_balance_report(rep: &BalanceReport, lang: Language) -> String {
                 .map_or_else(|| "—".into(), |v| format!("{v:.2} {lbl}").trim().to_owned())
         }
         BalanceUnit::Unsupported => rep.remaining.map_or_else(
-            || {
-                crate::ui::Tr(lang)
-                    .providers()
-                    .prov_format_unknown_unit()
-                    .into()
-            },
+            || Tr(lang).providers().prov_format_unknown_unit().into(),
             |v| format!("{v:.2}"),
         ),
     }
@@ -192,12 +177,7 @@ pub fn provider_best_balance(
     lang: Language,
 ) -> Option<String> {
     if category == "local" {
-        return Some(
-            crate::ui::Tr(lang)
-                .providers()
-                .prov_format_local_free()
-                .into(),
-        );
+        return Some(Tr(lang).providers().prov_format_local_free().into());
     }
     let best = keys
         .iter()
@@ -207,7 +187,7 @@ pub fn provider_best_balance(
     best.map(|r| {
         let val = format_balance_report(r, lang);
         if r.scope == BalanceScope::Key && r.unit != BalanceUnit::Unlimited {
-            crate::ui::Tr(lang).providers().prov_format_key(val)
+            Tr(lang).providers().prov_format_key(val)
         } else {
             val
         }
@@ -217,11 +197,11 @@ pub fn provider_best_balance(
 #[must_use]
 pub fn format_price_state(state: Option<&EffectivePriceState>, lang: Language) -> String {
     match state {
-        Some(EffectivePriceState::Free) => crate::ui::Tr(lang).common().free().into(),
+        Some(EffectivePriceState::Free) => Tr(lang).common().free().into(),
         Some(EffectivePriceState::Known(view)) => {
             let sym = currency_symbol(&view.price.currency);
             if let Some(per_call) = view.price.per_call {
-                crate::ui::Tr(lang)
+                Tr(lang)
                     .providers()
                     .prov_format_call(sym, format!("{per_call:.3}"))
             } else {
@@ -240,32 +220,32 @@ pub fn format_relative_time(ts_ms: i64, lang: Language) -> String {
     if ts_ms <= 0 {
         return "—".into();
     }
-    let delta_s = ((current_time_ms() - ts_ms).max(0)) / 1000;
+    let delta_s = ((time::now_ms() - ts_ms).max(0)) / 1000;
     if delta_s < 45 {
-        crate::ui::Tr(lang).common().time_just_now().into()
+        Tr(lang).common().time_just_now().into()
     } else if delta_s < 3600 {
         let m = (delta_s / 60).max(1);
-        crate::ui::Tr(lang).providers().prov_format_m_ago(m)
+        Tr(lang).providers().prov_format_m_ago(m)
     } else if delta_s < 86_400 {
         let h = delta_s / 3600;
-        crate::ui::Tr(lang).providers().prov_format_h_ago(h)
+        Tr(lang).providers().prov_format_h_ago(h)
     } else {
         let d = delta_s / 86_400;
-        crate::ui::Tr(lang).providers().prov_format_d_ago(d)
+        Tr(lang).providers().prov_format_d_ago(d)
     }
 }
 
 #[must_use]
 pub fn format_uptime(secs: u64, lang: Language) -> String {
     if secs < 60 {
-        crate::ui::Tr(lang).providers().prov_format_s(secs)
+        Tr(lang).providers().prov_format_s(secs)
     } else if secs < 3600 {
         let m = secs / 60;
-        crate::ui::Tr(lang).providers().prov_format_m(m)
+        Tr(lang).providers().prov_format_m(m)
     } else {
         let h = secs / 3600;
         let m = (secs % 3600) / 60;
-        crate::ui::Tr(lang).providers().prov_format_h_m(h, m)
+        Tr(lang).providers().prov_format_h_m(h, m)
     }
 }
 
@@ -275,7 +255,7 @@ pub const fn format_client_status(
     drift: &Drift,
     lang: Language,
 ) -> (&'static str, Tone) {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match status {
         ClientStatus::Verified { .. } => (p.gwa_gateway_writer_verified(), Tone::Success),
         ClientStatus::Configured => (p.connect_status_connected(), Tone::Success),
@@ -299,7 +279,7 @@ pub const fn format_client_status(
 
 #[must_use]
 pub const fn format_rule_status(status: RuleStatus, lang: Language) -> (&'static str, Tone) {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match status {
         RuleStatus::Ok => (p.gwa_rules_st_ok(), Tone::Success),
         RuleStatus::Disabled => (p.prov_status_disabled(), Tone::Neutral),
@@ -311,7 +291,7 @@ pub const fn format_rule_status(status: RuleStatus, lang: Language) -> (&'static
 
 #[must_use]
 pub const fn format_probe_status(status: ProbeStatus, lang: Language) -> (&'static str, Tone) {
-    let t = crate::ui::Tr(lang);
+    let t = Tr(lang);
     let p = t.providers();
     let c = t.common();
     match status {
@@ -329,7 +309,7 @@ pub const fn format_probe_status(status: ProbeStatus, lang: Language) -> (&'stat
 
 #[must_use]
 pub const fn format_probe_test(test: ProbeTest, lang: Language) -> &'static str {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match test {
         ProbeTest::Connectivity => p.prov_fmt_probe_connectivity(),
         ProbeTest::Auth => p.prov_fmt_probe_auth(),

@@ -5,6 +5,7 @@ use gpui_kit::{
     Window, div, px,
 };
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{ScrollableElement as _, palette, to_hsla, v_col};
@@ -16,64 +17,56 @@ use super::{
 
 pub(super) fn page_subtitle(section: SettingsSection, lang: Language) -> &'static str {
     match section {
-        SettingsSection::General => crate::ui::Tr(lang)
+        SettingsSection::General => Tr(lang)
             .settings()
             .dispatch_manage_interface_language_startup_session(),
-        SettingsSection::Appearance => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_configure_light_dark_mode_8(),
-        SettingsSection::Editor => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_configure_global_code_editor(),
-        SettingsSection::Shortcuts => crate::ui::Tr(lang)
+        SettingsSection::Appearance => Tr(lang).settings().dispatch_configure_light_dark_mode_8(),
+        SettingsSection::Editor => Tr(lang).settings().dispatch_configure_global_code_editor(),
+        SettingsSection::Shortcuts => Tr(lang)
             .settings()
             .dispatch_search_and_rebind_desktop_keyboard(),
-        SettingsSection::Requests => crate::ui::Tr(lang)
+        SettingsSection::Requests => Tr(lang)
             .settings()
             .dispatch_set_default_http_transport_limits(),
-        SettingsSection::Network => crate::ui::Tr(lang)
+        SettingsSection::Network => Tr(lang)
             .settings()
             .dispatch_configure_global_outbound_proxy_bypass(),
-        SettingsSection::Mock => crate::ui::Tr(lang)
+        SettingsSection::Mock => Tr(lang)
             .settings()
             .dispatch_configure_default_port_allocation_latency(),
-        SettingsSection::Data => crate::ui::Tr(lang)
+        SettingsSection::Data => Tr(lang)
             .settings()
             .dispatch_inspect_local_sqlite_storage_clear(),
-        SettingsSection::Agent => crate::ui::Tr(lang)
+        SettingsSection::Agent => Tr(lang)
             .settings()
             .dispatch_set_default_chat_model_reasoning(),
-        SettingsSection::Personalization => crate::ui::Tr(lang)
+        SettingsSection::Personalization => Tr(lang)
             .settings()
             .dispatch_provide_global_personal_preferences_append(),
-        SettingsSection::Memory => crate::ui::Tr(lang)
+        SettingsSection::Memory => Tr(lang)
             .settings()
             .dispatch_manage_folders_trusted_to_load(),
-        SettingsSection::Subagents => crate::ui::Tr(lang)
+        SettingsSection::Subagents => Tr(lang)
             .settings()
             .dispatch_configure_sub_agent_concurrency_limits(),
-        SettingsSection::Tools => crate::ui::Tr(lang)
+        SettingsSection::Tools => Tr(lang)
             .settings()
             .dispatch_adjust_default_approval_policies_for(),
-        SettingsSection::Permissions => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_review_the_6_layer_permission(),
-        SettingsSection::Mcp => crate::ui::Tr(lang)
+        SettingsSection::Permissions => {
+            Tr(lang).settings().dispatch_review_the_6_layer_permission()
+        }
+        SettingsSection::Mcp => Tr(lang)
             .settings()
             .dispatch_configure_external_mcp_tool_servers(),
-        SettingsSection::Skills => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_scan_import_and_toggle_local(),
-        SettingsSection::Routing => crate::ui::Tr(lang)
+        SettingsSection::Skills => Tr(lang).settings().dispatch_scan_import_and_toggle_local(),
+        SettingsSection::Routing => Tr(lang)
             .settings()
             .dispatch_configure_shared_retry_counts_retry(),
-        SettingsSection::Catalog => crate::ui::Tr(lang)
-            .settings()
-            .dispatch_sync_model_specs_and_pricing(),
-        SettingsSection::Advanced => crate::ui::Tr(lang)
+        SettingsSection::Catalog => Tr(lang).settings().dispatch_sync_model_specs_and_pricing(),
+        SettingsSection::Advanced => Tr(lang)
             .settings()
             .dispatch_tune_script_sandbox_budgets_console(),
-        SettingsSection::About => crate::ui::Tr(lang)
+        SettingsSection::About => Tr(lang)
             .settings()
             .dispatch_view_application_version_runtime_environme(),
     }

@@ -7,16 +7,18 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use super::key_secrets::delete_key_secrets;
-use super::providers::get_provider;
-use super::{ProviderKey, flag, json_text};
-use crate::secrets;
-use crate::{StorageError, Tx};
 use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_base::secrets::SecretRef;
 use spanbay_llm_domain::llm::balance_state::{BalanceErrorRecord, BalanceReport, StoredBalance};
 use spanbay_llm_domain::llm::providers::{MAX_KEY_NOTES_CHARS, next_stamp, validate_name};
+use spanbay_llm_domain::llm::records::ProviderKey;
 use spanbay_model::wire::Protocol;
+
+use super::key_secrets::delete_key_secrets;
+use super::providers::get_provider;
+use super::{flag, json_text};
+use crate::secrets;
+use crate::{StorageError, Tx};
 
 /// Longest key group name, in characters (the same limit as provider and key names).
 pub(crate) const MAX_GROUP_NAME_CHARS: usize = spanbay_llm_domain::llm::providers::MAX_NAME_CHARS;

@@ -3,6 +3,13 @@
 
 use std::time::Instant;
 
+use spanbay_desktop::core::model::agent::{AgentMessage, SkillUndeliveredReason};
+use spanbay_desktop::services::clipboard;
+use spanbay_desktop::state::{
+    AssistantTurnView, LiveToolCall, TranscriptDensity, TurnActivityItem,
+    split_agent_message_display,
+};
+
 use crate::ui::{
     StatusShape, Tone, UiIcon, alert_banner, badge, btn_icon, h_row, icon_xs, labeled_divider,
     markdown_view, mono_font_family, palette, status_indicator, streaming_markdown_view, to_hsla,
@@ -11,12 +18,6 @@ use crate::ui::{
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, relative,
-};
-use spanbay_desktop::core::agent::model::{AgentMessage, SkillUndeliveredReason};
-use spanbay_desktop::services::clipboard;
-use spanbay_desktop::state::{
-    AssistantTurnView, LiveToolCall, TranscriptDensity, TurnActivityItem,
-    split_agent_message_display,
 };
 
 use super::ChatView;

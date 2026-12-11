@@ -1,14 +1,14 @@
 //! Re-importing a collection in place ("Update", id-keeping "Replace"), copying subtrees across
 //! workspaces, and saved examples surviving an editor save.
 
+use spanbay_app_state::AppState;
 use spanbay_model::models::{Assertion, RequestExample};
 use spanbay_model::{Request, WorkspaceId};
 use spanbay_store::workspace;
 
 use crate::app::ImportConflict::{KeepBoth, Replace, Update};
 use crate::app::{
-    AppState, CopyItemInput, CopyItemKind, postman_import_text_impl, restore_deleted_impl,
-    tree_copy_impl,
+    CopyItemInput, CopyItemKind, postman_import_text_impl, restore_deleted_impl, tree_copy_impl,
 };
 
 const V1: &str = r#"{
@@ -131,8 +131,9 @@ fn replace_makes_the_collection_the_file_but_keeps_paired_ids() {
 
 #[test]
 fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_the_rest() {
-    use crate::app::tree_service::{hold_update, snapshot_collection};
     use spanbay_model::CollectionId;
+
+    use crate::app::tree_service::{hold_update, snapshot_collection};
     let (state, collection_id, _) = setup();
     let second = postman_import_text_impl(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
     let id = CollectionId::new(&collection_id).unwrap();

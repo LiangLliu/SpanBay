@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use spanbay_desktop::core::agent::mcp::McpTransportConfig;
-use spanbay_desktop::core::agent::model::AgentMcpServer;
+use spanbay_desktop::core::model::agent::AgentMcpServer;
+use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
 use spanbay_desktop::state::{
     McpPageRoute, McpTransportKind, is_valid_remote_url, parse_timeout_seconds, split_command_line,
 };

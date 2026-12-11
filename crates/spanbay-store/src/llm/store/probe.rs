@@ -5,12 +5,14 @@
 
 use rusqlite::{Connection, Row, params};
 
-use super::{ProbeResult, enum_text, flag, json_text, to_i64, to_u64};
-use crate::sql::i64_from_usize;
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::failure::FailureKind;
+use spanbay_llm_domain::llm::probe::ProbeResult;
 use spanbay_llm_domain::llm::probe::run::CellRecord;
 use spanbay_llm_domain::llm::probe::{ProbeStatus, ProbeTest};
+
+use super::{enum_text, flag, json_text, to_i64, to_u64};
+use crate::sql::i64_from_usize;
+use crate::{StorageError, Tx};
 
 /// Runs of one key and model pair that [`persist_cell`] keeps in the history.
 pub(crate) const HISTORY_RUNS_PER_PAIR: usize = 25;

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::mask_secrets;
 use spanbay_executor::executor::{ExecutionError, ExecutorLimits, auth_header_pairs, request_url};
@@ -22,7 +23,7 @@ use spanbay_store::workspace;
 
 use crate::app::dto::SaveRequestInput;
 use crate::app::execution_service::{ExecutionContext, execution_context};
-use crate::app::{AppState, request_from_input};
+use crate::app::request_from_input;
 
 /// Timeout of a request that has none (the 120 s of the chat presets).
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;

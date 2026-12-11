@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use spanbay_base::time::now_ms;
 use spanbay_model::items::ExecutedRequestSummary;
 use spanbay_model::items::MockServer;
 use spanbay_model::models::{
@@ -22,7 +23,6 @@ use spanbay_model::models::{
 };
 
 use super::http::ParsedRequest;
-use super::logs::now_ms;
 use super::reply::MockReply;
 
 /// Rows the writer queue holds before further rows are dropped.

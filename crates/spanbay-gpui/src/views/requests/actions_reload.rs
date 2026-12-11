@@ -2,7 +2,6 @@
 
 use gpui_kit::Context;
 
-use spanbay_desktop::core::app::factory_service::prefixed_uuid_id;
 use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
@@ -12,6 +11,7 @@ use spanbay_desktop::core::app::{
     environment_resolved_list_impl, request_get_with_revision_impl, request_sidebar_rows_impl,
     settings_get_impl, workspace_folder_list_impl,
 };
+use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::core::model::{NetworkOptions, Request};
 
@@ -174,14 +174,14 @@ impl RequestsView {
                         this.active_tab_id = Some(tid);
                     } else if let Some(ws) = this.workspace_id.clone()
                         && let Ok(mut blank) = Request::new(
-                            prefixed_uuid_id("req"),
+                            prefixed_uuid("req"),
                             &ws,
                             "Untitled Request",
                             "https://httpbin.org/get",
                         )
                     {
                         blank.network_options = NetworkOptions::from(&this.settings.network);
-                        let tid = prefixed_uuid_id("tab-draft");
+                        let tid = prefixed_uuid("tab-draft");
                         this.tabs
                             .push(OpenTab::Request(Box::new(RequestTabState::from_request(
                                 tid.clone(),

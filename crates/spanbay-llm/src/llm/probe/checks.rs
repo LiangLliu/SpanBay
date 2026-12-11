@@ -17,7 +17,7 @@ use crate::llm::hub::{
     HubEffort, HubFinish, HubImage, HubMessage, HubPart, HubReasoning, HubRequest,
     HubResponseFormat, HubRole, HubTool, HubToolChoice,
 };
-use crate::llm::store::ProbeResult;
+use crate::llm::probe::ProbeResult;
 use crate::llm::upstream::{AttemptError, provider_message};
 
 /// A 16x16 solid red PNG for the vision test.

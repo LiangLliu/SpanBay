@@ -13,7 +13,7 @@ use spanbay_base::ca_bundle::{CaBundleError, read_pem_bytes};
 use spanbay_base::error::AppError;
 use spanbay_base::proxy_url::{mask as mask_proxy_url, validate_proxy_url};
 
-use super::AppState;
+use spanbay_app_state::AppState;
 
 /// What a CA bundle file holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

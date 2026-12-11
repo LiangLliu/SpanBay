@@ -1,6 +1,8 @@
 //! The capture policy truth table.
 
-use crate::llm::capture::{CaptureMode, CaptureSource, LogOutcome, should_capture};
+use spanbay_model::settings::limits::CaptureMode;
+
+use crate::llm::capture::{CaptureSource, LogOutcome, should_capture};
 
 const SOURCES: [CaptureSource; 4] = [
     CaptureSource::Gateway,

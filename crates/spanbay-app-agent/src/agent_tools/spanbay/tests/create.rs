@@ -400,7 +400,7 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
         .unwrap()
         .preview
     {
-        Some(spanbay_agent::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
+        Some(spanbay_model::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
             unified_diff
         }
         other => panic!("a diff preview, got {other:?}"),
@@ -446,7 +446,7 @@ async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_th
         .unwrap()
         .preview
     {
-        Some(spanbay_agent::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
+        Some(spanbay_model::agent::tools::ToolApprovalPreview::Diff { unified_diff, .. }) => {
             unified_diff
         }
         other => panic!("a diff preview, got {other:?}"),
@@ -502,10 +502,7 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
             .path
             .ends_with("Billing API/Invoices/Refunds/POST /refunds")
     );
-    assert_eq!(
-        rows[0].kind,
-        spanbay_agent::agent::model::FileChangeKind::Create
-    );
+    assert_eq!(rows[0].kind, spanbay_model::agent::FileChangeKind::Create);
     let diff = crate::agent_change_diff_impl(&world.state, &rows[0].id).unwrap();
     assert!(
         diff.unified_diff
@@ -515,7 +512,7 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
     let undone = crate::agent_change_undo_impl(&world.state, &[rows[0].id.clone()], false).unwrap();
     assert_eq!(
         undone[0].status,
-        spanbay_agent::agent::model::FileChangeStatus::Undone
+        spanbay_model::agent::FileChangeStatus::Undone
     );
     assert!(
         workspace::get_request(
@@ -550,7 +547,7 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
         crate::agent_changes_list_impl(&world.state, super::support::SESSION).unwrap()[0].clone()
     };
     let row = latest(&world);
-    assert_eq!(row.kind, spanbay_agent::agent::model::FileChangeKind::Edit);
+    assert_eq!(row.kind, spanbay_model::agent::FileChangeKind::Edit);
 
     crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     let restored = stored(&world, &id);
@@ -575,7 +572,7 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
         crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     assert_eq!(
         touched[0].status,
-        spanbay_agent::agent::model::FileChangeStatus::Conflict
+        spanbay_model::agent::FileChangeStatus::Conflict
     );
     assert_eq!(stored(&world, &id).description, "changed by the user");
 }

@@ -9,14 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, params};
 
+use spanbay_llm_domain::llm::probe::listing::{ModelDrift, Presence, compute_drift};
+use spanbay_llm_domain::llm::{
+    providers::Provider,
+    records::{ModelSource, ProviderModel},
+};
+use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+
 use super::provider_state::{clear_model_drift, set_model_drift};
 use super::providers::get_provider;
-use super::{
-    ModelSource, Provider, ProviderModel, enum_text, flag, json_text, list_models, to_i64,
-};
+use super::{enum_text, flag, json_text, list_models, to_i64};
 use crate::{StorageError, Tx};
-use spanbay_llm_domain::llm::probe::listing::{ModelDrift, Presence, compute_drift};
-use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 
 /// One entry of a provider's model list.
 #[derive(Debug, Clone, PartialEq, Default)]

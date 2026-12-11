@@ -11,8 +11,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
-use spanbay_app::app::settings_service::{keep_local_fields, local_only_fields};
+use spanbay_app_state::settings_service::keep_local_fields;
 use spanbay_model::MockServer;
+use spanbay_model::settings::policy::local_only_fields;
 use spanbay_model::settings::{Settings, SettingsSection, put_path};
 
 use super::docs::{Doc, MockBody, syncable_section};

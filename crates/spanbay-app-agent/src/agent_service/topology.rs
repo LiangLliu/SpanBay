@@ -11,14 +11,15 @@ use spanbay_agent::agent::dto::{
     AgentRunTopology, BoardChanges, BoardSubagentCounts, BoardWait, ExecutionWave,
     SessionRunHistoryItem, TopologySubagent, TopologyToolStep,
 };
-use spanbay_agent::agent::model::{
+use spanbay_app_state::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::time;
+use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::{
     AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSession,
     AgentTodoStatus, AgentToolCallRecord, FileChange, LiveRunSnapshot, LiveToolState,
     ToolCallStatus,
 };
-use spanbay_app::app::{AppState, current_time_ms};
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::hub::HubPart;
 use spanbay_store::agent;
 
 use super::board::COST_LIMIT_STEP;
@@ -55,7 +56,7 @@ struct TopologySnapshot {
 }
 
 fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, AppError> {
-    let snapshot_ms = current_time_ms();
+    let snapshot_ms = time::now_ms();
     let live_parent = state.agent.runs.get(run_id);
     let store = state.db().conn()?;
     let parent_summary = match &live_parent {
@@ -471,9 +472,9 @@ fn assemble_subagents(
 /// Binds matching runtime sub-agents onto structured Task Graph nodes (`run_id` or normalized
 /// description match) so nodes without an explicit `run_id` still reflect live runtime progress.
 fn overlay_task_graph_runtime(
-    todos: &[spanbay_agent::agent::model::AgentTodoItem],
+    todos: &[spanbay_model::agent::AgentTodoItem],
     waves: &[ExecutionWave],
-) -> Vec<spanbay_agent::agent::model::AgentTodoItem> {
+) -> Vec<spanbay_model::agent::AgentTodoItem> {
     if todos.is_empty() {
         return Vec::new();
     }
@@ -643,7 +644,7 @@ fn build_run_history_items(
     if runs.is_empty() {
         return Ok(Vec::new());
     }
-    let snapshot_ms = current_time_ms();
+    let snapshot_ms = time::now_ms();
     let run_ids: Vec<String> = runs.iter().map(|r| r.run_id.clone()).collect();
     let session_ids: Vec<String> = runs
         .iter()
@@ -839,7 +840,7 @@ fn index_changes(rows: Vec<FileChange>) -> HashMap<String, FileChange> {
             Entry::Occupied(mut entry) => {
                 let added = entry.get().added.saturating_add(change.added);
                 let removed = entry.get().removed.saturating_add(change.removed);
-                if change.kind == spanbay_agent::agent::model::FileChangeKind::Create {
+                if change.kind == spanbay_model::agent::FileChangeKind::Create {
                     *entry.get_mut() = change;
                 }
                 entry.get_mut().added = added;
@@ -1397,12 +1398,12 @@ fn tool_wave_span(tools: &[TopologyToolStep]) -> (Option<i64>, Option<i64>) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::too_many_arguments)]
 mod tests {
+    use spanbay_llm::llm::hub::HubUsage;
+    use spanbay_model::agent::{AgentRunKind, AgentSessionInput, AgentTarget};
     use spanbay_store::write;
 
     use super::*;
     use crate::agent_service::sessions::agent_session_create_impl;
-    use spanbay_agent::agent::model::{AgentRunKind, AgentSessionInput, AgentTarget};
-    use spanbay_llm::llm::hub::HubUsage;
 
     fn make_run(
         run_id: &str,

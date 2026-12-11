@@ -2,8 +2,9 @@
 //! hover-only per-turn metrics pill + 7-item breakdown popover (`docs/design.md`).
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::model::{AgentStopReason, ReasoningEffort};
+use spanbay_desktop::core::model::agent::{AgentStopReason, ReasoningEffort};
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{AssistantTurnView, extract_inline_thinking_text};
 
 use crate::ui::{h_row, mono_font_family, palette, popover, popover_trigger_btn, to_hsla, v_col};
@@ -150,11 +151,11 @@ pub fn format_cost_micro(micro: i64, currency: Option<&str>) -> Option<String> {
 #[must_use]
 pub const fn format_effort_short(effort: ReasoningEffort, lang: Language) -> &'static str {
     match effort {
-        ReasoningEffort::Minimal => crate::ui::Tr(lang).chat().metrics_effort_min(),
-        ReasoningEffort::Low => crate::ui::Tr(lang).chat().composer_popovers_effort_low(),
-        ReasoningEffort::Medium => crate::ui::Tr(lang).chat().metrics_effort_med(),
-        ReasoningEffort::High => crate::ui::Tr(lang).chat().composer_popovers_effort_high(),
-        ReasoningEffort::Max => crate::ui::Tr(lang).chat().composer_popovers_effort_max(),
+        ReasoningEffort::Minimal => Tr(lang).chat().metrics_effort_min(),
+        ReasoningEffort::Low => Tr(lang).chat().composer_popovers_effort_low(),
+        ReasoningEffort::Medium => Tr(lang).chat().metrics_effort_med(),
+        ReasoningEffort::High => Tr(lang).chat().composer_popovers_effort_high(),
+        ReasoningEffort::Max => Tr(lang).chat().composer_popovers_effort_max(),
     }
 }
 

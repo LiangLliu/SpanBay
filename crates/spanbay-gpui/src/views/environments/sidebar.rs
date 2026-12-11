@@ -8,6 +8,8 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline, h_row,
     icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header, search_input,
@@ -22,7 +24,7 @@ pub fn render_env_sidebar(
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let search = view.env_search_input.read(cx);
     let raw_q = search.value();
     let q = raw_q.trim();

@@ -16,9 +16,9 @@ use spanbay_base::ca_bundle::{FileStamp, bundle_stamp, load_ca_pem_stamped};
 use spanbay_base::error::AppError;
 use spanbay_base::net_guard::{self, HostClass};
 use spanbay_base::proxy_url::{ProxyRoute, mask as mask_proxy_url, route, validate_proxy_url};
+use spanbay_llm_ops::llm::timing::{ConnLedger, ConnectTimer, TimedResolver};
 
 use super::LlmRuntime;
-use crate::llm::upstream::{ConnLedger, ConnectTimer, TimedResolver};
 
 fn load_ca_roots_stamped(
     path: &str,

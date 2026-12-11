@@ -20,18 +20,24 @@ use std::time::{Duration, Instant};
 
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
+use spanbay_base::time::now_ms;
+use spanbay_model::settings::limits::CAPTURE_MAX_BYTES;
 use spanbay_store::{DbConn, DbConnection, write};
 
 use super::auth::SeenTokens;
 use crate::llm::capture::{
-    BoundedBody, CAPTURE_MAX_BYTES, CaptureSource, LogOutcome, RawExchange, redact_exchange_hiding,
-    redact_row_texts, redact_text, should_capture,
+    BoundedBody, CaptureSource, LogOutcome, RawExchange, redact_exchange_hiding, redact_row_texts,
+    redact_text, should_capture,
 };
 use crate::llm::capture_record::CapturedFrames;
 use crate::llm::events::LlmEvent;
-use crate::llm::runtime::{LlmRuntime, now_ms};
-use crate::llm::store::{self, LogWrite, PruneLimits, RequestLogEntry};
+use crate::llm::records;
+use crate::llm::runtime::LlmRuntime;
 use crate::llm::usage::{CostUsage, PriceResolution, RollupDelta};
+use crate::llm::{
+    records::RequestLogEntry,
+    store::{self, LogWrite, PruneLimits},
+};
 
 /// Jobs that may wait for the writer.
 pub(crate) const LOG_QUEUE: usize = 1024;
@@ -955,7 +961,7 @@ impl Writer {
             }
             self.note_client(&item.entry);
             // The announced row equals the one a read returns, derived words included.
-            store::derive_log_reason(&mut item.entry);
+            records::derive_log_reason(&mut item.entry);
             self.pending.push(item.entry);
             self.inserts_since_prune = self.inserts_since_prune.saturating_add(1);
         }
@@ -1103,7 +1109,7 @@ fn priced_delta(
         .zip(entry.upstream_model.as_deref())
         .and_then(|(provider, model)| prices.lookup(llm, connection, version, provider, model))
         .unwrap_or_default();
-    store::book_entry(entry, &resolution, usage, tz_offset_minutes)
+    records::book_entry(entry, &resolution, usage, tz_offset_minutes)
 }
 
 #[cfg(test)]
@@ -1112,11 +1118,14 @@ mod tests {
 
     use std::sync::Arc;
 
+    use spanbay_base::time::now_ms;
     use spanbay_store::write;
 
     use super::{LogJob, LogQueue};
-    use crate::llm::runtime::now_ms;
-    use crate::llm::store::{self, RequestLogEntry};
+    use crate::llm::{
+        records::{self, RequestLogEntry},
+        store,
+    };
 
     // A full queue costs log rows, never the usage behind them.
     #[test]
@@ -1172,7 +1181,7 @@ mod tests {
             ..RequestLogEntry::default()
         }));
         queue.flush();
-        let logged = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        let logged = store::list_log(&h.db, &records::LogPage::default()).unwrap();
         assert_eq!(logged.len(), 2, "both rows stay in the call log");
         let daily: i64 =
             h.db.query_row("SELECT COUNT(*) FROM llm_usage_daily", [], |r| r.get(0))
@@ -1294,7 +1303,7 @@ mod tests {
             writer.extra_headers_cache.is_none(),
             "snapshot failure must not poison extra_headers_cache"
         );
-        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        let rows = store::list_log(&h.db, &records::LogPage::default()).unwrap();
         assert_eq!(rows.len(), 1, "log row itself is still persisted");
         assert!(
             !rows[0].has_capture,
@@ -1313,8 +1322,9 @@ mod tests {
 
     #[test]
     fn batched_writes_derive_log_reason_and_retry_duplicate_request_ids() {
-        use crate::llm::events::LlmEvent;
         use spanbay_model::events::Sequenced;
+
+        use crate::llm::events::LlmEvent;
 
         let h = super::super::tests::Harness::build(|_| {});
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1395,9 +1405,9 @@ mod tests {
     #[test]
     fn captures_over_cap_keeps_estimate_unset_when_query_fails() {
         use spanbay_model::settings::Settings;
+        use spanbay_model::settings::limits::CAPTURE_MAX_BYTES;
         use spanbay_store::Db;
 
-        use crate::llm::capture::CAPTURE_MAX_BYTES;
         use crate::llm::runtime::LlmRuntime;
 
         let h = super::super::tests::Harness::build(|_| {});
@@ -1558,7 +1568,7 @@ mod tests {
         queue.flush();
 
         assert_eq!(queue.captures_dropped(), 1);
-        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        let rows = store::list_log(&h.db, &records::LogPage::default()).unwrap();
         assert_eq!(rows.len(), 2);
         let row = rows.iter().find(|row| row.status == 401).unwrap();
         assert!(!row.has_capture);
@@ -1647,7 +1657,7 @@ mod tests {
         }));
         queue.flush();
 
-        let rows = store::list_log(&h.db, &store::LogPage::default()).unwrap();
+        let rows = store::list_log(&h.db, &records::LogPage::default()).unwrap();
         assert_eq!(rows.len(), 1);
         let row = &rows[0];
         assert_eq!(row.cost_micro_usd, Some(1_000_000));
@@ -1787,7 +1797,10 @@ mod drain_tests {
 
     use super::super::tests::Harness;
     use crate::llm::runtime::LlmRuntime;
-    use crate::llm::store::{self, LogPage, RequestLogEntry};
+    use crate::llm::{
+        records::{LogPage, RequestLogEntry},
+        store,
+    };
 
     /// A dropped runtime must not lose the rows it queued: each job carries the runtime until
     /// the writer stored it.

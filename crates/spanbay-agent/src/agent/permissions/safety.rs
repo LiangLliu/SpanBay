@@ -13,7 +13,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-pub use spanbay_model::agent::permissions::{OperatorHit, RiskLevel};
+use spanbay_model::agent::permissions::{OperatorHit, RiskLevel};
 
 use serde::{Deserialize, Serialize};
 

@@ -5,6 +5,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::items::MockServer;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_ghost, btn_icon, card, h_row, meta_pill, method_badge_raw, palette,
@@ -66,7 +67,7 @@ pub fn render_try_it_card(
                 .bg(to_hsla(p.sunken))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(crate::ui::Tr(view.lang).mock().tab_route_strip_empty_body())
+                .child(Tr(view.lang).mock().tab_route_strip_empty_body())
                 .into_any_element()
         } else {
             crate::ui::payload_block(
@@ -119,9 +120,7 @@ pub fn render_live_traffic_strip(
                 .child(
                     btn_ghost(
                         "mock-strip-all-traffic",
-                        crate::ui::Tr(view.lang)
-                            .mock()
-                            .tab_route_strip_all_traffic(),
+                        Tr(view.lang).mock().tab_route_strip_all_traffic(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_tab = MockSubTab::Traffic;
@@ -160,7 +159,7 @@ pub fn render_live_traffic_strip(
                 .child(
                     btn_ghost(
                         SharedString::from(format!("mock-strip-draft-{}", log.id)),
-                        crate::ui::Tr(view.lang).mock().tab_route_strip_save_draft(),
+                        Tr(view.lang).mock().tab_route_strip_save_draft(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pending_handoff.set(Some(MockHandoff::OpenTestRequest {

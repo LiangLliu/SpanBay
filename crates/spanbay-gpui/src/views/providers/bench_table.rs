@@ -9,6 +9,7 @@ use gpui_kit::{
 use spanbay_desktop::core::app::ProbeExportFormat;
 use spanbay_desktop::core::llm::probe::ProbeStatus;
 use spanbay_desktop::core::llm::probe::plan::CheckSet;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
     Anchor, DEFAULT_PAGE_SIZES, Disableable as _, PaginationBar, ScrollableElement as _, Tone,
@@ -214,7 +215,7 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
         .filter(|m| {
             m.provider_id == pid
                 && (view.include_disabled || m.enabled)
-                && (q.is_empty() || crate::ui::contains_case_insensitive(&m.model_id, q))
+                && (q.is_empty() || contains_case_insensitive(&m.model_id, q))
         })
         .filter(|m| match view.filter {
             BenchFilter::All => true,

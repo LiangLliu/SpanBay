@@ -4,15 +4,15 @@
 use std::collections::HashMap;
 
 use gpui_kit::{Context, FollowMode};
-use spanbay_desktop::core::agent::model::{
-    AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord, ReasoningEffort,
-};
 use spanbay_desktop::core::app::{
     AgentPageRequest, agent_board_impl, agent_changes_list_impl, agent_process_list_impl,
     agent_queue_list_impl, agent_session_create_impl, agent_session_generate_title_impl,
     agent_session_get_impl, agent_session_list_impl, agent_session_search_impl,
     agent_session_update_impl, agent_skill_list_impl, agent_workspace_info_impl,
     workspace_list_impl,
+};
+use spanbay_desktop::core::model::agent::{
+    AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord, ReasoningEffort,
 };
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::ChatThreadState;

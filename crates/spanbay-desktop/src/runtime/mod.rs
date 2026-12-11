@@ -16,11 +16,11 @@ use tokio::task::JoinHandle;
 
 use spanbay_core::{
     AppLifecycleExt as _,
-    app::{AppState, SetAsideDatabase, StartOptions, start_chat_retention_job},
+    app::{AppState, StartOptions, start_chat_retention_job},
     error::AppError,
     logging::{LogGuard, LogLevel, init_logging, install_panic_hook, log_line},
     platform::{DataDirs, default_database_path},
-    store::StorageError,
+    store::{SetAsideDatabase, StorageError},
 };
 
 use crate::persistence::{ChatDraftsStore, PersistenceWorker, UiLocalState};

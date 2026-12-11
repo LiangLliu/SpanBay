@@ -4,9 +4,9 @@
 
 use serde_json::Value;
 
-use spanbay_agent::agent::model::{AgentMessage, AgentRole};
 use spanbay_agent::agent::skills::{SkillInfo, render_skill_blocks, skill_bodies};
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::{AgentMessage, AgentRole};
 
 /// The skills one history message used: attached ones and those `read_skill` loaded.
 pub(super) type UsedSkills = (String, Vec<String>);

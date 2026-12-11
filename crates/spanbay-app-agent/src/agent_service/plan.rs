@@ -11,9 +11,9 @@
 
 use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
 use spanbay_agent::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
-use spanbay_agent::agent::model::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_model::agent::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 

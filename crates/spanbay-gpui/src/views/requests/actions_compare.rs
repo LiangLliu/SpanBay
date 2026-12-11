@@ -1,12 +1,12 @@
 //! Multi-model AI comparison: modal setup, preflight cost estimate, and streaming compare run.
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::{
-    AiCompareEvent, AiCompareRunInput, ai_compare_estimate_impl, ai_compare_run_impl,
-    current_time_ms,
-};
 use spanbay_desktop::core::model::ai_request::CompareModel;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
+use spanbay_desktop::core::{
+    app::{AiCompareEvent, AiCompareRunInput, ai_compare_estimate_impl, ai_compare_run_impl},
+    time,
+};
 use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{spawn_blocking_into, subscribe_stream_into};
@@ -163,7 +163,7 @@ impl RequestsView {
         tab.ai_compare_live_rows.clear();
         tab.ai_compare_result = None;
         tab.ai_resp_tab = AiRespTab::Compare;
-        let cancel_id = format!("ai-cmp-{}-{}", tab_id, current_time_ms());
+        let cancel_id = format!("ai-cmp-{}-{}", tab_id, time::now_ms());
         tab.cancel_token = Some(cancel_id.clone());
         let input = AiCompareRunInput {
             workspace_id: ws_id,

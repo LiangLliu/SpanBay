@@ -11,18 +11,19 @@ use std::time::Instant;
 
 use spanbay_agent::agent::mcp::{
     AgentMcpServerView, CONNECT_TIMEOUT, McpServerStatus, McpServerStatusDto, McpStreamEvent,
-    McpTool, McpTransportConfig, McpTrustState, TEST_ID_PREFIX, config_fingerprint,
-    delete_server_secrets, effective_hints, externalize_transport, mcp_name_key, mcp_policy_key,
-    mcp_tool_name, prune_server_secrets, resolve_transport_with_globals, tool_fingerprint,
-    transport_secret_hints,
+    McpTool, McpTrustState, TEST_ID_PREFIX, config_fingerprint, delete_server_secrets,
+    effective_hints, externalize_transport, mcp_policy_key, mcp_tool_name, prune_server_secrets,
+    resolve_transport_with_globals, tool_fingerprint, transport_secret_hints,
 };
-use spanbay_agent::agent::model::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use spanbay_agent::agent::skills::{
     MANAGED_ORIGIN, SkillInfo, discover, discover_skills, import_skill,
 };
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
+use spanbay_model::agent::mcp::{McpTransportConfig, mcp_name_key};
+use spanbay_model::agent::{AgentMcpServer, AgentMcpTestResult, AgentSkill, AgentToolInfo};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_model::settings::Settings;
 use spanbay_store::agent;
@@ -260,7 +261,7 @@ pub fn agent_mcp_tool_review_impl(
         .ok_or_else(|| AppError::not_found(format!("MCP server {server_id} not found")))?;
     if !server.trusted {
         server.trusted = true;
-        server.updated_at_ms = current_time_ms();
+        server.updated_at_ms = time::now_ms();
         state.db().write(|tx| -> Result<(), AppError> {
             agent::clear_mcp_tool_pins(tx, server_id)?;
             agent::save_agent_mcp_server(tx, &server)?;
@@ -331,9 +332,9 @@ pub fn agent_mcp_server_save_impl(
     }
     validate_transport(&server.transport)?;
     if server.id.trim().is_empty() {
-        server.id = prefixed_uuid_id("mcp");
+        server.id = prefixed_uuid("mcp");
     }
-    server.updated_at_ms = current_time_ms();
+    server.updated_at_ms = time::now_ms();
     let previous = stored_server_with_unique_name(&*state.db().conn()?, &server)?;
     if !confirmed && let Some(message) = start_confirmation(state, &server, previous.as_ref()) {
         return Err(AppError::confirmation_required(message));
@@ -455,9 +456,9 @@ pub fn agent_mcp_server_save_from_sync_impl(
     }
     validate_transport(&server.transport)?;
     if server.id.trim().is_empty() {
-        server.id = prefixed_uuid_id("mcp");
+        server.id = prefixed_uuid("mcp");
     }
-    server.updated_at_ms = current_time_ms();
+    server.updated_at_ms = time::now_ms();
     let previous = stored_server_with_unique_name(&*state.db().conn()?, &server)?;
     let secrets = state.secrets();
     externalize_transport(secrets.as_ref(), &server.id, &mut server.transport)?;
@@ -541,7 +542,7 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     {
         // The server is gone either way; a refused patch only leaves an unused entry behind.
         let patch = serde_json::json!({"agent": {"mcp_call_timeout_s": {server_id: null}}});
-        let _ = spanbay_app::app::settings_update_impl(
+        let _ = spanbay_app_state::settings_update_impl(
             state,
             spanbay_model::settings::SettingsSection::Ai,
             &patch,

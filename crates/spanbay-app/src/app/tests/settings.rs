@@ -9,11 +9,12 @@ use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
 use spanbay_model::events::EventSink;
 use spanbay_model::settings::{SearchBackend, Settings, SettingsEvent, SettingsSection};
 
-use crate::app::{
-    AppState, SettingsSecret, settings_get_impl, settings_reset_all_impl,
-    settings_reset_section_impl, settings_secret_set_impl, settings_subscribe_impl,
-    settings_unsubscribe_impl, settings_update_impl,
+use spanbay_app_state::{
+    AppState, settings_get_impl, settings_reset_all_impl, settings_reset_section_impl,
+    settings_secret_set_impl, settings_subscribe_impl, settings_unsubscribe_impl,
+    settings_update_impl,
 };
+use spanbay_model::settings::policy::SettingsSecret;
 
 #[test]
 fn updates_persist_across_reopen_and_reject_bad_values_without_changes() {
@@ -254,7 +255,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
 fn keep_local_fields_prevents_incoming_serve_lan_from_loosening_local_gateway() {
     let state = AppState::open_in_memory().expect("state opens");
     let mut incoming = json!({"gateway": {"serve_lan": true, "max_retries": 4}});
-    crate::app::settings_service::keep_local_fields(
+    spanbay_app_state::settings_service::keep_local_fields(
         &state.settings(),
         SettingsSection::Ai,
         &mut incoming,

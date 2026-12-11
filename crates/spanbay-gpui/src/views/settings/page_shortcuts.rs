@@ -8,12 +8,17 @@ use gpui_kit::{
     px,
 };
 use spanbay_desktop::core::model::settings::{Language, SettingsSection as CoreSection};
+use spanbay_desktop::i18n::resolve_language;
+use spanbay_desktop::shortcuts::{
+    SHORTCUT_SPECS, ShortcutCategory, check_os_reserved, effective_key, find_scope_conflict,
+    format_key_display, has_custom_override, keys_equal_on_os, spec_by_id,
+};
+use spanbay_desktop::state::contains_ascii_case_insensitive;
+use spanbay_desktop::state::contains_case_insensitive;
 
 use super::SettingsView;
 use crate::app::actions::{
-    CloseOverlay, SHORTCUT_SPECS, ShortcutCategory, check_os_reserved, current_shortcut_os,
-    effective_key, find_scope_conflict, format_key_display, has_custom_override, keys_equal_on_os,
-    keystroke_to_canonical, normalize_keystroke, spec_by_id,
+    CloseOverlay, current_shortcut_os, keystroke_to_canonical, normalize_keystroke,
 };
 use crate::ui::{
     Disableable as _, Tone, UiIcon, btn_ghost, btn_icon, btn_primary, btn_secondary, card,
@@ -126,15 +131,15 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                     return true;
                 }
                 let active = effective_key(sp, overrides, os);
-                crate::ui::contains_case_insensitive(sp.title(Language::ZhCn), query)
-                    || crate::ui::contains_case_insensitive(sp.title(Language::En), query)
-                    || crate::ui::contains_case_insensitive(sp.desc(Language::ZhCn), query)
-                    || crate::ui::contains_case_insensitive(sp.desc(Language::En), query)
-                    || crate::ui::contains_case_insensitive(sp.scope.label(Language::ZhCn), query)
-                    || crate::ui::contains_case_insensitive(sp.scope.label(Language::En), query)
-                    || crate::ui::contains_ascii_case_insensitive(sp.id, query)
-                    || crate::ui::contains_case_insensitive(&active, query)
-                    || crate::ui::contains_case_insensitive(&format_key_display(&active, os), query)
+                contains_case_insensitive(sp.title(Language::ZhCn), query)
+                    || contains_case_insensitive(sp.title(Language::En), query)
+                    || contains_case_insensitive(sp.desc(Language::ZhCn), query)
+                    || contains_case_insensitive(sp.desc(Language::En), query)
+                    || contains_case_insensitive(sp.scope.label(Language::ZhCn), query)
+                    || contains_case_insensitive(sp.scope.label(Language::En), query)
+                    || contains_ascii_case_insensitive(sp.id, query)
+                    || contains_case_insensitive(&active, query)
+                    || contains_case_insensitive(&format_key_display(&active, os), query)
             })
             .collect();
         if specs.is_empty() {
@@ -186,7 +191,7 @@ pub fn render_shortcuts(view: &SettingsView, cx: &mut Context<SettingsView>) -> 
                 let recorder_box = div()
                     .id("sc-recorder-box")
                     .track_focus(&view.recorder_focus)
-                    .key_context(crate::app::actions::contexts::RECORDER_OVERLAY)
+                    .key_context(spanbay_desktop::shortcuts::contexts::RECORDER_OVERLAY)
                     .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
                         this.cancel_edit_shortcut(cx);
                     }))
@@ -411,7 +416,7 @@ impl SettingsView {
             return;
         };
         if !spec.rebindable {
-            let lang = crate::ui::resolve_language(self.settings.general.language);
+            let lang = resolve_language(self.settings.general.language);
             let s = spanbay_desktop::i18n::tr(lang).settings();
             self.set_flash(Tone::Warning, s.shortcut_err_locked(), cx);
             return;
@@ -467,7 +472,7 @@ impl SettingsView {
         raw_canonical: String,
         cx: &mut Context<Self>,
     ) {
-        let lang = crate::ui::resolve_language(self.settings.general.language);
+        let lang = resolve_language(self.settings.general.language);
         let os = current_shortcut_os(cx);
         let s = spanbay_desktop::i18n::tr(lang).settings();
 

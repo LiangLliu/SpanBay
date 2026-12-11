@@ -13,14 +13,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolApprovalPreview, ToolClass, ToolContext, ToolEvent, ToolOutput,
-    ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolEvent, ToolOutput, ToolSpec,
 };
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_base::id::uuid_v4;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_base::time;
+use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass};
 use spanbay_model::models::{Collection, Folder, NetworkOptions, Request};
 use spanbay_model::validation::{validate_name, validate_url};
 use spanbay_model::{FolderId, HttpMethod, KeyValue, RequestBody, RequestId};
@@ -709,7 +710,7 @@ fn apply(
                 tx,
                 &workspace_id,
                 plan.request.id.as_str(),
-                current_time_ms(),
+                time::now_ms(),
             )?;
             let tree = Tree::load(tx, &plan.scope.workspace.id)?;
             let place = {
@@ -776,9 +777,9 @@ fn apply(
     let event = journaled.as_ref().map(|row| ToolEvent::FileChanged {
         path: row.path.clone(),
         kind: if plan.existing.is_some() {
-            spanbay_agent::agent::tools::FileChangeKind::Edit
+            spanbay_model::agent::tools::FileChangeKind::Edit
         } else {
-            spanbay_agent::agent::tools::FileChangeKind::Create
+            spanbay_model::agent::tools::FileChangeKind::Create
         },
         added: row.added,
         removed: row.removed,

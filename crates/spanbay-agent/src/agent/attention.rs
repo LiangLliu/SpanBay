@@ -11,9 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::AgentRunStatus;
-use super::permissions::ApprovalCard;
-use super::tools::ToolApprovalPreview;
+use spanbay_model::agent::AgentRunStatus;
+use spanbay_model::agent::permissions::ApprovalCard;
+use spanbay_model::agent::tools::ToolApprovalPreview;
 
 /// A run at least this long (awake time) that ends is worth an away-from-app signal.
 pub const LONG_RUN_MS: u64 = 30_000;

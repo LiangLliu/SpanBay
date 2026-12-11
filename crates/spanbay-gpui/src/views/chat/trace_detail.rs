@@ -1,19 +1,20 @@
 //! Expanded detail renderer, inline metrics, localized action verbs, and icons for Chat tool
 //! trace rows (`trace.rs`).
 
+use spanbay_desktop::core::model::agent::{AgentToolCallRecord, ApprovalScope, OutputStream};
+use spanbay_desktop::core::model::hub::HubPart;
+use spanbay_desktop::services::clipboard;
+use spanbay_desktop::state::{
+    ApprovalResolution, SettingsSection, ToolCategory, ToolInlineMetric, ToolPreviewBody,
+    ToolTracePresentation, format_human_bytes, format_mcp_tool_name,
+};
+
 use crate::ui::{
     Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, code_lines_preview,
     diff_lines_preview, h_row, icon_xs, kv_chip, mono_font_family, palette, to_hsla, v_col,
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
-};
-use spanbay_desktop::core::agent::model::{AgentToolCallRecord, ApprovalScope, OutputStream};
-use spanbay_desktop::core::model::hub::HubPart;
-use spanbay_desktop::services::clipboard;
-use spanbay_desktop::state::{
-    ApprovalResolution, SettingsSection, ToolCategory, ToolInlineMetric, ToolPreviewBody,
-    ToolTracePresentation, format_human_bytes, format_mcp_tool_name,
 };
 
 use super::ChatView;

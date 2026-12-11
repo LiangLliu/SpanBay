@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{Context, ListAlignment, ListState, SharedString, px};
-use spanbay_desktop::core::agent::model::{FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_desktop::core::app::{
     agent_change_diff_impl, agent_change_net_diff_impl, agent_change_revert_hunk_impl,
     agent_change_undo_impl, agent_changes_list_impl,
 };
+use spanbay_desktop::core::model::agent::{FileChange, FileChangeKind, FileChangeStatus};
+use spanbay_desktop::state::TranscriptDensity;
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::bridge::runtime;
@@ -17,7 +18,7 @@ use crate::ui::Tone;
 
 use super::ChatView;
 pub use super::types::{CachedReviewDiff, DiffLineKind, ReviewDiffRow};
-use super::types::{DiffCommentChip, ReviewDiffMode, ReviewScope, TranscriptDensity};
+use super::types::{DiffCommentChip, ReviewDiffMode, ReviewScope};
 
 /// Maximum diff lines rendered in the review panel to keep large files bounded and fast.
 pub(super) const MAX_RENDERED_DIFF_LINES: usize = 400;

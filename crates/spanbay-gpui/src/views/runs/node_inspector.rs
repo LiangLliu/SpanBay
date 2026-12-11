@@ -10,7 +10,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::AgentRunTopology;
-use spanbay_desktop::core::agent::model::{AgentRunStatus, NodeRecoveryAction};
+use spanbay_desktop::core::model::agent::{AgentRunStatus, NodeRecoveryAction};
 use spanbay_desktop::state::{
     ExecutionGraphLayout, GraphNodeKind, GraphNodePayload, GraphNodeStatus, SelectedGraphTarget,
     synthesize_fallback_node,
@@ -41,7 +41,7 @@ pub fn render_node_inspector(
     let target_opt = layout.find_selection(selected_id);
     let fallback_opt = if target_opt.is_none() {
         let now_ref = if topo.run.status.is_active() {
-            spanbay_desktop::core::app::current_time_ms().max(topo.snapshot_ms)
+            spanbay_desktop::core::time::now_ms().max(topo.snapshot_ms)
         } else {
             topo.run.finished_at_ms.unwrap_or(topo.snapshot_ms)
         };

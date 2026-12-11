@@ -33,6 +33,8 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::settings_get_impl;
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
 
 use crate::bridge::runtime;
 use crate::ui::{
@@ -47,8 +49,7 @@ use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang =
-            crate::ui::resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
         let e_tr = crate::ui::tr(cx).environments();
         let sh = crate::ui::tr(cx).shared();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
@@ -371,7 +372,7 @@ impl Render for EnvironmentsView {
                     Some(
                         btn_secondary(
                             "env-undo-del",
-                            crate::ui::Tr(self.lang).environments().environments_undo(),
+                            Tr(self.lang).environments().environments_undo(),
                         )
                         .icon(icon_xs(UiIcon::RotateCcw))
                         .on_click(cx.listener(|this, _, _, cx| this.undo_delete_env(cx)))
@@ -433,8 +434,8 @@ impl Render for EnvironmentsView {
 
 impl EnvironmentsView {
     fn render_environment_detail(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let ev = crate::ui::Tr(self.lang).environments();
-        let common = crate::ui::Tr(self.lang).common();
+        let ev = Tr(self.lang).environments();
+        let common = Tr(self.lang).common();
         let right = if let Some(env_id) = self.selected_env_id.clone() {
             let env_name = self.env_draft_name.clone();
             let env_id_exp = env_id.clone();

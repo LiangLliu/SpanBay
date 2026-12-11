@@ -20,11 +20,6 @@ use common::{
 use spanbay_core::AppLifecycleExt as _;
 use spanbay_core::agent::approvals::ApprovalAnswer;
 use spanbay_core::agent::dto::{AgentRunInput, AgentSubscribeTarget};
-use spanbay_core::agent::mcp::McpTransportConfig;
-use spanbay_core::agent::model::{
-    AgentEnvelope, AgentEvent, AgentMcpServer, AgentRole, AgentSessionInput, AgentStopReason,
-    AgentTarget, ApprovalDecision, ApprovalScope, ToolCallStatus,
-};
 use spanbay_core::app::{
     AppState, agent_approval_answer_impl, agent_mcp_server_save_impl, agent_run_start_impl,
     agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_session_create_impl,
@@ -32,6 +27,11 @@ use spanbay_core::app::{
 };
 use spanbay_core::llm::hub::{HubPart, text_of};
 use spanbay_core::model::settings::ToolApproval;
+use spanbay_model::agent::mcp::McpTransportConfig;
+use spanbay_model::agent::{
+    AgentEnvelope, AgentEvent, AgentMcpServer, AgentRole, AgentSessionInput, AgentStopReason,
+    AgentTarget, ApprovalDecision, ApprovalScope, ToolCallStatus,
+};
 use tokio::sync::mpsc::unbounded_channel;
 
 const ECHO_TOOL: &str = "mcp__smoke__echo";
@@ -360,7 +360,7 @@ async fn agent_runs_an_mcp_tool_after_approval_and_stores_the_whole_turn() {
 #[tokio::test(flavor = "multi_thread")]
 async fn golden_g6_agent_edits_a_file_in_its_folder_after_approval() {
     use common::openai_reply;
-    use spanbay_core::agent::model::ToolApprovalPreview;
+    use spanbay_model::agent::ToolApprovalPreview;
 
     let root = TempDir::new("golden-g6");
     // Apart from the data folder: the agent may never touch SpanBay's own files.

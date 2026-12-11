@@ -4,23 +4,28 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, SharedString, Window};
-use spanbay_desktop::core::app::{
-    BodySource, ExecuteDraftRequestInput, ResponseBodyEncoding, ai_request_cancel_impl,
-    current_time_ms, execution_cancel_impl, request_execute_draft_impl,
-    request_execute_draft_to_file_impl, response_filter_jsonpath_impl, response_format_body_impl,
-    response_save_handle_to_path_impl, response_save_to_path_impl, response_suggested_file_name,
-};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::response_viewer::{
     JsonPathFilterOutcomeDto, ResponseBodyFormat, detect_response_format,
 };
+use spanbay_desktop::core::{
+    app::{
+        BodySource, ExecuteDraftRequestInput, ResponseBodyEncoding, ai_request_cancel_impl,
+        execution_cancel_impl, request_execute_draft_impl, request_execute_draft_to_file_impl,
+        response_filter_jsonpath_impl, response_format_body_impl,
+        response_save_handle_to_path_impl, response_save_to_path_impl,
+        response_suggested_file_name,
+    },
+    time,
+};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{HostDialog as _, RfdDialog, SaveFileSpec};
+use spanbay_desktop::state::palette::contains_case_insensitive;
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::Tone;
-use spanbay_desktop::state::palette::contains_case_insensitive;
 
 use super::RequestsView;
 use super::model::{ActiveModal, OpenTab, RequestFailureInfo};
@@ -41,7 +46,7 @@ impl RequestsView {
             return;
         }
         let tid = tab.tab_id.clone();
-        let cancel_id = format!("req-exec-{}-{}", tid, current_time_ms());
+        let cancel_id = format!("req-exec-{}-{}", tid, time::now_ms());
         tab.sending = true;
         tab.cancel_token = Some(cancel_id.clone());
         tab.failure = None;
@@ -117,7 +122,7 @@ impl RequestsView {
                             t.http_formatted_text = None;
                             t.http_jsonpath_query.clear();
                             t.http_jsonpath_result = None;
-                            t.last_http_at_ms = Some(current_time_ms());
+                            t.last_http_at_ms = Some(time::now_ms());
                             t.last_http = Some(exec);
                         }
                         if this.active_tab_id.as_deref() == Some(tid.as_str()) {
@@ -402,9 +407,7 @@ impl RequestsView {
                         .lines()
                         .filter(|ln| contains_case_insensitive(ln, &q))
                         .collect();
-                    let mode = crate::ui::Tr(lang)
-                        .requests()
-                        .act_lines_matched(matched.len());
+                    let mode = Tr(lang).requests().act_lines_matched(matched.len());
                     let out = matched.join("\n");
                     (true, out, mode, false)
                 }
@@ -526,7 +529,7 @@ pub(super) fn classify_error(
     err: &AppError,
     lang: spanbay_desktop::core::model::settings::Language,
 ) -> RequestFailureInfo {
-    let r = crate::ui::Tr(lang).requests();
+    let r = Tr(lang).requests();
     match err {
         AppError::Cancelled { bytes_received, .. } => RequestFailureInfo {
             kind_label: r.act_cancelled_kind().into(),

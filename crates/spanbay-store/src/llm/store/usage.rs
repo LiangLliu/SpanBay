@@ -13,14 +13,15 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::{to_i64, to_u64};
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::failure::FailureKind;
-pub use spanbay_llm_domain::llm::usage::FailureCount;
+use spanbay_llm_domain::llm::usage::FailureCount;
 use spanbay_llm_domain::llm::usage::{
     MAX_TZ_OFFSET_MINUTES, RollupDelta, RollupRow, UsageGroup, UsageLatencyMode, UsageQuery,
     UsageSource, add_days, local_day, local_midnight_ms,
 };
+
+use super::{to_i64, to_u64};
+use crate::{StorageError, Tx};
 
 const MS_PER_DAY: i64 = 86_400_000;
 const MS_PER_MINUTE: i64 = 60_000;

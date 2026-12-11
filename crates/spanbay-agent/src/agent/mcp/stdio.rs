@@ -184,7 +184,7 @@ impl StdioTransport {
         // Recorded so a crash cannot leave the server behind unnoticed (cleared in `shutdown`).
         let ledger = crate::agent::process_ledger::record_installed(
             child.id(),
-            crate::agent::process_ledger::LedgerKind::Mcp,
+            spanbay_model::agent::ledger::LedgerKind::Mcp,
             command,
         );
         // Built before the threads so an error below drops it and kills the child.

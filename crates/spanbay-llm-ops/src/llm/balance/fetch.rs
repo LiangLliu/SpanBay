@@ -10,11 +10,11 @@ use serde_json::Value;
 
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::secrets::redact_secrets;
+use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
 
 use crate::llm::safe_http::{SafeHttp, SafeMethod, SafeRequest, SafeResponse};
-pub(super) use spanbay_llm_domain::llm::balance_state::BalanceAuth;
 
-use super::error::{BalanceError, BalanceErrorKind};
+use super::error::BalanceError;
 use super::target::normalise_origin;
 use super::{BalanceTarget, MAX_BODY_BYTES};
 
@@ -238,10 +238,11 @@ impl<'a> Session<'a> {
 
 #[cfg(test)]
 mod tests {
+    use spanbay_model::wire::GatewayFamily;
+
     use super::*;
     use crate::llm::balance::tests::{KEY, target};
     use crate::llm::safe_http::scripted::ScriptedHttp;
-    use spanbay_model::wire::GatewayFamily;
 
     fn with_session(check: impl FnOnce(&Session<'_>)) {
         let http = ScriptedHttp::new();

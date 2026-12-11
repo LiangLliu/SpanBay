@@ -5,10 +5,12 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::routing::{fallbacks_of, list_fallbacks, set_model_fallbacks};
-use super::{ModelRef, json_text};
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::providers::FORMER_NAME_DAYS;
+use spanbay_llm_domain::llm::records::ModelRef;
+
+use super::json_text;
+use super::routing::{fallbacks_of, list_fallbacks, set_model_fallbacks};
+use crate::{StorageError, Tx};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 

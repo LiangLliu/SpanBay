@@ -10,10 +10,11 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::proxy_url;
+use spanbay_desktop::shortcuts::shortcut_label;
 
 use super::AppShell;
 use super::global_context::render_global_profile_popover;
-use crate::app::actions::{current_shortcut_os, shortcut_label};
+use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr, track_test_bounds,
 };

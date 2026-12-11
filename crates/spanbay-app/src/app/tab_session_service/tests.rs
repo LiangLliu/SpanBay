@@ -3,11 +3,12 @@
 
 use serde_json::{Value, json};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_store::workspace;
 
 use super::*;
-use crate::app::{AppState, workspace_create_impl};
+use crate::app::workspace_create_impl;
 
 fn request(id: &str, name: &str) -> Request {
     let mut request = Request::new(id, "ws_s", "Named", "https://x.test/a").unwrap();

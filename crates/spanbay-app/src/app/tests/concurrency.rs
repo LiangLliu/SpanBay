@@ -12,8 +12,12 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::{AppError, ErrorCode};
-use spanbay_llm::llm::store::{self, LogWrite, RequestLogEntry};
+use spanbay_llm::llm::{
+    records::RequestLogEntry,
+    store::{self, LogWrite},
+};
 use spanbay_model::{Collection, Environment, Folder, FolderId, HistoryFilter, WorkspaceId};
 use spanbay_store::test_support::DEFAULT_BUSY_TIMEOUT;
 use spanbay_store::{DbConn, read, workspace, write};
@@ -22,9 +26,8 @@ use super::support::{draft_request_input, env_input, row, temp_path};
 use crate::app::history_cookies_service::history_page_impl;
 use crate::app::import_export_service::save_imported_environment;
 use crate::app::{
-    AppState, CopyItemInput, CopyItemKind, SaveFolderInput, environment_list_impl,
-    environment_save_impl, folder_save_checked_impl, request_save_checked_impl, tree_copy_impl,
-    workspace_create_impl,
+    CopyItemInput, CopyItemKind, SaveFolderInput, environment_list_impl, environment_save_impl,
+    folder_save_checked_impl, request_save_checked_impl, tree_copy_impl, workspace_create_impl,
 };
 
 /// A file-backed state in its own directory, removed on drop.

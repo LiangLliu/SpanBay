@@ -9,7 +9,7 @@
 //! use-case's job (`app::agent_service::run`); this module stores only what it needs
 //! ([`RuleContext`]).
 
-pub use spanbay_model::agent::approvals::RuleContext;
+use spanbay_model::agent::approvals::RuleContext;
 
 pub use super::gate::GateWatch as ApprovalGate;
 
@@ -19,12 +19,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use spanbay_base::cancel::CancelToken;
+use spanbay_model::agent::{ApprovalDecision, ApprovalScope};
 
 use super::attention::PendingApprovalSummary;
 use super::gate::{
     GateAnswer, GateKind, GateOutcome, GatePayload, GateRequest, GateTicket, HumanGate,
 };
-use super::model::{ApprovalDecision, ApprovalScope};
 
 /// The user's answer to one approval request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,6 +5,8 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     Anchor, PaginationBar, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
     btn_ghost, btn_icon, btn_primary, btn_secondary, card, empty_inline, empty_state, h_row,
@@ -48,9 +50,7 @@ pub fn render_cookies_tab(
                 .child(
                     btn_primary(
                         "ck-add-btn",
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .tab_cookies_add_cookie(),
+                        Tr(view.lang).environments().tab_cookies_add_cookie(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.active_modal = Some(EnvModal::AddCookie {
@@ -63,7 +63,7 @@ pub fn render_cookies_tab(
                 .children((expired_count > 0).then(|| {
                     btn_secondary(
                         "ck-rm-exp",
-                        crate::ui::Tr(view.lang)
+                        Tr(view.lang)
                             .environments()
                             .tab_cookies_clean_expired(expired_count),
                     )
@@ -72,16 +72,14 @@ pub fn render_cookies_tab(
                 .children((!view.cookies.is_empty()).then(|| {
                     btn_danger(
                         "ck-clear-all",
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .tab_cookies_clear_all(),
+                        Tr(view.lang).environments().tab_cookies_clear_all(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.clear_all_cookies(cx)))
                 }))
                 .child(
                     btn_ghost(
                         "ck-import",
-                        crate::ui::Tr(view.lang).environments().tab_cookies_import(),
+                        Tr(view.lang).environments().tab_cookies_import(),
                     )
                     .icon(icon_xs(UiIcon::Upload))
                     .on_click(cx.listener(|this, _, _, cx| this.import_cookies_file(cx))),
@@ -89,7 +87,7 @@ pub fn render_cookies_tab(
                 .child(
                     btn_ghost(
                         "ck-export",
-                        crate::ui::Tr(view.lang).environments().tab_cookies_export(),
+                        Tr(view.lang).environments().tab_cookies_export(),
                     )
                     .icon(icon_xs(UiIcon::Download))
                     .on_click(cx.listener(|this, _, _, cx| this.export_cookies_file(cx))),
@@ -110,11 +108,11 @@ pub fn render_cookies_tab(
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
     if filtered.is_empty() {
         list = list.child(empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .tab_cookies_cookie_jar_is_empty(),
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .tab_cookies_response_set_cookie_headers_populate(),
             )),
@@ -160,9 +158,7 @@ pub fn render_cookies_tab(
                                 )
                                 .children(ck.expired.then(|| {
                                     badge(
-                                        crate::ui::Tr(view.lang)
-                                            .environments()
-                                            .tab_cookies_expired(),
+                                        Tr(view.lang).environments().tab_cookies_expired(),
                                         Tone::Danger,
                                         cx,
                                     )
@@ -238,15 +234,12 @@ pub fn render_cookies_tab(
                             .child(section_header(
                                 format!("{} ({}{})", ck.name, ck.domain, ck.path),
                                 Some(
-                                    btn_danger(
-                                        "ck-del-btn",
-                                        crate::ui::Tr(view.lang).common().delete(),
-                                    )
-                                    .icon(icon_xs(UiIcon::Trash))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.delete_cookie(cid_del.clone(), cx);
-                                    }))
-                                    .into_any_element(),
+                                    btn_danger("ck-del-btn", Tr(view.lang).common().delete())
+                                        .icon(icon_xs(UiIcon::Trash))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.delete_cookie(cid_del.clone(), cx);
+                                        }))
+                                        .into_any_element(),
                                 ),
                                 cx,
                             ))
@@ -263,9 +256,7 @@ pub fn render_cookies_tab(
                                     .child(
                                         btn_primary(
                                             "ck-save-val",
-                                            crate::ui::Tr(view.lang)
-                                                .environments()
-                                                .tab_cookies_save_value(),
+                                            Tr(view.lang).environments().tab_cookies_save_value(),
                                         )
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
@@ -275,7 +266,7 @@ pub fn render_cookies_tab(
                                     ),
                             )
                             .child(kv_line(
-                                crate::ui::Tr(view.lang).environments().tab_cookies_scope(),
+                                Tr(view.lang).environments().tab_cookies_scope(),
                                 if ck.host_only {
                                     format!("{} (Host-Only)", ck.domain)
                                 } else {
@@ -285,11 +276,9 @@ pub fn render_cookies_tab(
                                 cx,
                             ))
                             .child(kv_line(
-                                crate::ui::Tr(view.lang)
-                                    .environments()
-                                    .tab_cookies_expires(),
+                                Tr(view.lang).environments().tab_cookies_expires(),
                                 ck.expires.clone().unwrap_or_else(|| {
-                                    crate::ui::Tr(view.lang)
+                                    Tr(view.lang)
                                         .environments()
                                         .tab_cookies_session()
                                         .to_owned()
@@ -302,9 +291,7 @@ pub fn render_cookies_tab(
                         card(cx)
                             .p(px(14.0))
                             .child(section_header(
-                                crate::ui::Tr(view.lang)
-                                    .environments()
-                                    .tab_cookies_security_flags(),
+                                Tr(view.lang).environments().tab_cookies_security_flags(),
                                 None,
                                 cx,
                             ))
@@ -312,7 +299,7 @@ pub fn render_cookies_tab(
                                 "Secure",
                                 None,
                                 Some(SharedString::from(
-                                    crate::ui::Tr(view.lang)
+                                    Tr(view.lang)
                                         .environments()
                                         .tab_cookies_sent_only_over_https(),
                                 )),
@@ -353,10 +340,8 @@ pub fn render_cookies_tab(
     } else {
         empty_state(
             UiIcon::Cookie,
-            crate::ui::Tr(view.lang)
-                .environments()
-                .tab_cookies_select_a_cookie(),
-            crate::ui::Tr(view.lang)
+            Tr(view.lang).environments().tab_cookies_select_a_cookie(),
+            Tr(view.lang)
                 .environments()
                 .tab_cookies_inspect_and_edit_cookie_values(),
             cx,
@@ -369,11 +354,11 @@ pub fn render_cookies_tab(
         page = page.child(
             div().px(px(12.0)).pt(px(8.0)).child(alert_banner(
                 Tone::Warning,
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .tab_cookies_deleted_cookie_undo_to_restore(),
                 Some(
-                    btn_secondary("ck-undo-btn", crate::ui::Tr(view.lang).common().undo())
+                    btn_secondary("ck-undo-btn", Tr(view.lang).common().undo())
                         .icon(icon_xs(UiIcon::RotateCcw))
                         .on_click(cx.listener(|this, _, _, cx| this.undo_delete_cookies(cx)))
                         .into_any_element(),

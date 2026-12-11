@@ -11,10 +11,10 @@ use gpui_kit::{
     ParentElement as _, SharedString, Styled as _, StyledText, Window, div, px,
 };
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
-use spanbay_desktop::core::agent::model::{
+use spanbay_desktop::core::model::agent::{
     ApprovalDecision, ApprovalScope, RiskLevel, RiskTag, ToolApprovalPreview,
 };
-use spanbay_desktop::core::app::current_time_ms;
+use spanbay_desktop::core::time;
 use spanbay_desktop::state::{GraphNodeStatus, LiveApproval};
 
 use crate::ui::{
@@ -260,7 +260,7 @@ pub fn render_approval_gate(
         _ => risk_label(risk, cx).to_owned(),
     };
     let waited = (appr.requested_at_ms() > 0).then(|| {
-        let now_ms = current_time_ms();
+        let now_ms = time::now_ms();
         let diff_s = now_ms.saturating_sub(appr.requested_at_ms()).max(0) / 1_000;
         if diff_s < 60 {
             ch.approval_waited_just_now().to_owned()
@@ -494,7 +494,7 @@ pub(super) fn render_preview(appr: &LiveApproval, cx: &App) -> AnyElement {
 /// ranges within `cmd`, clamping and merging any overlapping spans.
 pub(super) fn operator_highlight_ranges(
     cmd: &str,
-    operators: &[spanbay_desktop::core::agent::model::permissions::OperatorHit],
+    operators: &[spanbay_desktop::core::model::agent::permissions::OperatorHit],
 ) -> Vec<Range<usize>> {
     let mut raw: Vec<Range<usize>> = operators
         .iter()
@@ -526,8 +526,9 @@ pub(super) fn operator_highlight_ranges(
 
 #[cfg(test)]
 mod tests {
+    use spanbay_desktop::core::model::agent::permissions::OperatorHit;
+
     use super::operator_highlight_ranges;
-    use spanbay_desktop::core::agent::model::permissions::OperatorHit;
 
     #[test]
     fn operator_highlight_ranges_handles_cjk_consecutive_newlines_and_overlaps() {

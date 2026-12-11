@@ -6,7 +6,7 @@
 //! into a structured, line-bounded monospace snippet or diff on demand.
 
 use serde_json::Value;
-pub use spanbay_core::agent::tools::submit_plan::PlanOutcomeKind;
+use spanbay_core::agent::tools::submit_plan::PlanOutcomeKind;
 use spanbay_core::agent::untrusted::{strip_coded_error_prefix, strip_external_envelope};
 use spanbay_core::model::hub::HubPart;
 use spanbay_core::model::settings::ToolApproval;
@@ -1193,8 +1193,9 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_core::agent::untrusted::envelope_tags;
+
+    use super::*;
 
     #[test]
     fn read_file_strips_envelope_omits_json_args_and_truncates_on_whole_lines() {

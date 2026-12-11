@@ -13,6 +13,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::{normalize_display_path, portable_file_name, write_private_file};
 use spanbay_llm::llm::wire::endpoint_url;
@@ -26,7 +27,7 @@ use spanbay_store::{workspace, write};
 use super::environment_service::{first_free_environment_name, save_environment_unique};
 use super::import_service::{ImportConflict, import_collection_text, import_environment_text};
 use super::{
-    AppState, EnvironmentDto, PostmanExportDto, PostmanExportSaveResult, PostmanImportResult,
+    EnvironmentDto, PostmanExportDto, PostmanExportSaveResult, PostmanImportResult,
     ResponseBodyEncoding, ResponseSaveResult,
 };
 

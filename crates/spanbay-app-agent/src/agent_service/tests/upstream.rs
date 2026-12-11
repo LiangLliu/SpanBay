@@ -5,14 +5,17 @@
 
 use serde_json::{Value, json};
 
-use spanbay_app::app::AppState;
 use spanbay_app::test_upstream::sse;
 pub(super) use spanbay_app::test_upstream::{Recorded, Reply, Upstream};
 use spanbay_app_llm::{
     SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
-use spanbay_llm::llm::store::{ModelSource, Provider, ProviderKey, ProviderModel};
+use spanbay_app_state::AppState;
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
+use spanbay_llm::llm::{
+    providers::Provider,
+    records::{ModelSource, ProviderKey, ProviderModel},
+};
 
 /// Model reference the chats target (`provider_id/model`).
 pub(super) const ALIAS: &str = "fake/fake-model-1";

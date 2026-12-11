@@ -1,7 +1,8 @@
 //! Shared provider sniff execution helper used by `spanbay-app-llm::sniff`.
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::catalog::CatalogIndex;
 use spanbay_llm::llm::safe_http::SafeHttp;
 use spanbay_llm::llm::sniff::{
@@ -48,7 +49,7 @@ pub async fn run_sniff_scan(
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let lookup = |id: &str| index.lookup(id);
     let context = SniffContext {
-        now_ms: current_time_ms(),
+        now_ms: time::now_ms(),
         app_version: env!("CARGO_PKG_VERSION"),
         auth_memory: &state.llm.services.auth_memory,
         uses_proxy,
@@ -62,6 +63,6 @@ pub async fn run_sniff_scan(
         .llm
         .services
         .sniff_cache
-        .insert(report.clone(), current_time_ms());
+        .insert(report.clone(), time::now_ms());
     Ok(report)
 }

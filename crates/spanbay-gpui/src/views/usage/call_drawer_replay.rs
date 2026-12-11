@@ -8,6 +8,7 @@ use spanbay_desktop::core::app::{
     AppState, ReplayStarted, llm_log_replay_cancel_impl, llm_log_replay_impl,
 };
 use spanbay_desktop::core::llm::gateway::replay::{ReplayEvent, ReplayMode};
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::streams::channel_sink;
 
 use crate::bridge::{runtime, subscribe_stream_into};
@@ -93,7 +94,7 @@ impl CallDetailSheet {
                                     }
                                     ReplayEvent::Done { new_log_id } => {
                                         this.replay_id = None;
-                                        let u = crate::ui::Tr(this.lang).usage();
+                                        let u = Tr(this.lang).usage();
                                         this.status_note = Some((
                                             Tone::Success,
                                             match new_log_id {

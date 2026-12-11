@@ -2,9 +2,12 @@
 //! UTC-8, "Today" against the log, free and unpriced models, and price overrides.
 
 use spanbay_llm::llm::failure::FailureKind;
-use spanbay_llm::llm::store::{LogWrite, RequestLogEntry, insert_log, upsert_rollup_batch};
 use spanbay_llm::llm::usage::{
     RequestOutcome, RollupDelta, RollupInput, UsageGroup, UsageSource, delta_for, local_midnight_ms,
+};
+use spanbay_llm::llm::{
+    records::RequestLogEntry,
+    store::{LogWrite, insert_log, upsert_rollup_batch},
 };
 
 use super::super::test_support::{add_provider, open, provider_template};

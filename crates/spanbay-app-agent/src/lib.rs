@@ -2,7 +2,7 @@
 
 //! Agent harness use-cases and agent tools over SpanBay data.
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 
 pub mod agent_service;
 pub mod agent_tools;

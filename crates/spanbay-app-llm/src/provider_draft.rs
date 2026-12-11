@@ -7,11 +7,11 @@
 //! rule: auth comes from the preset (an endpoint that worked with another style declares it),
 //! mounts come from the preset unless a scan verified others, and the typed key rides along.
 
-use spanbay_app::app::factory_service::prefixed_uuid_id;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_llm::llm::presets::ProviderPreset;
-use spanbay_llm::llm::store::{self, Provider, ProviderKey};
 use spanbay_llm::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
+use spanbay_llm::llm::{providers::Provider, records::ProviderKey, store};
 use spanbay_store::{DbConnection as Connection, Tx};
 
 use super::providers::category_text;
@@ -197,7 +197,7 @@ pub(super) fn compose(input: DraftInput<'_>) -> Result<ProviderDraft, AppError> 
                 .filter(|name| !name.is_empty())
                 .unwrap_or("Default");
             let key = ProviderKey {
-                id: prefixed_uuid_id("key"),
+                id: prefixed_uuid("key"),
                 name: name.to_owned(),
                 enabled: true,
                 created_at_ms: now,

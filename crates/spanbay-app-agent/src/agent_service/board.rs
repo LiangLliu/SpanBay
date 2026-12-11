@@ -16,11 +16,12 @@ use spanbay_agent::agent::dto::{
     AgentBoard, AgentBoardRow, AgentSubscribeTarget, BoardChanges, BoardLimits,
     BoardSubagentCounts, BoardWait, TokensToday,
 };
-use spanbay_agent::agent::model::{AgentRunKind, AgentRunStatus, AgentRunSummary};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::store as llm_store;
 use spanbay_llm::llm::usage::{UsageQuery, UsageSource};
+use spanbay_model::agent::{AgentRunKind, AgentRunStatus, AgentRunSummary};
 use spanbay_store::agent;
 
 use super::host::blocking;
@@ -63,7 +64,7 @@ fn mark_seen(state: &AppState, session_id: &str) -> u32 {
     let remembered = state.agent.runs.see_session(session_id);
     let stored = match state
         .db()
-        .write(|tx| agent::mark_agent_runs_seen(tx, session_id, current_time_ms()))
+        .write(|tx| agent::mark_agent_runs_seen(tx, session_id, time::now_ms()))
     {
         Ok(count) => count,
         Err(error) => {
@@ -221,7 +222,7 @@ fn agent_tokens_since_midnight(
 /// # Errors
 /// [`AppError::Database`] when the store cannot be read.
 pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
-    let now = current_time_ms();
+    let now = time::now_ms();
     let settings = state.settings();
     let tz = state.llm().tz_offset_minutes();
     let (ids, cost_today, tokens_today) = {
@@ -367,9 +368,10 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
     use spanbay_llm::llm::store::upsert_rollup_batch;
     use spanbay_llm::llm::usage::{RollupDelta, add_days, local_day};
+
+    use super::*;
 
     fn rollup(day: &str, source: &str, input: u64, output: u64) -> RollupDelta {
         RollupDelta {
@@ -396,7 +398,7 @@ mod tests {
     #[test]
     fn tokens_today_count_only_the_agent_source_of_the_local_day() {
         let state = AppState::open_in_memory().unwrap();
-        let now = current_time_ms();
+        let now = time::now_ms();
         let today = local_day(now, 0);
         let yesterday = add_days(&today, -1).unwrap();
         let deltas = [

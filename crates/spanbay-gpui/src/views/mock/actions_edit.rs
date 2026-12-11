@@ -17,6 +17,7 @@ use spanbay_desktop::core::model::factories::{
     mock_route_duplicate, mock_rule_new,
 };
 use spanbay_desktop::core::model::items::MockTransactionLog;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{
     FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
 };
@@ -60,11 +61,11 @@ impl MockView {
                             }
                         }
                         let msg = if this.is_running(&saved.id) {
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_saved_and_hot_reloaded_running()
                         } else {
-                            crate::ui::Tr(this.lang).mock().actions_saved_mock_server()
+                            Tr(this.lang).mock().actions_saved_mock_server()
                         };
                         this.status_msg = Some((Tone::Success, msg.to_owned()));
                         if let Some(ws) = this.workspace_id.clone() {
@@ -113,7 +114,7 @@ impl MockView {
                         }
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_edit_generated_route_s_from_recording(added, skipped),
                         ));
@@ -141,7 +142,7 @@ impl MockView {
         self.active_tab = MockSubTab::Routes;
         self.status_msg = Some((
             Tone::Success,
-            crate::ui::Tr(self.lang)
+            Tr(self.lang)
                 .mock()
                 .actions_edit_created_route_from_log_save()
                 .to_owned(),
@@ -214,7 +215,7 @@ impl MockView {
                         this.live_data = Some(data);
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_edit_reset_live_data_bucket_s()
                                 .to_owned(),
@@ -265,9 +266,7 @@ impl MockView {
                             Tone::Success,
                             format!(
                                 "{}{note}",
-                                crate::ui::Tr(this.lang)
-                                    .mock()
-                                    .actions_edit_exported_mock_server()
+                                Tr(this.lang).mock().actions_edit_exported_mock_server()
                             ),
                         ));
                     }
@@ -287,7 +286,7 @@ impl MockView {
         if payload.trim().is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .mock()
                     .actions_edit_paste_or_load_a_file()
                     .to_owned(),
@@ -335,7 +334,7 @@ impl MockView {
                         };
                         this.status_msg = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .mock()
                                 .actions_edit_imported_mock_server_s(count, warn_suffix),
                         ));

@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_llm::llm::probe;
 use spanbay_llm::llm::probe::ExportFile;
 use spanbay_llm::llm::probe::export::{ExportRow, ExportRun, file_name, to_csv, to_json};
 use spanbay_llm::llm::probe::status::{ReasonContext, reason_line};
@@ -12,7 +13,7 @@ use spanbay_llm::llm::store;
 
 use super::types::{ProbeExportFilter, ProbeExportFormat};
 
-fn keeps(filter: &ProbeExportFilter, row: &store::ProbeResult, status: ProbeStatus) -> bool {
+fn keeps(filter: &ProbeExportFilter, row: &probe::ProbeResult, status: ProbeStatus) -> bool {
     let test = ProbeTest::parse(&row.test);
     filter
         .models

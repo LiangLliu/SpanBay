@@ -2,10 +2,11 @@
 //! `AgentSettingsView`.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::{
-    SettingsSecret, ai_search_test_impl, settings_secret_set_impl, settings_update_impl,
-};
 use spanbay_desktop::core::model::settings::{SearchBackend, SettingsSection as CoreSection};
+use spanbay_desktop::core::{
+    app::{ai_search_test_impl, settings_secret_set_impl, settings_update_impl},
+    model::settings::policy::SettingsSecret,
+};
 
 use crate::ui::Tone;
 

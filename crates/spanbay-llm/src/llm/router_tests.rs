@@ -4,10 +4,14 @@ use std::time::Duration;
 
 use super::*;
 use crate::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
-use crate::llm::failover::FailureObservation;
+use crate::llm::failure::FailureObservation;
 use crate::llm::health::{CircuitConfig, HealthBook, Outcome};
 use crate::llm::hub::{HubImage, HubMessage, HubPart, HubRequest, HubTool};
-use crate::llm::store::{KeyModel, KeyStrategy, ModelRef, ModelSource, ProviderKey};
+use crate::llm::{
+    providers::KeyStrategy,
+    records::{ModelRef, ModelSource, ProviderKey},
+    store::KeyModel,
+};
 use serde_json::json;
 
 fn provider(id: &str, enabled: bool, protocols: &[Protocol]) -> Provider {

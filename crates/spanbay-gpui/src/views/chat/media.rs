@@ -10,12 +10,12 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use spanbay_desktop::core::agent::model::{AgentAttachment, AgentSourceDto, AttachmentKind};
 use spanbay_desktop::core::app::{
     agent_attachment_get_bytes_impl, agent_attachment_open_impl, agent_image_open_impl,
     system_open_external_impl,
 };
 use spanbay_desktop::core::attachments::{ContentKind, sniff};
+use spanbay_desktop::core::model::agent::{AgentAttachment, AgentSourceDto, AttachmentKind};
 use spanbay_desktop::core::model::hub::{HubCitation, HubImage, HubPart};
 use spanbay_desktop::state::{decode_inline_image, format_human_bytes};
 

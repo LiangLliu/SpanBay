@@ -18,11 +18,11 @@ use tokio::sync::{oneshot, watch};
 
 use spanbay_base::cancel::CancelToken;
 use spanbay_model::agent::approvals::RuleContext;
+use spanbay_model::agent::{AgentQuestionAnswer, HumanGateDto};
 use spanbay_model::settings::ToolApproval;
 
 use super::approvals::ApprovalAnswer;
 use super::attention::PendingApprovalSummary;
-use super::model::{AgentQuestionAnswer, HumanGateDto};
 use super::registry::CostDecision;
 
 /// What a gate waits for.

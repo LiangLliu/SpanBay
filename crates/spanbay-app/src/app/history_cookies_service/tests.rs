@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use spanbay_app_state::AppState;
 use spanbay_model::items::{
     MockResponse, MockResponseMode, MockRoute, MockRouteType, MockRule, MockRuleOperator,
     MockRuleTarget, MockRulesOperator,
@@ -14,7 +15,7 @@ use spanbay_store::{workspace, write};
 
 use super::*;
 use crate::app::validation_service::{validate_flow, validate_mock_server};
-use crate::app::{AppState, flow_save_impl, mock_server_save_impl, workspace_create_impl};
+use crate::app::{flow_save_impl, mock_server_save_impl, workspace_create_impl};
 
 fn mock_server(workspace_id: &str, port: u16) -> MockServer {
     MockServer {

@@ -12,16 +12,17 @@
 
 use std::sync::Arc;
 
-use spanbay_agent::agent::model::{
+use spanbay_agent::agent::registry::ActiveRun;
+use spanbay_agent::agent::runner::run_agent;
+use spanbay_app_state::AppState;
+use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
+use spanbay_base::time;
+use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage, text_of};
+use spanbay_model::agent::{
     AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus,
     AgentSession, AgentStopReason, AgentTarget, AttachmentKind, SubagentRole,
 };
-use spanbay_agent::agent::registry::ActiveRun;
-use spanbay_agent::agent::runner::run_agent;
-use spanbay_app::app::factory_service::prefixed_uuid_id;
-use spanbay_app::app::{AppState, current_time_ms};
-use spanbay_base::error::AppError;
-use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage, text_of};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::agent;
 
@@ -177,7 +178,7 @@ fn begin(
             .ok_or_else(|| AppError::validation("choose a model for this chat first"))?,
     };
     let images = image_parts(state, &source.id, &brief.images)?;
-    let now = current_time_ms();
+    let now = time::now_ms();
     let (session, newly_created) = if let Some(resume_id) = brief.resume.as_deref() {
         let mut existing = load_session(state, resume_id)?;
         if existing.parent_session_id.as_deref() != Some(source.id.as_str())
@@ -212,7 +213,7 @@ fn begin(
         (existing, false)
     } else {
         let session = AgentSession {
-            id: prefixed_uuid_id("as"),
+            id: prefixed_uuid("as"),
             title: brief.description.clone(),
             target: Some(target.clone()),
             workspace_dir: source.workspace_dir.clone(),

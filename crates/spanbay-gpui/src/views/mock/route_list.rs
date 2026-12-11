@@ -2,6 +2,7 @@
 
 use gpui_kit::{Context, Div, ParentElement as _, SharedString, Stateful, Styled as _, div, px};
 use spanbay_desktop::core::model::items::{MockRoute, MockRouteType};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_icon, checkbox, h_row, list_row, method_badge_raw, palette, to_hsla,
@@ -75,11 +76,7 @@ pub(super) fn render_route_row(
                     SharedString::from(format!("mock-rt-test-{}", route.id)),
                     UiIcon::Send,
                 )
-                .tooltip(
-                    crate::ui::Tr(view.lang)
-                        .mock()
-                        .tab_routes_test_in_requests(),
-                )
+                .tooltip(Tr(view.lang).mock().tab_routes_test_in_requests())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.test_route_in_requests(&rid_test, cx);
@@ -90,7 +87,7 @@ pub(super) fn render_route_row(
                     SharedString::from(format!("mock-rt-dup-{}", route.id)),
                     UiIcon::Copy,
                 )
-                .tooltip(crate::ui::Tr(view.lang).mock().tab_routes_duplicate_route())
+                .tooltip(Tr(view.lang).mock().tab_routes_duplicate_route())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.duplicate_route(rid_dup.clone(), cx);
@@ -101,7 +98,7 @@ pub(super) fn render_route_row(
                     SharedString::from(format!("mock-rt-del-{}", route.id)),
                     UiIcon::Trash,
                 )
-                .tooltip(crate::ui::Tr(view.lang).mock().route_delete())
+                .tooltip(Tr(view.lang).mock().route_delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.delete_route(rid_del.clone(), cx);

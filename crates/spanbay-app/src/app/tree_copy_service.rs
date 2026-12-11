@@ -9,13 +9,14 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_model::{Collection, CollectionId, Folder, FolderId, Request, RequestId, WorkspaceId};
 use spanbay_store::{Tx, workspace};
 
-use super::factory_service::prefixed_uuid_id;
+use super::ensure_workspace_exists;
 use super::tree_service::snapshot_collection;
-use super::{AppState, ensure_workspace_exists};
 
 /// What a copy duplicates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ pub struct CopyItemResult {
 }
 
 fn fresh_folder_id() -> Result<FolderId, AppError> {
-    FolderId::new(prefixed_uuid_id("fold")).map_err(AppError::from)
+    FolderId::new(prefixed_uuid("fold")).map_err(AppError::from)
 }
 
 /// The fresh id `map` gave `id`.
@@ -72,7 +73,7 @@ fn mapped(map: &HashMap<FolderId, FolderId>, id: &FolderId) -> Result<FolderId, 
 }
 
 fn fresh_request_id() -> Result<RequestId, AppError> {
-    RequestId::new(prefixed_uuid_id("req")).map_err(AppError::from)
+    RequestId::new(prefixed_uuid("req")).map_err(AppError::from)
 }
 
 /// `name`, or `name (copy)`, `name (copy 2)`, … when `taken` already uses it (ignoring case).
@@ -337,7 +338,7 @@ fn copy_collection(
         .map(|other| other.position + 1)
         .max()
         .unwrap_or(0);
-    collection.id = CollectionId::new(prefixed_uuid_id("col"))?;
+    collection.id = CollectionId::new(prefixed_uuid("col"))?;
     collection.workspace_id = target_workspace.clone();
     let mut map: HashMap<FolderId, FolderId> = HashMap::new();
     for folder in &folders {

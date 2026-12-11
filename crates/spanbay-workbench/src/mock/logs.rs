@@ -29,7 +29,7 @@ pub(super) fn phase_ms(duration: Duration) -> u32 {
 }
 
 /// Wall-clock milliseconds since the Unix epoch.
-pub(super) use spanbay_base::time::now_ms;
+use spanbay_base::time::now_ms;
 
 /// `headers` as log rows, keeping rows until [`HISTORY_HEADERS_LIMIT_BYTES`] of header text is
 /// reached so one request cannot park a whole header block (up to 64 KiB) in every log entry.

@@ -2,6 +2,7 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::models::{Assertion, AssertionOp, AssertionTarget};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, data_row, h_row, palette,
@@ -263,21 +264,15 @@ fn build_assertion(
                 value: val_txt.parse().unwrap_or(4096),
             },
             _ => {
-                let schema = serde_json::from_str(val_txt).map_err(|e| {
-                    crate::ui::Tr(lang)
-                        .requests()
-                        .editor_assertions_invalid_schema(e)
-                })?;
+                let schema = serde_json::from_str(val_txt)
+                    .map_err(|e| Tr(lang).requests().editor_assertions_invalid_schema(e))?;
                 Assertion::AiJsonSchemaValid { schema }
             }
         });
     }
     if kind == 5 {
-        let schema = serde_json::from_str(val_txt).map_err(|e| {
-            crate::ui::Tr(lang)
-                .requests()
-                .editor_assertions_invalid_schema(e)
-        })?;
+        let schema = serde_json::from_str(val_txt)
+            .map_err(|e| Tr(lang).requests().editor_assertions_invalid_schema(e))?;
         return Ok(Assertion::JsonSchemaValid {
             schema,
             path: (!target_txt.is_empty()).then(|| target_txt.to_owned()),

@@ -13,6 +13,9 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
 
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+
 use crate::llm::capture::redact_text;
 use crate::llm::failover::first_byte_timeout;
 use crate::llm::failure::FailureKind;
@@ -20,8 +23,6 @@ use crate::llm::health::Outcome;
 use crate::llm::hub::{HubEvent, HubFinish, HubRequest};
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{AttemptError, UpstreamStream, carries_content};
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 use super::attempts::{Run, Spent};
 use super::journal::{Ended, Journal};

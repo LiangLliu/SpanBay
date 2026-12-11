@@ -8,7 +8,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::model::{AgentMessage, AgentRole};
+use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole};
 use spanbay_desktop::state::extract_message_reasoning_parts;
 
 use crate::ui::{

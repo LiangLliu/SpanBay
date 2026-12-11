@@ -8,7 +8,7 @@ use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, WeakEn
 use spanbay_desktop::core::app::{
     LogDetailDto, llm_log_get_impl, llm_log_page_impl, llm_log_search_bodies_impl,
 };
-use spanbay_desktop::core::llm::store::{LogFilter, StatusClass};
+use spanbay_desktop::core::llm::records::{LogFilter, StatusClass};
 use spanbay_desktop::core::llm::usage::UsageSource;
 
 use crate::bridge::{runtime, spawn_blocking_into};

@@ -4,10 +4,6 @@
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::agent::attachments::attachment_parts;
 use spanbay_desktop::core::agent::dto::ContextRef;
-use spanbay_desktop::core::agent::model::{
-    AgentAttachment, AgentQuestionAnswer, AgentSessionFilter, AgentSessionInput, AgentSessionPatch,
-    AgentTarget,
-};
 use spanbay_desktop::core::agent::tools::ask_user::check_answer;
 use spanbay_desktop::core::app::{
     AppState, PickedKind, agent_attachment_describe_path_impl, agent_attachment_put_bytes_impl,
@@ -15,6 +11,10 @@ use spanbay_desktop::core::app::{
     agent_queue_add_impl, agent_queue_resume_impl, agent_queue_steer_impl, agent_run_steer_impl,
     agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
     agent_session_restore_impl, environment_list_impl, workspace_list_impl,
+};
+use spanbay_desktop::core::model::agent::{
+    AgentAttachment, AgentQuestionAnswer, AgentSessionFilter, AgentSessionInput, AgentSessionPatch,
+    AgentTarget,
 };
 use spanbay_desktop::services::{FilePickerSpec, HostDialog, RfdDialog};
 use spanbay_desktop::state::RunError;

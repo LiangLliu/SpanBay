@@ -2,13 +2,16 @@
 //! and chat retention actions.
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::{
-    ClearAttachmentsOptions, chat_retention_apply_impl, chat_retention_preview_impl,
-    clear_attachments_impl, clear_captured_bodies_impl, current_time_ms, data_backup_impl,
-    data_compact_impl, inspect_sync_folder_impl, llm_usage_prune_now_impl,
-    llm_usage_retention_preview_impl, reveal_path_impl, storage_usage_impl, sync_status_impl,
-};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+use spanbay_desktop::core::{
+    app::{
+        ClearAttachmentsOptions, chat_retention_apply_impl, chat_retention_preview_impl,
+        clear_attachments_impl, clear_captured_bodies_impl, data_backup_impl, data_compact_impl,
+        inspect_sync_folder_impl, llm_usage_prune_now_impl, llm_usage_retention_preview_impl,
+        reveal_path_impl, storage_usage_impl, sync_status_impl,
+    },
+    time,
+};
 use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
 
 use crate::bridge::spawn_blocking_into;
@@ -378,7 +381,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            move |state| chat_retention_apply_impl(state, days, current_time_ms()),
+            move |state| chat_retention_apply_impl(state, days, time::now_ms()),
             move |this, res, cx| {
                 this.data_busy = false;
                 match res {

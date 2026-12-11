@@ -7,6 +7,8 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use spanbay_desktop::i18n::Tr;
+
 use crate::ui::{
     PaginationBar, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_primary,
     btn_secondary, card, empty_inline, h_row, icon_xs, meta_pill, page_slice, pagination_bar,
@@ -77,8 +79,8 @@ pub fn render_variables_panel(
     target: VarEditTarget,
     cx: &mut Context<EnvironmentsView>,
 ) -> AnyElement {
-    let ev = crate::ui::Tr(view.lang).environments();
-    let common = crate::ui::Tr(view.lang).common();
+    let ev = Tr(view.lang).environments();
+    let common = Tr(view.lang).common();
     let p = palette(cx);
     let slug = target.slug();
     let mut page = v_col().w_full().p(px(16.0)).gap(px(12.0));
@@ -248,7 +250,7 @@ pub fn render_variables_table_section(
     cx: &mut Context<EnvironmentsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
-    let ev = crate::ui::Tr(view.lang).environments();
+    let ev = Tr(view.lang).environments();
     let slug = target.slug();
     let rows = view.vars_for(target);
     let search = view.var_filter_input.read(cx);
@@ -447,7 +449,7 @@ pub fn render_variables_table_section(
                         if this.vars_for(target).iter().any(|r| r.key == key) {
                             this.status_msg = Some((
                                 Tone::Warning,
-                                crate::ui::Tr(this.lang)
+                                Tr(this.lang)
                                     .environments()
                                     .tab_vars_key_already_exists_edit_the()
                                     .to_owned(),

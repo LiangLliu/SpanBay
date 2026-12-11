@@ -26,6 +26,7 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 
+use spanbay_base::time::now_ms;
 use spanbay_model::events::{EventSink, MockLogEvent};
 use spanbay_model::items::{
     MockFault, MockLogOutcome, MockPhaseTiming, MockServer, MockTransactionLog,
@@ -37,7 +38,7 @@ use super::fanout::LogHub;
 use super::history::MockHistoryWriter;
 use super::http::{MAX_HEADER_BYTES, ParsedRequest, build_response, json_headers, read_request};
 use super::live_data::initial_value;
-use super::logs::{MOCK_LOG_CAPACITY, elapsed_ms, now_ms, phase_ms, push_log, push_rejection};
+use super::logs::{MOCK_LOG_CAPACITY, elapsed_ms, phase_ms, push_log, push_rejection};
 use super::recording::{MockRecording, Recordings};
 use super::reply::{MAX_STREAM_MS, MockReply, ReplyBody, build_reply, stream_body};
 use super::routing::{normalized_prefix, strip_prefix};

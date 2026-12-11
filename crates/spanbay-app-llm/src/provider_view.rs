@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
-use spanbay_llm::llm::store::{self, Provider};
+use spanbay_llm::llm::providers;
+use spanbay_llm::llm::{providers::Provider, store};
 use spanbay_store::DbConnection as Connection;
 
 use super::providers::llm_provider_save_guarded_impl;
@@ -61,7 +62,7 @@ pub fn llm_provider_list_view_impl(state: &AppState) -> Result<Vec<ProviderView>
 pub fn llm_provider_save_view_impl(
     state: &AppState,
     provider: Provider,
-    options: store::SaveProviderOptions,
+    options: providers::SaveProviderOptions,
 ) -> Result<ProviderView, AppError> {
     let saved = llm_provider_save_guarded_impl(state, provider, options)?;
     view_of(&*state.db().conn()?, saved)

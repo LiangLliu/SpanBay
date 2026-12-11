@@ -4,6 +4,18 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use spanbay_desktop::core::app::{
+    AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
+    llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
+    settings_get_impl,
+};
+use spanbay_desktop::core::llm::capture::CurlKind;
+use spanbay_desktop::core::llm::gateway::replay::ReplayMode;
+use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::i18n::resolve_language;
+use spanbay_desktop::services::clipboard;
+
 use crate::bridge::{TaskBag, runtime};
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, WindowExt as _, alert_banner, badge, btn_danger,
@@ -14,15 +26,6 @@ use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
     Task, Window, div, px,
 };
-use spanbay_desktop::core::app::{
-    AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
-    llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
-    settings_get_impl,
-};
-use spanbay_desktop::core::llm::capture::CurlKind;
-use spanbay_desktop::core::llm::gateway::replay::ReplayMode;
-use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::services::clipboard;
 
 use super::call_drawer_tabs::{
     render_frames_section, render_overview_section, render_payloads_section, render_reply_section,
@@ -119,7 +122,7 @@ impl DrawerTab {
     }
 
     const fn label(self, lang: Language) -> &'static str {
-        let u = crate::ui::Tr(lang).usage();
+        let u = Tr(lang).usage();
         match self {
             Self::Overview => u.usage_call_drawer_overview(),
             Self::Reply => u.usage_call_drawer_merged_reply(),
@@ -154,7 +157,7 @@ impl CallDetailSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let state_ref = runtime(cx).state_cloned();
-        let lang = crate::ui::resolve_language(settings_get_impl(&state_ref).general.language);
+        let lang = resolve_language(settings_get_impl(&state_ref).general.language);
         Self {
             state_ref,
             host,
@@ -184,7 +187,7 @@ impl CallDetailSheet {
                         let _ = clipboard::set_text(&out.text);
                         this.status_note = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_call_drawer_copied_redacted_curl()
                                 .to_owned(),
@@ -212,7 +215,7 @@ impl CallDetailSheet {
                         let _ = clipboard::set_text(&bundle);
                         this.status_note = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_call_drawer_copied_diagnostics_bundle()
                                 .to_owned(),
@@ -239,7 +242,7 @@ impl CallDetailSheet {
                         this.detail = updated;
                         this.status_note = Some((
                             Tone::Success,
-                            crate::ui::Tr(this.lang)
+                            Tr(this.lang)
                                 .usage()
                                 .usage_call_drawer_deleted_capture_for_this_call()
                                 .to_owned(),
@@ -278,7 +281,7 @@ impl CallDetailSheet {
             .as_ref()
             .map(|r| r.text.chars().take(1200).collect::<String>())
             .unwrap_or_default();
-        let u = crate::ui::Tr(self.lang).usage();
+        let u = Tr(self.lang).usage();
         let error_line = e
             .error
             .as_deref()
@@ -374,9 +377,7 @@ impl Render for CallDetailSheet {
             .child(
                 btn_primary(
                     "u-dr-open-req",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_open_in_requests(),
+                    Tr(self.lang).usage().usage_call_drawer_open_in_requests(),
                 )
                 .icon(icon_xs(UiIcon::Send))
                 .on_click(cx.listener(|this, _, _, cx| this.open_in_requests(cx))),
@@ -384,9 +385,7 @@ impl Render for CallDetailSheet {
             .child(
                 btn_secondary(
                     "u-dr-ask-ai",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_ask_agent(),
+                    Tr(self.lang).usage().usage_call_drawer_ask_agent(),
                 )
                 .icon(icon_xs(UiIcon::Chat))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_agent(cx))),
@@ -394,43 +393,34 @@ impl Render for CallDetailSheet {
             .child(if self.replay_id.is_some() || self.replay_starting {
                 btn_danger(
                     "u-dr-stop-replay",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_stop_replay(),
+                    Tr(self.lang).usage().usage_call_drawer_stop_replay(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.stop_replay(cx)))
             } else {
-                btn_secondary(
-                    "u-dr-replay",
-                    crate::ui::Tr(self.lang).usage().drawer_replay(),
-                )
-                .icon(icon_xs(UiIcon::Play))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_replay(ReplayMode::Replay, false, cx);
-                }))
+                btn_secondary("u-dr-replay", Tr(self.lang).usage().drawer_replay())
+                    .icon(icon_xs(UiIcon::Play))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_replay(ReplayMode::Replay, false, cx);
+                    }))
             })
             .children(self.detail.curl_gateway.available.then(|| {
                 btn_ghost(
                     "u-dr-curl-gw",
-                    crate::ui::Tr(self.lang).usage().usage_call_drawer_curl_gw(),
+                    Tr(self.lang).usage().usage_call_drawer_curl_gw(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.copy_curl(CurlKind::Gateway, cx)))
             }))
             .children(self.detail.curl_upstream.available.then(|| {
                 btn_ghost(
                     "u-dr-curl-up",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_curl_upstream(),
+                    Tr(self.lang).usage().usage_call_drawer_curl_upstream(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.copy_curl(CurlKind::Upstream, cx)))
             }))
             .child(
                 btn_ghost(
                     "u-dr-diag",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_diagnostics(),
+                    Tr(self.lang).usage().usage_call_drawer_diagnostics(),
                 )
                 .icon(icon_xs(UiIcon::Copy))
                 .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
@@ -438,9 +428,7 @@ impl Render for CallDetailSheet {
             .children(self.detail.capture.is_some().then(|| {
                 btn_ghost(
                     "u-dr-del-cap",
-                    crate::ui::Tr(self.lang)
-                        .usage()
-                        .usage_call_drawer_delete_capture(),
+                    Tr(self.lang).usage().usage_call_drawer_delete_capture(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.delete_capture(cx)))
             }));
@@ -462,23 +450,24 @@ impl Render for CallDetailSheet {
         if let Some(mode) = self.confirm_redacted_replay {
             col = col.child(alert_banner(
                 Tone::Warning,
-                crate::ui::Tr(self.lang)
+                Tr(self.lang)
                     .usage()
                     .usage_call_drawer_captured_body_holds_redacted_placeholders(),
                 Some(
                     h_row()
                         .gap(px(6.0))
                         .child(
-                            btn_ghost("u-dr-cancel-rp", crate::ui::Tr(self.lang).common().cancel())
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            btn_ghost("u-dr-cancel-rp", Tr(self.lang).common().cancel()).on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.confirm_redacted_replay = None;
                                     cx.notify();
-                                })),
+                                }),
+                            ),
                         )
                         .child(
                             btn_primary(
                                 "u-dr-confirm-rp",
-                                crate::ui::Tr(self.lang).usage().usage_call_drawer_confirm(),
+                                Tr(self.lang).usage().usage_call_drawer_confirm(),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
@@ -497,9 +486,7 @@ impl Render for CallDetailSheet {
                     .p(px(12.0))
                     .gap(px(6.0))
                     .child(section_header(
-                        crate::ui::Tr(self.lang)
-                            .usage()
-                            .usage_call_drawer_replay_output(),
+                        Tr(self.lang).usage().usage_call_drawer_replay_output(),
                         None,
                         cx,
                     ))

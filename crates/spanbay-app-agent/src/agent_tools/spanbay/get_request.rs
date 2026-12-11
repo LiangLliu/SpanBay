@@ -12,12 +12,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::limits::GET_REQUEST_BODY_BYTES;
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use spanbay_app::app::AppState;
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::models::{AuthConfig, Request};
 use spanbay_model::{KeyValue, RequestBody, RequestId};
 use spanbay_store::workspace;

@@ -7,31 +7,16 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::AppState;
+use spanbay_app_state::undo_store::{HeldHistory, UndoToken};
 use spanbay_base::error::AppError;
-use spanbay_model::{ExecutionHistoryEntry, HistoryEntryId, WorkspaceId};
+use spanbay_model::{HistoryEntryId, WorkspaceId};
 use spanbay_store::workspace;
 
-use super::super::AppState;
-use super::super::undo_store::{UndoHeld, UndoStore, UndoToken};
 use super::clear_stale_history_refs;
 
 /// The most rows one delete keeps for Undo; a larger delete gets no token.
 pub const HISTORY_UNDO_MAX_ROWS: usize = 200;
-
-/// Rows of one delete, held for its Undo.
-#[derive(Clone)]
-pub(crate) struct HeldHistory {
-    workspace_id: WorkspaceId,
-    entries: Vec<ExecutionHistoryEntry>,
-}
-
-impl UndoHeld for HeldHistory {
-    fn workspace_id(&self) -> &WorkspaceId {
-        &self.workspace_id
-    }
-}
-
-pub(crate) type HistoryUndoStore = UndoStore<HeldHistory>;
 
 /// What `history_entries_delete` answers: the ids really deleted and, when Undo is possible,
 /// its token.

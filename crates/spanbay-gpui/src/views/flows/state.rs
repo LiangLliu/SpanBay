@@ -9,6 +9,7 @@ use spanbay_desktop::core::model::items::{
     FlowStepSummary,
 };
 use spanbay_desktop::core::model::settings::Language;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{AlignmentGuide, FlowGraphLayout, FlowOverlaySource, FlowViewMode};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -63,7 +64,7 @@ impl FlowStepTab {
 
     #[must_use]
     pub const fn label(self, lang: Language) -> &'static str {
-        let f = crate::ui::Tr(lang).flows();
+        let f = Tr(lang).flows();
         match self {
             Self::Request => f.step_tab_request(),
             Self::Extractions => f.step_tab_extractions(),

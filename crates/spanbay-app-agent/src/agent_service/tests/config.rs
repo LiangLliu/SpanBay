@@ -390,7 +390,7 @@ fn deleting_a_server_removes_its_tool_policies_and_counts_them() {
         crate::agent_service::agent_tool_policy_set_impl(
             &state,
             &key,
-            Some(spanbay_agent::agent::permissions::PermissionAction::Block),
+            Some(spanbay_model::agent::permissions::PermissionAction::Block),
         )
         .expect("sets");
     }
@@ -470,7 +470,7 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
     // P2-7: SpanBay's own data_dir cannot be bound as a chat workspace.
     let err = crate::agent_service::agent_session_create_impl(
         &state,
-        spanbay_agent::agent::model::AgentSessionInput {
+        spanbay_model::agent::AgentSessionInput {
             workspace_dir: Some(data_dir.to_string_lossy().into_owned()),
             ..Default::default()
         },
@@ -515,10 +515,10 @@ fn message_attachment_cap_scales_with_max_file_mb() {
     .expect("updates max_file_mb");
     let store = crate::agent_service::store_for(&state).expect("store");
     let sha256 = store.put_blob(b"hello").expect("blob");
-    let att = spanbay_agent::agent::model::AgentAttachment {
+    let att = spanbay_model::agent::AgentAttachment {
         id: "att-big".to_owned(),
         sha256,
-        kind: spanbay_agent::agent::model::AttachmentKind::Text,
+        kind: spanbay_model::agent::AttachmentKind::Text,
         name: "big.txt".to_owned(),
         media_type: "text/plain".to_owned(),
         size_bytes: 60 * 1024 * 1024,
@@ -732,7 +732,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         .expect("secret hint present");
     assert!(hint.has_secret);
     assert_eq!(
-        spanbay_agent::agent::mcp::mask_secret_last4(&hint.hint),
+        spanbay_model::agent::mcp::mask_secret_last4(&hint.hint),
         "••••9f2a"
     );
     assert!(

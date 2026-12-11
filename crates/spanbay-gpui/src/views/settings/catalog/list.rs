@@ -4,7 +4,7 @@ use gpui_kit::{
     Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::UnlistedModel;
+use spanbay_desktop::core::llm::price_book::UnlistedModel;
 use spanbay_desktop::core::model::model_catalog::{CatalogSource, ModelCatalogRow};
 use spanbay_desktop::state::models_settings::{
     ModelsScope, PriceBadgeTone, format_effective_price, format_effective_source,

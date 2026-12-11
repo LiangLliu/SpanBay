@@ -13,7 +13,7 @@ use crate::llm::hub::{
     HubDocument, HubDocumentSource, HubMessage, HubNativeTool, HubPart, HubRequest, HubResponse,
     HubRole,
 };
-use crate::llm::store::ProbeResult;
+use crate::llm::probe::ProbeResult;
 use crate::llm::upstream::{AttemptError, provider_message};
 
 /// The word written on the bundled PDF page.

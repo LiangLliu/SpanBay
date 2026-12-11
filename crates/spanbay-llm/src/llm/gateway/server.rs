@@ -27,11 +27,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
+use spanbay_base::error::AppError;
+use spanbay_base::time::now_ms;
+
 use crate::llm::failure::FailureKind;
 use crate::llm::health::CircuitConfig;
-use crate::llm::runtime::{LlmRuntime, circuit_config, now_ms};
-use crate::llm::store::{self, RequestLogEntry};
-use spanbay_base::error::AppError;
+use crate::llm::runtime::{LlmRuntime, circuit_config};
+use crate::llm::{records::RequestLogEntry, store};
 
 use super::Limits;
 use super::auth::{ANONYMOUS, Identity, SeenTokens, TouchBook};

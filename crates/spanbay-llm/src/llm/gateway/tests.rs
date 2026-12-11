@@ -24,12 +24,15 @@ use crate::llm::adapters::{InboundHint, codec};
 use crate::llm::events::LlmEvent;
 use crate::llm::health::HealthSnapshot;
 use crate::llm::hub::{HubEvent, HubPart, HubResponse, collect_events};
+use crate::llm::records;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::sse::SseParser;
-use crate::llm::store::{
-    self, LogPage, ModelRef, ModelSource, Provider, ProviderKey, ProviderModel, RequestLogEntry,
-};
 use crate::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+use crate::llm::{
+    providers::Provider,
+    records::{LogPage, ModelRef, ModelSource, ProviderKey, ProviderModel, RequestLogEntry},
+    store,
+};
 
 pub const TOKEN: &str = "pdk_test_token_0123456789";
 
@@ -609,7 +612,7 @@ impl Harness {
         store::list_log(
             &self.db,
             &LogPage {
-                limit: store::MAX_LOG_PAGE,
+                limit: records::MAX_LOG_PAGE,
                 ..LogPage::default()
             },
         )

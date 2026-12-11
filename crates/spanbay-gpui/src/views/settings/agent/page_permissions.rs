@@ -1,8 +1,9 @@
 //! Settings › 智能体 › 权限 (`SettingsSection::Permissions`, prototype `ai/permissions`).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::agent::permissions::PermissionAction;
+use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 use spanbay_desktop::core::model::settings::{Language, ToolApproval};
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs, inline_tag,
@@ -49,9 +50,9 @@ pub(super) fn render_permissions(
         .count();
 
     let mode_label = match ag.default_permission_mode {
-        ToolApproval::Ask => crate::ui::Tr(lang).settings().perm_mode_ask(),
+        ToolApproval::Ask => Tr(lang).settings().perm_mode_ask(),
         ToolApproval::AutoReadOnly | ToolApproval::AutoAll => {
-            crate::ui::Tr(lang).settings().perm_mode_auto_read_only()
+            Tr(lang).settings().perm_mode_auto_read_only()
         }
     };
 
@@ -59,11 +60,8 @@ pub(super) fn render_permissions(
     let steps: [(usize, &str, String, String, Tone); 6] = [
         (
             1,
-            crate::ui::Tr(lang).settings().perm_order_hard_block(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_hard_block_d()
-                .to_owned(),
+            Tr(lang).settings().perm_order_hard_block(),
+            Tr(lang).settings().perm_order_hard_block_d().to_owned(),
             crate::ui::tr(cx)
                 .settings()
                 .page_permissions_built_in(pinned_cnt + user_block_cnt),
@@ -71,11 +69,8 @@ pub(super) fn render_permissions(
         ),
         (
             2,
-            crate::ui::Tr(lang).settings().perm_order_tool_block(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_tool_block_d()
-                .to_owned(),
+            Tr(lang).settings().perm_order_tool_block(),
+            Tr(lang).settings().perm_order_tool_block_d().to_owned(),
             crate::ui::tr(cx)
                 .settings()
                 .page_permissions_label(tool_block_cnt),
@@ -87,24 +82,15 @@ pub(super) fn render_permissions(
         ),
         (
             3,
-            crate::ui::Tr(lang).settings().perm_order_forced_ask(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_forced_ask_d()
-                .to_owned(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_builtin()
-                .to_owned(),
+            Tr(lang).settings().perm_order_forced_ask(),
+            Tr(lang).settings().perm_order_forced_ask_d().to_owned(),
+            Tr(lang).settings().perm_order_builtin().to_owned(),
             Tone::Neutral,
         ),
         (
             4,
-            crate::ui::Tr(lang).settings().perm_order_stored_rule(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_stored_rule_d()
-                .to_owned(),
+            Tr(lang).settings().perm_order_stored_rule(),
+            Tr(lang).settings().perm_order_stored_rule_d().to_owned(),
             crate::ui::tr(cx)
                 .settings()
                 .page_permissions_label_2(stored_allow_cnt),
@@ -116,11 +102,8 @@ pub(super) fn render_permissions(
         ),
         (
             5,
-            crate::ui::Tr(lang).settings().perm_order_tool_allow(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_tool_allow_d()
-                .to_owned(),
+            Tr(lang).settings().perm_order_tool_allow(),
+            Tr(lang).settings().perm_order_tool_allow_d().to_owned(),
             crate::ui::tr(cx)
                 .settings()
                 .page_permissions_label_3(tool_allow_cnt),
@@ -128,10 +111,8 @@ pub(super) fn render_permissions(
         ),
         (
             6,
-            crate::ui::Tr(lang).settings().perm_order_mode_default(),
-            crate::ui::Tr(lang)
-                .settings()
-                .perm_order_mode_default_d(mode_label),
+            Tr(lang).settings().perm_order_mode_default(),
+            Tr(lang).settings().perm_order_mode_default_d(mode_label),
             mode_label.to_owned(),
             Tone::Neutral,
         ),
@@ -199,15 +180,15 @@ pub(super) fn render_permissions(
                 .px(px(4.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(crate::ui::Tr(lang).settings().perm_order_full().to_owned()),
+                .child(Tr(lang).settings().perm_order_full().to_owned()),
         );
 
     // ── Section 2: Defaults, timeouts & safety rules ─────────────────────────
     let mode_idx = usize::from(ag.default_permission_mode != ToolApproval::Ask);
     let ent_mode = cx.entity().clone();
     let mode_labels = [
-        crate::ui::Tr(lang).settings().perm_mode_ask(),
-        crate::ui::Tr(lang).settings().perm_mode_auto_read_only(),
+        Tr(lang).settings().perm_mode_ask(),
+        Tr(lang).settings().perm_mode_auto_read_only(),
     ];
     let mode_seg = segmented_toggle(
         "agent-perm-mode-seg",
@@ -261,7 +242,7 @@ pub(super) fn render_permissions(
                     crate::ui::tr(cx).settings().page_defaults_local_only(),
                 )),
                 Some(SharedString::from(
-                    crate::ui::Tr(lang)
+                    Tr(lang)
                         .settings()
                         .f_ai_agent_default_permission_mode_d()
                         .to_owned(),
@@ -275,7 +256,7 @@ pub(super) fn render_permissions(
                     .page_permissions_unattended_approval_timeout(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(lang)
+                    Tr(lang)
                         .settings()
                         .f_ai_agent_approval_timeout_s_d()
                         .to_owned(),
@@ -297,7 +278,7 @@ pub(super) fn render_permissions(
                     .page_permissions_shell_command_timeout(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(lang)
+                    Tr(lang)
                         .settings()
                         .f_ai_agent_shell_timeout_s_d()
                         .to_owned(),
@@ -312,10 +293,8 @@ pub(super) fn render_permissions(
                 cx,
             ))
             .child(render_chip_list_row(
-                crate::ui::Tr(lang).settings().f_ai_agent_blocked_commands(),
-                crate::ui::Tr(lang)
-                    .settings()
-                    .f_ai_agent_blocked_commands_d(),
+                Tr(lang).settings().f_ai_agent_blocked_commands(),
+                Tr(lang).settings().f_ai_agent_blocked_commands_d(),
                 Some(SharedString::from(
                     crate::ui::tr(cx).settings().page_defaults_local_only(),
                 )),
@@ -325,18 +304,14 @@ pub(super) fn render_permissions(
                     .get("blocked_commands")
                     .map(String::as_str),
                 "blocked-cmd",
-                crate::ui::Tr(lang).settings().agent_rules_add(),
+                Tr(lang).settings().agent_rules_add(),
                 |this, window, cx| this.add_blocked_command(window, cx),
                 |this, item, cx| this.remove_blocked_command(&item, cx),
                 cx,
             ))
             .child(render_chip_list_row(
-                crate::ui::Tr(lang)
-                    .settings()
-                    .f_ai_agent_shell_env_passthrough(),
-                crate::ui::Tr(lang)
-                    .settings()
-                    .f_ai_agent_shell_env_passthrough_d(),
+                Tr(lang).settings().f_ai_agent_shell_env_passthrough(),
+                Tr(lang).settings().f_ai_agent_shell_env_passthrough_d(),
                 Some(SharedString::from(
                     crate::ui::tr(cx).settings().page_defaults_local_only(),
                 )),
@@ -346,7 +321,7 @@ pub(super) fn render_permissions(
                     .get("shell_env_passthrough")
                     .map(String::as_str),
                 "env-pass",
-                crate::ui::Tr(lang).settings().agent_env_add(),
+                Tr(lang).settings().agent_env_add(),
                 |this, window, cx| this.add_shell_env(window, cx),
                 |this, item, cx| this.remove_shell_env(&item, cx),
                 cx,

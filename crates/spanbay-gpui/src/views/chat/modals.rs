@@ -5,7 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::agent::model::AgentSessionPatch;
+use spanbay_desktop::core::model::agent::AgentSessionPatch;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 

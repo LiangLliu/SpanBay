@@ -14,27 +14,32 @@ use spanbay_app::app::environment_service::{
     first_free_environment_name, notify_environments_changed,
 };
 use spanbay_app::app::mock_service::validate_mock_server;
-use spanbay_app::app::settings_service::{
-    SettingsSecret, settings_replace_section_impl, settings_secret_set_impl,
-};
 use spanbay_app::app::tree_service::{DeletedKind, delete_discarding};
 use spanbay_app::app::validation_service::{first_issue_error, validate_flow};
 use spanbay_app::app::{
-    AppState, current_time_ms, ensure_workspace_exists, environment_delete_discarding_secrets,
-    flow_delete_impl, mock_server_delete_impl, workspace_delete_impl,
+    ensure_workspace_exists, environment_delete_discarding_secrets, flow_delete_impl,
+    mock_server_delete_impl, workspace_delete_impl,
 };
 use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
 use spanbay_app_llm::import_policy::{
     ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
 };
 use spanbay_app_llm::llm_provider_delete_impl;
+use spanbay_app_state::AppState;
+use spanbay_app_state::settings_service::{
+    settings_replace_section_impl, settings_secret_set_impl,
+};
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::catalog;
 use spanbay_llm::llm::events::LlmEvent;
+use spanbay_llm::llm::providers;
+use spanbay_llm::llm::records;
 use spanbay_llm::llm::store;
 use spanbay_model::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
 use spanbay_model::items::file_body_paths;
 use spanbay_model::models::{Environment, EnvironmentVariable, Request, Workspace};
+use spanbay_model::settings::policy::SettingsSecret;
 use spanbay_store::{agent, workspace};
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
@@ -520,9 +525,9 @@ fn put(
         }
         SyncKind::LlmProvider => {
             let body: ProviderBody = parse(doc)?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let stamped = |ms: i64| if ms > 0 { ms } else { now };
-            let provider = store::Provider {
+            let provider = providers::Provider {
                 created_at_ms: stamped(body.provider.created_at_ms),
                 updated_at_ms: stamped(body.provider.updated_at_ms),
                 ..body.provider.clone()
@@ -531,7 +536,7 @@ fn put(
                 .keys
                 .iter()
                 .map(|key| ImportedKey {
-                    key: store::ProviderKey {
+                    key: records::ProviderKey {
                         id: key.id.clone(),
                         provider_id: key.provider_id.clone(),
                         name: key.name.clone(),
@@ -542,7 +547,7 @@ fn put(
                         notes: Some(key.notes.clone()),
                         group_name: key.group_name.clone(),
                         protocols: key.protocols.clone(),
-                        ..store::ProviderKey::default()
+                        ..records::ProviderKey::default()
                     },
                     secret: key.secret.clone(),
                 })
@@ -590,7 +595,7 @@ fn put(
             let stamp = doc
                 .updated_at_ms
                 .filter(|&ms| ms > 0)
-                .unwrap_or_else(current_time_ms);
+                .unwrap_or_else(time::now_ms);
             state
                 .db()
                 .write(|tx| catalog::replace_user_models(tx, &body.models, stamp))
@@ -601,7 +606,7 @@ fn put(
         }
         SyncKind::LlmPricing => {
             let body: PricingBody = parse(doc)?;
-            let now = current_time_ms();
+            let now = time::now_ms();
             let skipped_notes = state
                 .db()
                 .write(|tx| {

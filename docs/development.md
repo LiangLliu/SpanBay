@@ -45,7 +45,8 @@ Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依
 | `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock 与 Flow 引擎，不依赖 store |
 | `spanbay-llm` | 路由与备用、探测执行、本地网关，并转出 llm 底层模块 |
 | `spanbay-agent` | 运行循环、权限、MCP、技能、文件与 shell 工具、崩溃恢复、保留清理与附件桥接 |
-| `spanbay-app` | 组合根、`BodyStore`，以及请求、工作区、Flow、Mock、历史/校验、设置与系统用例 |
+| `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与 `BodyStore` |
+| `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
 | `spanbay-app-llm` | 服务商、嗅探编排、探测用例、网关、目录、余额与用量用例 |
 | `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开、搜索检测与 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |

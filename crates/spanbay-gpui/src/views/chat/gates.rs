@@ -5,12 +5,13 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::agent::model::{HumanGateBody, HumanGateDto};
 use spanbay_desktop::core::app::agent_plan_approve_impl;
+use spanbay_desktop::core::model::agent::{HumanGateBody, HumanGateDto};
 use spanbay_desktop::core::model::settings::ToolApproval;
+use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::GraphNodeStatus;
 
-use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, contexts, format_live_key};
+use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, format_live_key};
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, WaitKind, badge, btn_ghost, btn_primary,
     btn_secondary, choice_chip, h_row, markdown_view, palette, segmented_toggle, status_badge,

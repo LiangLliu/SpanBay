@@ -29,9 +29,8 @@ pub mod submit_plan;
 pub use fs::ReadHashes;
 pub use process::{BackgroundProcess, ProcessRegistry, ProcessState};
 pub use shell::ToolOutputChunk;
-pub use spanbay_model::agent::tools::{
-    FileChangeKind, OutputStream, ToolApprovalPreview, ToolClass, ToolResultMeta, ToolResultView,
-    ToolSource,
+use spanbay_model::agent::tools::{
+    FileChangeKind, OutputStream, ToolApprovalPreview, ToolClass, ToolResultMeta, ToolSource,
 };
 /// A tool the model may call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

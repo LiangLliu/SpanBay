@@ -397,7 +397,7 @@ pub struct ExecutionResult {
     /// Original bytes when text cannot reproduce them; UTF-8 bodies stay in `body_text`. Never serialized.
     #[serde(skip)]
     pub raw_body: Option<bytes::Bytes>,
-    /// Handle of the full body in `spanbay-app`'s `BodyStore` when it was too large to return
+    /// Handle of the full body in `spanbay-app-state`'s `BodyStore` when it was too large to return
     /// inline; `body_text` is then the first 64 KiB and `body_base64` is empty.
     #[serde(default)]
     pub body_handle: Option<String>,
@@ -746,8 +746,9 @@ pub(super) fn truncate_message(value: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod error_convert_tests {
-    use super::*;
     use spanbay_base::error::NetworkCause;
+
+    use super::*;
 
     #[test]
     fn send_failures_carry_their_structured_facts_on_the_wire() {

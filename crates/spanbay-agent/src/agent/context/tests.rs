@@ -6,8 +6,10 @@ use serde_json::json;
 
 use std::collections::HashSet;
 
+use spanbay_model::agent::context::repair_orphan_tool_calls;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+
 use super::*;
-use crate::agent::tools::{ToolClass, ToolSource};
 
 fn call(id: &str, name: &str) -> HubPart {
     HubPart::ToolCall {

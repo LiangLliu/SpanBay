@@ -11,21 +11,22 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
-use super::{CALL_TIMEOUT, CONNECT_TIMEOUT, McpTool, McpTransportConfig};
-use crate::agent::model::AgentMcpServer;
-use crate::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSource, ToolSpec,
-};
-use crate::agent::untrusted::sanitize_untrusted;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::AgentMcpServer;
+use spanbay_model::agent::mcp::McpTransportConfig;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
+
+use super::{CALL_TIMEOUT, CONNECT_TIMEOUT, McpTool};
+use crate::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use crate::agent::untrusted::sanitize_untrusted;
 
 /// Longest function name a model API accepts.
 const MAX_TOOL_NAME: usize = 64;
 /// Characters of a too long name kept before its `_<8 hex>` hash suffix.
 const HASHED_NAME_KEEP: usize = MAX_TOOL_NAME - 9;
 
-pub use spanbay_model::agent::mcp::mcp_name_key;
+use spanbay_model::agent::mcp::mcp_name_key;
 
 fn clean_name_part(text: &str) -> String {
     mcp_name_key(text)

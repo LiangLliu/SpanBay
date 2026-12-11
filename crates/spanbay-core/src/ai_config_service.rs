@@ -14,8 +14,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::mcp::AgentMcpServerView;
-use spanbay_agent::agent::permissions::PermissionRule;
-use spanbay_app::app::AppState;
 use spanbay_app::app::app_info_service::{SecretStoreState, secret_store_state};
 use spanbay_app_agent::agent_service::{
     AgentToolEntry, BlockedRule, agent_blocked_rules_impl, agent_mcp_last_seq,
@@ -26,11 +24,16 @@ use spanbay_app_llm::{
     ProviderView, llm_gateway_client_list_impl, llm_key_list_impl, llm_model_list_impl,
     llm_probe_results_impl, llm_provider_list_view_impl, llm_provider_status_list_impl,
 };
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::platform::expand_home;
 use spanbay_llm::llm::health::HealthSnapshot;
 use spanbay_llm::llm::status::ProviderStatusDto;
-use spanbay_llm::llm::store::{GatewayClient, ProbeResult, ProviderKey, ProviderModel};
+use spanbay_llm::llm::{
+    probe::ProbeResult,
+    records::{GatewayClient, ProviderKey, ProviderModel},
+};
+use spanbay_model::agent::permissions::PermissionRule;
 use spanbay_model::agent::{AgentSkill, AgentToolPolicy};
 
 /// The outcome of the last test of one model, over all keys of its provider.

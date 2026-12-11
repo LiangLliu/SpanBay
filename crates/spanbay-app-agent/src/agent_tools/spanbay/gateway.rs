@@ -12,14 +12,14 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolSpec,
-};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
 use spanbay_app_llm::{llm_log_list_impl, llm_provider_list_impl};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
-use spanbay_llm::llm::store::{LogFilter, RequestLogEntry};
+use spanbay_base::time;
+use spanbay_llm::llm::records::{LogFilter, RequestLogEntry};
 use spanbay_llm::llm::usage::{local_day, local_midnight_ms};
+use spanbay_model::agent::tools::ToolClass;
 
 use super::common::{all_secrets, error_output, json_output, tool_spec};
 use super::schema::parse_args;
@@ -233,7 +233,7 @@ fn group_key(entry: &RequestLogEntry, by: &str) -> String {
 }
 
 fn query(state: &AppState, args: &LogArgs) -> Result<ToolOutput, AppError> {
-    let now = current_time_ms();
+    let now = time::now_ms();
     let since = args
         .since
         .as_deref()
@@ -373,7 +373,7 @@ impl AgentTool for QueryGatewayLogTool {
     ) -> Result<CallInspection, AppError> {
         let args: LogArgs = parse_args(&self.spec.input_schema, arguments)?;
         if let Some(since) = &args.since {
-            since_ms(since, current_time_ms())?;
+            since_ms(since, time::now_ms())?;
         }
         if let Some(status) = &args.status {
             StatusFilter::parse(status)?;

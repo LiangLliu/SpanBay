@@ -5,6 +5,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::model::models::TlsCertificateKind;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
 
 use crate::ui::{
@@ -26,36 +27,28 @@ pub fn render_add_cookie_modal(
         .w_full()
         .gap(px(8.0))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .environments()
-                .modals_resources_domain(),
+            Tr(view.lang).environments().modals_resources_domain(),
             None,
             None,
             div().w(px(280.0)).child(text_input(&view.ck_domain_input)),
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .environments()
-                .modals_resources_name(),
+            Tr(view.lang).environments().modals_resources_name(),
             None,
             None,
             div().w(px(280.0)).child(text_input(&view.ck_name_input)),
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .environments()
-                .modals_resources_value(),
+            Tr(view.lang).environments().modals_resources_value(),
             None,
             None,
             div().w(px(280.0)).child(text_input(&view.ck_value_input)),
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .environments()
-                .modals_resources_path(),
+            Tr(view.lang).environments().modals_resources_path(),
             None,
             None,
             div().w(px(280.0)).child(text_input(&view.ck_path_input)),
@@ -91,19 +84,17 @@ pub fn render_add_cookie_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary("ck-m-cancel", crate::ui::Tr(view.lang).common().cancel()).on_click(
-                cx.listener(|this, _, _, cx| {
+            btn_secondary("ck-m-cancel", Tr(view.lang).common().cancel()).on_click(cx.listener(
+                |this, _, _, cx| {
                     this.active_modal = None;
                     cx.notify();
-                }),
-            ),
+                },
+            )),
         )
         .child(
             btn_primary(
                 "ck-m-save",
-                crate::ui::Tr(view.lang)
-                    .environments()
-                    .modals_resources_add(),
+                Tr(view.lang).environments().modals_resources_add(),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.add_cookie_from_modal(secure, http_only, window, cx);
@@ -112,9 +103,7 @@ pub fn render_add_cookie_modal(
         .into_any_element();
     modal_dialog(
         "env-add-cookie-modal",
-        crate::ui::Tr(view.lang)
-            .environments()
-            .modals_resources_add_cookie(),
+        Tr(view.lang).environments().modals_resources_add_cookie(),
         480.0,
         body,
         footer,
@@ -133,12 +122,8 @@ pub fn render_add_cert_modal(
 ) -> AnyElement {
     let is_client = kind == TlsCertificateKind::Client;
     let cert_labels = [
-        crate::ui::Tr(view.lang)
-            .environments()
-            .modals_resources_client_mtls(),
-        crate::ui::Tr(view.lang)
-            .environments()
-            .modals_resources_custom_ca(),
+        Tr(view.lang).environments().modals_resources_client_mtls(),
+        Tr(view.lang).environments().modals_resources_custom_ca(),
     ];
     let ent_ck = cx.entity().clone();
     let body = v_col()
@@ -162,12 +147,10 @@ pub fn render_add_cert_modal(
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
-                .environments()
-                .modals_resources_host_pattern(),
+            Tr(view.lang).environments().modals_resources_host_pattern(),
             None,
             Some(SharedString::from(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .modals_resources_e_g_api_example_com(),
             )),
@@ -175,7 +158,7 @@ pub fn render_add_cert_modal(
             cx,
         ))
         .child(setting_row(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .modals_resources_certificate_file(),
             None,
@@ -186,9 +169,7 @@ pub fn render_add_cert_modal(
                 .child(
                     btn_secondary(
                         "cert-pick-c",
-                        crate::ui::Tr(view.lang)
-                            .environments()
-                            .modals_resources_browse(),
+                        Tr(view.lang).environments().modals_resources_browse(),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
@@ -216,7 +197,7 @@ pub fn render_add_cert_modal(
         ))
         .children(is_client.then(|| {
             setting_row(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .modals_resources_private_key_file(),
                 None,
@@ -227,9 +208,7 @@ pub fn render_add_cert_modal(
                     .child(
                         btn_secondary(
                             "cert-pick-k",
-                            crate::ui::Tr(view.lang)
-                                .environments()
-                                .modals_resources_browse(),
+                            Tr(view.lang).environments().modals_resources_browse(),
                         )
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
@@ -252,12 +231,12 @@ pub fn render_add_cert_modal(
         }))
         .children(is_client.then(|| {
             setting_row(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .modals_resources_key_passphrase_optional(),
                 None,
                 Some(SharedString::from(
-                    crate::ui::Tr(view.lang)
+                    Tr(view.lang)
                         .environments()
                         .modals_resources_stored_in_owner_only_0600(),
                 )),
@@ -269,17 +248,17 @@ pub fn render_add_cert_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary("cert-m-cancel", crate::ui::Tr(view.lang).common().cancel()).on_click(
-                cx.listener(|this, _, _, cx| {
+            btn_secondary("cert-m-cancel", Tr(view.lang).common().cancel()).on_click(cx.listener(
+                |this, _, _, cx| {
                     this.active_modal = None;
                     cx.notify();
-                }),
-            ),
+                },
+            )),
         )
         .child(
             btn_primary(
                 "cert-m-save",
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .environments()
                     .modals_resources_save_certificate(),
             )
@@ -290,7 +269,7 @@ pub fn render_add_cert_modal(
         .into_any_element();
     modal_dialog(
         "env-add-cert-modal",
-        crate::ui::Tr(view.lang)
+        Tr(view.lang)
             .environments()
             .modals_resources_add_tls_certificate(),
         560.0,
@@ -314,7 +293,7 @@ pub fn render_delete_cert_modal(
         .gap(px(8.0))
         .child(alert_banner(
             Tone::Warning,
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .environments()
                 .modals_resources_delete_tls_certificate_and_its(label),
             None,
@@ -324,28 +303,24 @@ pub fn render_delete_cert_modal(
     let footer = h_row()
         .gap(px(8.0))
         .child(
-            btn_secondary(
-                "cert-del-cancel",
-                crate::ui::Tr(view.lang).common().cancel(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_modal = None;
-                cx.notify();
-            })),
+            btn_secondary("cert-del-cancel", Tr(view.lang).common().cancel()).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.active_modal = None;
+                    cx.notify();
+                }),
+            ),
         )
         .child(
-            btn_danger(
-                "cert-del-confirm",
-                crate::ui::Tr(view.lang).common().delete(),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.delete_certificate(id.clone(), cx);
-            })),
+            btn_danger("cert-del-confirm", Tr(view.lang).common().delete()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.delete_certificate(id.clone(), cx);
+                },
+            )),
         )
         .into_any_element();
     toned_modal_dialog(
         "env-del-cert-modal",
-        crate::ui::Tr(view.lang)
+        Tr(view.lang)
             .environments()
             .modals_resources_delete_tls_certificate(),
         Some(Tone::Danger),

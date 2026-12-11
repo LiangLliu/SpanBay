@@ -9,18 +9,20 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
+use spanbay_desktop::core::model::agent::{AgentRunStatus, FileChangeStatus};
+use spanbay_desktop::state::TranscriptDensity;
+use spanbay_desktop::state::map_run_status;
+
 use crate::ui::{
     Anchor, Selectable, StatusShape, UiIcon, badge, btn_ghost, btn_icon, h_row, icon_xs,
     menu_divider, menu_item, menu_option, palette, pill_btn, popover, popover_header,
     section_heading, segmented_toggle, status_indicator, status_visual, text_tooltip, to_hsla,
     v_col,
 };
-use spanbay_desktop::core::agent::model::{AgentRunStatus, FileChangeStatus};
-use spanbay_desktop::state::map_run_status;
 
 use super::ChatView;
 use super::reasoning::message_has_reasoning;
-use super::types::{ChatModal, TranscriptDensity};
+use super::types::ChatModal;
 use super::welcome::context_binding_summary;
 
 pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {

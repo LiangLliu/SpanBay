@@ -5,12 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_llm::llm::probe;
 use spanbay_llm::llm::probe::apply::{ApplyPlan, ApplySelection};
 use spanbay_llm::llm::probe::estimate::{CurrencyAmount, ProbeEstimate};
 use spanbay_llm::llm::probe::plan::{CheckSelection, CheckSet, SkipReason};
 use spanbay_llm::llm::probe::run::{CellRecord, RunSummary};
 use spanbay_llm::llm::probe::{ProbeStatus, ProbeTest};
-use spanbay_llm::llm::store;
 use spanbay_llm::llm::wire::Protocol;
 
 /// Most (key, model) pairs one probe run accepts.
@@ -135,7 +135,7 @@ pub struct ProbeCellDto {
     /// Why the cell was skipped.
     pub skip: Option<SkipReason>,
     /// The measurement; `None` for a skipped cell.
-    pub result: Option<store::ProbeResult>,
+    pub result: Option<probe::ProbeResult>,
 }
 
 impl ProbeCellDto {

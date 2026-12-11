@@ -8,10 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::context::{compaction_cut, estimate_context_tokens};
-use spanbay_agent::agent::model::AgentRole;
-use spanbay_app::app::AppState;
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{HubMessage, HubPart, HubRole};
+use spanbay_model::agent::AgentRole;
 use spanbay_store::agent;
 
 use super::host::blocking;

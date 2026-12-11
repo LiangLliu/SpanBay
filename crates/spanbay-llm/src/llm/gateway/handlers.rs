@@ -322,7 +322,7 @@ async fn serve(
     // other limits only weigh on routes that spend.
     if identity
         .client()
-        .is_some_and(|client| client.limits.expired(crate::llm::runtime::now_ms()))
+        .is_some_and(|client| client.limits.expired(spanbay_base::time::now_ms()))
     {
         return context.refuse(&Refusal::Expired, route, None, true);
     }

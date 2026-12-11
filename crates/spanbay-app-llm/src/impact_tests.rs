@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use spanbay_llm::llm::store::ClientInput;
+use spanbay_llm::llm::records::ClientInput;
 use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
 use super::*;

@@ -15,6 +15,7 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput, SniffWarning};
 use spanbay_desktop::core::llm::wire::Protocol;
+use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::streams::ChannelSink;
 
 use super::sniff_sheet::{LiveRow, SniffProviderSheet};
@@ -98,10 +99,7 @@ impl SniffProviderSheet {
         input.confirm_key_send = true;
 
         let seq = SNIFF_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-        let token = format!(
-            "sniff-{}-{seq}",
-            spanbay_desktop::core::app::current_time_ms()
-        );
+        let token = format!("sniff-{}-{seq}", spanbay_desktop::core::time::now_ms());
         let expected_token = token.clone();
         self.step = 2;
         self.scanning = true;
@@ -486,7 +484,7 @@ pub(super) fn format_sniff_warning(
     w: &SniffWarning,
     lang: spanbay_desktop::core::model::settings::Language,
 ) -> String {
-    let p = crate::ui::Tr(lang).providers();
+    let p = Tr(lang).providers();
     match w {
         SniffWarning::UserinfoIgnored => {
             p.prov_sniff_sheet_actions_ignored_userinfo_in_url().into()

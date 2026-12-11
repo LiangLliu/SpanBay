@@ -3,12 +3,15 @@
 use std::time::Duration;
 
 use gpui_kit::{Context, Entity, WeakEntity, Window};
-use spanbay_desktop::core::app::{
-    UnlistedModel, llm_model_catalog_list_impl, llm_model_catalog_status_impl,
-    llm_model_price_detail_impl, llm_model_unlisted_impl,
-};
 use spanbay_desktop::core::model::model_catalog::{
     CatalogKind, ModelCatalogQuery, ModelCatalogRow, PricingMode,
+};
+use spanbay_desktop::core::{
+    app::{
+        llm_model_catalog_list_impl, llm_model_catalog_status_impl, llm_model_price_detail_impl,
+        llm_model_unlisted_impl,
+    },
+    llm::price_book::UnlistedModel,
 };
 use spanbay_desktop::state::models_settings::{
     CustomModelFormDraft, ModelDetailTarget, ModelsRoute, ModelsScope, PricingFormDraft,

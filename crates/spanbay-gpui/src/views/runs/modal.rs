@@ -10,8 +10,8 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div, px,
 };
 use spanbay_desktop::core::agent::dto::{AgentRunTopology, SessionRunHistoryItem};
-use spanbay_desktop::core::agent::model::FileChange;
 use spanbay_desktop::core::agent::tools::process::{BackgroundProcess, ProcessState};
+use spanbay_desktop::core::model::agent::FileChange;
 use spanbay_desktop::state::{
     AlignmentGuide, CrossAlignment, LayoutDirection, LayoutPolicy, RunViewMode, is_graph_available,
     select_default_view_mode,

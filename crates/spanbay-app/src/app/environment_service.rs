@@ -11,9 +11,11 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_app_state::{AppState, UndoToken};
 use spanbay_base::crypto::constant_time_eq;
 use spanbay_base::error::AppError;
 use spanbay_base::error::ErrorCode;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_base::secrets::mask_secret_hint;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_model::{
@@ -26,12 +28,9 @@ use spanbay_store::{
     write,
 };
 
-use super::factory_service::prefixed_uuid_id;
 use super::secret_hosts::normalize_declared_hosts;
-use super::undo_store::{UndoHeld, UndoStore};
 use super::{
-    AppState, EnvironmentVariableInput, SaveEnvironmentInput, deleted_or_not_found,
-    ensure_workspace_exists,
+    EnvironmentVariableInput, SaveEnvironmentInput, deleted_or_not_found, ensure_workspace_exists,
 };
 
 /// One variable as the UI sees it: a secret's value is never included.
@@ -214,8 +213,6 @@ impl From<&Collection> for CollectionDto {
     }
 }
 
-pub use super::undo_store::UndoToken;
-
 /// How one key compares between two environments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompareState {
@@ -250,15 +247,6 @@ pub struct CompareRowDto {
     /// The right value comes from the workspace globals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub right_global: bool,
-}
-
-/// Deleted environments, secret values included, held for the Undo toast.
-pub(crate) type EnvironmentUndoStore = UndoStore<Environment>;
-
-impl UndoHeld for Environment {
-    fn workspace_id(&self) -> &WorkspaceId {
-        &self.workspace_id
-    }
 }
 
 /// Whether `error` is SQLite refusing a duplicate row (the unique name index on a race).
@@ -497,7 +485,7 @@ pub fn environment_duplicate_impl(
     let source_id = EnvironmentId::new(&environment_id)?;
     let copy = state.db().write(|tx| -> Result<_, AppError> {
         let mut copy = load_environment(tx, &workspace, &source_id)?;
-        copy.id = EnvironmentId::new(prefixed_uuid_id("env"))?;
+        copy.id = EnvironmentId::new(prefixed_uuid("env"))?;
         let base = format!("{} copy", copy.name);
         copy.name = first_free_environment_name(
             tx,
@@ -507,7 +495,7 @@ pub fn environment_duplicate_impl(
         )?;
         copy.guard_changed_at = None;
         for variable in &mut copy.variables {
-            variable.id = prefixed_uuid_id("var");
+            variable.id = prefixed_uuid("var");
         }
         save_environment_unique(tx, &copy)?;
         Ok(copy)
@@ -793,7 +781,7 @@ fn upsert_variable(
             } else {
                 EnvironmentVariable::plain(key, value)
             }?;
-            variable.id = prefixed_uuid_id("var");
+            variable.id = prefixed_uuid("var");
             variables.push(variable);
         }
     }
@@ -830,7 +818,7 @@ pub fn environment_variable_define(
                         (load_environment(tx, &workspace, &id)?, false)
                     }
                     None => {
-                        let id = EnvironmentId::new(prefixed_uuid_id("env"))?;
+                        let id = EnvironmentId::new(prefixed_uuid("env"))?;
                         let candidates = std::iter::once("Local".to_owned())
                             .chain((2..100).map(|n| format!("Local {n}")));
                         let name = first_free_environment_name(tx, &workspace, &id, candidates)?;

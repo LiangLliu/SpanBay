@@ -8,19 +8,21 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
-use super::captures::{DELETE_BATCH_ROWS, get_capture, insert_capture};
-use super::usage::{add_rollup_latency, upsert_minute, upsert_rollup};
-use super::{
-    ClearReport, LOG_SOURCES, LogDetail, LogFilter, LogPage, LogPageResult, MAX_LOG_PAGE,
-    RequestLogEntry, derive_log_reason, flag, json_text, to_i64, to_u64,
-};
-use crate::sql::{escape_like, i64_from_usize};
-use crate::write;
-use crate::{StorageError, Tx};
 use spanbay_llm_domain::llm::capture_record::CapturedExchange;
 use spanbay_llm_domain::llm::failure::FailureKind;
 use spanbay_llm_domain::llm::records::StatusClass;
+use spanbay_llm_domain::llm::records::{
+    ClearReport, LOG_SOURCES, LogDetail, LogFilter, LogPage, LogPageResult, MAX_LOG_PAGE,
+    RequestLogEntry, derive_log_reason,
+};
 use spanbay_llm_domain::llm::usage::RollupDelta;
+
+use super::captures::{DELETE_BATCH_ROWS, get_capture, insert_capture};
+use super::usage::{add_rollup_latency, upsert_minute, upsert_rollup};
+use super::{flag, json_text, to_i64, to_u64};
+use crate::sql::{escape_like, i64_from_usize};
+use crate::write;
+use crate::{StorageError, Tx};
 
 mod retention;
 

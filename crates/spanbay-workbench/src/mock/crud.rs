@@ -7,11 +7,11 @@ use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
+use spanbay_base::time::now_ms;
 use spanbay_model::items::{MockRoute, MockRouteType, MockServer, json_value_to_string};
 use spanbay_model::models::HttpMethod;
 
 use super::http::ParsedRequest;
-use super::logs::now_ms;
 use super::reply::MockReply;
 use super::routing::{decode_percent, method_matches};
 use super::server::{ServerState, lock};

@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
-use spanbay_agent::agent::model::{AgentEvent, FileChange};
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::crypto::sha256_hex;
+use spanbay_base::time;
+use spanbay_model::agent::{AgentEvent, FileChange};
 use spanbay_store::agent;
 
 /// Files a listing covers; a larger folder is not checked.
@@ -140,7 +141,7 @@ impl UntrackedWatch {
         {
             return;
         }
-        let since_ms = current_time_ms();
+        let since_ms = time::now_ms();
         let path = folder.to_path_buf();
         let before = tokio::task::spawn_blocking(move || list_folder(&path))
             .await
@@ -230,14 +231,15 @@ fn notice(changed: &BTreeSet<String>) -> AgentEvent {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+    use spanbay_model::agent::{FileChangeKind, FileChangeStatus};
+
     use super::*;
-    use spanbay_agent::agent::model::{FileChangeKind, FileChangeStatus};
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "pd-untracked-{}-{}",
             std::process::id(),
-            spanbay_app::app::factory_service::prefixed_uuid_id("t")
+            spanbay_base::id::prefixed_uuid("t")
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir

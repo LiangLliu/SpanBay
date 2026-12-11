@@ -6,12 +6,12 @@ use std::time::Duration;
 use spanbay_llm::llm::balance_state::{
     BalanceErrorKind, BalanceErrorRecord, BalanceReport, BalanceScope, BalanceUnit, StoredBalance,
 };
-use spanbay_llm::llm::capture::PhaseValue;
 use spanbay_llm::llm::capture_record::AttemptTiming;
 use spanbay_llm::llm::health::{CircuitConfig, Outcome};
 use spanbay_llm::llm::status::{ProviderStatus, ReasonCode};
 use spanbay_llm::llm::store::set_key_balance;
 use spanbay_llm::llm::wire::AuthStyle;
+use spanbay_model::phase::PhaseValue;
 
 use super::super::test_support::{
     SECRET, add_key, add_model, add_provider, deepseek, events_of, insert_request, open,
@@ -156,7 +156,7 @@ async fn health_card_aggregates_24h_metrics_timings_and_open_circuits() {
     let (provider, key) = deepseek(&state);
     let other = add_provider(&state, "Other", "https://o.example.net", None);
     add_key(&state, &other.id, "k", "sk-other-0123456789abcdef", 0, true);
-    let now = spanbay_app::app::current_time_ms();
+    let now = spanbay_base::time::now_ms();
     for ttft in (1..=10).map(|n| n * 100) {
         insert_request(&state, &provider.id, |entry| {
             entry.stream = true;

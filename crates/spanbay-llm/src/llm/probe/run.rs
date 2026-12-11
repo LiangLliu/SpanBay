@@ -17,6 +17,10 @@ use std::time::Instant;
 use futures_util::future::{BoxFuture, join_all};
 use tokio::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard, Semaphore, SemaphorePermit};
 
+use spanbay_base::cancel::{CancelToken, until_cancelled};
+use spanbay_base::error::AppError;
+use spanbay_model::events::EventSink;
+
 use super::capability::derive_capability;
 use super::plan::{
     ChatGate, KeyOutcome, KeyPlan, ProbePlan, RowPlan, SkipReason, chat_gate, key_gate,
@@ -29,9 +33,6 @@ use super::{
 use crate::llm::failure::FailureKind;
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
-use spanbay_base::cancel::{CancelToken, until_cancelled};
-use spanbay_base::error::AppError;
-use spanbay_model::events::EventSink;
 
 /// Most checks in flight against one provider.
 pub const MAX_PER_PROVIDER: usize = 2;

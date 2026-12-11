@@ -5,7 +5,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::llm::store::{Provider, ProviderKey};
+use spanbay_desktop::core::llm::{providers::Provider, records::ProviderKey};
 use spanbay_desktop::state::SettingsSection;
 
 use crate::ui::{

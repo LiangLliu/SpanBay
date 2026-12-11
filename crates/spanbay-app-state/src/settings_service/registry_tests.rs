@@ -4,13 +4,15 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use crate::app::AppState;
-use crate::app::settings_service::{SettingsSecret, settings_secret_set_impl};
 use spanbay_base::error::AppError;
+use spanbay_model::settings::policy::SettingsSecret;
 use spanbay_model::settings::policy::{UNREGISTERED_FIELDS, local_only_fields};
 use spanbay_model::settings::registry::split_id;
 use spanbay_model::settings::registry::*;
 use spanbay_model::settings::{Settings, SettingsSection};
+
+use crate::AppState;
+use crate::settings_service::settings_secret_set_impl;
 
 /// The nested merge patch that sets dotted `rest` (relative to its section) to `value`.
 fn nested(rest: &str, value: Value) -> Value {

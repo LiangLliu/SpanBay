@@ -14,10 +14,10 @@ use spanbay_agent::agent::skills::{
     MAX_SKILL_READ_BYTES, SkillInfo, read_skill_file, read_skill_text,
 };
 use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolClass, ToolContext, ToolOutput, ToolRegistry, ToolSource,
-    ToolSpec,
+    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
 };
 use spanbay_base::error::AppError;
+use spanbay_model::agent::tools::{ToolClass, ToolSource};
 
 /// The tool's function name.
 pub const READ_SKILL: &str = "read_skill";
@@ -137,11 +137,12 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::*;
     use spanbay_agent::agent::skills::discover_skills;
     use spanbay_agent::agent::tools::TestParts;
-    use spanbay_app::app::AppState;
+    use spanbay_app_state::AppState;
     use spanbay_base::cancel::CancelToken;
+
+    use super::*;
 
     struct TempDir(PathBuf);
 

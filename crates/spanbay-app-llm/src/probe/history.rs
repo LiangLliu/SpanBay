@@ -2,10 +2,11 @@
 
 use std::sync::PoisonError;
 
-use spanbay_app::app::{AppState, current_time_ms};
+use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::time;
 use spanbay_llm::llm::probe::run::mark_interrupted;
-use spanbay_llm::llm::store::{self, ProbeResult};
+use spanbay_llm::llm::{probe::ProbeResult, store};
 use spanbay_store::write;
 
 use super::spec::RunDoc;
@@ -60,7 +61,7 @@ pub fn llm_probe_recover_impl(state: &AppState) -> Result<Vec<RecoveredRun>, App
                     totals: Some(totals),
                 }
                 .to_value(),
-                current_time_ms(),
+                time::now_ms(),
             )
         })?;
         recovered.push(RecoveredRun {

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use spanbay_core::agent::dto::{
     AgentRunTopology, ExecutionWave, TopologySubagent, TopologyToolStep,
 };
-use spanbay_core::agent::model::{
+use spanbay_core::model::agent::{
     AgentRunStatus, AgentTodoItem, AgentTodoStatus, AgentToolCallRecord, SubagentRole,
     TaskNodeKind, ToolCallStatus,
 };
@@ -1945,10 +1945,11 @@ fn infer_tool_node_kind(name: &str, class: &str) -> GraphNodeKind {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use spanbay_core::agent::dto::{BoardChanges, BoardSubagentCounts};
-    use spanbay_core::agent::model::{AgentRunKind, AgentRunSummary};
     use spanbay_core::llm::hub::HubUsage;
+    use spanbay_core::model::agent::{AgentRunKind, AgentRunSummary};
+
+    use super::*;
 
     const GRAPH_NODE_GAP_Y: f32 = 16.0;
 

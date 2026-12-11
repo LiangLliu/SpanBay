@@ -5,16 +5,15 @@
 //! storage, the network or `AppState`; the caller supplies the summarising model call to
 //! [`compact_history`] as a closure and decides what to persist.
 
-pub use spanbay_model::agent::context::repair_orphan_tool_calls;
-
 use std::collections::{HashMap, HashSet};
 
-use crate::agent::tools::ToolSpec;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{
     HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubRole,
 };
 use spanbay_model::tokens::Tally;
+
+use crate::agent::tools::ToolSpec;
 
 /// First line of the summary message that replaces compacted history: it is stored with the user
 /// role, so it says it is no request (the base prompt explains it too).

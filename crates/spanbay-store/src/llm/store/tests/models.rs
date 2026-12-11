@@ -1,19 +1,20 @@
 //! Models: capability matrix, list refresh and drift, overrides, measurements, bulk flags.
 
+use spanbay_base::error::AppError;
+use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
+use spanbay_llm_domain::llm::probe::listing::Presence;
+use spanbay_llm_domain::llm::records::{FactSource, ModelRef, ModelSource, ProviderModel};
+use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
+
 use super::{connection, fast_model, model, provider, seeded, single_endpoint_provider};
 use crate::llm::store::bulk_enable::disabled_models;
 use crate::llm::store::models::merge_models;
 use crate::llm::store::{
-    EnabledChange, FactSource, ListedModel, ModelRef, ModelSource, ProviderModel, ack_model_drift,
-    apply_model_listing, get_model, get_provider, insert_models_from_sniff, list_fallbacks,
-    list_models, save_model, save_provider, set_model_capabilities_override, set_model_fallbacks,
-    set_models_enabled,
+    EnabledChange, ListedModel, ack_model_drift, apply_model_listing, get_model, get_provider,
+    insert_models_from_sniff, list_fallbacks, list_models, save_model, save_provider,
+    set_model_capabilities_override, set_model_fallbacks, set_models_enabled,
 };
 use crate::write;
-use spanbay_base::error::AppError;
-use spanbay_llm_domain::llm::probe::capability::CapabilityUpdate;
-use spanbay_llm_domain::llm::probe::listing::Presence;
-use spanbay_model::capabilities::{Capability, CapabilitySource, Measurement, ModelCapabilities};
 
 fn caps(bits: &[(Capability, bool, CapabilitySource)]) -> ModelCapabilities {
     let mut matrix = ModelCapabilities::default();

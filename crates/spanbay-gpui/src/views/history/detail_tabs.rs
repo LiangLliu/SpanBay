@@ -5,6 +5,7 @@ use gpui_kit::{
     div, px,
 };
 use spanbay_desktop::core::model::ExecutionHistoryEntry;
+use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     PayloadBlockOptions, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_secondary,
@@ -52,7 +53,7 @@ fn render_body_tab(
                 entry
                     .error_kind
                     .as_deref()
-                    .unwrap_or(crate::ui::Tr(view.lang).history().detail_tabs_error())
+                    .unwrap_or(Tr(view.lang).history().detail_tabs_error())
             ),
             None,
             cx,
@@ -62,7 +63,7 @@ fn render_body_tab(
     if entry.response_body_truncated {
         col = col.child(alert_banner(
             Tone::Warning,
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_tabs_showing_first_bytes_preview_of(
                     entry.response_body_preview.len(),
@@ -77,17 +78,13 @@ fn render_body_tab(
         .p(px(12.0))
         .gap(px(8.0))
         .child(section_header(
-            crate::ui::Tr(view.lang)
-                .history()
-                .detail_tabs_response_body_preview(),
+            Tr(view.lang).history().detail_tabs_response_body_preview(),
             None,
             cx,
         ))
         .child(if entry.response_body_preview.is_empty() {
             empty_inline(
-                crate::ui::Tr(view.lang)
-                    .history()
-                    .detail_tabs_empty_response_body(),
+                Tr(view.lang).history().detail_tabs_empty_response_body(),
                 None,
                 None,
                 cx,
@@ -110,7 +107,7 @@ fn render_headers_tab(
     cx: &mut Context<HistoryView>,
 ) -> AnyElement {
     let mut box_el = card(cx).p(px(12.0)).gap(px(5.0)).child(section_header(
-        crate::ui::Tr(view.lang)
+        Tr(view.lang)
             .history()
             .detail_tabs_response_headers_redacted(),
         Some(badge(entry.response_headers.len().to_string(), Tone::Neutral, cx).into_any_element()),
@@ -118,7 +115,7 @@ fn render_headers_tab(
     ));
     if entry.response_headers.is_empty() {
         box_el = box_el.child(empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_tabs_no_response_headers_recorded(),
             None,
@@ -140,7 +137,7 @@ fn render_sent_tab(
 ) -> AnyElement {
     let Some(sent) = &entry.sent_request else {
         return empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_tabs_no_wire_request_snapshot_stored(),
             None,
@@ -154,14 +151,14 @@ fn render_sent_tab(
             .p(px(12.0))
             .gap(px(6.0))
             .child(section_header(
-                crate::ui::Tr(view.lang)
+                Tr(view.lang)
                     .history()
                     .detail_tabs_sent_wire_request_redacted(),
                 None,
                 cx,
             ))
             .child(kv_line(
-                crate::ui::Tr(view.lang).history().filter_methods(),
+                Tr(view.lang).history().filter_methods(),
                 sent.method.clone(),
                 120.0,
                 cx,
@@ -171,9 +168,7 @@ fn render_sent_tab(
 
     if !sent.headers.is_empty() {
         let mut h_card = card(cx).p(px(12.0)).gap(px(5.0)).child(section_header(
-            crate::ui::Tr(view.lang)
-                .history()
-                .detail_tabs_request_headers(),
+            Tr(view.lang).history().detail_tabs_request_headers(),
             None,
             cx,
         ));
@@ -193,11 +188,7 @@ fn render_sent_tab(
             "hist-sent-body",
             &sent.body_preview,
             PayloadBlockOptions {
-                title: Some(
-                    crate::ui::Tr(view.lang)
-                        .history()
-                        .detail_tabs_request_body_preview(),
-                ),
+                title: Some(Tr(view.lang).history().detail_tabs_request_body_preview()),
                 content_type: sent_ct,
                 max_height_px: Some(320.0),
                 ..Default::default()
@@ -215,7 +206,7 @@ fn render_snapshot_tab(
 ) -> AnyElement {
     let Some(snap) = &entry.request_snapshot else {
         return empty_inline(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_tabs_no_request_definition_snapshot_stored(),
             None,
@@ -228,15 +219,13 @@ fn render_snapshot_tab(
         .p(px(12.0))
         .gap(px(6.0))
         .child(section_header(
-            crate::ui::Tr(view.lang)
+            Tr(view.lang)
                 .history()
                 .detail_tabs_request_definition_snapshot(),
             Some(
                 btn_secondary(
                     "hist-snap-open",
-                    crate::ui::Tr(view.lang)
-                        .history()
-                        .detail_tabs_open_in_requests(),
+                    Tr(view.lang).history().detail_tabs_open_in_requests(),
                 )
                 .icon(icon_xs(UiIcon::Send))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -249,27 +238,25 @@ fn render_snapshot_tab(
             cx,
         ))
         .child(kv_line(
-            crate::ui::Tr(view.lang).shared().name(),
+            Tr(view.lang).shared().name(),
             snap.name.clone(),
             130.0,
             cx,
         ))
         .child(kv_line(
-            crate::ui::Tr(view.lang).history().filter_methods(),
+            Tr(view.lang).history().filter_methods(),
             snap.method.as_str().to_owned(),
             130.0,
             cx,
         ))
         .child(kv_line(
-            crate::ui::Tr(view.lang)
-                .history()
-                .detail_tabs_template_url(),
+            Tr(view.lang).history().detail_tabs_template_url(),
             snap.url.clone(),
             130.0,
             cx,
         ))
         .child(kv_line(
-            crate::ui::Tr(view.lang).history().detail_tabs_auth(),
+            Tr(view.lang).history().detail_tabs_auth(),
             auth_label(&snap.auth).to_owned(),
             130.0,
             cx,
