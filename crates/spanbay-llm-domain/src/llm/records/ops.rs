@@ -1,24 +1,8 @@
-//! Operation reports: applied-config ledger entries, bulk-enable/undo reports and probe-apply
-//! records.
+//! Operation reports: bulk-enable/undo reports and probe-apply records.
 
 use serde::{Deserialize, Serialize};
 
-use super::client_app::{AppliedFile, ClientApp};
 use crate::llm::probe::apply::{ApplyReport, PreviousState};
-
-/// One ledger row: a file written for `client_id` by the writer of `app`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LedgerEntry {
-    /// `ap_` and 12 hex characters.
-    pub id: String,
-    /// The gateway client whose token the file holds.
-    pub client_id: String,
-    pub app: ClientApp,
-    /// The file as `spanbay_client_config::apply` reported it (`backup_path` is `None` and
-    /// `existed_before` false when the write created the file).
-    pub file: AppliedFile,
-    pub applied_at_ms: i64,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BulkEnableReport {

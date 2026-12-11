@@ -1,23 +1,18 @@
-//! Gateway Clients tab matching `docs/design/prototype/js/data-subtabs.js`:
-//! - Compact strip ONLY when installed-but-unconnected local coding tools are detected
-//! - Single unified `Connected Clients & Tokens` table combining managed coding tools and
-//!   custom client tokens (config path, live status, token hint, model scope, actions)
-//! - Collapsible backup ledger at the bottom when SpanBay has managed config backups.
+//! Gateway Clients tab matching `docs/design/prototype/js/data-subtabs.js`: one `Client Tokens`
+//! table (token hint, model scope, actions) with the one-time token banner. Pasting a token into
+//! a tool is the user's job (Gateway › Client setup, D-392).
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 
-use spanbay_desktop::core::app::VerifyOutcome;
-use spanbay_desktop::core::client_config::ClientStatus;
-use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::services::clipboard;
 
-use super::GatewayView;
+use super::{GatewayTab, GatewayView};
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary,
     card, empty_state_with_actions, h_row, icon_xs, palette, section_heading, status_indicator,
     table_header, text_input, to_hsla, v_col,
 };
-use crate::views::providers::format::{format_client_status, format_relative_time};
+use crate::views::providers::format::format_relative_time;
 
 pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gpui_kit::Div {
     let p = palette(cx);
@@ -98,26 +93,7 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
         );
     }
 
-    // 2. Installed local tools not yet connected to SpanBay (subtle auxiliary links in empty state).
-    let unconnected_installed: Vec<ClientApp> = view
-        .detected_clients
-        .iter()
-        .filter(|det| {
-            det.installed
-                && !matches!(
-                    view.inspections.get(&det.app).map(|i| &i.status),
-                    Some(
-                        ClientStatus::Configured
-                            | ClientStatus::Verified { .. }
-                            | ClientStatus::WaitingForFirstRequest
-                            | ClientStatus::Drifted
-                    )
-                )
-        })
-        .map(|det| det.app)
-        .collect();
-
-    // 3. Single Unified Card: Client Tokens & Connected Tools (token creation is primary).
+    // 2. Single card: client tokens (token creation is primary).
     let active_count = view
         .gateway_clients
         .iter()
@@ -138,10 +114,10 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
             h_row()
                 .gap(px(6.0))
                 .child(
-                    btn_secondary("gw-clients-connect", pr.prov_gateway_connect_client())
+                    btn_secondary("gw-clients-setup", pr.prov_gateway_connect_client())
                         .icon(icon_xs(UiIcon::Terminal))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_connect_sheet(None, window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_tab(GatewayTab::Setup, cx);
                         })),
                 )
                 .child(
@@ -214,46 +190,13 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
                     })),
                 )
                 .child(
-                    btn_secondary("gw-empty-connect", pr.prov_gateway_connect_client())
+                    btn_secondary("gw-empty-setup", pr.prov_gateway_connect_client())
                         .icon(icon_xs(UiIcon::Terminal))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_connect_sheet(None, window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_tab(GatewayTab::Setup, cx);
                         })),
                 );
-            let mut col = v_col().items_center().gap(px(12.0)).child(main_btns);
-            if !unconnected_installed.is_empty() {
-                let mut quick_links = h_row().justify_center().gap(px(4.0)).flex_wrap().child(
-                    h_row()
-                        .gap(px(5.0))
-                        .pr(px(4.0))
-                        .child(status_indicator(StatusShape::Ok, cx))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_hsla(p.muted))
-                                .child(pr.prov_gateway_clients_detected_banner()),
-                        ),
-                );
-                for app in unconnected_installed {
-                    quick_links = quick_links.child(
-                        btn_ghost(
-                            SharedString::from(format!("gw-quick-conn-{}", app.as_str())),
-                            format!(
-                                "{} {}",
-                                app.display_name(),
-                                pr.prov_gateway_clients_connect()
-                            ),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_connect_sheet(Some(app), window, cx);
-                            },
-                        )),
-                    );
-                }
-                col = col.child(quick_links);
-            }
-            col.into_any_element()
+            main_btns.into_any_element()
         });
         main_card = main_card.child(empty_state_with_actions(
             UiIcon::Key,
@@ -266,9 +209,8 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
         main_card = main_card.child(table_header(
             &[
                 (pr.prov_gateway_clients_col_client(), Some(176.0)),
-                (pr.prov_gateway_clients_col_config(), None),
                 (pr.prov_gateway_clients_col_token(), Some(134.0)),
-                (pr.prov_gateway_clients_col_scope(), Some(166.0)),
+                (pr.prov_gateway_clients_col_scope(), None),
                 (pr.prov_gateway_clients_col_actions(), Some(244.0)),
             ],
             cx,
@@ -279,11 +221,7 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
         }
     }
 
-    root = root.child(card(cx).p(px(14.0)).child(main_card));
-    if let Some(ledger) = super::backups::render_managed_backups(view, cx) {
-        root = root.child(ledger);
-    }
-    root
+    root.child(card(cx).p(px(14.0)).child(main_card))
 }
 
 fn render_client_row(
@@ -306,49 +244,13 @@ fn render_client_row(
         .map_or(0, |r| r.requests_today);
     let editing_policy = view.editing_client_policy.as_deref() == Some(&client.id);
 
-    // Match this client token to any managed coding tool (config file + status + backup).
-    let matched_managed = view
-        .managed_tools
-        .iter()
-        .find(|t| t.files.iter().any(|f| f.client_id == client.id));
-    let matched_app: Option<ClientApp> = matched_managed.map(|t| t.app).or_else(|| {
-        view.inspections
-            .iter()
-            .find(|(_, ins)| ins.client_id.as_deref() == Some(client.id.as_str()))
-            .map(|(app, _)| *app)
-    });
-    let inspect = matched_app.and_then(|app| view.inspections.get(&app));
-    let config_path: String = matched_managed
-        .and_then(|t| t.files.first().map(|f| f.path.clone()))
-        .or_else(|| {
-            matched_app.and_then(|app| {
-                view.detected_clients
-                    .iter()
-                    .find(|d| d.app == app)
-                    .and_then(|d| d.config_paths.first().cloned())
-            })
-        })
-        .unwrap_or_else(|| pr.prov_gateway_clients_manual_token_type().to_owned());
-
-    let (shape, status_pill) = if !active {
+    let (shape, status_pill) = if active {
+        (StatusShape::Ok, None)
+    } else {
         (
             StatusShape::Idle,
             Some((pr.gw_clients_revoked(), Tone::Danger)),
         )
-    } else if let Some(ins) = inspect {
-        let (lbl, tone) = format_client_status(&ins.status, &ins.inspection.drift, lang);
-        let sh = match &ins.status {
-            ClientStatus::Configured | ClientStatus::Verified { .. } => StatusShape::Ok,
-            ClientStatus::Drifted
-            | ClientStatus::Overridden { .. }
-            | ClientStatus::ModelUnavailable => StatusShape::Warn,
-            ClientStatus::WaitingForFirstRequest => StatusShape::Run,
-            ClientStatus::Rejected { .. } => StatusShape::Bad,
-            _ => StatusShape::Idle,
-        };
-        (sh, Some((lbl, tone)))
-    } else {
-        (StatusShape::Ok, None)
     };
 
     let last_active_txt = client.last_used_ms.map_or_else(
@@ -382,18 +284,6 @@ fn render_client_row(
         .justify_end()
         .gap(px(4.0));
     if active {
-        if let Some(app) = matched_app {
-            let cid_v = cid.clone();
-            actions = actions.child(
-                btn_ghost(
-                    SharedString::from(format!("cl-test-{cid}")),
-                    pr.prov_gateway_clients_test(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.verify_client_tool(cid_v.clone(), app, cx);
-                })),
-            );
-        }
         actions = actions
             .child(
                 btn_secondary(
@@ -413,18 +303,6 @@ fn render_client_row(
                     this.toggle_edit_client_policy(cid_pol.clone(), window, cx);
                 })),
             );
-        if let Some(tool) = matched_managed {
-            let app = tool.app;
-            actions = actions.child(
-                btn_ghost(
-                    SharedString::from(format!("cl-rst-{cid}")),
-                    pr.prov_gateway_clients_restore(),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.restore_client_tool(app, false, cx);
-                })),
-            );
-        }
         let confirming = view.confirm_revoke_client.as_deref() == Some(cid.as_str());
         if confirming {
             actions = actions.child(
@@ -459,36 +337,6 @@ fn render_client_row(
             ),
         );
     }
-
-    let verify_banner = matched_app
-        .and_then(|app| view.client_verify_results.get(&app))
-        .map(|vr| {
-            let (v_tone, v_text) = match vr.outcome {
-                VerifyOutcome::Served => (
-                    Tone::Success,
-                    format!(
-                        "{} · {} · {} ms",
-                        pr.prov_gateway_clients_test_passed(),
-                        vr.target.as_deref().unwrap_or(&vr.alias),
-                        vr.ttft_ms.unwrap_or(vr.latency_ms)
-                    ),
-                ),
-                other => {
-                    let lbl = super::connect_sheet_body::verify_outcome_label(other);
-                    let msg = vr.message.as_deref().unwrap_or("");
-                    let txt = if msg.is_empty() {
-                        lbl.to_owned()
-                    } else {
-                        format!("{lbl}: {msg}")
-                    };
-                    (Tone::Danger, txt)
-                }
-            };
-            h_row()
-                .px(px(10.0))
-                .pb(px(6.0))
-                .child(badge(v_text, v_tone, cx))
-        });
 
     let mut row_wrap = v_col()
         .w_full()
@@ -542,15 +390,6 @@ fn render_client_row(
                         ),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(to_hsla(p.muted))
-                        .truncate()
-                        .child(SharedString::from(config_path)),
-                )
-                .child(
                     v_col()
                         .w(px(134.0))
                         .flex_shrink_0()
@@ -581,14 +420,13 @@ fn render_client_row(
                                 ),
                         ),
                 )
-                .child(div().w(px(166.0)).flex_shrink_0().min_w_0().child(badge(
+                .child(div().flex_1().min_w_0().child(badge(
                     SharedString::from(scope_txt),
                     Tone::Accent,
                     cx,
                 )))
                 .child(actions),
-        )
-        .children(verify_banner);
+        );
 
     if editing_policy {
         row_wrap = row_wrap.child(super::backups::render_client_policy_editor(

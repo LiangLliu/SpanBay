@@ -3,7 +3,566 @@ window.PD = window.PD || {};
 
 (() => {
   const { sw, num, row } = window.PD.ui;
+  const esc = window.PD.esc || ((s) => String(s ?? ""));
+  const byId = window.PD.byId || ((id) => document.getElementById(id));
 
+  const COPY_SVG = `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+  const MODEL_FACTS = {
+    "DeepSeek/deepseek-v4-pro": { context: 128000, maxOutput: 16384, reasoning: true, toolCall: true, attachment: false },
+    "DeepSeek/deepseek-v4-flash": { context: 128000, maxOutput: 16384, reasoning: false, toolCall: true, attachment: false },
+    "Anthropic/claude-sonnet-5-5": { context: 200000, maxOutput: 64000, reasoning: true, toolCall: true, attachment: true },
+    "OpenAI/gpt-6.1": { context: 128000, maxOutput: 32768, reasoning: true, toolCall: true, attachment: true },
+    "relay.acme.dev/gemini-3.2-pro": { context: 1048576, maxOutput: 65536, reasoning: true, toolCall: true, attachment: true },
+    "Ollama/qwen3-coder:30b": { context: 128000, maxOutput: 16384, reasoning: false, toolCall: true, attachment: false },
+  };
+
+  const gwSetup = (window.PD.gwSetup = window.PD.gwSetup || {
+    client: "claude",
+    addr: "http://127.0.0.1:4141",
+    port: 4141,
+    lanHost: "192.168.1.42",
+    lanEnabled: false,
+    dockerAllowed: false,
+    running: true,
+    authRequired: true,
+    hasValidToken: true,
+    revealed: null, // { clientName, token, defaultModel }
+    firstRequest: null, // null | { status: number }
+    model: "DeepSeek/deepseek-v4-pro",
+    smallModel: "",
+    hasModels: true,
+    validationError: false,
+    clients: [
+      { name: "Claude Code", prefix: "pdk_c_••••9d2f", scope: "DeepSeek/v4-pro", allowAll: false, defaultModel: "DeepSeek/v4-pro" },
+      { name: "Codex CLI", prefix: "pdk_c_••••41ab", scope: "Anthropic/sonnet-5-5", allowAll: false, defaultModel: "Anthropic/sonnet-5-5" },
+      { name: "Cursor", prefix: "pdk_c_••••c07e", scope: null, allowAll: true, defaultModel: null },
+    ],
+  });
+
+  function setupClientDisplayName(client, isEn) {
+    switch (client) {
+      case "claude": return "Claude Code";
+      case "codex": return "Codex";
+      case "opencode": return "OpenCode";
+      case "gemini": return "Gemini CLI";
+      case "cursor": return "Cursor";
+      case "zed": return "Zed";
+      case "cherry": return "Cherry Studio";
+      default: return isEn ? "Environment variables" : "环境变量";
+    }
+  }
+
+  function freeClientName(baseName) {
+    const used = new Set(gwSetup.clients.map((c) => c.name.toLowerCase()));
+    if (!used.has(baseName.toLowerCase())) return baseName;
+    let n = 2;
+    while (used.has(`${baseName} ${n}`.toLowerCase())) n++;
+    return `${baseName} ${n}`;
+  }
+
+  function syncGwHeader() {
+    const isEn = window.PD?.isEnglish?.() === true;
+    const dot = byId("gw-head-dot");
+    const startBtn = byId("gw-head-power-start");
+    const createBtn = byId("gw-head-create-btn");
+    const restartBtn = byId("gw-head-restart-btn");
+    const powerBtn = byId("gw-head-power-btn");
+    const setupBtn = byId("gw-head-setup-btn");
+    const authTag = byId("gw-head-auth-tag");
+    const urlEl = byId("gw-head-url");
+    const cntEl = byId("gw-clients-cnt");
+    if (dot) dot.className = gwSetup.running ? "dot dot-live" : "dot dot-idle";
+    if (startBtn) {
+      startBtn.hidden = gwSetup.running;
+      startBtn.textContent = isEn ? "Start Gateway" : "启动网关";
+    }
+    if (createBtn) {
+      createBtn.className = gwSetup.running ? "btn btn-sm btn-primary" : "btn btn-sm";
+      createBtn.textContent = isEn ? "+ Create token" : "+ 创建令牌";
+    }
+    if (restartBtn) {
+      restartBtn.hidden = !gwSetup.running;
+      restartBtn.textContent = isEn ? "Restart" : "重启";
+    }
+    if (powerBtn) {
+      powerBtn.hidden = !gwSetup.running;
+      powerBtn.textContent = isEn ? "Stop" : "停止网关";
+    }
+    if (setupBtn) setupBtn.textContent = isEn ? "Client setup…" : "接入编码工具…";
+    if (authTag) {
+      authTag.className = gwSetup.authRequired ? "tag tag-ok" : "tag tag-warn";
+      authTag.textContent = gwSetup.authRequired
+        ? (isEn ? "Token auth on" : "令牌鉴权已开启")
+        : (isEn ? "Anonymous allowed" : "允许匿名调用");
+    }
+    if (urlEl) {
+      const u = gwSetup.addr || `http://127.0.0.1:${gwSetup.port}`;
+      urlEl.textContent = u;
+      urlEl.dataset.copyText = u;
+      urlEl.dataset.copyToast = isEn ? "Gateway URL copied" : "网关地址已复制";
+    }
+    if (cntEl) cntEl.textContent = String(gwSetup.clients.length);
+  }
+  window.PD.syncGwHeader = syncGwHeader;
+
+  window.PD.onLeaveGwSetup = () => {
+    gwSetup.revealed = null;
+    gwSetup.firstRequest = null;
+  };
+
+  function rerenderGwTab(tab) {
+    const bar = document.querySelector('[data-tab-group="gw-main"]');
+    const active = tab || bar?.querySelector(".tab-btn.active")?.dataset.tab || "overview";
+    if (window.PD.setSubTab) window.PD.setSubTab("gw-main", active);
+  }
+
+  function currentGwDemoId() {
+    if (gwSetup.validationError) return "error";
+    if (!gwSetup.running) return "stopped";
+    if (!gwSetup.hasModels) return "no-models";
+    if (gwSetup.authRequired && !gwSetup.revealed && !gwSetup.hasValidToken) return "no-token";
+    if (!gwSetup.authRequired) return "auth-off";
+    return "normal";
+  }
+
+  function buildSnippetSet(client, gw, model, fast, facts) {
+    const token = "YOUR_SPANBAY_TOKEN";
+    if (client === "claude") {
+      const text = JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: gw,
+          ANTHROPIC_AUTH_TOKEN: token,
+          ANTHROPIC_MODEL: model,
+          ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+          ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: fast || model,
+        },
+      }, null, 2);
+      return {
+        files: ["~/.claude/settings.json"],
+        notes: [],
+        blocks: [{ id: "settings-json", title: "settings.json", language: "json", text }],
+      };
+    }
+    if (client === "codex") {
+      let toml = `model_provider = "spanbay"\nmodel = "${model}"\n`;
+      if (facts.context) toml += `model_context_window = ${facts.context}\n`;
+      if (facts.maxOutput) toml += `model_max_output_tokens = ${facts.maxOutput}\n`;
+      if (facts.reasoning !== undefined) toml += `model_supports_reasoning_summaries = ${facts.reasoning}\n`;
+      toml += `\n[model_providers.spanbay]\nname = "SpanBay"\nbase_url = "${gw}/v1"\nwire_api = "responses"\nenv_key = "SPANBAY_API_KEY"\n`;
+      return {
+        files: ["~/.codex/config.toml"],
+        notes: [],
+        blocks: [
+          { id: "config-toml", title: "config.toml", language: "toml", text: toml },
+          { id: "environment-variable", title: "Environment variable", language: "bash", text: `export SPANBAY_API_KEY=${token}` },
+        ],
+      };
+    }
+    if (client === "opencode") {
+      const entry = { name: model };
+      if (facts.context && facts.maxOutput) entry.limit = { context: facts.context, output: facts.maxOutput };
+      if (facts.reasoning !== undefined) entry.reasoning = facts.reasoning;
+      if (facts.toolCall !== undefined) entry.tool_call = facts.toolCall;
+      if (facts.attachment !== undefined) entry.attachment = facts.attachment;
+      const text = JSON.stringify({
+        $schema: "https://opencode.ai/config.json",
+        model: `spanbay/${model}`,
+        provider: {
+          spanbay: {
+            npm: "@ai-sdk/openai-compatible",
+            name: "SpanBay",
+            options: { baseURL: `${gw}/v1`, apiKey: token },
+            models: { [model]: entry },
+          },
+        },
+      }, null, 2);
+      return {
+        files: ["~/.config/opencode/opencode.json"],
+        notes: [],
+        blocks: [{ id: "opencode-json", title: "opencode.json", language: "json", text }],
+      };
+    }
+    if (client === "gemini") {
+      const settingsText = JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+        model: { name: model },
+      }, null, 2);
+      return {
+        files: ["~/.gemini/.env", "~/.gemini/settings.json"],
+        notes: [],
+        blocks: [
+          { id: "env", title: ".env", language: "bash", text: `GEMINI_API_KEY=${token}\nGOOGLE_GEMINI_BASE_URL=${gw}` },
+          { id: "settings-json", title: "settings.json", language: "json", text: settingsText },
+        ],
+      };
+    }
+    if (client === "zed") {
+      const settingsText = JSON.stringify({
+        language_models: {
+          openai_compatible: {
+            spanbay: {
+              api_url: `${gw}/v1`,
+              available_models: [
+                {
+                  name: model,
+                  display_name: `SpanBay ${model}`,
+                  max_tokens: facts.context || 128000,
+                },
+              ],
+            },
+          },
+        },
+      }, null, 2);
+      return {
+        files: ["~/.config/zed/settings.json"],
+        notes: [],
+        blocks: [
+          { id: "settings-json", title: "settings.json", language: "json", text: settingsText },
+          { id: "environment-variable", title: "Environment variable", language: "bash", text: `SPANBAY_API_KEY=${token}` },
+        ],
+      };
+    }
+    if (client === "cherry") {
+      return {
+        files: [],
+        notes: [],
+        blocks: [
+          {
+            id: "steps",
+            title: "Steps",
+            language: "text",
+            text: `1. Settings > Model Provider > Add, type OpenAI.\n2. API address: ${gw}\n3. API key: ${token}\n4. Add model: ${model}`,
+          },
+        ],
+      };
+    }
+    if (client === "cursor") {
+      return {
+        files: [],
+        notes: [{ tone: "warn", code: "cursor_public_https" }],
+        blocks: [
+          {
+            id: "steps",
+            title: "Steps",
+            language: "text",
+            text: `1. Settings > Models > OpenAI API Key: ${token}\n2. Override OpenAI Base URL: ${gw}/v1\n3. Add model: ${model}`,
+          },
+        ],
+      };
+    }
+    return {
+      files: [],
+      notes: [{ tone: "info", code: "generic_docker" }],
+      blocks: [
+        {
+          id: "environment-variables",
+          title: "Environment variables",
+          language: "bash",
+          text: [
+            `OPENAI_BASE_URL=${gw}/v1`,
+            `OPENAI_API_KEY=${token}`,
+            `ANTHROPIC_BASE_URL=${gw}`,
+            `ANTHROPIC_AUTH_TOKEN=${token}`,
+            `GOOGLE_GEMINI_BASE_URL=${gw}`,
+            `GEMINI_API_KEY=${token}`,
+          ].join("\n"),
+        },
+        { id: "model-name", title: "Model name", language: "text", text: model },
+      ],
+    };
+  }
+
+  function renderGwSetup() {
+    const isEn = window.PD?.isEnglish?.() === true;
+    const addrOpts = [`http://127.0.0.1:${gwSetup.port}`];
+    if (gwSetup.lanEnabled) addrOpts.push(`http://${gwSetup.lanHost}:${gwSetup.port}`);
+    if (gwSetup.dockerAllowed) addrOpts.push(`http://host.docker.internal:${gwSetup.port}`);
+    if (!addrOpts.includes(gwSetup.addr)) gwSetup.addr = addrOpts[0];
+
+    const gw = gwSetup.addr;
+    const revealedToken = gwSetup.revealed?.token || null;
+    const mainModel = gwSetup.hasModels ? (gwSetup.model || "DeepSeek/deepseek-v4-pro") : "YOUR_MODEL";
+    const fastModel = gwSetup.hasModels ? gwSetup.smallModel : "";
+    const facts = gwSetup.hasModels ? (MODEL_FACTS[mainModel] || {}) : {};
+    const c = gwSetup.client;
+    const demoId = currentGwDemoId();
+    const reqDemo = !gwSetup.revealed ? "none" : gwSetup.firstRequest === null ? "waiting" : (gwSetup.firstRequest.status >= 200 && gwSetup.firstRequest.status < 300 ? "200" : "401");
+    const copyBtn = (txt, label) => `<button type="button" class="btn btn-sm" data-copy-text="${esc(txt)}" data-copy-toast="${esc(label || (isEn ? "Copied" : "已复制"))}">${COPY_SVG}<span>${isEn ? "Copy" : "复制"}</span></button>`;
+
+    // 1. State banners (matching setup.rs::render_states)
+    const banners = [];
+    if (!gwSetup.running) {
+      banners.push(`<div class="inline-banner warn"><span>${isEn ? "The gateway is stopped. Clients get no answer until it runs." : "网关未运行，启动前客户端得不到响应。"}</span><button type="button" class="btn btn-sm btn-primary" data-gw-start="1">${isEn ? "Start Gateway" : "启动网关"}</button></div>`);
+    }
+    if (!gwSetup.authRequired) {
+      banners.push(`<div class="inline-banner"><span>${isEn ? "Token auth is off: any non-empty value works as the key." : "未开启令牌鉴权：密钥填任意非空值即可。"}</span></div>`);
+    } else if (!gwSetup.revealed && !gwSetup.hasValidToken) {
+      banners.push(`<div class="inline-banner warn"><span>${isEn ? "Token auth is on, but no client has a token yet." : "已开启令牌鉴权，但还没有任何客户端令牌。"}</span><button type="button" class="btn btn-sm" data-gw-mint-token="1">${isEn ? "Create token and fill in" : "创建令牌并填入"}</button></div>`);
+    }
+    if (!gwSetup.hasModels) {
+      banners.push(`<div class="inline-banner warn"><span>${isEn ? "No enabled models yet. The blocks show YOUR_MODEL until you add a provider." : "还没有已启用的模型。添加服务商之前，配置里显示 YOUR_MODEL。"}</span><button type="button" class="btn btn-sm" data-nav-to="providers">${isEn ? "Add Provider →" : "前往添加服务商 →"}</button></div>`);
+    }
+    if (gwSetup.validationError) {
+      banners.push(`<div class="inline-banner bad"><span>${isEn ? "gateway URL is not a valid http(s) URL" : "网关地址格式无效，请检查协议与主机名"}</span></div>`);
+    }
+
+    // 2. Gateway parameters (matching setup.rs::render_params)
+    const endpointsCtl = `
+      <div class="col-stack-sm" style="align-items:flex-end">
+        <div class="row-center" style="gap:6px"><span class="tag mono">OpenAI</span><code class="mono fs-xs">${esc(`${gw}/v1`)}</code>${copyBtn(`${gw}/v1`, isEn ? "Copied" : "已复制")}</div>
+        <div class="row-center" style="gap:6px"><span class="tag mono">Anthropic</span><code class="mono fs-xs">${esc(gw)}</code>${copyBtn(gw, isEn ? "Copied" : "已复制")}</div>
+        <div class="row-center" style="gap:6px"><span class="tag mono">Gemini</span><code class="mono fs-xs">${esc(gw)}</code>${copyBtn(gw, isEn ? "Copied" : "已复制")}</div>
+      </div>`;
+
+    const tokenCtl = gwSetup.revealed
+      ? `<div class="row-center" style="gap:6px"><code class="tag mono">${esc(gwSetup.revealed.token)}</code>${copyBtn(gwSetup.revealed.token, isEn ? "Copied" : "已复制")}</div>`
+      : `<div class="row-center" style="gap:6px"><code class="tag mono">YOUR_SPANBAY_TOKEN</code><button type="button" class="btn btn-sm" data-gw-mint-token="1">${isEn ? "Create token and fill in" : "创建令牌并填入"}</button></div>`;
+
+    const addrCtl = `
+      <div class="row-center" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">
+        <select id="gw-setup-addr" class="select-pill mono">
+          ${addrOpts.map((u) => `<option value="${esc(u)}"${u === gw ? " selected" : ""}>${esc(u)}</option>`).join("")}
+        </select>
+        ${(!gwSetup.lanEnabled || !gwSetup.dockerAllowed) ? `<button type="button" class="text-accent fs-2xs" data-tab-jump="gw-main:access">${isEn ? "Access →" : "访问控制 →"}</button>` : ""}
+      </div>`;
+
+    const modelLabel = gwSetup.hasModels ? gwSetup.model : (isEn ? "Pick a model" : "选择模型");
+    const fastLabel = (gwSetup.hasModels && gwSetup.smallModel) ? gwSetup.smallModel : (isEn ? "Pick a model" : "选择模型");
+
+    // 3. Client body (matching setup.rs::render_client_body + client_snippets.rs::render)
+    const set = buildSnippetSet(c, gw, mainModel, fastModel, facts);
+    const manualHint = set.files.length > 0
+      ? (isEn ? "SpanBay never reads or changes this file. Open it yourself, merge the blocks below, and keep your own backup before you save." : "SpanBay 不会读取或修改这个文件。请自行打开它，合并下面的内容，保存前请自己备份。")
+      : (isEn ? "Enter these values in the app's own settings. SpanBay does not change them." : "在该应用自己的设置里填写下面的值，SpanBay 不会替你修改。");
+    const fileTagsHtml = set.files.length > 0
+      ? `<div class="row-center" style="gap:6px;flex-wrap:wrap">${set.files.map((f) => `<code class="tag mono">${esc(f)}</code>`).join("")}</div>`
+      : "";
+    const noteText = (code) => {
+      if (code === "cursor_public_https") {
+        return isEn
+          ? "Cursor calls models from its own servers, so 127.0.0.1 and local-network addresses do not work. It needs a public HTTPS address, which SpanBay does not provide. A tunnel plus an allowed host (Access) can reach the gateway: a token is still required, the gateway is then exposed to the internet, and tunnels are outside SpanBay's support."
+          : "Cursor 从它自己的服务器调用模型，所以 127.0.0.1 和局域网地址都不可用，它需要公网 HTTPS 地址，而 SpanBay 不提供。隧道加额外允许的主机（访问控制）可以连到网关：仍然需要令牌，网关会暴露到公网，隧道不在 SpanBay 的支持范围内。";
+      }
+      if (code === "generic_docker") {
+        return isEn
+          ? "From a container or devcontainer, use host.docker.internal instead of 127.0.0.1 and add it under Extra allowed hosts (Access)."
+          : "在容器或 devcontainer 里请用 host.docker.internal 代替 127.0.0.1，并把它加入额外允许的主机（访问控制）。";
+      }
+      return code;
+    };
+    const notesHtml = set.notes.map((n) => `<div class="inline-banner${n.tone === "warn" ? " warn" : ""}"><span>${esc(noteText(n.code))}</span></div>`).join("");
+    const blocksHtml = gwSetup.validationError ? "" : set.blocks.map((b) => {
+      const text = revealedToken ? b.text.replaceAll("YOUR_SPANBAY_TOKEN", revealedToken) : b.text;
+      return `
+        <div class="card-panel">
+          <div class="card-panel-head"><span>${esc(b.title)}</span>${copyBtn(text, isEn ? "Copied" : "已复制")}</div>
+          <pre class="code-box" style="margin:0;white-space:pre">${esc(text)}</pre>
+        </div>`;
+    }).join("");
+
+    // 4. First request footer (matching setup.rs::render_first_request)
+    let firstReqHtml = "";
+    if (gwSetup.revealed) {
+      let badgeHtml;
+      if (gwSetup.firstRequest === null) {
+        badgeHtml = `<span class="tag tag-accent"><span class="dot dot-run"></span> ${isEn ? "Waiting for the first request…" : "等待首个请求…"}</span>`;
+      } else if (gwSetup.firstRequest.status >= 200 && gwSetup.firstRequest.status < 300) {
+        badgeHtml = `<span class="tag tag-ok"><span class="dot dot-ok"></span> ${isEn ? `First request received · ${gwSetup.firstRequest.status}` : `已收到首个请求 · ${gwSetup.firstRequest.status}`}</span>`;
+      } else {
+        badgeHtml = `<span class="tag tag-bad"><span class="dot dot-bad"></span> ${isEn ? `Request received but rejected · ${gwSetup.firstRequest.status}` : `收到请求但被拒绝 · ${gwSetup.firstRequest.status}`}</span>`;
+      }
+      firstReqHtml = `
+        <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-top:2px">
+          ${badgeHtml}
+          <button type="button" class="btn btn-sm btn-ghost" data-tab-jump="gw-main:traffic">${isEn ? "View traffic →" : "查看流量日志 →"}</button>
+        </div>`;
+    }
+
+    return `
+      <div class="gw-body">
+        <div class="row-between" style="flex-wrap:wrap;gap:8px;padding:6px 10px;border-radius:var(--r-md);background:var(--bg-pane);border:1px solid var(--border-subtle)">
+          <div class="row-center" style="gap:8px;flex-wrap:wrap">
+            <span class="proto-label">${isEn ? "Demo state" : "状态演示"}</span>
+            <div class="proto-seg" role="group" aria-label="${isEn ? "Gateway setup demo state" : "网关接入状态演示"}">
+              <button type="button" class="${demoId === "normal" ? "active" : ""}" data-gw-demo="normal">${isEn ? "Normal" : "正常"}</button>
+              <button type="button" class="${demoId === "stopped" ? "active" : ""}" data-gw-demo="stopped">${isEn ? "Stopped" : "网关已停止"}</button>
+              <button type="button" class="${demoId === "no-token" ? "active" : ""}" data-gw-demo="no-token">${isEn ? "No token" : "无有效令牌"}</button>
+              <button type="button" class="${demoId === "auth-off" ? "active" : ""}" data-gw-demo="auth-off">${isEn ? "Auth off" : "鉴权关闭"}</button>
+              <button type="button" class="${demoId === "no-models" ? "active" : ""}" data-gw-demo="no-models">${isEn ? "No models" : "无可用模型"}</button>
+              <button type="button" class="${demoId === "error" ? "active" : ""}" data-gw-demo="error">${isEn ? "Error" : "校验错误"}</button>
+            </div>
+          </div>
+          <div class="row-center" style="gap:6px">
+            <span class="proto-label">${isEn ? "First request" : "首个请求"}</span>
+            <div class="proto-seg" role="group" aria-label="${isEn ? "First request state" : "首个请求状态"}">
+              <button type="button" class="${reqDemo === "none" ? "active" : ""}" data-gw-req-demo="none">${isEn ? "Hidden" : "未创建"}</button>
+              <button type="button" class="${reqDemo === "waiting" ? "active" : ""}" data-gw-req-demo="waiting">${isEn ? "Waiting" : "等待"}</button>
+              <button type="button" class="${reqDemo === "200" ? "active" : ""}" data-gw-req-demo="200">200</button>
+              <button type="button" class="${reqDemo === "401" ? "active" : ""}" data-gw-req-demo="401">401</button>
+            </div>
+          </div>
+        </div>
+        ${banners.length ? `<div class="col-stack-sm">${banners.join("")}</div>` : ""}
+        <div class="set-section">
+          <div class="set-section-head"><span class="set-section-title">${isEn ? "Gateway parameters" : "网关参数"}</span></div>
+          <div class="set-card">
+            ${row(isEn ? "Address" : "地址", isEn ? "Loopback by default. Local-network and extra allowed host addresses appear once Access allows them." : "默认是本机回环地址；在访问控制中允许后，会列出局域网地址与额外允许的主机。", addrCtl)}
+            ${row(isEn ? "Protocol entry points" : "协议入口", isEn ? "Requests in the target's protocol pass through; other protocols are transcoded." : "与目标同协议的请求直通，其他协议自动转码。", endpointsCtl)}
+            ${row(isEn ? "Token" : "令牌", isEn ? "SpanBay keeps only a hash of each token and cannot show an old one again. A new token is shown once and fills the blocks until you leave this tab." : "SpanBay 只保存令牌的哈希，无法再次显示旧令牌。新令牌只显示一次，离开本页前会自动填入下方配置。", tokenCtl)}
+            ${row(isEn ? "Model" : "模型", isEn ? "The provider/model the tool calls; you can change it in the tool later." : "工具调用的服务商/模型，之后可以在工具里修改。", `<button type="button" id="gw-setup-model-btn" class="select-pill mono" data-model-picker="gw-setup">${esc(modelLabel)} ▾</button>`)}
+            ${c === "claude" ? row(isEn ? "Background model" : "后台模型", isEn ? "Claude Code's Haiku tier for background tasks; empty uses the model above." : "Claude Code 后台任务用的 Haiku 档位；留空则用上面的模型。", `<button type="button" id="gw-setup-fast-model-btn" class="select-pill mono" data-model-picker="gw-setup-fast">${esc(fastLabel)} ▾</button>`) : ""}
+          </div>
+        </div>
+        <div class="seg" style="flex-wrap:wrap;align-self:flex-start" role="tablist" aria-label="${isEn ? "Client tool" : "编码客户端"}">
+          <button type="button" class="${c === "claude" ? "active" : ""}" data-connect-tool="claude">Claude Code</button>
+          <button type="button" class="${c === "codex" ? "active" : ""}" data-connect-tool="codex">Codex</button>
+          <button type="button" class="${c === "opencode" ? "active" : ""}" data-connect-tool="opencode">OpenCode</button>
+          <button type="button" class="${c === "gemini" ? "active" : ""}" data-connect-tool="gemini">Gemini CLI</button>
+          <button type="button" class="${c === "cursor" ? "active" : ""}" data-connect-tool="cursor">Cursor</button>
+          <button type="button" class="${c === "zed" ? "active" : ""}" data-connect-tool="zed">Zed</button>
+          <button type="button" class="${c === "cherry" ? "active" : ""}" data-connect-tool="cherry">Cherry Studio</button>
+          <button type="button" class="${c === "env" ? "active" : ""}" data-connect-tool="env">${isEn ? "Environment variables" : "环境变量"}</button>
+        </div>
+        ${gwSetup.validationError ? "" : `
+        <div class="col-stack-sm">
+          <div class="inline-banner"><span class="flex-1">${esc(manualHint)}</span>${fileTagsHtml}</div>
+          ${notesHtml}
+          ${blocksHtml}
+        </div>`}
+        ${firstReqHtml}
+      </div>`;
+  }
+
+  function mintSetupToken() {
+    const isEn = window.PD?.isEnglish?.() === true;
+    const baseName = setupClientDisplayName(gwSetup.client, isEn);
+    const clientName = freeClientName(baseName);
+    const suffix = Math.random().toString(16).slice(2, 10);
+    const token = `pdk_c_9f4a${suffix}b2e1`;
+    const defModel = gwSetup.hasModels ? (gwSetup.model || null) : null;
+    gwSetup.clients.push({
+      name: clientName,
+      prefix: `pdk_c_••••${token.slice(-4)}`,
+      scope: null,
+      allowAll: true,
+      defaultModel: defModel,
+    });
+    gwSetup.revealed = { clientName, token, defaultModel: defModel };
+    gwSetup.hasValidToken = true;
+    gwSetup.firstRequest = null;
+    syncGwHeader();
+    rerenderGwTab("setup");
+    const defText = defModel ? (isEn ? `, default ${defModel}` : `，默认模型 ${defModel}`) : "";
+    window.SpanBayOverlays?.toast?.(
+      isEn
+        ? `Created allow-all client "${clientName}"${defText} and filled blocks (shown once)`
+        : `已创建客户端「${clientName}」（允许全部模型${defText}）并填入下方配置（仅显示这一次）`,
+      { tone: "ok" }
+    );
+  }
+
+  window.PD.onGwSetupModelPick = (ctxKey, ref) => {
+    if (ctxKey === "gw-setup") gwSetup.model = ref;
+    else if (ctxKey === "gw-setup-fast") gwSetup.smallModel = ref;
+    rerenderGwTab("setup");
+  };
+
+  document.addEventListener("change", (e) => {
+    if (e.target?.id === "gw-setup-addr") {
+      gwSetup.addr = e.target.value;
+      syncGwHeader();
+      rerenderGwTab("setup");
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const copyBtn = e.target.closest("[data-copy-text]");
+    if (copyBtn) {
+      const txt = copyBtn.dataset.copyText || "";
+      navigator.clipboard?.writeText?.(txt).catch(() => {});
+      window.SpanBayOverlays?.toast?.(copyBtn.dataset.copyToast || (window.PD?.isEnglish?.() ? "Copied" : "已复制"), { tone: "ok" });
+      return;
+    }
+    const toolBtn = e.target.closest("[data-connect-tool]");
+    if (toolBtn) {
+      gwSetup.client = toolBtn.getAttribute("data-connect-tool");
+      rerenderGwTab("setup");
+      return;
+    }
+    const demoBtn = e.target.closest("[data-gw-demo]");
+    if (demoBtn) {
+      const d = demoBtn.dataset.gwDemo;
+      gwSetup.validationError = d === "error";
+      gwSetup.running = d !== "stopped";
+      gwSetup.authRequired = d !== "auth-off";
+      gwSetup.hasValidToken = d !== "no-token";
+      gwSetup.hasModels = d !== "no-models";
+      if (d === "no-token") { gwSetup.revealed = null; gwSetup.firstRequest = null; }
+      syncGwHeader();
+      rerenderGwTab("setup");
+      return;
+    }
+    const reqDemoBtn = e.target.closest("[data-gw-req-demo]");
+    if (reqDemoBtn) {
+      const r = reqDemoBtn.dataset.gwReqDemo;
+      if (r === "none") {
+        gwSetup.revealed = null;
+        gwSetup.firstRequest = null;
+      } else {
+        if (!gwSetup.revealed) {
+          const isEn = window.PD?.isEnglish?.() === true;
+          const clientName = freeClientName(setupClientDisplayName(gwSetup.client, isEn));
+          gwSetup.revealed = { clientName, token: "pdk_c_9f4a8c12b2e1", defaultModel: gwSetup.hasModels ? gwSetup.model : null };
+        }
+        gwSetup.firstRequest = r === "waiting" ? null : { status: Number(r) };
+      }
+      rerenderGwTab("setup");
+      return;
+    }
+    if (e.target.closest("[data-gw-mint-token]")) {
+      mintSetupToken();
+      return;
+    }
+    if (e.target.closest("[data-gw-start]")) {
+      gwSetup.running = true;
+      syncGwHeader();
+      rerenderGwTab();
+      const isEn = window.PD?.isEnglish?.() === true;
+      window.SpanBayOverlays?.toast?.(isEn ? "Local gateway started on :4141" : "已启动本地网关 :4141", { tone: "ok" });
+      return;
+    }
+    if (e.target.closest("[data-gw-toggle-running]")) {
+      gwSetup.running = !gwSetup.running;
+      syncGwHeader();
+      if (document.querySelector('[data-tab-group="gw-main"] [data-tab="setup"]')?.classList.contains("active")) {
+        rerenderGwTab("setup");
+      }
+      const isEn = window.PD?.isEnglish?.() === true;
+      window.SpanBayOverlays?.toast?.(
+        gwSetup.running ? (isEn ? "Local gateway started on :4141" : "已启动本地网关 :4141") : (isEn ? "Stopped local gateway :4141" : "已停止本地网关 :4141"),
+        { tone: gwSetup.running ? "ok" : "warn" }
+      );
+      return;
+    }
+    const flagBtn = e.target.closest("[data-gw-flag]");
+    if (flagBtn) {
+      const flag = flagBtn.dataset.gwFlag;
+      gwSetup[flag] = !gwSetup[flag];
+      if (flag === "lanEnabled" && !gwSetup.lanEnabled && gwSetup.addr.includes(gwSetup.lanHost)) {
+        gwSetup.addr = `http://127.0.0.1:${gwSetup.port}`;
+      }
+      if (flag === "dockerAllowed" && !gwSetup.dockerAllowed && gwSetup.addr.includes("host.docker.internal")) {
+        gwSetup.addr = `http://127.0.0.1:${gwSetup.port}`;
+      }
+      flagBtn.classList.toggle("on", gwSetup[flag]);
+      flagBtn.setAttribute("aria-pressed", String(gwSetup[flag]));
+      syncGwHeader();
+      const bar = document.querySelector('[data-tab-group="gw-main"]');
+      if (bar?.querySelector('[data-tab="access"]')?.classList.contains("active")) rerenderGwTab("access");
+      return;
+    }
+  });
   // ── 1. Mock Rule Branch Templates (422 / 409 / 201) ───────────────────────
   window.PD.MOCK_BRANCHES = {
     "201": {
@@ -535,23 +1094,29 @@ window.PD = window.PD || {};
     },
     "gw-main": {
       overview: () => DEFAULT_TAB_HTML["gw-main"],
-      clients: () => `
+      setup: renderGwSetup,
+      clients: () => {
+        const isEn = window.PD?.isEnglish?.() === true;
+        const rotToast = (name) => isEn
+          ? `Token minted for "${name}" (shown once): copy it now and paste it into the tool yourself`
+          : `已签发客户端「${name}」令牌（仅显示一次）：请立即复制，并自行填入工具配置`;
+        const rowsHtml = gwSetup.clients.map((cl) => {
+          const scopeHtml = cl.allowAll
+            ? `<span class="tag mono">${isEn ? "All models" : "全部模型"}</span>${cl.defaultModel ? ` <span class="tag mono">${isEn ? "default" : "默认"}: ${esc(cl.defaultModel)}</span>` : ""}`
+            : `<span class="tag mono">${esc(cl.scope)}</span>`;
+          return `<tr><td><span class="dot dot-ok"></span> <b>${esc(cl.name)}</b></td><td class="mono">${esc(cl.prefix)}</td><td>${scopeHtml}</td><td><button type="button" class="btn btn-sm" data-toast="${esc(rotToast(cl.name))}">${isEn ? "Rotate" : "换令牌"}</button> <button type="button" class="btn btn-sm btn-ghost" data-toast="${isEn ? "Open client rate-limit & model scope policy" : "打开客户端限额与模型范围策略"}">${isEn ? "Policy" : "策略"}</button></td></tr>`;
+        }).join("");
+        return `
         <div class="gw-body">
           <div class="card-panel">
-            <div class="card-panel-head"><span>客户端令牌与已接入工具（3 个有效）</span><div class="row-center"><button class="btn btn-sm" data-modal="connect-client">接入编码工具…</button><button class="btn btn-sm" data-toast="在卡片内展开创建令牌表单">+ 创建令牌</button></div></div>
+            <div class="card-panel-head"><span>${isEn ? `Client Tokens (${gwSetup.clients.length} active)` : `客户端令牌（${gwSetup.clients.length}个有效）`}</span><div class="row-center"><button type="button" class="btn btn-sm" data-tab-jump="gw-main:setup">${isEn ? "Client setup…" : "接入编码工具…"}</button><button type="button" class="btn btn-sm btn-primary" data-toast="${isEn ? "Expand inline create-token form" : "在卡片内展开创建令牌表单"}">${isEn ? "+ Create token" : "+ 创建令牌"}</button></div></div>
             <table class="kv-table">
-              <thead><tr><th>客户端</th><th>配置文件 / 类型</th><th>令牌</th><th>允许模型范围</th><th style="width:220px">操作</th></tr></thead>
-              <tbody>
-                <tr><td><span class="dot dot-ok"></span> <b>Claude Code</b> <span class="tag tag-ok">已验证</span></td><td class="mono">~/.claude/settings.json</td><td class="mono">pdk_c_••••9d2f</td><td><span class="tag mono">DeepSeek/v4-pro</span></td><td><button class="btn btn-sm btn-ghost" data-toast="连通性测试通过 · 388 ms">测试</button> <button class="btn btn-sm" data-toast="已为 Claude Code 轮换新令牌并写回配置">换令牌</button> <button class="btn btn-sm btn-ghost" data-toast="已从时间戳备份还原 ~/.claude/settings.json">还原</button></td></tr>
-                <tr><td><span class="dot dot-ok"></span> <b>Codex CLI</b> <span class="tag">已配置</span></td><td class="mono">~/.codex/config.toml</td><td class="mono">pdk_c_••••41ab</td><td><span class="tag mono">Anthropic/sonnet-5-5</span></td><td><button class="btn btn-sm btn-ghost" data-toast="连通性测试通过 · 512 ms">测试</button> <button class="btn btn-sm" data-toast="已为 Codex CLI 轮换新令牌">换令牌</button> <button class="btn btn-sm btn-ghost" data-toast="已还原 Codex CLI 配置">还原</button></td></tr>
-                <tr><td><span class="dot dot-ok"></span> <b>Cursor</b></td><td class="text-muted">手动客户端令牌</td><td class="mono">pdk_c_••••c07e</td><td><span class="tag mono">全部模型</span></td><td><button class="btn btn-sm" data-toast="已为 Cursor 轮换新令牌">换令牌</button> <button class="btn btn-sm btn-ghost" data-toast="打开客户端限额与模型范围策略">策略</button></td></tr>
-              </tbody>
+              <thead><tr><th>${isEn ? "Client" : "客户端"}</th><th>${isEn ? "Token" : "令牌"}</th><th>${isEn ? "Allowed Models" : "允许模型范围"}</th><th style="width:170px">${isEn ? "Actions" : "操作"}</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>
             </table>
           </div>
-          <div class="card-panel" style="padding:9px 12px">
-            <div class="row-between"><span class="fs-xs text-muted">▸ 配置备份与恢复记录（2 个工具 · 3 份备份）</span><span class="fs-2xs text-muted">SpanBay 改过的文件与备份</span></div>
-          </div>
-        </div>`,
+        </div>`;
+      },
       traffic: () => `
         <div class="gw-body">
           <div class="row-center" style="flex-wrap:wrap;gap:8px">
@@ -580,11 +1145,11 @@ window.PD = window.PD || {};
         return `
         <div class="gw-body">
           <div class="card-panel">
-            <div class="card-panel-head"><span>服务与安全边界</span><span class="tag tag-ok">严格本机模式</span></div>
+            <div class="card-panel-head"><span>服务与安全边界</span><span class="tag ${gwSetup.lanEnabled ? "tag-warn" : "tag-ok"}">${gwSetup.lanEnabled ? "局域网监听已开启" : "严格本机模式"}</span></div>
             ${row("监听端口", "默认仅绑定 127.0.0.1；修改端口后会重启网关。", `<span class="tag mono">127.0.0.1:4141</span>`)}
-            ${row("要求客户端令牌鉴权", "每次请求都必须携带有效客户端令牌；未知或已吊销令牌一律返回 401。", sw(true))}
-            ${row("在局域网提供服务 (0.0.0.0)", "仅在信任内网临时共享时开启（需要至少一个有效客户端令牌）。", sw(false))}
-            ${row("额外允许的 Host 名", "逗号分隔，用于 Docker / devcontainer 或隧道（如 host.docker.internal）。", `<span class="tag mono">localhost, 127.0.0.1</span>`)}
+            ${row("要求客户端令牌鉴权", "每次请求都必须携带有效客户端令牌；未知或已吊销令牌一律返回 401。", `<button type="button" class="switch-ui${gwSetup.authRequired ? " on" : ""}" data-gw-flag="authRequired" aria-pressed="${gwSetup.authRequired}"></button>`)}
+            ${row("在局域网提供服务 (0.0.0.0)", "仅在信任内网临时共享时开启（需要至少一个有效客户端令牌）。", `<button type="button" class="switch-ui${gwSetup.lanEnabled ? " on" : ""}" data-gw-flag="lanEnabled" aria-pressed="${gwSetup.lanEnabled}"></button>`)}
+            ${row("额外允许的 Host 名", "逗号分隔，用于 Docker / devcontainer 或隧道（如 host.docker.internal）。", `<div class="row-center" style="gap:6px"><span class="tag mono">${gwSetup.dockerAllowed ? "localhost, 127.0.0.1, host.docker.internal" : "localhost, 127.0.0.1"}</span><button type="button" class="btn btn-sm${gwSetup.dockerAllowed ? " btn-primary" : ""}" data-gw-flag="dockerAllowed">${gwSetup.dockerAllowed ? "✓ host.docker.internal" : "+ host.docker.internal"}</button></div>`)}
             ${row("启动时自动开启网关", "SpanBay 打开时自动启动网关。", sw(true))}
           </div>
           <div class="card-panel">

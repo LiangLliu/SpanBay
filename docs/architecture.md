@@ -39,10 +39,10 @@ flowchart TD
   DH --> C[spanbay-core]
   C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app] & X[spanbay-app-state]
   C --> A[spanbay-agent] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
-  C --> K[spanbay-client-config] & T[spanbay-attachments] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
+  C --> T[spanbay-attachments] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
   Y --> G & U & P & X & L & S & M & B
   G --> U & P & X & A & L & E & S & T & R & M & B
-  U --> X & L & K & S & M & B
+  U --> X & L & S & M & B
   P --> X & A & L & W & E & S & T & R & M & B
   X --> A & L & W & S & T & M & B
   A --> L & S & T & M & B
@@ -50,7 +50,6 @@ flowchart TD
   O --> D & Q & R & M & B
   W --> E & M & B
   S --> D & M & B
-  K --> D & B
   D --> R & M & B
   E --> R & M & B
   Q --> M & B
@@ -65,8 +64,7 @@ flowchart TD
 | `spanbay-attachments` | 无 SQLite 的内容寻址附件 CAS、格式嗅探与有界 PDF 文本提取 |
 | `spanbay-model` | 共享实体、纯工厂与生产守卫、URL 同步、设置模型与校验、凭据键、协议与事件词汇；无 I/O |
 | `spanbay-llm-protocol` | 各协议与 hub 互转编解码、有界 SSE 解析；无网络与文件 I/O |
-| `spanbay-llm-domain` | LLM 记录（含 `ClientApp`）、校验、预设、`probe` 纯规划、健康状态、计价与目录条；无网络与 SQLite |
-| `spanbay-client-config` | AI 编码工具配置的预览、写入、检查、还原与换令牌；只做文件 I/O，依赖 llm-domain |
+| `spanbay-llm-domain` | LLM 记录、校验、预设、`probe` 纯规划、健康状态、计价与目录条；无网络与 SQLite |
 | `spanbay-llm-ops` | 无 SQLite 的 LLM 运维工具：嗅探、余额、目录下载、抓包脱敏、SSRF 守卫传输；独立于 llm 以解耦网关并行编译 |
 | `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、秘密库与附件元数据 SQL |
 | `spanbay-executor` | HTTP 渲染、认证、重试与重定向、脚本与断言、OAuth |
@@ -75,7 +73,7 @@ flowchart TD
 | `spanbay-agent` | 运行循环、权限、MCP、技能、文件/shell 工具、崩溃恢复、保留清理与附件桥接 |
 | `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与大正文缓存 |
 | `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
-| `spanbay-app-llm` | 服务商、嗅探编排、探针用例（`probe` 持久与事件）、网关、目录、余额与用量用例 |
+| `spanbay-app-llm` | 服务商、嗅探编排、探针用例（`probe` 持久与事件）、网关与客户端令牌、接入配置片段、目录、余额与用量用例 |
 | `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开与搜索检测及 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
 | `spanbay-core` | 桌面运行时装配、跨领域 `ai_config_service` 聚合、对外门面与跨 crate 集成测试 |
@@ -136,8 +134,8 @@ SQLite 只在 `spanbay-store`：只有它直接依赖 SQLite 驱动，DDL 与全
 | --- | --- | --- |
 | 主 SQLite（WAL） | 工作区对象、设置、历史、LLM 与智能体元数据 | 多连接并发；保留策略只管空间，不作审计 |
 | 主库旁的 `.secrets` 库 | 凭据值，作为附着库打开 | 明文 SQLite，Unix 权限 0600；访问秘密的连接都要附着 |
-| 数据目录文件 | 附件、编辑前字节、工具输出全文、客户端配置原件、托管技能 | 在数据库事务之外 |
-| 外部文件 | 用户项目、客户端配置、同步目录 | 可能被并发修改，写前复核哈希或指纹 |
+| 数据目录文件 | 附件、编辑前字节、工具输出全文、托管技能 | 在数据库事务之外 |
+| 外部文件 | 用户项目、同步目录 | 可能被并发修改，写前复核哈希或指纹 |
 | 进程内存 | 审批、监听器、缓存、回放与撤销保留区 | 界面可重连；应用重启后原执行不恢复 |
 | 数据目录的 `spanbay.lock` 与 `logs/` | 单实例锁；轮转的诊断日志（每条先脱敏） | 锁文件内容为空，只靠系统文件锁；日志 0600，5 MiB 轮转，保留 3 个文件 |
 
@@ -259,7 +257,7 @@ LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户�
 - 默认只听回环。凭据按三态解析（`Missing`、`Token`、`Malformed`）：`ai.gateway.require_token` 关闭时仅 `Missing` 算匿名放行；畸形凭据、未知或已吊销令牌一律 401 并计入鉴权节流。局域网或额外允许主机非空时一律要求令牌（局域网还须有活动客户端），设置补丁不能同时关令牌又加主机。允许 Host 的隧道会把令牌入口带到公网。
 - 客户端模型范围在解析模型名后检查，名称与 id 按同一模型授权，并约束备用链（跳过范围外目标）；`/v1/models` 只列范围内模型。
 - 客户端限额存在客户端记录 JSON 中。令牌过期在每条需令牌的路由上均为 401（含模型列表与计数）。其余限额仅对计费路由生效，顺序固定：令牌过期 401 → 预算或 token 耗尽 402 → 一分钟滚动窗口超限 429（带 `Retry-After`）→ 并发超限 429；读用量汇总失败返回 503，不缓存也不放行。预算按本地日/月读汇总（每客户端最多每 10 秒读一次，日志异步落库有数秒滞后），仅计同币种成本，未知价格只计 token；达 80% 与被拒每日各通知一次。
-- 网关不认识的裸模型名交给客户端默认模型，只在客户端显式开启时发生（Connect 不会替它打开）。请求体保留原名，只改路由；日志记原请求名与实际目标，响应带 `x-spanbay-model-mapped`。
+- 网关不认识的裸模型名交给客户端默认模型，只在客户端显式开启时发生；接入指南创建令牌时只记默认模型，不打开映射。请求体保留原名，只改路由；日志记原请求名与实际目标，响应带 `x-spanbay-model-mapped`。
 - 网关的状态变化（局域网关闭、地址变化、启动失败、令牌被强制、备用链被收窄、客户端达到限额）作为事件推给界面，状态里也留一份。
 
 ### 协议与失败的提交点
@@ -316,11 +314,7 @@ LLM 运行时持有路由快照、健康账本、密钥冷却簿、HTTP 客户�
 
 自动目录同步启动 90 秒后先查一次，之后睡到下次到期：最长 6 小时，设置关闭时每 10 分钟看一次开关；改同步间隔或手动同步后立即重算。同步成功推送 `CatalogChanged`。目录同步、自动余额刷新和添加后的余额刷新都挂在同一个后台取消令牌上，关闭时一并停止；目录同步同一时间只跑一份。
 
-客户端配置写入在核心完成：脱敏预览、哈希复核、暂存、保存原件、改名与失败恢复，令牌不经写入路径返回界面。JSON 文件用 `jsonc-parser` 的具体语法树原位改值，TOML 用 `toml_edit`，都保留注释与顺序。
-
-工具配置不含 SpanBay 连接时刷新原件（写失败放回旧原件）。账本 `llm_client_applied` 按工具留最近 5 次写入及每客户端最近一次写入；账本引用备份不修剪，其余按文件与种类各留 5 份且超 30 天删除，由 `spanbay-app-llm` 在账本变更后触发修剪。
-
-恢复按工具整组：先读齐所有文件与备份，需要确认就什么都不写，写到一半失败就把已恢复的文件写回。轮换前先拿账本与文件对账，文件里已经没有旧令牌的行跳过，并在提交后删除。
+客户端接入只读（D-392）：「本地网关 › 接入指南」用 `spanbay-app-llm` 的纯模板为 8 种客户端生成可复制的配置块，令牌只出占位符，由界面拼入刚创建的令牌。SpanBay 不读取、不写入、不备份任何第三方配置文件，也不发本机探针，连通与否只看网关记录的首个请求。数据目录 `backups/<工具>/` 下若有早期构建留下的配置副本，SpanBay 不读也不删，由用户自行处理。`llm_client_applied` 表与 `llm_gateway_clients.verified_at_ms` 列留在基线里但没有读写，下次允许改基线 schema 时删除。
 
 ## 9. 文件夹配置同步
 

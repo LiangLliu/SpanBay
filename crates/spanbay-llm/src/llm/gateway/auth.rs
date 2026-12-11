@@ -197,17 +197,6 @@ fn touch(llm: &Arc<LlmRuntime>, client_id: String) {
     }));
 }
 
-/// Whether the request is the Verify test request: it comes from loopback and carries a secret
-/// the core minted (one shot, see [`crate::llm::client_watch`]).
-fn is_verify_request(context: &Context, parts: &hyper::http::request::Parts) -> bool {
-    context.peer.ip().is_loopback()
-        && parts
-            .headers
-            .get(crate::llm::client_watch::VERIFY_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|secret| context.llm.services.client_watch.verify.consume(secret))
-}
-
 /// Authenticates the request of `context`: sets its identity, or returns the refusal response.
 ///
 /// A token that matches no active client (unknown, rotated away, revoked) is a 401 whatever
@@ -244,11 +233,7 @@ pub(super) async fn authorize(
             if let PresentedToken::Token(token) = &token {
                 context.shared.seen_tokens.note(token);
             }
-            if is_verify_request(context, parts) {
-                // The Verify test request of the client use case: logged
-                // as a probe, never a "first request" and never a `last_used` write.
-                context.mark_probe();
-            } else if context.shared.touches.due(&client.id, Instant::now()) {
+            if context.shared.touches.due(&client.id, Instant::now()) {
                 // The first-request mark waits for the logged outcome (see `logwriter`).
                 touch(&context.llm, client.id.clone());
             }

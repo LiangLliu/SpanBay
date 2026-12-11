@@ -1,24 +1,12 @@
-//! The first-request watcher and the one-shot Verify secrets.
+//! The first-request watcher.
 //!
-//! Single responsibility: the two small in-memory facts the gateway's request path shares with
-//! the client use cases. After Connect the use case *arms* a client; the gateway's log writer then records
-//! the first finished request of the client with its status ([`FirstRequests::mark`]), which is
-//! how "Waiting for the first request" turns into "Seen" or "Rejected" without a token. The Verify test request
-//! carries a secret the core minted ([`VerifyGate::mint`]); the gateway accepts it once
-//! ([`VerifyGate::consume`]) and then treats that request as a probe, so it never counts as a
-//! first request, never touches `last_used` and is logged with `source = probe`.
+//! Single responsibility: the small in-memory fact the gateway's request path shares with the
+//! client use cases. Creating or rotating a client *arms* it; the gateway's log writer then
+//! records the first finished request of the client with its status ([`FirstRequests::mark`]),
+//! which is how "Waiting for the first request" turns into "Seen" or "Rejected" without a token.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
-
-use spanbay_base::crypto::{constant_time_eq, hex_lower};
-use spanbay_base::error::AppError;
-
-/// The request header that carries a Verify secret.
-pub const VERIFY_HEADER: &str = "x-spanbay-verify";
-
-/// Verify secrets that may wait for their request at once; the oldest is forgotten first.
-const MAX_PENDING_SECRETS: usize = 8;
 
 /// The first request of an armed client the gateway answered: its id and the status it got.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,56 +79,11 @@ impl FirstRequests {
     }
 }
 
-/// The Verify secrets the core minted and the gateway has not yet seen.
-#[derive(Debug, Default)]
-pub struct VerifyGate(Mutex<Vec<String>>);
-
-impl VerifyGate {
-    /// A new secret for one Verify request: 128 random bits as hex.
-    ///
-    /// # Errors
-    /// [`AppError::Internal`] without OS randomness.
-    pub fn mint(&self) -> Result<String, AppError> {
-        let mut bytes = [0_u8; 16];
-        getrandom::fill(&mut bytes)
-            .map_err(|error| AppError::internal(format!("no OS randomness: {error}")))?;
-        let secret = hex_lower(&bytes);
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if pending.len() >= MAX_PENDING_SECRETS {
-            pending.remove(0);
-        }
-        pending.push(secret.clone());
-        Ok(secret)
-    }
-
-    /// Whether `presented` is a pending secret; a pending secret is spent by the first match.
-    pub fn consume(&self, presented: &str) -> bool {
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut found = None;
-        for (index, secret) in pending.iter().enumerate() {
-            if constant_time_eq(secret.as_bytes(), presented.as_bytes()) {
-                found = Some(index);
-            }
-        }
-        found.map(|index| pending.remove(index)).is_some()
-    }
-
-    /// Forgets `secret` (its request could not be sent).
-    pub fn revoke(&self, secret: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|pending| pending != secret);
-    }
-}
-
-/// Both pieces, as one field of [`crate::llm::services::LlmServices`].
+/// The watcher, as one field of [`crate::llm::services::LlmServices`].
 #[derive(Debug, Default)]
 pub struct ClientWatch {
     /// The first request of every armed client.
     pub first_requests: FirstRequests,
-    /// The pending Verify secrets.
-    pub verify: VerifyGate,
 }
 
 #[cfg(test)]
@@ -165,23 +108,5 @@ mod tests {
         assert_eq!(watch.seen("a").unwrap().request_id, "rq_4");
         watch.arm("a");
         assert_eq!(watch.seen("a"), None, "arming again restarts the watch");
-    }
-
-    #[test]
-    fn a_verify_secret_is_spent_by_its_first_match_and_the_pending_list_is_bounded() {
-        let gate = VerifyGate::default();
-        let secret = gate.mint().unwrap();
-        assert_eq!(secret.len(), 32);
-        assert!(!gate.consume("not-a-secret"));
-        assert!(gate.consume(&secret));
-        assert!(!gate.consume(&secret), "one shot");
-        let first = gate.mint().unwrap();
-        for _ in 0..MAX_PENDING_SECRETS {
-            gate.mint().unwrap();
-        }
-        assert!(!gate.consume(&first), "the oldest secret was forgotten");
-        let last = gate.mint().unwrap();
-        gate.revoke(&last);
-        assert!(!gate.consume(&last));
     }
 }

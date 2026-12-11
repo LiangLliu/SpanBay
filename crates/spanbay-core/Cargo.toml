@@ -17,7 +17,6 @@ spanbay-app-llm = { path = "../spanbay-app-llm" }
 spanbay-attachments = { path = "../spanbay-attachments" }
 spanbay-app-sync = { path = "../spanbay-app-sync" }
 spanbay-base = { path = "../spanbay-base" }
-spanbay-client-config = { path = "../spanbay-client-config" }
 spanbay-executor = { path = "../spanbay-executor" }
 spanbay-llm = { path = "../spanbay-llm" }
 spanbay-model = { path = "../spanbay-model" }

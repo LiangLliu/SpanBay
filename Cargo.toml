@@ -8,7 +8,6 @@ members = [
     "crates/spanbay-store",
     "crates/spanbay-workbench",
     "crates/spanbay-llm-protocol",
-    "crates/spanbay-client-config",
     "crates/spanbay-llm-domain",
     "crates/spanbay-llm-ops",
     "crates/spanbay-llm",
@@ -86,7 +85,6 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 if-addrs = "0.16"
 ignore = "0.4"
-jsonc-parser = { version = "0.34", default-features = false, features = ["cst", "serde"] }
 jsonschema = { version = "0.65", default-features = false }
 md-5 = "0.11"
 memchr = "2.8"

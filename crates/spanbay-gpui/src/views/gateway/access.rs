@@ -122,11 +122,6 @@ pub fn render_access_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
                             }
                         }),
                     ),
-                )
-                .child(
-                    btn_ghost("gw-rewrite-addrs", pr.prov_gateway_access_rewrite_urls()).on_click(
-                        cx.listener(|this, _, _, cx| this.rewrite_all_client_addresses(cx)),
-                    ),
                 ),
             cx,
         ))

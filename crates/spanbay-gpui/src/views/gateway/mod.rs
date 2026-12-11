@@ -2,10 +2,11 @@
 //!
 //! Full-width service cockpit aligned 1:1 with `docs/design/prototype/`:
 //! - Compact single-line `work-head` toolbar with live indicator, copyable endpoint, auth badge,
-//!   status summary pill, and action cluster (`Connect tool…` / `Start Gateway`, lifecycle,
+//!   status summary pill, and action cluster (`Client setup…` / `Start Gateway`, lifecycle,
 //!   and `Usage analytics ↗` pre-filtered to `source = Gateway`);
-//! - 5 full-width tabs: `Overview` / `Clients` / `Fallback Rules` / `Traffic` / `Access`;
-//! - Centered `ui::modal_dialog` wizard (`connect_sheet.rs`) for connecting coding tools & snippets.
+//! - 6 full-width tabs: `Overview` / `Client setup` / `Clients` / `Fallback Rules` / `Traffic` /
+//!   `Access`; the setup tab (`setup.rs`) only shows copyable settings, SpanBay never writes
+//!   another program's config (D-392).
 
 pub mod access;
 pub mod actions;
@@ -13,16 +14,15 @@ pub mod actions_rules;
 pub mod backups;
 mod capture_actions;
 pub mod clients;
-pub mod connect_sheet;
-pub mod connect_sheet_body;
 pub mod loader;
 pub mod overview;
 pub mod rules;
+pub mod setup;
 pub mod traffic;
 pub mod traffic_actions;
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
@@ -30,12 +30,10 @@ use gpui_kit::{
 };
 
 use spanbay_desktop::core::app::{
-    ClientInspectDto, FallbackCandidate, GatewayOverviewDto, GatewayRule, ManagedTool,
-    ProviderModelView, ProviderView, RoutePreview, VerifyResult, settings_get_impl,
+    FallbackCandidate, GatewayOverviewDto, GatewayRule, ProviderModelView, ProviderView,
+    RoutePreview, settings_get_impl,
 };
-use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
-use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::records::{GatewayClient, ModelRef, RequestLogEntry};
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::services::clipboard;
@@ -49,13 +47,13 @@ use crate::ui::{
     toolbar_strip, v_col,
 };
 use crate::views::providers::format::format_uptime;
-use connect_sheet::ConnectClientSheet;
 use traffic_actions::GatewayTrafficFilter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GatewayTab {
     #[default]
     Overview,
+    Setup,
     Clients,
     Rules,
     Traffic,
@@ -67,20 +65,22 @@ impl GatewayTab {
     pub const fn index(self) -> usize {
         match self {
             Self::Overview => 0,
-            Self::Clients => 1,
-            Self::Rules => 2,
-            Self::Traffic => 3,
-            Self::Access => 4,
+            Self::Setup => 1,
+            Self::Clients => 2,
+            Self::Rules => 3,
+            Self::Traffic => 4,
+            Self::Access => 5,
         }
     }
 
     #[must_use]
     pub const fn from_index(idx: usize) -> Self {
         match idx {
-            1 => Self::Clients,
-            2 => Self::Rules,
-            3 => Self::Traffic,
-            4 => Self::Access,
+            1 => Self::Setup,
+            2 => Self::Clients,
+            3 => Self::Rules,
+            4 => Self::Traffic,
+            5 => Self::Access,
             _ => Self::Overview,
         }
     }
@@ -110,10 +110,6 @@ pub struct GatewayView {
     pub models: Vec<ProviderModelView>,
     pub overview: Option<GatewayOverviewDto>,
     pub gateway_settings: AiGatewaySettings,
-    pub detected_clients: Vec<DetectedClient>,
-    pub snippet_clients: Vec<DetectedSnippetClient>,
-    pub inspections: HashMap<ClientApp, ClientInspectDto>,
-    pub managed_tools: Vec<ManagedTool>,
     pub gateway_clients: Vec<GatewayClient>,
     pub gateway_rules: Vec<GatewayRule>,
 
@@ -137,7 +133,6 @@ pub struct GatewayView {
     pub client_conc_input: Entity<InputState>,
 
     pub custom_token_open: bool,
-    pub backups_expanded: bool,
     pub editing_client_policy: Option<String>,
     pub confirm_revoke_client: Option<String>,
     pub confirm_lan_open: bool,
@@ -145,12 +140,11 @@ pub struct GatewayView {
     pub captured_bodies: (u64, u64),
     pub clearing_captures: bool,
     pub revealed_client_token: Option<(String, String)>,
-    pub client_verify_results: HashMap<ClientApp, VerifyResult>,
+    pub setup: setup::SetupState,
     pub model_picker: Entity<ModelPickerState>,
     pub rule_editor: Option<RuleEditorState>,
     pub route_preview: Option<RoutePreview>,
     pub client_models_page: usize,
-    pub connect_modal: Option<Entity<ConnectClientSheet>>,
 
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<GatewayHandoff>>,
@@ -206,17 +200,13 @@ impl GatewayView {
                 }
             },
         );
-
+        let setup = setup::SetupState::new(window, cx);
         let mut view = Self {
             gateway_tab: GatewayTab::Overview,
             providers: Vec::new(),
             models: Vec::new(),
             overview: None,
             gateway_settings: gw_settings,
-            detected_clients: Vec::new(),
-            snippet_clients: Vec::new(),
-            inspections: HashMap::new(),
-            managed_tools: Vec::new(),
             gateway_clients: Vec::new(),
             gateway_rules: Vec::new(),
             traffic_filter: GatewayTrafficFilter::All,
@@ -235,7 +225,6 @@ impl GatewayView {
             client_rpm_input,
             client_conc_input,
             custom_token_open: false,
-            backups_expanded: false,
             editing_client_policy: None,
             confirm_revoke_client: None,
             confirm_lan_open: false,
@@ -243,12 +232,11 @@ impl GatewayView {
             captured_bodies: (0, 0),
             clearing_captures: false,
             revealed_client_token: None,
-            client_verify_results: HashMap::new(),
+            setup,
             model_picker,
             rule_editor: None,
             route_preview: None,
             client_models_page: 0,
-            connect_modal: None,
             status_msg: None,
             pending_handoff: Cell::new(None),
             pending_gw_inputs_sync: None,
@@ -269,16 +257,21 @@ impl GatewayView {
 
     pub fn set_tab(&mut self, tab: GatewayTab, cx: &mut Context<Self>) {
         self.gateway_tab = tab;
-        if tab == GatewayTab::Traffic {
-            self.reload_traffic_page(false, cx);
-        } else {
-            cx.notify();
+        // The token created on the setup tab is shown only while that tab is open.
+        if tab != GatewayTab::Setup {
+            self.clear_setup_token();
+        }
+        match tab {
+            GatewayTab::Traffic => self.reload_traffic_page(false, cx),
+            GatewayTab::Setup => self.refresh_setup(cx),
+            _ => cx.notify(),
         }
     }
 
     /// Switches to the Clients & Tokens tab, opens the inline token minting form, and focuses it.
     pub fn open_create_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.gateway_tab = GatewayTab::Clients;
+        self.clear_setup_token();
         self.custom_token_open = true;
         self.new_client_name_input
             .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
@@ -286,14 +279,12 @@ impl GatewayView {
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        let had = self.connect_modal.is_some()
-            || self.confirm_lan_open
+        let had = self.confirm_lan_open
             || self.confirm_revoke_client.is_some()
             || self.rule_editor.is_some()
             || self.editing_client_policy.is_some()
             || self.custom_token_open;
         if had {
-            self.connect_modal = None;
             self.confirm_lan_open = false;
             self.confirm_revoke_client = None;
             self.rule_editor = None;
@@ -392,6 +383,7 @@ impl Render for GatewayView {
         let tabs = tab_bar_underline("gw-cockpit-tabs")
             .selected_index(self.gateway_tab.index())
             .child(tab_item(pr.prov_tab_overview()))
+            .child(tab_item(pr.prov_gateway_setup_tab()))
             .child(tab_item(pr.prov_gateway_clients(active_clients)))
             .child(tab_item(pr.prov_gateway_fallback_rules(rules_count)))
             .child(tab_item(traffic_lbl))
@@ -454,15 +446,21 @@ impl Render for GatewayView {
                     })),
                 );
         }
-        right_actions = right_actions.child(
-            btn_ghost("gw-open-usage", pr.prov_gateway_usage_analytics()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.pending_handoff
-                        .set(Some(GatewayHandoff::OpenUsageGateway));
-                    cx.notify();
-                },
-            )),
-        );
+        right_actions = right_actions
+            .child(
+                btn_secondary("gw-open-setup", pr.prov_gateway_connect_client())
+                    .icon(icon_xs(UiIcon::Terminal))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_tab(GatewayTab::Setup, cx))),
+            )
+            .child(
+                btn_ghost("gw-open-usage", pr.prov_gateway_usage_analytics()).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.pending_handoff
+                            .set(Some(GatewayHandoff::OpenUsageGateway));
+                        cx.notify();
+                    }),
+                ),
+            );
 
         let top_bar = toolbar_strip(cx)
             .justify_between()
@@ -561,6 +559,7 @@ impl Render for GatewayView {
             GatewayTab::Overview => {
                 overview::render_overview_tab(self, active_clients, cx).into_any_element()
             }
+            GatewayTab::Setup => setup::render_setup_tab(self, cx).into_any_element(),
             GatewayTab::Clients => clients::render_clients_tab(self, cx).into_any_element(),
             GatewayTab::Rules => rules::render_rules_tab(self, cx).into_any_element(),
             GatewayTab::Traffic => traffic::render_traffic_tab(self, cx).into_any_element(),
@@ -582,6 +581,5 @@ impl Render for GatewayView {
                     .overflow_y_scrollbar()
                     .child(content_col.p(px(18.0)).child(tab_body)),
             )
-            .children(self.connect_modal.clone())
     }
 }

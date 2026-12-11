@@ -1,4 +1,4 @@
-//! Fixtures shared by the llm store tests (log, captures, usage, ledger, clients, pricing).
+//! Fixtures shared by the llm store tests (log, captures, usage, clients, pricing).
 
 use rusqlite::Connection;
 use serde_json::json;

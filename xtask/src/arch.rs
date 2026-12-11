@@ -492,7 +492,7 @@ use spanbay_core::{
     store::Db,
 };
 // Restore/stored identifiers must not false-positive.
-use spanbay_desktop::core::{app::history_restore_many_impl, client_config::RestoreOutcome};
+use spanbay_desktop::core::{app::history_restore_many_impl, app::RestoreOutcome};
 "#;
         let mut problems = Vec::new();
         check_view_source(Path::new("views/sample.rs"), src, &mut problems);

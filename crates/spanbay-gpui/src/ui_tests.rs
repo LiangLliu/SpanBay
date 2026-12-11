@@ -2511,13 +2511,14 @@ mod gpui_integration {
             apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
         });
 
-        // A. Dedicated Local Gateway cockpit (5 tabs incl. Traffic, centered connect modal, handoffs).
+        // A. Dedicated Local Gateway cockpit (6 tabs incl. Client setup and Traffic, handoffs).
         let (gw_view, gw_visual) = cx.add_window_view(GatewayView::new);
         gw_visual.run_until_parked();
 
         gw_visual.update(|window, cx| {
             for tab in [
                 GatewayTab::Overview,
+                GatewayTab::Setup,
                 GatewayTab::Clients,
                 GatewayTab::Rules,
                 GatewayTab::Traffic,
@@ -2527,12 +2528,14 @@ mod gpui_integration {
                 window.refresh();
             }
 
-            // Centered Connect Coding Tool modal opens and dismisses cleanly via Escape.
-            gw_view.update(cx, |v, cx| v.open_connect_sheet(None, window, cx));
-            assert!(gw_view.read(cx).connect_modal.is_some());
+            // The token created on the setup tab is shown only while that tab is open.
+            gw_view.update(cx, |v, cx| {
+                v.set_tab(GatewayTab::Setup, cx);
+                v.setup.revealed = Some(("cl_setup".to_owned(), "pd_cc_token".to_owned()));
+            });
             window.refresh();
-            assert!(gw_view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
-            assert!(gw_view.read(cx).connect_modal.is_none());
+            gw_view.update(cx, |v, cx| v.set_tab(GatewayTab::Clients, cx));
+            assert!(gw_view.read(cx).setup.revealed.is_none());
 
             gw_view.update(cx, |v, cx| {
                 v.confirm_lan_open = true;

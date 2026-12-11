@@ -1,15 +1,11 @@
-//! Inline client policy editor and collapsible managed-config backup ledger for `GatewayView`.
+//! Inline client policy editor (allow-list, unknown-name mapping, limits) for `GatewayView`.
 
-use gpui_kit::{
-    Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui_kit::{Context, Div, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::llm::records::GatewayClient;
 
 use crate::ui::{
-    PaginationBar, Tone, UiIcon, badge, btn_ghost, btn_primary, btn_secondary, card, choice_chip,
-    h_row, icon_xs, number_field, page_slice, pagination_bar, palette, to_hsla, toggle_switch,
-    v_col,
+    PaginationBar, btn_primary, choice_chip, h_row, number_field, page_slice, pagination_bar,
+    palette, to_hsla, toggle_switch, v_col,
 };
 
 use super::GatewayView;
@@ -177,145 +173,4 @@ pub fn render_client_policy_editor(
                 )),
             ),
     )
-}
-
-pub fn render_managed_backups(view: &GatewayView, cx: &mut Context<GatewayView>) -> Option<Div> {
-    if view.managed_tools.is_empty() {
-        return None;
-    }
-    let p = palette(cx);
-    let pr = crate::ui::tr(cx).providers();
-    let total_backups: usize = view.managed_tools.iter().map(|t| t.kept.len()).sum();
-
-    let toggle_row = h_row()
-        .id("gw-backups-toggle")
-        .w_full()
-        .justify_between()
-        .px(px(12.0))
-        .py(px(9.0))
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.backups_expanded = !this.backups_expanded;
-            cx.notify();
-        }))
-        .child(
-            h_row()
-                .gap(px(6.0))
-                .child(icon_xs(if view.backups_expanded {
-                    UiIcon::ChevronDown
-                } else {
-                    UiIcon::ChevronRight
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(to_hsla(p.ink_2))
-                        .child(SharedString::from(pr.prov_gateway_clients_backups_toggle(
-                            view.managed_tools.len(),
-                            total_backups,
-                        ))),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(to_hsla(p.muted))
-                .child(pr.prov_gateway_backups_files_modified_by_spanbay_backups()),
-        );
-
-    let mut wrapper = v_col().w_full().child(toggle_row);
-    if view.backups_expanded {
-        let mut rows = v_col()
-            .w_full()
-            .gap(px(6.0))
-            .px(px(12.0))
-            .pb(px(12.0))
-            .pt(px(4.0))
-            .border_t_1()
-            .border_color(to_hsla(p.line.composite_over(p.surface)));
-        for tool in &view.managed_tools {
-            let app = tool.app;
-            let file_list: Vec<_> = tool.files.iter().map(|f| f.path.as_str()).collect();
-            rows = rows.child(
-                h_row()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(7.0))
-                    .bg(to_hsla(p.pane))
-                    .flex_wrap()
-                    .child(
-                        v_col()
-                            .gap(px(2.0))
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                h_row()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(to_hsla(p.ink))
-                                            .child(app.display_name()),
-                                    )
-                                    .child(badge(
-                                        pr.prov_gateway_backups_backups(tool.kept.len()),
-                                        Tone::Neutral,
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(to_hsla(p.muted))
-                                    .truncate()
-                                    .child(SharedString::from(file_list.join(", "))),
-                            ),
-                    )
-                    .child(
-                        h_row()
-                            .gap(px(5.0))
-                            .child(
-                                btn_secondary(
-                                    SharedString::from(format!("led-prev-{}", app.as_str())),
-                                    pr.prov_gateway_backups_restore_prev(),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.restore_client_tool(app, false, cx);
-                                    },
-                                )),
-                            )
-                            .children(tool.has_original.then(|| {
-                                btn_ghost(
-                                    SharedString::from(format!("led-orig-{}", app.as_str())),
-                                    pr.prov_gateway_backups_restore_original(),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.restore_client_tool(app, true, cx);
-                                    },
-                                ))
-                            }))
-                            .children((!tool.kept.is_empty()).then(|| {
-                                btn_ghost(
-                                    SharedString::from(format!("led-purge-{}", app.as_str())),
-                                    pr.prov_gateway_backups_purge_backups(),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.purge_client_backups(app, cx);
-                                    },
-                                ))
-                            })),
-                    ),
-            );
-        }
-        wrapper = wrapper.child(rows);
-    }
-
-    Some(card(cx).p_0().overflow_hidden().child(wrapper))
 }

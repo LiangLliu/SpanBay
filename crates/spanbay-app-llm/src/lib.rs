@@ -1,17 +1,14 @@
 #![forbid(unsafe_code)]
 
-//! LLM use-cases: providers, keys, models, aliases, model tests, the catalog, the gateway and
-//! client-config writers.
+//! LLM use-cases: providers, keys, models, aliases, model tests, the catalog, the gateway, its
+//! client tokens and the copyable client settings.
 //!
 //! Single responsibility: the UI-agnostic entry points the shell calls. Data lives in the app
 //! database (`llm::store`); every write bumps the runtime version so the gateway and the chat
 //! client see it on their next request. Nothing here holds a connection across an `.await`.
 
 mod balance;
-mod client_rotation;
 mod client_snippets;
-mod client_verify;
-mod client_writers;
 mod clients;
 #[cfg(test)]
 mod clients_tests;
@@ -53,21 +50,11 @@ pub use balance::{
     start_balance_scheduler, stop_balance_scheduler,
 };
 pub use client_snippets::{
-    SnippetBlockView, SnippetNote, SnippetSet, SnippetTone, llm_client_snippets_impl,
-};
-pub use client_verify::{
-    FirstRequest, VerifyOutcome, VerifyResult, llm_client_first_request_impl,
-    llm_client_verify_impl,
-};
-pub use client_writers::{
-    ClientConnectInput, ClientConnectResult, ClientDetection, ClientInspectDto, ClientPlanInput,
-    ManagedFile, ManagedTool, OnExisting, RestoreResult, RestoredFile, RotateUpdateResult,
-    RotatedFiles, SkippedFile, llm_client_connect_impl, llm_client_detect_impl,
-    llm_client_inspect_impl, llm_client_kept_purge_impl, llm_client_managed_list_impl,
-    llm_client_preview_impl, llm_client_restore_impl, llm_client_restore_original_impl,
-    llm_client_rewrite_address_impl, llm_client_rotate_and_update_impl,
+    MODEL_PLACEHOLDER, SnippetBlockView, SnippetClient, SnippetNote, SnippetSet, SnippetTone,
+    TOKEN_PLACEHOLDER, llm_client_snippets_impl,
 };
 pub use clients::{
+    FirstRequest, llm_client_first_request_impl, llm_gateway_client_create_for_setup_impl,
     llm_gateway_client_create_impl, llm_gateway_client_delete_impl, llm_gateway_client_list_impl,
     llm_gateway_client_revoke_impl, llm_gateway_client_rotate_impl,
     llm_gateway_client_set_policy_impl, llm_gateway_client_update_impl,

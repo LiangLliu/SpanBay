@@ -109,9 +109,8 @@ MARK=$H/.smoke-start
 
 launch() {
   # CFFIXED_USER_HOME as well as HOME: WebKit resolves its data directory through CoreFoundation and ignores HOME alone.
-  # SPANBAY_DATA_DIR is dropped so the release build uses its default directory under $H; the client-tool config
-  # variables are dropped so no client config outside $H is visible to the app (docs/development.md §4).
-  env -u SPANBAY_DATA_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GEMINI_CLI_HOME \
+  # SPANBAY_DATA_DIR is dropped so the release build uses its default directory under $H (docs/development.md §4).
+  env -u SPANBAY_DATA_DIR \
     HOME="$H" CFFIXED_USER_HOME="$H" XDG_DATA_HOME="$H/.local/share" XDG_CONFIG_HOME="$H/.config" XDG_CACHE_HOME="$H/.cache" \
     "$BIN" >>"$H/app.log" 2>&1 &
   PID=$!

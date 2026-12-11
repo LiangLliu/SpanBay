@@ -20,7 +20,6 @@ mod identity;
 mod key_models;
 mod key_secrets;
 mod keys;
-mod ledger;
 mod log;
 mod model_capabilities;
 mod model_listing;
@@ -47,9 +46,8 @@ pub use captures::{
 #[cfg(any(test, feature = "test-support"))]
 pub use clients::seed_client_token;
 pub use clients::{
-    ModelGrant, client_hashes_snapshot, client_verified_at, commit_rotation, create_client,
-    create_client_replacing_revoked, delete_client, get_client, grant_model, list_clients,
-    mark_client_verified, revoke_client, rotate_client_token, set_client_policy, touch_client,
+    ModelGrant, client_hashes_snapshot, create_client, delete_client, get_client, grant_model,
+    list_clients, revoke_client, rotate_client_token, set_client_policy, touch_client,
     update_client,
 };
 pub use facts::provider_status_facts;
@@ -68,11 +66,6 @@ pub use keys::set_key_enabled_at_for_test;
 pub use keys::{
     delete_key, get_key, key_last_used, list_keys, save_key, save_key_guarded, set_key_balance,
     unique_key_name,
-};
-pub use ledger::has_applied_client_config;
-pub use ledger::{
-    HISTORY_WRITES_KEPT, delete_applied_for_app, delete_applied_for_client, delete_applied_ids,
-    latest_applied, latest_applied_for_app, prune_history, record_applied, referenced_backups,
 };
 pub use log::{
     LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log,

@@ -207,8 +207,6 @@ impl Shared {
 struct RequestState {
     /// A row for this request was queued.
     logged: AtomicBool,
-    /// The request is the Verify test request (`source = probe`).
-    probe: AtomicBool,
     identity: Mutex<Identity>,
     /// `provider_id/model` of the latest attempt and how many attempts were made.
     target: Mutex<Option<String>>,
@@ -239,7 +237,6 @@ impl Context {
             ts_ms: now_ms(),
             state: Arc::new(RequestState {
                 logged: AtomicBool::new(false),
-                probe: AtomicBool::new(false),
                 identity: Mutex::new(Identity::Pending),
                 target: Mutex::new(None),
                 attempts: std::sync::atomic::AtomicU32::new(0),
@@ -315,11 +312,6 @@ impl Context {
         self.state.logged.load(Ordering::Relaxed)
     }
 
-    /// Marks the request as the Verify test request: its row is stored with `source = probe`.
-    pub(super) fn mark_probe(&self) {
-        self.state.probe.store(true, Ordering::Relaxed);
-    }
-
     /// Queues the log job of a handled request and counts it in the request total. Never blocks;
     /// usable from `Drop`. When the writer falls a queue behind, the newest job is dropped (it
     /// is still counted here).
@@ -342,9 +334,6 @@ impl Context {
                 entry.replay_of = Some(of);
             }
             Identity::Pending => {}
-        }
-        if self.state.probe.load(Ordering::Relaxed) {
-            entry.source = "probe".to_owned();
         }
         if !self.peer.ip().is_loopback() {
             entry.peer = Some(self.peer.to_string());

@@ -46,11 +46,9 @@ pub(crate) const LOG_QUEUE: usize = 1024;
 const USAGE_OVERFLOW: usize = 4096;
 /// `GatewayLogBatch` events are at least this far apart.
 const BATCH_EVERY: Duration = Duration::from_millis(100);
-/// `ClientsChanged` events (new `last_used`, today's count, "Verified") are at least this far
-/// apart: the clients table refreshes every 5 s at most.
+/// `ClientsChanged` events (new `last_used`, today's count) are at least this far apart: the
+/// clients table refreshes every 5 s at most.
 const CLIENTS_EVERY: Duration = Duration::from_secs(5);
-/// A client's "Verified" instant is written at most this often.
-const VERIFIED_EVERY: Duration = Duration::from_secs(30);
 /// Retention (log, captures, usage rollup) runs this often when idle...
 const MAINTENANCE_EVERY: Duration = Duration::from_secs(3600);
 /// ...and after this many inserts.
@@ -410,8 +408,6 @@ struct Writer {
     /// A stored row named a client since the last `ClientsChanged`.
     clients_dirty: bool,
     last_clients_event: Option<Instant>,
-    /// When each client's "Verified" instant was last written.
-    verified_marks: HashMap<String, Instant>,
     prices: PriceCache,
     /// Cached sorted provider extra header names keyed by `llm.version()`.
     extra_headers_cache: Option<(u64, Vec<String>)>,
@@ -443,7 +439,6 @@ impl Writer {
             next_maintenance: Instant::now() + MAINTENANCE_EVERY,
             clients_dirty: false,
             last_clients_event: None,
-            verified_marks: HashMap::new(),
             prices: PriceCache::default(),
             extra_headers_cache: None,
             capture_bytes_estimate: None,
@@ -621,9 +616,8 @@ impl Writer {
         }
     }
 
-    /// A stored row names a client: its `last_used` and today's count moved, and a passed gateway
-    /// request is the client's "Verified" instant (written at most every
-    /// [`VERIFIED_EVERY`] per client, so a busy client costs no write per request).
+    /// A stored row names a client: its `last_used` and today's count moved, and the first
+    /// finished gateway request of an armed client is recorded.
     fn note_client(&mut self, entry: &RequestLogEntry) {
         let Some(client) = entry.client_id.as_deref().filter(|id| !id.is_empty()) else {
             return;
@@ -638,24 +632,6 @@ impl Writer {
                 .client_watch
                 .first_requests
                 .mark(client, request_id, entry.status);
-        }
-        if !(200..300).contains(&entry.status) {
-            return;
-        }
-        let now = Instant::now();
-        if self
-            .verified_marks
-            .get(client)
-            .is_some_and(|at| now.duration_since(*at) < VERIFIED_EVERY)
-        {
-            return;
-        }
-        self.verified_marks.insert(client.to_owned(), now);
-        if let Some(connection) = self.connection.as_ref() {
-            // A failed write only leaves the client unverified until the next passed request.
-            let _ = write(connection, |tx| {
-                store::mark_client_verified(tx, client, entry.ts_ms)
-            });
         }
     }
 

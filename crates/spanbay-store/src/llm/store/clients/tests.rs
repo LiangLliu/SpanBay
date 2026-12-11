@@ -1,6 +1,5 @@
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::CLIENT_TOKEN_PREFIX;
-use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
 use spanbay_llm_domain::llm::records::{TokenLookup, match_token};
 
 use super::*;
@@ -275,30 +274,6 @@ fn names_are_unique_case_insensitively_across_all_records() {
 }
 
 #[test]
-fn replace_revoked_takes_the_name_of_a_revoked_record_but_never_an_active_one() {
-    let c = connection();
-    let old = create(&c, "Codex");
-    validation(write(&c, |tx| {
-        create_client_replacing_revoked(tx, &input("codex"), 1)
-    }));
-    write(&c, |tx| revoke_client(tx, &old.client.id, 1)).unwrap();
-    let new = write(&c, |tx| {
-        create_client_replacing_revoked(tx, &input("codex"), 2)
-    })
-    .unwrap();
-    let names: Vec<_> = list_clients(&c)
-        .unwrap()
-        .into_iter()
-        .map(|c| c.id)
-        .collect();
-    assert_eq!(names, [new.client.id]);
-    assert_eq!(
-        find_client_by_token(&c, &old.token).unwrap(),
-        TokenLookup::Unknown
-    );
-}
-
-#[test]
 fn a_grant_joins_the_new_model_into_a_limited_allow_list_only() {
     let c = connection();
     let limited = write(&c, |tx| {
@@ -491,107 +466,6 @@ fn the_snapshot_pairs_each_client_with_its_hash() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].token_sha256, sha256_hex(a.token.as_bytes()));
     assert_eq!(entries[0].client, a.client);
-}
-
-#[test]
-fn a_passed_request_is_remembered_until_the_token_is_rotated() {
-    let c = connection();
-    let a = create(&c, "Zed");
-    assert_eq!(client_verified_at(&c, &a.client.id).unwrap(), None);
-    assert!(write(&c, |tx| mark_client_verified(tx, &a.client.id, 100)).unwrap());
-    assert!(
-        !write(&c, |tx| mark_client_verified(tx, &a.client.id, 50)).unwrap(),
-        "an older instant loses"
-    );
-    assert_eq!(client_verified_at(&c, &a.client.id).unwrap(), Some(100));
-    write(&c, |tx| rotate_client_token(tx, &a.client.id)).unwrap();
-    assert_eq!(
-        client_verified_at(&c, &a.client.id).unwrap(),
-        None,
-        "a new token starts unverified"
-    );
-}
-
-fn ledger_rows(connection: &Connection) -> i64 {
-    connection
-        .query_row("SELECT COUNT(*) FROM llm_client_applied", [], |r| r.get(0))
-        .unwrap()
-}
-
-fn written_files() -> Vec<(ClientApp, Vec<AppliedFile>)> {
-    vec![(
-        ClientApp::Codex,
-        vec![AppliedFile {
-            path: "/home/u/.codex/config.toml".into(),
-            backup_path: None,
-            sha256_after: "ab".repeat(32),
-            existed_before: false,
-        }],
-    )]
-}
-
-#[test]
-fn a_rotation_committed_against_a_stale_hash_changes_nothing() {
-    let c = connection();
-    let created = write(&c, |tx| {
-        create_client(
-            tx,
-            &ClientInput {
-                allow_all: false,
-                allowed_models: vec!["a/b".into()],
-                ..input("Codex")
-            },
-            10,
-        )
-    })
-    .unwrap();
-    let id = &created.client.id;
-    let seen = sha256_hex(created.token.as_bytes());
-    let rotated = write(&c, |tx| rotate_client_token(tx, id)).unwrap();
-    let minted = mint_token("Codex").unwrap();
-    let grant = ModelGrant {
-        extend: vec!["c/d".into()],
-        ..ModelGrant::default()
-    };
-    let result = write(&c, |tx| {
-        commit_rotation(tx, id, &seen, &minted, &written_files(), &grant, 20)
-    })
-    .map_err(AppError::from);
-    assert!(
-        matches!(result, Err(AppError::Conflict { .. })),
-        "{result:?}"
-    );
-    assert_eq!(
-        find_client_by_token(&c, &rotated.token).unwrap(),
-        TokenLookup::Active(rotated.client.clone())
-    );
-    assert_eq!(
-        find_client_by_token(&c, &minted.token).unwrap(),
-        TokenLookup::Unknown
-    );
-    assert_eq!(ledger_rows(&c), 0, "the ledger is unchanged");
-    assert_eq!(get_client(&c, id).unwrap().allowed_models, ["a/b"]);
-}
-
-#[test]
-fn a_revoked_client_cannot_commit_a_rotation() {
-    let c = connection();
-    let created = create(&c, "Zed");
-    let id = &created.client.id;
-    write(&c, |tx| revoke_client(tx, id, 5)).unwrap();
-    let minted = mint_token("Zed").unwrap();
-    validation(write(&c, |tx| {
-        commit_rotation(
-            tx,
-            id,
-            &sha256_hex(created.token.as_bytes()),
-            &minted,
-            &written_files(),
-            &ModelGrant::default(),
-            20,
-        )
-    }));
-    assert_eq!(ledger_rows(&c), 0, "the ledger is unchanged");
 }
 
 #[test]

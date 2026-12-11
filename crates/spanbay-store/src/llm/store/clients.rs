@@ -5,10 +5,9 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use spanbay_base::crypto::{random_hex, sha256_hex};
-use spanbay_llm_domain::llm::records::{AppliedFile, ClientApp};
 use spanbay_llm_domain::llm::records::{
     ClientHashEntry, ClientInput, ClientWithToken, GatewayClient, MAX_ALLOW_ENTRIES, MAX_CLIENTS,
-    MintedToken, TOUCH_INTERVAL_MS, mint_token,
+    TOUCH_INTERVAL_MS, mint_token,
 };
 use spanbay_llm_domain::llm::records::{
     ClientLimits, ClientPolicyInput, check_client_input, check_client_limits,
@@ -108,56 +107,9 @@ pub fn create_client(
     input: &ClientInput,
     now_ms: i64,
 ) -> Result<ClientWithToken, StorageError> {
-    create_client_with(tx, input, now_ms, false)
-}
-
-/// [`create_client`] that first deletes revoked records holding the same name
-/// (`OnExisting::ReplaceRevoked`); an active record of that name is still refused.
-///
-/// # Errors
-/// As [`create_client`].
-pub fn create_client_replacing_revoked(
-    tx: &Tx<'_>,
-    input: &ClientInput,
-    now_ms: i64,
-) -> Result<ClientWithToken, StorageError> {
-    create_client_with(tx, input, now_ms, true)
-}
-
-/// Deletes the revoked records named `name` (case-insensitively); their log rows keep the name.
-fn delete_revoked_named(tx: &Tx<'_>, name: &str) -> Result<(), StorageError> {
-    let wanted = name.to_lowercase();
-    let ids: Vec<String> = {
-        let mut statement = tx.prepare_cached(
-            "SELECT id, name FROM llm_gateway_clients WHERE revoked_at_ms IS NOT NULL",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.filter_map(Result::ok)
-            .filter(|(_, existing)| existing.to_lowercase() == wanted)
-            .map(|(id, _)| id)
-            .collect()
-    };
-    let mut delete = tx.prepare_cached("DELETE FROM llm_gateway_clients WHERE id = ?1")?;
-    for id in ids {
-        delete.execute(params![id])?;
-    }
-    Ok(())
-}
-
-fn create_client_with(
-    tx: &Tx<'_>,
-    input: &ClientInput,
-    now_ms: i64,
-    replace_revoked: bool,
-) -> Result<ClientWithToken, StorageError> {
     let checked = check_client_input(input)?;
     let token = mint_token(&checked.name)?;
     let id = format!("cl_{}", random_hex::<6>()?);
-    if replace_revoked {
-        delete_revoked_named(tx, &checked.name)?;
-    }
     let existing: i64 = tx.query_row("SELECT COUNT(*) FROM llm_gateway_clients", [], |row| {
         row.get(0)
     })?;
@@ -288,10 +240,10 @@ pub fn set_client_policy(
     get_client(tx, id)
 }
 
-/// What a Connect or Update grants the client besides the token.
+/// What a grant gives a client besides the token.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelGrant {
-    /// The model the tool's config now names (`provider_id/model`).
+    /// The model unknown bare names fall back to when the client maps them (`provider_id/model`).
     pub default_model: Option<String>,
     /// Models to add to the allow-list (ignored when the client allows everything).
     pub extend: Vec<String>,
@@ -359,8 +311,7 @@ pub fn rotate_client_token(tx: &Tx<'_>, id: &str) -> Result<ClientWithToken, Sto
     }
     let token = mint_token(&current.name)?;
     tx.execute(
-        "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
-                     verified_at_ms = NULL \
+        "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4 \
                  WHERE id = ?1",
         params![
             id,
@@ -374,56 +325,6 @@ pub fn rotate_client_token(tx: &Tx<'_>, id: &str) -> Result<ClientWithToken, Sto
         client,
         token: token.token,
     })
-}
-
-/// Commits a rotation whose token was minted earlier ([`super::mint_token`]) and whose files are
-/// already written: swaps the client's token hash and records the ledger rows of every written
-/// tool (and `grant`) in ONE transaction, so a failure leaves the old token valid and the ledger
-/// unchanged.
-/// `expected_sha256` is the hash the caller saw before it minted; a client rotated or revoked
-/// meanwhile is refused.
-///
-/// # Errors
-/// [`StorageError::NotFound`] for an unknown id, [`StorageError::Validation`] for a revoked client,
-/// [`StorageError::Conflict`] when the token changed since `expected_sha256`,
-/// [`StorageError::Sqlite`] on SQLite failure (nothing is changed).
-pub fn commit_rotation(
-    tx: &Tx<'_>,
-    id: &str,
-    expected_sha256: &str,
-    minted: &MintedToken,
-    written: &[(ClientApp, Vec<AppliedFile>)],
-    grant: &ModelGrant,
-    now_ms: i64,
-) -> Result<GatewayClient, StorageError> {
-    let current = get_client(tx, id)?;
-    if !current.is_active() {
-        return Err(StorageError::validation(
-            "A revoked client cannot be rotated",
-        ));
-    }
-    let changed = tx.execute(
-        "UPDATE llm_gateway_clients SET token_sha256 = ?2, token_prefix = ?3, token_last4 = ?4, \
-                     verified_at_ms = NULL \
-                 WHERE id = ?1 AND token_sha256 = ?5",
-        params![
-            id,
-            sha256_hex(minted.token.as_bytes()),
-            minted.prefix(),
-            minted.last4(),
-            expected_sha256
-        ],
-    )?;
-    if changed == 0 {
-        return Err(StorageError::conflict(
-            "The client's token changed while it was being rotated. Try again.",
-        ));
-    }
-    for (app, files) in written {
-        super::ledger::insert_rows(tx, id, *app, files, now_ms)?;
-    }
-    apply_grant(tx, id, grant)?;
-    get_client(tx, id)
 }
 
 /// Revokes a client: its token is refused from the next lookup, the record stays. Revoking twice
@@ -501,37 +402,6 @@ pub fn touch_client(tx: &Tx<'_>, id: &str, now_ms: i64) -> Result<bool, StorageE
         params![id, now_ms, now_ms.saturating_sub(TOUCH_INTERVAL_MS)],
     )?;
     Ok(written > 0)
-}
-
-/// Records that a request passed with `id`'s current token at `at_ms` (a served Verify test or a
-/// real request that got a success status); only a later instant replaces an earlier one.
-/// Returns whether the row changed.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
-pub fn mark_client_verified(tx: &Tx<'_>, id: &str, at_ms: i64) -> Result<bool, StorageError> {
-    let written = tx.execute(
-        "UPDATE llm_gateway_clients SET verified_at_ms = ?2 \
-             WHERE id = ?1 AND (verified_at_ms IS NULL OR verified_at_ms < ?2)",
-        params![id, at_ms],
-    )?;
-    Ok(written > 0)
-}
-
-/// When a request last passed with `id`'s current token; `None` when none has since the token
-/// was created or rotated.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
-pub fn client_verified_at(connection: &Connection, id: &str) -> Result<Option<i64>, StorageError> {
-    Ok(connection
-        .query_row(
-            "SELECT verified_at_ms FROM llm_gateway_clients WHERE id = ?1",
-            params![id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten())
 }
 
 #[cfg(test)]

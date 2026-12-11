@@ -55,7 +55,7 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 四层边界由 Cargo 依赖图和 CI 里的 `cargo xtask check-arch` 强制：
 
 1. Layer 0（资产与契约）：`tokens/tokens.json`（4 套 OKLCH 色系）、`locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
-2. Layer 1（业务核心）：`crates/` 下 19 个 crate，对外经 `crates/spanbay-core` 门面（跨 crate 的 `pub use` 只许出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，D-391），`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。
+2. Layer 1（业务核心）：`crates/` 下 18 个 crate，对外经 `crates/spanbay-core` 门面（跨 crate 的 `pub use` 只许出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，D-391），`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。SpanBay 不读写任何第三方客户端的配置文件，接入只给可复制的配置片段（D-392）。
 3. Layer 2（UI 无关桌面宿主）：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`，不得依赖 `gpui*`、`tauri*`、`objc2*`），负责 Tokio 运行时、启停与单实例锁、流合帧、OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化和无头 ViewModel/Reducer。
 4. Layer 3（GPUI 渲染壳）：`crates/spanbay-gpui`（`#![forbid(unsafe_code)]`，产出二进制 `spanbay`）。只有 `src/ui/`（以及 `src/app/` 启动代码）能引入 `gpui_kit::component::*`；`src/views/**` 只经 `crate::ui::*` 和 `crate::bridge::*` 读 `spanbay-desktop` 状态、派发意图，单文件非测试代码 ≤ 600 行。
 
@@ -65,14 +65,14 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 
 ```
 spanbay-gpui → spanbay-desktop → spanbay-core（运行时装配、跨领域聚合、门面与集成测试）
-spanbay-core → app-sync, app-agent, app-llm, app, app-state, agent, llm, workbench, executor, store, client-config, attachments, response, model, base
+spanbay-core → app-sync, app-agent, app-llm, app, app-state, agent, llm, workbench, executor, store, attachments, response, model, base
 app-sync → app-agent, app-llm, app, app-state, llm, store, model, base
 app-agent → app-llm, app, app-state, agent, llm, executor, store, attachments, response, model, base
-app-llm → app-state, llm, client-config, store, model, base     app → app-state, agent, llm, workbench, executor, store, attachments, response, model, base
+app-llm → app-state, llm, store, model, base     app → app-state, agent, llm, workbench, executor, store, attachments, response, model, base
 app-state → agent, llm, workbench, store, attachments, model, base（组合根 AppState、设置、运行计数、撤销暂存与正文缓存）
 agent → llm, store, attachments, model, base     llm → llm-ops, llm-domain, llm-protocol, store, attachments, model, base
 llm-ops → llm-domain, llm-protocol, response, model, base     workbench → executor, model, base
-store → llm-domain, model, base     client-config → llm-domain, base     llm-domain → response, model, base
+store → llm-domain, model, base     llm-domain → response, model, base
 executor → response, model, base     llm-protocol → model, base     attachments → base
 model → response, base     response → (leaf)
 ```

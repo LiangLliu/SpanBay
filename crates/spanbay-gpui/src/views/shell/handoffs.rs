@@ -122,15 +122,6 @@ impl ModuleHost {
         });
     }
 
-    pub fn open_connect_client_wizard<V: 'static>(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<V>,
-    ) {
-        let view = self.ensure_gateway(window, cx);
-        view.update(cx, |g, cx| g.open_connect_sheet(None, window, cx));
-    }
-
     pub fn open_usage_provider<V: 'static>(
         &mut self,
         provider_id: Option<String>,
@@ -241,9 +232,8 @@ impl AppShell {
                 self.navigate(NavModule::Providers, cx);
                 self.modules.open_sniff_wizard(window, cx);
             }
-            PaletteAction::OpenConnectClientWizard => {
-                self.navigate(NavModule::Gateway, cx);
-                self.modules.open_connect_client_wizard(window, cx);
+            PaletteAction::OpenGatewaySetup => {
+                self.open_gateway_tab(crate::views::gateway::GatewayTab::Setup, window, cx);
             }
             PaletteAction::ToggleSidebar => self.toggle_sidebar(cx),
             PaletteAction::ToggleShortcutsOverlay => self.toggle_shortcuts_overlay(window, cx),

@@ -1,9 +1,8 @@
 //! Test fixture shared by the gateway, client, log and start-routine use-case tests.
 //!
-//! Single responsibility: an on-disk [`AppState`] in a temp folder with an injected home
-//! directory, a fake chat upstream (`llm::gateway::tests::Fake`), the provider/key/alias wiring
-//! through the real use cases, and a small HTTP client for the real gateway. Nothing touches the
-//! network or the user's data folder.
+//! Single responsibility: an on-disk [`AppState`] in a temp folder, a fake chat upstream
+//! (`llm::gateway::tests::Fake`), the provider/key/alias wiring through the real use cases, and a
+//! small HTTP client for the real gateway. Nothing touches the network or the user's data folder.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -33,13 +32,11 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 /// The upstream key every fixture provider uses.
 pub(super) const UPSTREAM_SECRET: &str = "sk-upstream-secret-0123456789abcdef";
 
-/// An app state over a temp folder, an injected home and the gateway on a free port.
+/// An app state over a temp folder and the gateway on a free port.
 #[allow(dead_code)]
 pub(super) struct Fx {
     pub(super) state: AppState,
-    /// The home directory the writers are pointed at.
-    pub(super) home: PathBuf,
-    /// The data folder (`<root>/spanbay.sqlite3`, `<root>/backups`, …).
+    /// The data folder (`<root>/spanbay.sqlite3`, …).
     pub(super) root: PathBuf,
 }
 
@@ -56,8 +53,7 @@ impl Fx {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
-        let home = root.join("home");
-        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
         let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         settings_update_impl(
@@ -66,7 +62,7 @@ impl Fx {
             &json!({"gateway": {"port": free_port()}}),
         )
         .unwrap();
-        Self { state, home, root }
+        Self { state, root }
     }
 
     /// Starts the gateway and returns its port.

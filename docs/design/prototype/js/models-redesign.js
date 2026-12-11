@@ -2376,7 +2376,8 @@ window.PD = window.PD || {};
       "role-vision": "__follow__",
       requests: "DeepSeek/deepseek-v4-flash",
       "gateway-rule": "DeepSeek/deepseek-v4-pro",
-      "connect-client": "DeepSeek/deepseek-v4-pro",
+      "gw-setup": "DeepSeek/deepseek-v4-pro",
+      "gw-setup-fast": "",
     },
     chatEffort: "low",
     chatWebOn: true,
@@ -2397,12 +2398,14 @@ window.PD = window.PD || {};
       ? [{ ref: "__last__", label: tr.pickerLastUsed, sub: tr.pickerLastUsedSub }]
       : (ctxKey === "role-fast" || ctxKey === "role-think" || ctxKey === "role-vision")
         ? [{ ref: "__follow__", label: tr.pickerFollowMain, sub: tr.pickerFollowMainSub }]
-        : [];
+        : ctxKey === "gw-setup-fast"
+          ? [{ ref: "", label: lang === "en" ? "Use model above (default)" : "沿用上方模型（默认）", sub: lang === "en" ? "Empty uses the default model above" : "留空则用上面的模型" }]
+          : [];
     const hint = ctxKey === "role-vision"
       ? (lang === "en" ? "Vision recommended" : "推荐：视觉能力")
       : ctxKey === "role-think"
         ? (lang === "en" ? "Reasoning recommended" : "推荐：推理能力")
-        : ctxKey === "role-fast"
+        : (ctxKey === "role-fast" || ctxKey === "gw-setup-fast")
           ? (lang === "en" ? "Low TTFT recommended" : "推荐：低延迟")
           : "TTFT";
     return { special, hint, chatControls: ctxKey === "chat" };
@@ -2594,6 +2597,14 @@ window.PD = window.PD || {};
       return;
     }
 
+    if (ctxKey === "gw-setup" || ctxKey === "gw-setup-fast") {
+      window.PD.onGwSetupModelPick?.(ctxKey, ref);
+      ov()?.closeAllPopovers?.();
+      const label = ref || (lang === "en" ? "Use model above" : "沿用上方模型");
+      ov()?.toast?.(lang === "en" ? `Selected ${label}` : `已选择 ${label}`);
+      return;
+    }
+
     if (pickerState.activeAnchor) {
       if (ref === "__last__") {
         pickerState.activeAnchor.textContent = `${tr.pickerLastUsed} ▾`;
@@ -2709,9 +2720,9 @@ window.PD = window.PD || {};
       } else if (kind === "gateway") {
         const el = document.querySelector('[data-model-picker="gateway-rule"]');
         if (el) openModelPicker(el, "gateway-rule");
-      } else if (kind === "connect") {
-        const el = byId("connect-default-model-btn");
-        if (el) openModelPicker(el, "connect-client");
+      } else if (kind === "gw-setup") {
+        const el = byId("gw-setup-model-btn");
+        if (el) openModelPicker(el, "gw-setup");
       }
     },
   };

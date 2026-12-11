@@ -4951,15 +4951,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonc-parser"
-version = "0.34.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37d02357f104f0cb7ef2b2d8c18b814af0350311618e8741ffb201d834fcc3f7"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "jsonschema"
 version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8449,11 +8440,11 @@ dependencies = [
  "serde_json",
  "spanbay-app-state",
  "spanbay-base",
- "spanbay-client-config",
  "spanbay-llm",
  "spanbay-model",
  "spanbay-store",
  "tokio",
+ "toml_edit 0.25.21+spec-1.1.0",
  "url",
 ]
 
@@ -8523,22 +8514,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spanbay-client-config"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "jsonc-parser",
- "memchr",
- "regex",
- "serde",
- "serde_json",
- "spanbay-base",
- "spanbay-llm-domain",
- "toml_edit 0.25.21+spec-1.1.0",
- "url",
-]
-
-[[package]]
 name = "spanbay-core"
 version = "0.1.0"
 dependencies = [
@@ -8552,7 +8527,6 @@ dependencies = [
  "spanbay-app-sync",
  "spanbay-attachments",
  "spanbay-base",
- "spanbay-client-config",
  "spanbay-executor",
  "spanbay-llm",
  "spanbay-model",

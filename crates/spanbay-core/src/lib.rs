@@ -39,8 +39,6 @@ pub use spanbay_agent::agent;
 pub use spanbay_app_sync::sync;
 pub use spanbay_attachments as attachments;
 pub use spanbay_base::{error, id, logging, platform, proxy_url, secrets, time};
-/// AI coding tool config writers.
-pub use spanbay_client_config as client_config;
 pub use spanbay_executor::executor;
 pub use spanbay_llm::llm;
 pub use spanbay_model as model;

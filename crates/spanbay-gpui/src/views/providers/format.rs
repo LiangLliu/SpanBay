@@ -1,6 +1,5 @@
 //! Pure formatting and semantic-label helpers for the Providers, Gateway & Test Bench views.
 
-use spanbay_desktop::core::client_config::{ClientStatus, Drift};
 use spanbay_desktop::core::llm::balance_state::{BalanceReport, BalanceScope, BalanceUnit};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_desktop::core::llm::records::ProviderKey;
@@ -246,34 +245,6 @@ pub fn format_uptime(secs: u64, lang: Language) -> String {
         let h = secs / 3600;
         let m = (secs % 3600) / 60;
         Tr(lang).providers().prov_format_h_m(h, m)
-    }
-}
-
-#[must_use]
-pub const fn format_client_status(
-    status: &ClientStatus,
-    drift: &Drift,
-    lang: Language,
-) -> (&'static str, Tone) {
-    let p = Tr(lang).providers();
-    match status {
-        ClientStatus::Verified { .. } => (p.gwa_gateway_writer_verified(), Tone::Success),
-        ClientStatus::Configured => (p.connect_status_connected(), Tone::Success),
-        ClientStatus::WaitingForFirstRequest => (p.prov_format_waiting_for_request(), Tone::Accent),
-        ClientStatus::Overridden { .. } => (p.gwa_gateway_writer_overridden(), Tone::Warning),
-        ClientStatus::ModelUnavailable => (p.gwa_gateway_writer_model_unavailable(), Tone::Warning),
-        ClientStatus::NoRequest => (p.prov_format_no_request(), Tone::Neutral),
-        ClientStatus::Rejected { .. } => (p.prov_format_rejected(), Tone::Danger),
-        ClientStatus::Drifted => {
-            let lbl = match drift {
-                Drift::DifferentAddress { .. } => p.connect_status_different_address(),
-                Drift::TokenNotRecognised => p.prov_format_token_unknown(),
-                Drift::AliasMissing => p.connect_status_alias_missing(),
-                _ => p.prov_format_drifted(),
-            };
-            (lbl, Tone::Warning)
-        }
-        ClientStatus::NotConfigured => (p.connect_status_not_configured(), Tone::Neutral),
     }
 }
 

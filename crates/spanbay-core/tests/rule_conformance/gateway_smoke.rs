@@ -1,7 +1,7 @@
 //! End-to-end smoke tests of the LLM layer through the public `spanbay_core` API: the local
 //! gateway translating OpenAI, Anthropic and Gemini clients against a fake OpenAI-compatible
-//! upstream, the model test bench persisting its results, and the client-config previews against
-//! a temp home. Run with `--nocapture` to see the observed responses and rows.
+//! upstream and the model test bench persisting its results. Run with `--nocapture` to see the
+//! observed responses and rows.
 //!
 //! Golden paths: G4 provider, model list, in-app call, usage and log (`golden_g4_*`); G5 client
 //! token, cross-protocol call and refusal without a token is
@@ -10,8 +10,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 use std::sync::Mutex;
 
 use common::{
@@ -26,10 +24,8 @@ use spanbay_core::app::{
     llm_gateway_status_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl, llm_log_list_impl,
     llm_probe_results_impl, llm_probe_run_impl,
 };
-use spanbay_core::client_config::{ClientConfigRequest, DetectEnv, detect_all, preview};
 use spanbay_core::llm::probe::ProbeTest;
 use spanbay_core::llm::probe::plan::CheckSelection;
-use spanbay_core::llm::records::ClientApp;
 
 use super::common;
 
@@ -409,157 +405,6 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     drop(state);
     let reopened = AppState::open(root.join("spanbay.sqlite3")).unwrap();
     assert_eq!(llm_probe_results_impl(&reopened, None).unwrap().len(), 4);
-}
-
-/// Every file under `dir` as relative path to contents.
-fn snapshot(dir: &Path) -> BTreeMap<String, String> {
-    fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(base, &path, out);
-            } else {
-                let rel = path.strip_prefix(base).unwrap().display().to_string();
-                out.insert(rel, fs::read_to_string(&path).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(dir, dir, &mut out);
-    out
-}
-
-#[test]
-fn client_config_previews_show_a_diff_for_each_tool_and_write_nothing() {
-    // `llm_client_preview_impl` reads `$HOME` and its `_in` variant is crate-private, so this
-    // goes through the public `client_config::preview(home, request)` that it wraps, with
-    // the request built the way `llm_client_preview_in` builds it from the settings.
-    let home = TempDir::new("client-home");
-    let state = AppState::open_in_memory().unwrap();
-    let port = configure_gateway(&state);
-    let gateway = state.settings().ai.gateway.clone();
-    let gateway_url = format!("http://127.0.0.1:{}", gateway.port);
-    assert_eq!(gateway.port, port);
-
-    let existing = [
-        (
-            ".claude/settings.json",
-            r#"{"theme": "dark", "env": {"FOO": "bar"}}"#,
-            "\"theme\": \"dark\"",
-        ),
-        (
-            ".codex/config.toml",
-            "# my codex config\nmodel = \"gpt-5\"\n\n[tui]\nnotifications = true\n",
-            "# my codex config",
-        ),
-        (
-            ".config/opencode/opencode.json",
-            r#"{"theme": "tokyonight"}"#,
-            "tokyonight",
-        ),
-        (
-            ".gemini/settings.json",
-            r#"{"ui": {"theme": "GitHub"}}"#,
-            "GitHub",
-        ),
-    ];
-    for (rel, text, _) in existing {
-        let path = home.join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    let detected = detect_all(&DetectEnv::home_only(home.path()));
-    assert!(
-        detected.iter().all(|client| client.installed),
-        "{detected:?}"
-    );
-    let before = snapshot(home.path());
-
-    for app in ClientApp::ALL {
-        let plan = preview(
-            home.path(),
-            &ClientConfigRequest {
-                app,
-                gateway_url: gateway_url.clone(),
-                client_name: "Smoke client".to_owned(),
-                token: TOKEN.to_owned(),
-                alias: Some(ALIAS.to_owned()),
-                fast_alias: None,
-                facts: Default::default(),
-            },
-        )
-        .unwrap();
-        println!("===== {} =====", app.as_str());
-        for file in &plan.files {
-            println!(
-                "--- {} (existed: {}, changed: {})\n{}",
-                file.path,
-                file.before.is_some(),
-                file.changed,
-                file.diff
-            );
-        }
-        assert!(plan.files.iter().any(|file| file.changed), "{app:?}");
-        assert!(
-            plan.files
-                .iter()
-                .any(|file| file.diff.contains(&gateway_url)),
-            "{app:?}: no diff names {gateway_url}"
-        );
-        // A preview never shows the real token: before, after and diff carry its mask.
-        assert!(
-            plan.files.iter().all(|file| {
-                !file.diff.contains(TOKEN)
-                    && !file.after.contains(TOKEN)
-                    && file
-                        .before
-                        .as_deref()
-                        .is_none_or(|before| !before.contains(TOKEN))
-            }),
-            "{app:?}: the real token leaked into the preview"
-        );
-        println!(
-            "token masked in preview: {}",
-            plan.files
-                .iter()
-                .any(|file| file.after.contains("••••") || file.after.contains("<gateway token>"))
-        );
-        assert!(plan.files.iter().any(|file| file.after.contains(ALIAS)));
-    }
-    // Existing content of the tools' own files survives in the planned result.
-    for (rel, _, marker) in existing {
-        let plan = ClientApp::ALL
-            .into_iter()
-            .map(|app| {
-                preview(
-                    home.path(),
-                    &ClientConfigRequest {
-                        app,
-                        gateway_url: gateway_url.clone(),
-                        client_name: "Smoke client".to_owned(),
-                        token: TOKEN.to_owned(),
-                        alias: Some(ALIAS.to_owned()),
-                        fast_alias: None,
-                        facts: Default::default(),
-                    },
-                )
-                .unwrap()
-            })
-            .flat_map(|plan| plan.files)
-            .find(|file| file.path.replace('\\', "/").ends_with(rel))
-            .unwrap_or_else(|| panic!("no plan for {rel}"));
-        assert!(
-            plan.after.contains(marker),
-            "{rel} lost `{marker}`: {}",
-            plan.after
-        );
-    }
-    assert_eq!(
-        snapshot(home.path()),
-        before,
-        "preview must not write or back up anything"
-    );
-    assert!(!before.keys().any(|name| name.ends_with(".bak")));
 }
 
 /// G4: a provider at a fake upstream lists its models, the listed model is taken in,

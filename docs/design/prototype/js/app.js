@@ -196,10 +196,12 @@
   function setSubTab(group, tab) {
     const bar = document.querySelector(`[data-tab-group="${group}"]`);
     if (bar) bar.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    if (group === "gw-main" && tab !== "setup") window.PD.onLeaveGwSetup?.();
     const target = byId(TAB_TARGETS[group]);
     const render = SUBTAB_CONTENT[group]?.[tab];
     if (target && render) target.innerHTML = render();
   }
+  window.PD.setSubTab = setSubTab;
 
   let swapFrame = 0;
   function suppressTransitionsForSwap() {
@@ -2082,12 +2084,19 @@
       const lbl = normalized === "en" ? "English" : normalized === "zh-CN" ? "中文" : (eff === "en" ? "Follow system" : "跟随系统");
       btn.textContent = `${lbl} ▾`;
     }
+    const setupTabBtn = document.querySelector('[data-tab-group="gw-main"] [data-tab="setup"]');
+    if (setupTabBtn) setupTabBtn.textContent = eff === "en" ? "Client setup" : "接入指南";
+    const cmdSetupTitle = byId("cmd-setup-title");
+    if (cmdSetupTitle) cmdSetupTitle.textContent = eff === "en" ? "Client Setup Guide…" : "编程工具接入指南…";
     applyTheme();
+    window.PD.syncGwHeader?.();
     if (!opts.skipSync) {
       window.PD.ModelsUi?.setLang?.(eff);
       window.PD?.Shortcuts?.syncAllHints?.();
       const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
       if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);
+      const activeGw = document.querySelector('[data-tab-group="gw-main"] .tab-btn.active')?.dataset.tab;
+      if (activeGw === "setup" || activeGw === "clients") setSubTab("gw-main", activeGw);
     }
   };
   window.PD.setLangPref(q.get("lang") === "en" ? "en" : (window.PD.generalLang || "system"), { skipSync: true });

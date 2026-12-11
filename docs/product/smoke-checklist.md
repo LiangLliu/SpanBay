@@ -35,7 +35,7 @@ shasum -a 256 target/release/spanbay | cut -c1-12
 
 ```bash
 SMOKE_HOME=$(mktemp -d) || exit 1
-env -u SPANBAY_DATA_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GEMINI_CLI_HOME \
+env -u SPANBAY_DATA_DIR \
     HOME="$SMOKE_HOME" \
     CFFIXED_USER_HOME="$SMOKE_HOME" \
     XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
@@ -171,9 +171,9 @@ PY
 - 动作：用 §0.3 假上游建 `Smoke 假上游` 与 `Smoke 备用`；在「本地网关 › 备用路由」给 `Smoke 假上游/fake-1` 配备用 `Smoke 备用/fake-1`；启动回环网关（开令牌）并建只允许该模型的客户端；分别用正确令牌、已吊销令牌、未知令牌和越权模型请求 `/v1/models` 与 `/v1/chat/completions`；停用主服务商密钥后再请求。
 - 期望：`/v1/models` 输出名称形式 `Smoke 假上游/fake-1`；主密钥停用后由 `Smoke 备用/fake-1` 故障转移应答；吊销/未知令牌返 401、越权模型返 403 且均不调用上游。
 
-**#12 客户端配置写入、验证与恢复**（桌面）
-- 动作：在连接客户端向导预览差异并确认落点在 `SMOKE_HOME` 内，执行写入与本机探针验证；测试恢复上一次配置或恢复原配置。
-- 期望：预览脱敏、路径位于隔离 HOME 内；界面明确区分本机探针通过与真实客户端首请求到达；恢复前展示差异确认。
+**#12 接入指南与首个请求**（桌面）
+- 动作：打开「本地网关 › 接入指南」，逐个切换 8 个客户端，切换地址与模型；点「创建令牌并填入」，用配置块里的地址与令牌对回环网关发一次 `/v1/chat/completions`；再切到其他标签页后回来。
+- 期望：`SMOKE_HOME` 下不出现任何新建或改动的工具配置文件；配置块填入所选地址、模型与刚创建的令牌，Codex 块用 `env_key` 不含令牌；发请求前显示“等待首个请求”，请求后显示“已收到首个请求 · 200”；离开标签页后令牌换回占位符。
 
 **#13 密钥管理、分组与轮换**（桌面）
 - 动作：在服务商「概览」增删、重命名、加备注、限时查看密钥（等 30 秒或切页）、配置密钥分组与轮询/冷却，再查「配置」标签与服务商列表卡片。

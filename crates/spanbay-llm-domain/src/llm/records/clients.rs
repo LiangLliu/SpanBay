@@ -321,7 +321,7 @@ fn base62_from(
 /// The recognisable tag of a token (`cc` for Claude Code, `cx` Codex, `zd` Zed, else the first
 /// two ASCII letters of the name padded with `x`).
 #[must_use]
-pub fn token_tag(name: &str) -> String {
+fn token_tag(name: &str) -> String {
     let first_word = name.split_whitespace().next().unwrap_or("");
     match first_word.to_ascii_lowercase().as_str() {
         "claude" => "cc".to_owned(),
@@ -344,7 +344,7 @@ pub fn token_tag(name: &str) -> String {
 
 /// A freshly minted token that no store holds yet (see [`mint_token`]). `Debug` hides the token.
 pub struct MintedToken {
-    /// The full token; hand it to the files first, then to `commit_rotation`.
+    /// The full token; the store keeps only its hash and hands it back once.
     pub token: String,
     prefix: String,
     last4: String,
@@ -372,8 +372,8 @@ impl fmt::Debug for MintedToken {
     }
 }
 
-/// A new token for the client called `name`, not stored anywhere: the first step of a rotation
-/// that writes files before it commits (`commit_rotation`).
+/// A new token for the client called `name`, not stored anywhere yet: the store mints one on
+/// create and rotate.
 ///
 /// # Errors
 /// [`AppError::Internal`] without OS randomness.

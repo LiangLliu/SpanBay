@@ -55,7 +55,7 @@ pub enum PaletteAction {
     OpenProvider(String),
     OpenGateway,
     OpenSniffWizard,
-    OpenConnectClientWizard,
+    OpenGatewaySetup,
     ToggleSidebar,
     ToggleShortcutsOverlay,
     CycleThemeMode,
@@ -151,14 +151,14 @@ impl PaletteEngine {
             action: PaletteAction::OpenSniffWizard,
         });
         items.push(PaletteItem {
-            id: "wiz:connect-client".into(),
+            id: "wiz:gateway-setup".into(),
             category: PaletteCategory::Wizard,
-            title: sh.palette_wiz_connect_title().into(),
-            subtitle: Some("Claude Code / Codex / Cursor / OpenCode".into()),
+            title: sh.palette_wiz_setup_title().into(),
+            subtitle: Some("Claude Code / Codex / OpenCode / Gemini CLI / Cursor / Zed".into()),
             badge_label: Some("GW".into()),
-            keywords: sh.palette_wiz_connect_kw().into(),
+            keywords: sh.palette_wiz_setup_kw().into(),
             shortcut: None,
-            action: PaletteAction::OpenConnectClientWizard,
+            action: PaletteAction::OpenGatewaySetup,
         });
         items.push(PaletteItem {
             id: "wiz:gateway".into(),

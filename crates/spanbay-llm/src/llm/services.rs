@@ -53,7 +53,7 @@ pub struct LlmServices {
     pub catalog_wake: tokio::sync::Notify,
     /// The last status computed per provider, to tell a change from a recompute.
     pub provider_status: Mutex<HashMap<String, ProviderStatusDto>>,
-    /// The first-request watcher and the Verify secrets of the client use cases.
+    /// The first-request watcher of the client use cases.
     pub client_watch: crate::llm::client_watch::ClientWatch,
     /// Providers that refused prompt-cache markers this session: later in-app calls to
     /// them go without. Not stored; the next launch tries once more.

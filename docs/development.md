@@ -37,8 +37,7 @@ Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依
 | `spanbay-attachments` | 无 SQLite 的附件内容寻址 CAS、格式嗅探与有界 PDF 文本提取 |
 | `spanbay-model` | 纯类型、工厂与生产守卫、URL 同步、设置注册表与校验、凭据键、协议规则，无 I/O |
 | `spanbay-llm-protocol` | 各协议与 hub 互转编解码、有界 SSE 解析，无网络与文件 I/O |
-| `spanbay-llm-domain` | LLM 记录（含 `ClientApp`/`AppliedFile`）、校验、预设、探针规划、健康状态、计价、目录条，无网络与 SQLite |
-| `spanbay-client-config` | AI 编码工具配置的预览、写入、检查、还原与换令牌，只做文件 I/O |
+| `spanbay-llm-domain` | LLM 记录、校验、预设、探针规划、健康状态、计价、目录条，无网络与 SQLite |
 | `spanbay-llm-ops` | 无 SQLite 的 LLM 运维工具：嗅探、余额、目录下载、抓包脱敏、SSRF 守卫传输 |
 | `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、明文保险库与附件元数据 SQL |
 | `spanbay-executor` | HTTP 发送、重定向与重试、认证、脚本沙箱与断言 |
@@ -47,7 +46,7 @@ Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依
 | `spanbay-agent` | 运行循环、权限、MCP、技能、文件与 shell 工具、崩溃恢复、保留清理与附件桥接 |
 | `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与 `BodyStore` |
 | `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
-| `spanbay-app-llm` | 服务商、嗅探编排、探测用例、网关、目录、余额与用量用例 |
+| `spanbay-app-llm` | 服务商、嗅探编排、探测用例、网关与客户端令牌、接入配置片段、目录、余额与用量用例 |
 | `spanbay-app-agent` | 对话、智能体运行、MCP/技能、附件打开、搜索检测与 SpanBay 数据工具用例 |
 | `spanbay-app-sync` | 文件夹同步与秘密清理用例 |
 | `spanbay-core` | 桌面运行时装配、跨领域 `ai_config_service` 聚合、核心门面与跨 crate 集成测试 |
@@ -129,7 +128,7 @@ cargo test -p spanbay-core --release --locked --test gateway_latency -- --ignore
 
 ## 4. 隔离数据目录与冒烟
 
-`scripts/smoke.sh target/release/spanbay` 测发布构建（也可用 `SPANBAY_BIN` 指定二进制）。它只碰自己 `mktemp -d` 出来的 HOME，启动前去掉 `SPANBAY_DATA_DIR`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME` 与 `GEMINI_CLI_HOME`。
+`scripts/smoke.sh target/release/spanbay` 测发布构建（也可用 `SPANBAY_BIN` 指定二进制）。它只碰自己 `mktemp -d` 出来的 HOME，启动前去掉 `SPANBAY_DATA_DIR`。
 
 脚本需要 `sqlite3` 与 `curl`，已有 `spanbay` 进程时拒绝运行。它依次建库并等 schema 版本对上，播种工作区与网关自启设置，再启动查 `/health`、目录 `0700` 与文件 `0600`、退出后端口释放，最后重启读回播种数据，并在 macOS 上确认未产生任何 WebKit 网站数据。schema 版本对不上说明二进制比源码旧，先重建。脚本覆盖不了的界面步骤见 [`product/smoke-checklist.md`](product/smoke-checklist.md)。
 
@@ -137,12 +136,11 @@ cargo test -p spanbay-core --release --locked --test gateway_latency -- --ignore
 
 ```bash
 SMOKE_HOME=$(mktemp -d)
-env -u SPANBAY_DATA_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GEMINI_CLI_HOME \
+env -u SPANBAY_DATA_DIR \
     HOME="$SMOKE_HOME" CFFIXED_USER_HOME="$SMOKE_HOME" XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
     XDG_CONFIG_HOME="$SMOKE_HOME/.config" XDG_CACHE_HOME="$SMOKE_HOME/.cache" target/release/spanbay
 ```
 
-- `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`GEMINI_CLI_HOME` 会把客户端工具的配置目录移到变量指向的路径，连接客户端时写入就落到那里，所以隔离运行要用 `env -u` 去掉。
 - 本地界面状态（`ui_state.json`）与对话草稿（`chat_drafts.json`）由 `spanbay-desktop` 以 `0600` 权限原子写入数据目录，随隔离 HOME 完全隔离。
 
 ## 5. 构建、打包与平台

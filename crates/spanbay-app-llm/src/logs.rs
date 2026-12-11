@@ -37,7 +37,16 @@ use spanbay_llm::llm::{
 use spanbay_model::events::EventSink;
 use spanbay_model::settings::Language;
 
-use super::client_writers::gateway_url;
+/// The loopback address of the gateway: the running port, or the configured one when stopped.
+fn gateway_url(state: &AppState) -> String {
+    let status = state.llm.gateway.status(&state.llm);
+    let port = if status.running {
+        status.port
+    } else {
+        state.llm.settings().ai.gateway.port
+    };
+    format!("http://127.0.0.1:{port}")
+}
 
 /// Whether an action on a row is offered, and why not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

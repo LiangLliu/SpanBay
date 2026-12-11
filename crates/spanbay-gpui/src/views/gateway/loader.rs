@@ -1,30 +1,23 @@
-//! Async data loading, live `LlmEvent` subscription, and centered Connect Client modal launcher
-//! for `GatewayView`.
+//! Async data loading and live `LlmEvent` subscription for `GatewayView`.
 
-use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Task, WeakEntity, Window};
+use gpui_kit::{Context, Task, WeakEntity};
 
 use spanbay_desktop::core::app::{
-    ClientInspectDto, GatewayOverviewDto, GatewayRule, LogDetailDto, ManagedTool,
-    ProviderModelView, ProviderView, llm_client_detect_impl, llm_client_inspect_impl,
-    llm_client_managed_list_impl, llm_gateway_client_list_impl, llm_gateway_overview_impl,
-    llm_gateway_rules_impl, llm_model_list_view_impl, llm_provider_list_view_impl,
-    llm_subscribe_impl, settings_get_impl, storage_usage_impl,
+    GatewayOverviewDto, GatewayRule, LogDetailDto, ProviderModelView, ProviderView,
+    llm_gateway_client_list_impl, llm_gateway_overview_impl, llm_gateway_rules_impl,
+    llm_model_list_view_impl, llm_provider_list_view_impl, llm_subscribe_impl, settings_get_impl,
+    storage_usage_impl,
 };
-use spanbay_desktop::core::client_config::{DetectedClient, DetectedSnippetClient};
 use spanbay_desktop::core::llm::events::LlmEvent;
-use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::records::GatewayClient;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
 use spanbay_desktop::streams::channel_sink;
 
-use super::GatewayView;
-use super::connect_sheet::{ConnectClientSheet, ConnectToolKind};
+use super::{GatewayTab, GatewayView};
 use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_into};
-use crate::ui::ModelPickerItem;
 
 /// Throttle interval for live gateway overview/traffic refreshes driven by `GatewayLogBatch`.
 const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(1_500);
@@ -67,10 +60,6 @@ struct GatewaySnapshot {
     models: Vec<ProviderModelView>,
     overview: Option<GatewayOverviewDto>,
     gw_settings: AiGatewaySettings,
-    detected_clients: Vec<DetectedClient>,
-    snippet_clients: Vec<DetectedSnippetClient>,
-    inspections: HashMap<ClientApp, ClientInspectDto>,
-    managed_tools: Vec<ManagedTool>,
     gateway_clients: Vec<GatewayClient>,
     gateway_rules: Vec<GatewayRule>,
     captured_bodies: (u64, u64),
@@ -136,6 +125,7 @@ impl GatewayView {
                     this.reload_all(cx);
                 }
                 if incoming_gw_logs > 0 {
+                    this.refresh_setup_first_request(cx);
                     if this.traffic_page == 0 && !this.traffic_body_searching {
                         this.tasks.live_needs_traffic = true;
                     } else {
@@ -150,7 +140,7 @@ impl GatewayView {
     }
 
     /// Schedules a throttled lightweight refresh (overview + page-0 traffic only, skipping
-    /// filesystem client detection/inspection and storage usage scans). Suppressed while hidden
+    /// the provider, client and storage usage reads). Suppressed while hidden
     /// and re-armed as soon as the module renders again.
     pub(super) fn schedule_live_refresh(&mut self, from_log_batch: bool, cx: &mut Context<Self>) {
         if from_log_batch && !self.tasks.rendered_since_live_refresh {
@@ -198,33 +188,17 @@ impl GatewayView {
         self.tasks.live_dirty_while_hidden = false;
         self.tasks.reload_all_task = Some(spawn_blocking_into(
             cx,
-            move |state| {
-                let det = llm_client_detect_impl().ok();
-                let (detected_clients, snippet_clients) = det
-                    .map(|d| (d.clients, d.snippet_clients))
-                    .unwrap_or_default();
-                let mut inspections = HashMap::new();
-                for app in ClientApp::ALL {
-                    if let Ok(ins) = llm_client_inspect_impl(state, app) {
-                        inspections.insert(app, ins);
-                    }
-                }
-                GatewaySnapshot {
-                    providers: llm_provider_list_view_impl(state).unwrap_or_default(),
-                    models: llm_model_list_view_impl(state, None).unwrap_or_default(),
-                    overview: llm_gateway_overview_impl(state).ok(),
-                    gw_settings: settings_get_impl(state).ai.gateway,
-                    detected_clients,
-                    snippet_clients,
-                    inspections,
-                    managed_tools: llm_client_managed_list_impl(state).unwrap_or_default(),
-                    gateway_clients: llm_gateway_client_list_impl(state).unwrap_or_default(),
-                    gateway_rules: llm_gateway_rules_impl(state).unwrap_or_default(),
-                    captured_bodies: storage_usage_impl(state)
-                        .ok()
-                        .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
-                        .unwrap_or((0, 0)),
-                }
+            move |state| GatewaySnapshot {
+                providers: llm_provider_list_view_impl(state).unwrap_or_default(),
+                models: llm_model_list_view_impl(state, None).unwrap_or_default(),
+                overview: llm_gateway_overview_impl(state).ok(),
+                gw_settings: settings_get_impl(state).ai.gateway,
+                gateway_clients: llm_gateway_client_list_impl(state).unwrap_or_default(),
+                gateway_rules: llm_gateway_rules_impl(state).unwrap_or_default(),
+                captured_bodies: storage_usage_impl(state)
+                    .ok()
+                    .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
+                    .unwrap_or((0, 0)),
             },
             |this, snap, cx| {
                 this.tasks.reload_all_task = None;
@@ -241,82 +215,14 @@ impl GatewayView {
                     ));
                 }
                 this.gateway_settings = snap.gw_settings;
-                this.detected_clients = snap.detected_clients;
-                this.snippet_clients = snap.snippet_clients;
-                this.inspections = snap.inspections;
-                this.managed_tools = snap.managed_tools;
                 this.gateway_clients = snap.gateway_clients;
                 this.gateway_rules = snap.gateway_rules;
                 this.captured_bodies = snap.captured_bodies;
+                if this.gateway_tab == GatewayTab::Setup {
+                    this.refresh_setup(cx);
+                }
                 cx.notify();
             },
         ));
-    }
-
-    pub fn open_connect_sheet(
-        &mut self,
-        initial_app: Option<ClientApp>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pick = initial_app
-            .or_else(|| {
-                self.detected_clients
-                    .iter()
-                    .find(|d| d.installed)
-                    .map(|d| d.app)
-            })
-            .unwrap_or(ClientApp::ClaudeCode);
-        self.open_connect_sheet_kind(ConnectToolKind::File(pick), window, cx);
-    }
-
-    pub fn open_connect_sheet_kind(
-        &mut self,
-        initial_tool: ConnectToolKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let parent = cx.entity().clone();
-        let gw_url = self
-            .overview
-            .as_ref()
-            .map(|o| o.status.base_url.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.gateway_settings.port));
-        let available_models: Vec<ModelPickerItem> = self
-            .models
-            .iter()
-            .filter(|m| m.model.enabled)
-            .map(|m| {
-                let pname = self.provider_name(&m.model.provider_id);
-                ModelPickerItem::from_provider_model_view(&pname, m)
-            })
-            .collect();
-        let installed_apps: HashSet<ClientApp> = self
-            .detected_clients
-            .iter()
-            .filter(|d| d.installed)
-            .map(|d| d.app)
-            .collect();
-        let installed_snippets: HashSet<_> = self
-            .snippet_clients
-            .iter()
-            .filter(|s| s.installed)
-            .map(|s| s.client)
-            .collect();
-        let modal_ent = cx.new(|cx| {
-            ConnectClientSheet::new(
-                parent,
-                initial_tool,
-                gw_url,
-                available_models,
-                installed_apps,
-                installed_snippets,
-                window,
-                cx,
-            )
-        });
-        self.connect_modal = Some(modal_ent);
-        cx.notify();
     }
 }

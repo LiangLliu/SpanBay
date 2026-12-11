@@ -1395,25 +1395,27 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
           <section class="module-view" data-module="gateway">
             <div id="prov-gateway-view" class="work">
               <div class="work-head">
-                <span class="dot dot-live"></span>
+                <span id="gw-head-dot" class="dot dot-live"></span>
                 <span class="work-title">本地网关</span>
-                <code class="clickable" style="font-size:12.5px;padding:2px 8px;border-radius:6px;background:var(--bg-surface);border:1px solid var(--border-subtle)" data-toast="已复制 http://127.0.0.1:4141">http://127.0.0.1:4141</code>
-                <span class="tag tag-ok">令牌鉴权已开启</span>
+                <code id="gw-head-url" class="clickable" style="font-size:12.5px;padding:2px 8px;border-radius:6px;background:var(--bg-surface);border:1px solid var(--border-subtle)" data-copy-text="http://127.0.0.1:4141" data-copy-toast="已复制 http://127.0.0.1:4141">http://127.0.0.1:4141</code>
+                <span id="gw-head-auth-tag" class="tag tag-ok">令牌鉴权已开启</span>
                 <div class="work-actions">
-                  <button class="btn btn-sm btn-primary" data-tab-jump="gw-main:clients">+ 创建令牌</button>
-                  <button class="btn btn-sm" data-toast="正在平滑重启本地网关 :4141…">重启</button>
-                  <button class="btn btn-sm" data-toast="已停止本地网关 :4141" data-toast-tone="warn">停止网关</button>
+                  <button id="gw-head-power-start" class="btn btn-sm btn-primary" hidden data-gw-start="1">启动网关</button>
+                  <button id="gw-head-create-btn" class="btn btn-sm btn-primary" data-tab-jump="gw-main:clients">+ 创建令牌</button>
+                  <button id="gw-head-restart-btn" class="btn btn-sm" data-toast="正在平滑重启本地网关 :4141…">重启</button>
+                  <button id="gw-head-power-btn" class="btn btn-sm" data-gw-toggle-running="1">停止网关</button>
+                  <button id="gw-head-setup-btn" class="btn btn-sm" data-tab-jump="gw-main:setup">接入编码工具…</button>
                   <button class="btn btn-sm btn-ghost" data-nav-to="usage">用量统计 ↗</button>
                 </div>
               </div>
               <div class="tabs-row" data-tab-group="gw-main">
                 <button class="tab-btn active" data-tab="overview">概览</button>
-                <button class="tab-btn" data-tab="clients">客户端与令牌 <span class="tab-cnt">3</span></button>
+                <button class="tab-btn" data-tab="setup">接入指南</button>
+                <button class="tab-btn" data-tab="clients">客户端与令牌 <span id="gw-clients-cnt" class="tab-cnt">3</span></button>
                 <button class="tab-btn" data-tab="rules">备用路由 <span class="tab-cnt">4</span></button>
                 <button class="tab-btn" data-tab="traffic">流量日志 <span class="tab-cnt">412</span></button>
                 <button class="tab-btn" data-tab="access">访问控制</button>
               </div>
-
               <div id="gw-tab-body" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto">
                 <div class="gw-body">
                   <div class="kpi-grid">
@@ -1437,7 +1439,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
 
                   <div class="grid-2col">
                     <div class="card-panel">
-                      <div class="card-panel-head"><span>已接入客户端（3 个令牌有效）</span><button class="text-accent" data-tab-jump="gw-main:clients">管理令牌 →</button></div>
+                      <div class="card-panel-head"><span>客户端令牌（3 个有效）</span><button class="text-accent" data-tab-jump="gw-main:clients">管理令牌 →</button></div>
                       <table class="kv-table">
                         <thead><tr><th>客户端</th><th>令牌前缀</th><th>默认模型</th><th>最近活跃</th></tr></thead>
                         <tbody>
@@ -2147,7 +2149,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
         <button class="palette-item" data-cmd-kind="command" data-action="toggle-rail" data-close-cmd="1"><span class="tag">视图</span><span class="flex-1">折叠或展开侧边栏</span><span class="kbd" data-kbd-id="app.sidebar">⌘B</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="code-snippets" data-close-cmd="1"><span class="tag">代码</span><span class="flex-1">复制请求为 cURL / 查看代码片段…</span><span class="kbd" data-kbd-id="req.copy_curl">⇧⌘C</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="add-provider" data-close-cmd="1"><span class="tag tag-accent">向导</span><span class="flex-1">添加 AI 服务商（智能扫描）…</span></button>
-        <button class="palette-item" data-cmd-kind="command" data-modal="connect-client" data-close-cmd="1"><span class="tag">网关</span><span class="flex-1">接入编码工具（Claude Code / Codex / Zed）…</span></button>
+        <button id="cmd-setup-item" class="palette-item" data-cmd-kind="command" data-nav-to="gateway" data-tab-jump="gw-main:setup" data-close-cmd="1"><span class="tag">网关</span><span id="cmd-setup-title" class="flex-1">编程工具接入指南…</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="import-export" data-close-cmd="1"><span class="tag">数据</span><span class="flex-1">导入 / 导出工作区（OpenAPI / Postman / cURL）…</span></button>
       </div>
       <div class="palette-foot">

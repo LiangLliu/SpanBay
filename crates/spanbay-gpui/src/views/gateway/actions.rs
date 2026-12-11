@@ -3,14 +3,11 @@
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    llm_client_kept_purge_impl, llm_client_restore_impl, llm_client_restore_original_impl,
-    llm_client_rewrite_address_impl, llm_client_rotate_and_update_impl, llm_client_verify_impl,
     llm_gateway_client_create_impl, llm_gateway_client_delete_impl, llm_gateway_client_revoke_impl,
     llm_gateway_client_rotate_impl, llm_gateway_client_set_policy_impl,
     llm_gateway_client_update_impl, llm_gateway_reset_circuits_impl, llm_gateway_restart_impl,
     llm_gateway_start_impl, llm_gateway_stop_impl, settings_update_impl,
 };
-use spanbay_desktop::core::llm::records::ClientApp;
 use spanbay_desktop::core::llm::records::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
@@ -82,27 +79,6 @@ impl GatewayView {
         });
     }
 
-    pub fn rewrite_all_client_addresses(&mut self, cx: &mut Context<Self>) {
-        let apps: Vec<ClientApp> = self.managed_tools.iter().map(|t| t.app).collect();
-        self.track_blocking(
-            cx,
-            move |state| {
-                apps.into_iter()
-                    .filter(|app| llm_client_rewrite_address_impl(state, *app).is_ok())
-                    .count()
-            },
-            move |this, cnt, cx| {
-                this.status_msg = Some((
-                    Tone::Success,
-                    crate::ui::tr(cx)
-                        .providers()
-                        .prov_actions_rewrote_address_for_client_s(cnt),
-                ));
-                this.reload_all(cx);
-            },
-        );
-    }
-
     pub fn create_gateway_client(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
             .new_client_name_input
@@ -147,34 +123,13 @@ impl GatewayView {
     }
 
     pub fn rotate_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
-        let has_managed = self
-            .managed_tools
-            .iter()
-            .any(|t| t.files.iter().any(|f| f.client_id == cid));
         self.track_blocking(
             cx,
-            move |state| {
-                if has_managed {
-                    llm_client_rotate_and_update_impl(state, &cid)
-                        .map(|r| (r.client.name, None, r.files.updated.len()))
-                } else {
-                    llm_gateway_client_rotate_impl(state, &cid)
-                        .map(|r| (r.client.name, Some(r.token), 0))
-                }
-            },
+            move |state| llm_gateway_client_rotate_impl(state, &cid),
             move |this, res, cx| {
                 match res {
-                    Ok((name, Some(tok), _)) => {
-                        this.revealed_client_token = Some((name, tok));
-                        this.reload_all(cx);
-                    }
-                    Ok((name, None, n)) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_actions_rotated_and_updated_file_s(name, n),
-                        ));
+                    Ok(rotated) => {
+                        this.revealed_client_token = Some((rotated.client.name, rotated.token));
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -410,87 +365,6 @@ impl GatewayView {
                                 .providers()
                                 .prov_actions_client_limits_saved()
                                 .into(),
-                        ));
-                        this.reload_all(cx);
-                    }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn verify_client_tool(
-        &mut self,
-        client_id: String,
-        app: ClientApp,
-        cx: &mut Context<Self>,
-    ) {
-        self.track_async(
-            cx,
-            move |state| async move { llm_client_verify_impl(&state, &client_id, app).await },
-            move |this, res, cx| {
-                match res {
-                    Ok(v) => {
-                        this.client_verify_results.insert(app, v);
-                    }
-                    Err(err) => {
-                        this.status_msg = Some((
-                            Tone::Danger,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_act_test_failed(err.message()),
-                        ));
-                    }
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn restore_client_tool(&mut self, app: ClientApp, original: bool, cx: &mut Context<Self>) {
-        self.track_blocking(
-            cx,
-            move |state| {
-                if original {
-                    llm_client_restore_original_impl(state, app, true)
-                } else {
-                    llm_client_restore_impl(state, app, true)
-                }
-            },
-            move |this, res, cx| {
-                match res {
-                    Ok(r) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_actions_restored_file_s_for(
-                                    r.files.len(),
-                                    app.display_name(),
-                                ),
-                        ));
-                        this.reload_all(cx);
-                    }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn purge_client_backups(&mut self, app: ClientApp, cx: &mut Context<Self>) {
-        self.track_blocking(
-            cx,
-            move |state| llm_client_kept_purge_impl(state, app),
-            move |this, res, cx| {
-                match res {
-                    Ok(n) => {
-                        this.status_msg = Some((
-                            Tone::Neutral,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_actions_purged_backup_s(n),
                         ));
                         this.reload_all(cx);
                     }
