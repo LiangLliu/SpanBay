@@ -2,7 +2,8 @@
 //!
 //! Persists the two local client-side JSON files inside the data directory:
 //! - `ui_state.json`: active module, eye-care palette, sidebar width/mode, active workspace,
-//!   pane widths, command palette frecency, and open request tab ids;
+//!   pane widths and command palette frecency (open request tabs live in the core's per-workspace
+//!   tab session; keys a former build wrote are ignored on load);
 //! - `chat_drafts.json`: unsent message text per session.
 
 use serde::{Deserialize, Serialize};
@@ -37,8 +38,6 @@ pub struct UiLocalState {
     pub pane_widths: BTreeMap<String, f32>,
     /// Command palette frecency map: `item_id -> (use_count, last_used_ms)`.
     pub palette_frecency: BTreeMap<String, (u32, i64)>,
-    pub open_request_tab_ids: Vec<String>,
-    pub active_request_tab_id: Option<String>,
 }
 
 impl Default for UiLocalState {
@@ -57,8 +56,6 @@ impl Default for UiLocalState {
             active_environment_by_workspace: BTreeMap::new(),
             pane_widths: BTreeMap::new(),
             palette_frecency: BTreeMap::new(),
-            open_request_tab_ids: Vec::new(),
-            active_request_tab_id: None,
         }
     }
 }
@@ -625,7 +622,6 @@ mod tests {
             );
             assert_eq!(loaded.syntax_theme, SyntaxThemeId::GitHub);
             assert_eq!(loaded.active_workspace_id.as_deref(), Some("ws_keep"));
-            assert_eq!(loaded.open_request_tab_ids, vec!["req_1", "req_2"]);
             assert!((loaded.sidebar_width - 264.0).abs() < 1e-3);
         }
         let _ = fs::remove_dir_all(&dir);

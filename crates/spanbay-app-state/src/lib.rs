@@ -34,6 +34,7 @@ use bodies::BodyStore;
 use sync_runtime::SyncRuntime;
 
 pub mod bodies;
+pub mod mcp_stale;
 pub mod mock_history;
 pub mod run_activity;
 pub mod settings_service;

@@ -5,7 +5,7 @@ use gpui_kit::Context;
 use spanbay_desktop::core::app::request_model_service::{
     EffectiveAuthInput, request_effective_auth,
 };
-use spanbay_desktop::core::app::tab_session_service::tab_session_load;
+use spanbay_desktop::core::app::tab_session_service::{RestoredSession, tab_session_load};
 use spanbay_desktop::core::app::{
     ai_config_get_impl, collection_list_impl, environment_list_impl,
     environment_resolved_list_impl, request_get_with_revision_impl, request_sidebar_rows_impl,
@@ -48,6 +48,7 @@ impl RequestsView {
             self.pending_restore_tabs = true;
         }
         let expected_workspace = workspace_id.clone();
+        let first_restore = restore_tabs && !self.session_restored;
         let active_env = self.active_env_id.clone();
         let active_col = (!restore_tabs)
             .then(|| {
@@ -83,8 +84,12 @@ impl RequestsView {
                     Vec::new()
                 });
                 let envs = environment_list_impl(state, workspace_id.clone()).unwrap_or_default();
+                let skip_session = first_restore && !settings.general.restore_session;
                 let restored = if restore_tabs {
-                    tab_session_load(state, &workspace_id).ok().flatten()
+                    tab_session_load(state, &workspace_id)
+                        .ok()
+                        .flatten()
+                        .map(|session| unsaved_only_if(skip_session, session))
                 } else {
                     None
                 };
@@ -201,6 +206,7 @@ impl RequestsView {
                 }
                 if restore_tabs || !this.tabs.is_empty() {
                     this.pending_restore_tabs = false;
+                    this.session_restored = true;
                 }
                 cx.notify();
             },
@@ -283,4 +289,21 @@ impl RequestsView {
         );
         self.effective_auth_task = Some(task);
     }
+}
+
+/// With `skip` (`general.restore_session` off at launch) keeps only the tabs the sidebar cannot
+/// reopen: unsaved edits and never-saved drafts. The focus falls back to the first kept tab.
+fn unsaved_only_if(skip: bool, mut session: RestoredSession) -> RestoredSession {
+    if skip {
+        session.tabs.retain(|t| t.dirty || t.request_id.is_none());
+        let active = session.active_tab_id.as_deref();
+        if !session
+            .tabs
+            .iter()
+            .any(|t| Some(t.tab_id.as_str()) == active)
+        {
+            session.active_tab_id = None;
+        }
+    }
+    session
 }

@@ -208,6 +208,8 @@ pub struct RequestsView {
     pub(super) script_compat_tasks: [Option<Task<()>>; 2],
     pub(super) reload_task: Option<Task<()>>,
     pub(super) pending_restore_tabs: bool,
+    /// The launch's first tab restore finished (`general.restore_session` gates only that one).
+    pub(super) session_restored: bool,
     pub(super) open_request_task: Option<Task<()>>,
     pub(super) open_request_generation: u64,
     pub(super) ai_catalog_task: Option<Task<()>>,

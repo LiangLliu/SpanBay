@@ -413,6 +413,7 @@ impl RequestsView {
             script_compat_timers: Default::default(),
             script_compat_tasks: Default::default(),
             pending_restore_tabs: workspace_id.is_some(),
+            session_restored: false,
             reload_task: None,
             ai_catalog_task: None,
             resolved_vars_task: None,

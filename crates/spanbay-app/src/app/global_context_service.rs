@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::mcp::mcp_transport_global_refs;
 use spanbay_app_state::AppState;
+use spanbay_app_state::mcp_stale::stale_mcp_servers_for_change;
 use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_base::id::prefixed_uuid;
 use spanbay_base::proxy_url::validate_proxy_url;
@@ -348,31 +349,6 @@ fn changed_global_keys(before: &VariableScopes, after: &VariableScopes) -> BTree
         }
     }
     diff
-}
-
-fn stale_mcp_servers_for_change(
-    store: &spanbay_store::DbConnection,
-    changed_keys: &BTreeSet<String>,
-    network_changed: bool,
-) -> Vec<String> {
-    let Ok(servers) = agent::list_agent_mcp_servers(store) else {
-        return Vec::new();
-    };
-    servers
-        .into_iter()
-        .filter(|server| {
-            let refs = mcp_transport_global_refs(&server.transport);
-            let key_hit = refs.iter().any(|key| changed_keys.contains(key));
-            let net_hit = network_changed
-                && matches!(
-                    server.transport,
-                    spanbay_model::agent::mcp::McpTransportConfig::Http { .. }
-                        | spanbay_model::agent::mcp::McpTransportConfig::Sse { .. }
-                );
-            key_hit || net_hit
-        })
-        .map(|server| server.id)
-        .collect()
 }
 
 fn sync_runtime_after_global_change(

@@ -83,7 +83,9 @@ pub use runs::get_collection_run;
 pub use runs::{last_flow_runs, list_flow_runs, save_collection_run, save_flow_run};
 #[cfg(any(test, feature = "test-support"))]
 pub use settings::save_app_setting;
-pub use settings::{list_app_settings, raw_app_setting_json, save_app_settings};
+pub use settings::{
+    ProxyPasswordWrite, list_app_settings, raw_app_setting_json, save_app_settings,
+};
 pub use sync_stamps::{
     WorkspaceSyncStamps, list_sync_export_files, sync_section_times, sync_stamp_collection,
     sync_stamp_environment, sync_stamp_mcp_server, sync_workspace_stamps, update_sync_export_files,

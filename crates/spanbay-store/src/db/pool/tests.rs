@@ -66,6 +66,7 @@ fn another_thread_waits_for_the_single_connection_and_sees_its_writes() {
                 version: 1,
                 value_json: "{}".to_owned(),
             }],
+            workspace::ProxyPasswordWrite::Keep,
             0,
         )
     })

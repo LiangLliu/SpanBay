@@ -417,25 +417,34 @@ pub struct ShellState {
 impl ShellState {
     #[must_use]
     pub fn new(ui: &UiLocalState, settings: Settings, workspaces: Vec<Workspace>) -> Self {
-        let active_workspace_id = ui
+        // `general.restore_session` off: start from the default workspace, module and
+        // environment; layout and theme preferences still come from `ui`.
+        let fresh;
+        let session = if settings.general.restore_session {
+            ui
+        } else {
+            fresh = UiLocalState::default();
+            &fresh
+        };
+        let active_workspace_id = session
             .active_workspace_id
             .as_ref()
             .filter(|id| workspaces.iter().any(|w| w.id.as_str() == id.as_str()))
             .cloned()
             .or_else(|| workspaces.first().map(|w| w.id.as_str().to_owned()));
 
-        let prev = if ui.active_module == NavModule::Settings {
+        let prev = if session.active_module == NavModule::Settings {
             NavModule::Requests
         } else {
-            ui.active_module
+            session.active_module
         };
 
         let active_environment_id = active_workspace_id
             .as_deref()
-            .and_then(|wid| ui.active_environment_for(wid));
+            .and_then(|wid| session.active_environment_for(wid));
 
         Self {
-            active_module: ui.active_module,
+            active_module: session.active_module,
             previous_non_settings_module: prev,
             active_settings_section: ui.active_settings_section,
             palette: ui.palette,
@@ -606,6 +615,38 @@ mod tests {
         // Navigating to a new destination clears forward history.
         shell.navigate(NavModule::Providers);
         assert_eq!(shell.navigate_forward(), None);
+    }
+
+    #[test]
+    fn restore_session_off_starts_at_defaults_but_keeps_layout_preferences() {
+        let workspaces = vec![
+            Workspace::new("ws_first", "First").expect("workspace"),
+            Workspace::new("ws_last", "Last").expect("workspace"),
+        ];
+        let mut ui = UiLocalState {
+            active_module: NavModule::Flows,
+            active_workspace_id: Some("ws_last".to_owned()),
+            sidebar_collapsed: true,
+            sidebar_width: 300.0,
+            ..UiLocalState::default()
+        };
+        ui.set_active_environment_for("ws_last", Some("env_last".to_owned()));
+        ui.set_active_environment_for("ws_first", Some("env_first".to_owned()));
+
+        let restored = ShellState::new(&ui, Settings::default(), workspaces.clone());
+        assert_eq!(restored.active_module, NavModule::Flows);
+        assert_eq!(restored.active_workspace_id.as_deref(), Some("ws_last"));
+        assert_eq!(restored.active_environment_id.as_deref(), Some("env_last"));
+
+        let mut settings = Settings::default();
+        settings.general.restore_session = false;
+        let fresh = ShellState::new(&ui, settings, workspaces);
+        assert_eq!(fresh.active_module, NavModule::Requests);
+        assert_eq!(fresh.previous_non_settings_module, NavModule::Requests);
+        assert_eq!(fresh.active_workspace_id.as_deref(), Some("ws_first"));
+        assert_eq!(fresh.active_environment_id, None);
+        assert!(fresh.sidebar_collapsed);
+        assert!((fresh.sidebar_width - 300.0).abs() < 1e-3);
     }
 
     #[test]

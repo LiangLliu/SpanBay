@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use spanbay_base::error::AppError;
+use spanbay_base::proxy_url;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
 use spanbay_model::events::EventSink;
 use spanbay_model::settings::{SearchBackend, Settings, SettingsEvent, SettingsSection};
+use spanbay_store::workspace;
 
 use spanbay_app_state::{
     AppState, settings_get_impl, settings_reset_all_impl, settings_reset_section_impl,
@@ -301,4 +303,51 @@ fn reset_all_keeps_retention_limits_and_the_sync_binding() {
         (after.sync.directory.as_str(), after.sync.auto_export),
         (before.sync.directory.as_str(), true)
     );
+}
+
+#[test]
+fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
+    const PASSWORD: &str = "Pr0xy-Passw0rd-42";
+    let dir = std::env::temp_dir().join(format!("pd-settings-proxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let state = AppState::open(dir.join("spanbay.sqlite3")).expect("opens");
+    let needles = || state.secrets().active_redaction_needles();
+    // Prime the versioned needle cache, so a stale snapshot would show below.
+    assert!(!needles().iter().any(|needle| needle == PASSWORD));
+
+    let typed = format!("http://user:{PASSWORD}@proxy.test:8080");
+    let masked = proxy_url::split(&typed).masked;
+    settings_update_impl(
+        &state,
+        SettingsSection::Network,
+        &json!({ "proxy_url": typed }),
+    )
+    .expect("stores the proxy");
+    assert!(needles().iter().any(|needle| needle == PASSWORD));
+    assert_eq!(state.settings().network.proxy_url, typed);
+    let row = workspace::raw_app_setting_json(&state.db().conn().expect("conn"), "network")
+        .expect("reads")
+        .expect("network row");
+    assert!(row.contains(&masked) && !row.contains(PASSWORD));
+
+    settings_update_impl(
+        &state,
+        SettingsSection::Network,
+        &json!({ "proxy_url": "http://proxy.test:8080" }),
+    )
+    .expect("clears the password");
+    assert!(!needles().iter().any(|needle| needle == PASSWORD));
+
+    // The Undo sends back the masked URL it was shown: the cleared password returns.
+    settings_update_impl(
+        &state,
+        SettingsSection::Network,
+        &json!({ "proxy_url": masked }),
+    )
+    .expect("restores the password");
+    assert!(needles().iter().any(|needle| needle == PASSWORD));
+    assert_eq!(state.settings().network.proxy_url, typed);
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
 }

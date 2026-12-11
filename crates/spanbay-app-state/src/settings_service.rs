@@ -7,6 +7,7 @@
 //! on unsaved values. The search keys live in the secret store; the settings keep only masked
 //! hints, which [`settings_secret_set_impl`] (and nothing else) writes.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_base::proxy_url;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY, SecretHint};
 use spanbay_base::time;
@@ -21,12 +23,15 @@ use spanbay_model::StoredSetting;
 use spanbay_model::credentials::SETTINGS_PASSWORD_SECRET;
 use spanbay_model::events::EventSink;
 use spanbay_model::settings::{
-    SETTINGS_VERSION, Settings, SettingsEvent, SettingsHub, SettingsSection, put_path, remove_path,
+    NetworkSettings, SETTINGS_VERSION, Settings, SettingsEvent, SettingsHub, SettingsSection,
+    put_path, remove_path,
 };
+use spanbay_store::workspace::ProxyPasswordWrite;
 use spanbay_store::{StorageError, workspace, write};
 use spanbay_workbench::mock::MockServerManager;
 
 use crate::AppState;
+use crate::mcp_stale::stale_mcp_servers_for_change;
 
 use spanbay_model::settings::policy::{SettingsSecret, local_only_fields};
 
@@ -68,22 +73,47 @@ fn stored_section(section: SettingsSection, settings: &Settings) -> StoredSettin
 const NO_PROXY_PASSWORD: &str =
     "network.proxy_url has no stored password: type the proxy URL again";
 
-/// Joins the proxy password with `next.network.proxy_url` after a change: a URL with a typed
-/// password stores it, one that carries the mask (the page sent back what it was shown) gets the
-/// stored password, one without a password clears it. The secret store is called with no lock
-/// held.
-fn settle_proxy_password(state: &AppState, next: &mut Settings) -> Result<(), AppError> {
-    if next.network.proxy_url == state.settings().network.proxy_url {
-        return Ok(());
+/// The proxy password change that goes with a settings write, applied in its transaction.
+enum ProxyPasswordChange {
+    /// The URL did not change, or it carries the mask and the stored password stays.
+    Keep,
+    /// The URL carries a typed (or Undo-recovered) password: store it.
+    Put(String),
+    /// The URL has no password any more: delete the stored one, keeping the cleared one (masked
+    /// URL, password) for the Undo of this write once it is stored.
+    Delete(Option<(String, String)>),
+}
+
+impl ProxyPasswordChange {
+    fn write(&self) -> ProxyPasswordWrite<'_> {
+        match self {
+            Self::Keep => ProxyPasswordWrite::Keep,
+            Self::Put(password) => ProxyPasswordWrite::Put(password),
+            Self::Delete(_) => ProxyPasswordWrite::Delete,
+        }
+    }
+}
+
+/// Joins the proxy password with `next.network.proxy_url` after a change and returns what the
+/// write must do to the stored password: a URL with a typed password stores it, one that carries
+/// the mask (the page sent back what it was shown) gets the stored password, one without a
+/// password clears it. Writes nothing; the secret store is read with no connection held.
+fn settle_proxy_password(
+    state: &AppState,
+    next: &mut Settings,
+) -> Result<ProxyPasswordChange, AppError> {
+    let current = state.settings();
+    if next.network.proxy_url == current.network.proxy_url {
+        return Ok(ProxyPasswordChange::Keep);
     }
     let url = next.network.proxy_url.clone();
     let split = proxy_url::split(&url);
     if let Some(password) = split.password {
-        state.secrets().put(SETTINGS_PASSWORD_SECRET, &password)?;
-    } else if split.is_masked {
-        let stored = state.secrets().get(SETTINGS_PASSWORD_SECRET)?;
-        let password = match stored {
-            Some(password) => password,
+        return Ok(ProxyPasswordChange::Put(password));
+    }
+    if split.is_masked {
+        let (password, change) = match state.secrets().get(SETTINGS_PASSWORD_SECRET)? {
+            Some(password) => (password, ProxyPasswordChange::Keep),
             // The Undo of a row, section or page restore sends back the masked URL it was shown,
             // after the reset deleted the password: the same URL gets it back within the window.
             None => {
@@ -91,21 +121,16 @@ fn settle_proxy_password(state: &AppState, next: &mut Settings) -> Result<(), Ap
                     .settings_undo
                     .take_cleared_proxy(&url)
                     .ok_or_else(|| AppError::validation(NO_PROXY_PASSWORD))?;
-                state.secrets().put(SETTINGS_PASSWORD_SECRET, &password)?;
-                password
+                (password.clone(), ProxyPasswordChange::Put(password))
             }
         };
         next.network.proxy_url = proxy_url::restore(&url, &password);
-    } else {
-        let cleared = proxy_url::split(&state.settings().network.proxy_url);
-        state.secrets().delete(SETTINGS_PASSWORD_SECRET)?;
-        if let Some(password) = cleared.password {
-            state
-                .settings_undo
-                .keep_cleared_proxy(cleared.masked, password);
-        }
+        return Ok(change);
     }
-    Ok(())
+    let cleared = proxy_url::split(&current.network.proxy_url);
+    Ok(ProxyPasswordChange::Delete(
+        cleared.password.map(|password| (cleared.masked, password)),
+    ))
 }
 
 /// How long the Undo of a reset-all stays available.
@@ -160,14 +185,17 @@ impl ResetUndoStore {
     }
 }
 
-/// Stores `next` as the new state of every section in `sections` in one transaction, then
-/// publishes it.
+/// Stores `next` as the new state of every section in `sections` in one transaction (with the
+/// proxy password it implies), then publishes it.
 fn commit_many(
     state: &AppState,
     mut next: Settings,
     sections: &[SettingsSection],
 ) -> Result<Settings, AppError> {
-    settle_proxy_password(state, &mut next)?;
+    let proxy_password = settle_proxy_password(state, &mut next)?;
+    let network_before = sections
+        .contains(&SettingsSection::Network)
+        .then(|| state.effective_llm_network());
     {
         let store = state.db().conn()?;
         let rows: Vec<StoredSetting> = sections
@@ -175,8 +203,11 @@ fn commit_many(
             .map(|&section| stored_section(section, &next))
             .collect();
         write(&store, |tx| {
-            workspace::save_app_settings(tx, &rows, time::now_ms())
+            workspace::save_app_settings(tx, &rows, proxy_password.write(), time::now_ms())
         })?;
+    }
+    if let ProxyPasswordChange::Delete(Some((masked, password))) = proxy_password {
+        state.settings_undo.keep_cleared_proxy(masked, password);
     }
     apply_to_mocks(&state.mocks, &next);
     state.settings_undo.writes.fetch_add(1, Ordering::SeqCst);
@@ -184,8 +215,8 @@ fn commit_many(
     for &section in sections {
         published = (*state.settings.publish(section, next.clone())).clone();
     }
-    if sections.contains(&SettingsSection::Network) {
-        state.agent.mcp.set_network(state.effective_llm_network());
+    if let Some(before) = network_before {
+        apply_network_to_mcp(state, &before);
     }
     if sections.contains(&SettingsSection::Ai) && published.ai.providers.catalog_auto_refresh {
         state.llm.services.catalog_wake.notify_one();
@@ -194,6 +225,34 @@ fn commit_many(
         state.sync.notify_changed();
     }
     Ok(published)
+}
+
+/// Hands the effective outbound network to the MCP manager after a `network` write. Running
+/// servers took the proxy and CA bundle when they started, so when those changed against
+/// `before` every running server is marked for a restart.
+fn apply_network_to_mcp(state: &AppState, before: &NetworkSettings) {
+    let after = state.effective_llm_network();
+    let changed = (&before.proxy_url, &before.no_proxy, &before.ca_bundle_path)
+        != (&after.proxy_url, &after.no_proxy, &after.ca_bundle_path);
+    state.agent.mcp.set_network(after);
+    if !changed {
+        return;
+    }
+    match state.db().conn() {
+        Ok(store) => state
+            .agent
+            .mcp
+            .mark_stale_if_running(&stale_mcp_servers_for_change(
+                &store,
+                &BTreeSet::new(),
+                true,
+            )),
+        Err(error) => log_line(
+            LogLevel::Warn,
+            "settings",
+            &format!("could not mark MCP servers for a restart after a network change: {error}"),
+        ),
+    }
 }
 
 /// Stores `next` as the new state of `section`, then publishes it.
