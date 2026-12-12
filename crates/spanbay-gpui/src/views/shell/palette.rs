@@ -308,6 +308,7 @@ impl Render for CommandPaletteView {
             }))
             .child(
                 h_row()
+                    .gap(px(10.0))
                     .px(px(12.0))
                     .py(px(10.0))
                     .border_b_1()
