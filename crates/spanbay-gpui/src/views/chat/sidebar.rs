@@ -22,7 +22,7 @@ use crate::ui::{
 use crate::views::runs::status::{format_relative_age, format_tokens_compact};
 
 use super::ChatView;
-use super::sidebar_board::{group_label, render_trash_list};
+use super::sidebar_board::{group_label, needs_you_flags, render_off_page_row, render_trash_list};
 use super::types::{ChatModal, ChatSidebarMode};
 
 pub fn render_sidebar(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {
@@ -126,33 +126,7 @@ pub fn render_sidebar(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoE
 
 fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
     let now_ms = time::now_ms();
-    let mut needs_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let mut failed_unseen_ids: std::collections::HashMap<&str, AgentRunStatus> =
-        std::collections::HashMap::new();
-    if let Some(b) = &view.board {
-        for r in &b.needs_you {
-            if matches!(
-                r.run.status,
-                AgentRunStatus::Failed | AgentRunStatus::Interrupted
-            ) {
-                match failed_unseen_ids.entry(r.run.session_id.as_str()) {
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(r.run.status);
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut e) => {
-                        if r.run.status == AgentRunStatus::Failed {
-                            e.insert(AgentRunStatus::Failed);
-                        }
-                    }
-                }
-            } else if r.wait.is_some()
-                || r.run.status == AgentRunStatus::WaitingApproval
-                || (r.approval_timed_out && r.run.status.is_active())
-            {
-                needs_ids.insert(r.run.session_id.as_str());
-            }
-        }
-    }
+    let flags = needs_you_flags(view);
 
     let mut needs_you = Vec::new();
     let mut pinned = Vec::new();
@@ -160,7 +134,7 @@ fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
 
     // The core already filtered the page by the query; hits in message bodies come separately.
     for s in &view.sessions {
-        if needs_ids.contains(s.id.as_str())
+        if flags.waiting.contains(s.id.as_str())
             || ((!view.thread.pending_approvals.is_empty()
                 || !view.thread.open_gates.is_empty()
                 || view.thread.cost_pause.is_some())
@@ -191,7 +165,7 @@ fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
     for (title, count, shape, items, needs_appr) in [
         (
             ch.sidebar_needs_you(),
-            Some(needs_you.len()),
+            Some(needs_you.len() + flags.off_page.len()),
             Some(StatusShape::Warn),
             needs_you,
             true,
@@ -199,11 +173,15 @@ fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
         (ch.sidebar_pinned(), None, None, pinned, false),
         (ch.sidebar_recent(), None, None, recent, false),
     ] {
-        if !items.is_empty() {
+        let off_page: &[_] = if needs_appr { &flags.off_page } else { &[] };
+        if !items.is_empty() || !off_page.is_empty() {
             list = list.child(group_label(title, count, shape, cx));
             for s in items {
-                let failed = failed_unseen_ids.get(s.id.as_str()).copied();
+                let failed = flags.failed_unseen.get(s.id.as_str()).copied();
                 list = list.child(render_session_row(view, s, now_ms, needs_appr, failed, cx));
+            }
+            for row in off_page {
+                list = list.child(render_off_page_row(view, row, cx));
             }
         }
     }
@@ -223,7 +201,7 @@ fn render_time_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
                 Some(clear_btn),
                 cx,
             ));
-        } else {
+        } else if flags.off_page.is_empty() {
             list = list.child(empty_inline(
                 ch.sidebar_no_conversations_yet(),
                 Some(SharedString::from(ch.sidebar_click_new_above_to_start())),

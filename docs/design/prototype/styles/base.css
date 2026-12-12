@@ -252,16 +252,6 @@ ul, ol { list-style: none; }
   flex: none; padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--border-subtle);
   display: flex; flex-direction: column; gap: 2px;
 }
-.foot-row {
-  position: relative; display: flex; align-items: center; height: 28px; padding: 0 8px 0 0;
-  border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--ink-2); font-weight: 500; overflow: hidden;
-  transition: background 100ms, color 100ms;
-}
-.foot-row:hover { background: var(--bg-hover); color: var(--ink-1); }
-.foot-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 1; transition: opacity 100ms ease; }
-.foot-row-meta { flex: none; margin-inline-start: 6px; color: var(--ink-4); font-family: var(--font-mono); font-size: 11px; opacity: 1; transition: opacity 100ms ease; }
-.app-window.rail .foot-row { padding-inline-end: 0; }
-.app-window.rail .foot-row-text, .app-window.rail .foot-row-meta { opacity: 0; pointer-events: none; }
 
 /* ── Main Page Card & 3-Column Frame ─────────────────────────────────────── */
 .main-wrap { flex: 1; min-width: 0; min-height: 0; padding: 0 8px 8px 0; display: flex; }

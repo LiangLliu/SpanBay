@@ -75,6 +75,7 @@ impl ChatView {
                 (page, hits, catalog, board, workspaces, skills)
             },
             move |this, (res, hits, (opts, meta), board, workspaces, skills), cx| {
+                this.tasks.catalog_task = None;
                 this.available_models = opts;
                 this.provider_meta = meta;
                 this.board = board;

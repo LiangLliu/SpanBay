@@ -12969,4 +12969,155 @@ mod gpui_integration {
 
         rt.shutdown_blocking();
     }
+
+    /// A chat waiting for approval stays in the chat list's Needs you group even when the loaded
+    /// page does not contain it, appears once, and opens on click.
+    #[gpui_kit::test]
+    fn chat_needs_you_lists_waiting_chats_outside_the_loaded_page(cx: &mut TestAppContext) {
+        use gpui_kit::Modifiers;
+        use spanbay_desktop::core::agent::dto::{
+            AgentBoard, AgentBoardRow, BoardLimits, BoardWait, TokensToday,
+        };
+        use spanbay_desktop::core::model::agent::{
+            AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSessionSummary,
+        };
+        use spanbay_desktop::core::model::hub::HubUsage;
+
+        use crate::views::chat::ChatView;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+
+        let waiting_row = |run_id: &str, session_id: &str| AgentBoardRow {
+            run: AgentRunSummary {
+                run_id: run_id.to_owned(),
+                session_id: session_id.to_owned(),
+                kind: AgentRunKind::Main,
+                parent_run_id: None,
+                parent_call_id: None,
+                status: AgentRunStatus::WaitingApproval,
+                model_label: "deepseek/reasoner".to_owned(),
+                target: None,
+                iterations: 1,
+                usage: HubUsage::default(),
+                cost_micro_usd: 0,
+                started_at_ms: 1_000,
+                finished_at_ms: None,
+                last_event_ms: Some(1_000),
+                last_step: None,
+                stop_reason: None,
+                error_kind: None,
+                error: None,
+                last_seq: 0,
+                role: None,
+                status_detail: None,
+                cost_currency: None,
+                failure: None,
+                cap_inapplicable: None,
+            },
+            title: "Waiting elsewhere".to_owned(),
+            folder: None,
+            awake_ms: 0,
+            waiting_for_slot: false,
+            wait: Some(BoardWait::Approval),
+            pending_approval: None,
+            plan_done: 0,
+            plan_total: 0,
+            cost_currency: None,
+            subagents: 0,
+            subagent_counts: Default::default(),
+            pending_changes: Default::default(),
+            last_answer: None,
+            approval_timed_out: false,
+            seen: true,
+            review: false,
+        };
+        let page = AgentSessionSummary {
+            id: "s-page".to_owned(),
+            title: "Loaded chat".to_owned(),
+            target: None,
+            message_count: 0,
+            preview: String::new(),
+            updated_at_ms: 1_000,
+            pinned: false,
+            archived: false,
+            workspace_dir: None,
+            parent_session_id: None,
+            running: false,
+            spanbay_workspace_id: None,
+            spanbay_workspace_name: None,
+            pending_added: 0,
+            pending_removed: 0,
+        };
+        let board = AgentBoard {
+            running: Vec::new(),
+            // Two waiting runs of the same off-page chat must give one row.
+            needs_you: vec![waiting_row("r-1", "s-wait"), waiting_row("r-2", "s-wait")],
+            done: Vec::new(),
+            limits: BoardLimits {
+                max_concurrent_runs: 1,
+                max_subagents: 1,
+                max_steps: 1,
+                approval_timeout_s: 1,
+            },
+            cost_today: Vec::new(),
+            tokens_today: TokensToday::default(),
+            running_processes: 0,
+            active_subagents: 0,
+        };
+        // The real session list and board load in the background; inject only once both have
+        // landed and retry if a late load (e.g. the attention snapshot) still replaces the data.
+        let mut injected = false;
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| view.read(cx).catalog_and_board_idle()) {
+                visual.update(|_, cx| {
+                    view.update(cx, |v, cx| {
+                        v.sessions = vec![page.clone()];
+                        v.board = Some(board.clone());
+                        cx.notify();
+                    });
+                });
+                visual.run_until_parked();
+                injected = visual.update(|_, cx| {
+                    let v = view.read(cx);
+                    v.sessions.len() == 1
+                        && v.board.as_ref() == Some(&board)
+                        && v.catalog_and_board_idle()
+                });
+                if injected {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(injected, "injected page and board survive background loads");
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let flags = crate::views::chat::sidebar_board::needs_you_flags(view.read(cx));
+            let off_page: Vec<&str> = flags
+                .off_page
+                .iter()
+                .map(|r| r.run.session_id.as_str())
+                .collect();
+            assert_eq!(off_page, ["s-wait"]);
+        });
+        let at = test_bounds(visual, "chat-s-s-wait")
+            .expect("off-page waiting chat is drawn in Needs you")
+            .center();
+        visual.simulate_click(at, Modifiers::none());
+        visual.update(|_, cx| {
+            assert_eq!(view.read(cx).thread.session_id, "s-wait");
+        });
+
+        rt.shutdown_blocking();
+    }
 }

@@ -166,6 +166,12 @@ impl ChatView {
         ));
     }
 
+    /// No session-list or board load is in flight, so neither can overwrite `sessions`/`board`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn catalog_and_board_idle(&self) -> bool {
+        self.tasks.catalog_task.is_none() && self.tasks.board_task.is_none()
+    }
+
     pub fn toggle_trace(&mut self, key: String, cx: &mut Context<Self>) {
         if !self.expanded_traces.remove(&key) {
             self.expanded_traces.insert(key);

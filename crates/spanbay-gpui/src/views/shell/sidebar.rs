@@ -1,12 +1,12 @@
 //! Collapsible navigation sidebar sitting cleanly beneath the unified 38px top bar:
 //! native anchored workspace popover, `⌘K` quick jump, 2-pillar navigation (API Workspace +
-//! Shared AI) with live status badges, and Running Work / Gateway / Settings footer.
+//! Shared AI) with live status badges, and a Settings footer.
 
 use spanbay_desktop::shortcuts::shortcut_label;
 use spanbay_desktop::state::NavModule;
 
 use super::AppShell;
-use super::sidebar_popovers::{render_running_work_popover, render_workspace_popover};
+use super::sidebar_popovers::render_workspace_popover;
 use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_row, palette,
@@ -131,20 +131,6 @@ pub fn render_sidebar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
         nav = nav.child(render_nav_item(shell, module, collapsed, cx));
     }
 
-    let work = &shell.state.running_work;
-    let active_jobs = work.agent_runs
-        + work.subagents
-        + work.flow_runs
-        + work.collection_runs
-        + work.mock_servers;
-    let work_text = if shell.state.attention.waiting_approval > 0 {
-        sh.sidebar_work_waiting(shell.state.attention.waiting_approval, active_jobs)
-    } else if active_jobs == 0 {
-        sh.sidebar_work_idle().to_owned()
-    } else {
-        sh.sidebar_work_running(active_jobs)
-    };
-
     let mut footer = v_col()
         .w_full()
         .flex_shrink_0()
@@ -154,34 +140,10 @@ pub fn render_sidebar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
         .border_t_1()
         .border_color(to_hsla(p.line.composite_over(p.canvas)));
 
-    if !collapsed {
-        footer = footer
-            .child(render_running_work_popover(
-                shell,
-                false,
-                active_jobs,
-                work_text,
-                cx,
-            ))
-            .child(div().w_full().pt(px(2.0)).child(render_nav_item(
-                shell,
-                NavModule::Settings,
-                false,
-                cx,
-            )));
-    } else {
-        footer = footer
-            .items_center()
-            .gap(px(4.0))
-            .child(render_running_work_popover(
-                shell,
-                true,
-                active_jobs,
-                work_text,
-                cx,
-            ))
-            .child(render_nav_item(shell, NavModule::Settings, true, cx));
+    if collapsed {
+        footer = footer.items_center();
     }
+    footer = footer.child(render_nav_item(shell, NavModule::Settings, collapsed, cx));
 
     v_col()
         .w(width)
@@ -220,10 +182,11 @@ fn render_nav_item(
     } else {
         0
     };
-    let live_flows = if module == NavModule::Flows {
-        shell.state.running_work.flow_runs
-    } else {
-        0
+    // Flow runs badge Flows; collection runs badge Requests, where they are started.
+    let live_jobs = match module {
+        NavModule::Flows => shell.state.running_work.flow_runs,
+        NavModule::Requests => shell.state.running_work.collection_runs,
+        _ => 0,
     };
     let prov_attn = if module == NavModule::Providers {
         shell.provider_attention_count
@@ -287,7 +250,7 @@ fn render_nav_item(
             Some(p.bad)
         } else if live_runs > 0 {
             Some(p.accent)
-        } else if live_mocks > 0 || live_flows > 0 || gw_port.is_some() {
+        } else if live_mocks > 0 || live_jobs > 0 || gw_port.is_some() {
             Some(p.ok)
         } else {
             None
@@ -366,7 +329,7 @@ fn render_nav_item(
                         .child(live_mocks.to_string()),
                 ),
         );
-    } else if live_flows > 0 {
+    } else if live_jobs > 0 {
         row = row.child(status_indicator(StatusShape::Run, cx));
     } else if prov_attn > 0 {
         row = row.child(status_indicator(StatusShape::Bad, cx));

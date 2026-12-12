@@ -76,7 +76,6 @@ pub struct AppShell {
     pub(crate) proxy_test_result: Option<ProxyTestDto>,
     pub(crate) global_context: Option<GlobalContextSnapshotDto>,
     pub(crate) provider_attention_count: usize,
-    pub(crate) running_mock_summary: Vec<(String, String, u16)>,
     pub(crate) workspace_counts: HashMap<String, (usize, usize)>,
     pub(crate) window_handle: AnyWindowHandle,
     pub(crate) allow_close: Arc<AtomicBool>,
@@ -199,7 +198,7 @@ impl AppShell {
         // 3b. Run board changes: the Runs cards, the open board modal and the chat header.
         tasks.push(Self::subscribe_board_events(cx));
 
-        // 4. Core LlmEvent stream so Gateway port, Providers health dot, and Running Work stay live.
+        // 4. Core LlmEvent stream so the Gateway port and the Providers health dot stay live.
         let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
         let _ = llm_subscribe_impl(rt.state(), llm_sink, None);
         tasks.push(subscribe_stream_into(
@@ -345,7 +344,6 @@ impl AppShell {
             proxy_test_result: None,
             global_context: None,
             provider_attention_count: 0,
-            running_mock_summary: Vec::new(),
             workspace_counts: HashMap::new(),
             window_handle: window.window_handle(),
             allow_close: Arc::new(AtomicBool::new(false)),
