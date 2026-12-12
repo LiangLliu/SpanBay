@@ -24,6 +24,91 @@ fn workspace_commands_create_and_get_workspace() {
 }
 
 #[test]
+fn seeding_creates_a_default_workspace_only_in_an_empty_database() {
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
+
+    let seeded = crate::app::workspace_seed_default_impl(&state, "Default workspace")
+        .unwrap()
+        .expect("an empty database is seeded");
+    assert_eq!(seeded.name, "Default workspace");
+    assert!(seeded.id.as_str().starts_with("ws"));
+    assert!(
+        crate::app::workspace_seed_default_impl(&state, "Default workspace")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        crate::app::workspace_list_impl(&state).unwrap(),
+        vec![seeded]
+    );
+}
+
+#[test]
+fn rename_validates_the_name_and_reports_a_missing_workspace() {
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
+    crate::app::workspace_create_impl(&state, "ws_a".into(), "A".into()).unwrap();
+
+    let renamed =
+        crate::app::workspace_rename_impl(&state, "ws_a".into(), " Payments ".into()).unwrap();
+    assert_eq!(
+        crate::app::workspace_list_impl(&state).unwrap(),
+        vec![renamed.clone()]
+    );
+    assert!(matches!(
+        crate::app::workspace_rename_impl(&state, "ws_a".into(), "   ".into()),
+        Err(spanbay_base::error::AppError::Validation { .. })
+    ));
+    assert!(matches!(
+        crate::app::workspace_rename_impl(&state, "ws_ghost".into(), "Ghost".into()),
+        Err(spanbay_base::error::AppError::NotFound { .. })
+    ));
+    assert_eq!(
+        crate::app::workspace_list_impl(&state).unwrap(),
+        vec![renamed]
+    );
+}
+
+#[test]
+fn the_last_workspace_cannot_be_deleted_but_a_synced_delete_can() {
+    let state = spanbay_app_state::AppState::open_in_memory().unwrap();
+    crate::app::workspace_create_impl(&state, "ws_a".into(), "A".into()).unwrap();
+    crate::app::environment_save_impl(
+        &state,
+        crate::app::SaveEnvironmentInput {
+            id: "env_a".into(),
+            workspace_id: "ws_a".into(),
+            name: "Dev".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let refused = crate::app::workspace_delete_impl(&state, "ws_a".into()).unwrap_err();
+    assert!(matches!(
+        refused,
+        spanbay_base::error::AppError::Validation { .. }
+    ));
+    assert_eq!(refused.message(), crate::app::LAST_WORKSPACE_MESSAGE);
+    assert_eq!(crate::app::workspace_list_impl(&state).unwrap().len(), 1);
+    assert_eq!(
+        crate::app::environment_list_impl(&state, "ws_a".into())
+            .unwrap()
+            .len(),
+        1
+    );
+    // A missing id is still NotFound, not the last-workspace refusal.
+    assert!(matches!(
+        crate::app::workspace_delete_impl(&state, "ws_ghost".into()),
+        Err(spanbay_base::error::AppError::NotFound { .. })
+    ));
+
+    crate::app::workspace_create_impl(&state, "ws_b".into(), "B".into()).unwrap();
+    crate::app::workspace_delete_impl(&state, "ws_a".into()).unwrap();
+    crate::app::workspace_delete_synced_impl(&state, "ws_b".into()).unwrap();
+    assert!(crate::app::workspace_list_impl(&state).unwrap().is_empty());
+}
+
+#[test]
 fn globals_reject_invalid_variables_without_corrupting_saved_values() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create_impl(&state, "ws_globals".into(), "Globals".into()).unwrap();
@@ -319,6 +404,7 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
     crate::app::environment_delete_impl(&state, ws(), environment.id.as_str().into()).unwrap();
     crate::app::folder_delete_impl(&state, ws(), folder.id.as_str().into()).unwrap();
     crate::app::collection_delete_impl(&state, ws(), collection.id.as_str().into()).unwrap();
+    crate::app::workspace_create_impl(&state, "ws_other".into(), "Other".into()).unwrap();
     crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap();
     assert!(matches!(
         crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap_err(),

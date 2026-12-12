@@ -71,7 +71,7 @@ pub use dialog::{
 };
 pub use feedback::{
     ToastQueue, alert_banner, copy_text, copy_with_feedback, dismissible_banner, empty_inline,
-    empty_state, empty_state_with_actions, push_toast, take_toasts,
+    empty_state, empty_state_with_actions, no_workspace_state, push_toast, take_toasts,
 };
 pub use file_prompt::{
     prompt_pick_file, prompt_pick_file_in, prompt_pick_folder, prompt_save_file,

@@ -6,12 +6,13 @@
 use spanbay_app_state::AppState;
 use spanbay_base::crypto::{hex_lower, sha256};
 use spanbay_base::error::AppError;
+use spanbay_base::id::prefixed_uuid;
 use spanbay_model::{
     Collection, CollectionId, EnvironmentVariable, Folder, FolderId, Request, RequestId, Workspace,
     WorkspaceId,
 };
 use spanbay_store::{
-    workspace,
+    agent, workspace,
     workspace::{collection_revision, globals_revision},
 };
 
@@ -110,6 +111,54 @@ pub fn workspace_create_impl(
     Ok(workspace)
 }
 
+/// Creates a workspace named `name` when there is none (a fresh data folder, or one a sync
+/// emptied), so the app always has a real workspace to act in. Returns the created workspace;
+/// `None` when one already exists. The check and the insert are one transaction.
+pub fn workspace_seed_default_impl(
+    state: &AppState,
+    name: &str,
+) -> Result<Option<Workspace>, AppError> {
+    let seeded = state.db().write(|tx| -> Result<_, AppError> {
+        if workspace::workspace_count(tx)? > 0 {
+            return Ok(None);
+        }
+        let workspace = Workspace::new(prefixed_uuid("ws"), name)?;
+        workspace::save_workspace(tx, &workspace)?;
+        Ok(Some(workspace))
+    })?;
+    if seeded.is_some() {
+        state.sync.notify_changed();
+    }
+    Ok(seeded)
+}
+
+/// Renames a workspace; `NotFound` when it does not exist, `Validation` for a blank name.
+pub fn workspace_rename_impl(
+    state: &AppState,
+    id: String,
+    name: String,
+) -> Result<Workspace, AppError> {
+    let workspace = Workspace::new(&id, &name)?;
+    if !state
+        .db()
+        .write(|tx| workspace::rename_workspace(tx, &workspace.id, &workspace.name))?
+    {
+        return Err(AppError::not_found(format!(
+            "workspace {} not found",
+            workspace.id.as_str()
+        )));
+    }
+    state.sync.notify_changed();
+    Ok(workspace)
+}
+
+/// The number of chats (top-level, not in the trash) bound to the workspace, for the delete
+/// confirmation.
+pub fn workspace_bound_chat_count_impl(state: &AppState, id: &str) -> Result<usize, AppError> {
+    let store = state.db().conn()?;
+    Ok(agent::count_bound_sessions(&store, id)?)
+}
+
 /// Lists every workspace.
 pub fn workspace_list_impl(state: &AppState) -> Result<Vec<Workspace>, AppError> {
     let store = state.db().conn()?;
@@ -124,14 +173,33 @@ pub fn workspace_touch_impl(state: &AppState, id: String) -> Result<bool, AppErr
         .write(|tx| workspace::touch_workspace(tx, &workspace_id))?)
 }
 
-/// Deletes a workspace and stops its mock servers.
-///
+/// The message of the `Validation` error refusing to delete the last workspace.
+pub const LAST_WORKSPACE_MESSAGE: &str = "cannot delete the last workspace";
+
+/// Deletes a workspace and stops its mock servers (see [`delete_workspace`]). The last workspace
+/// is refused with `Validation` ([`LAST_WORKSPACE_MESSAGE`]) and nothing is deleted.
+pub fn workspace_delete_impl(state: &AppState, id: String) -> Result<(), AppError> {
+    delete_workspace(state, &id, true)
+}
+
+/// [`workspace_delete_impl`] for a deletion a sync peer already made: the last workspace is
+/// deleted too, and the next start seeds a default one again.
+pub fn workspace_delete_synced_impl(state: &AppState, id: String) -> Result<(), AppError> {
+    delete_workspace(state, &id, false)
+}
+
 /// The ids are listed before the delete (the rows cascade away with the workspace) and the
 /// listeners are stopped only after the delete committed and the connection is returned:
 /// `MockServerManager::stop` joins a thread, and a failed delete must leave servers running.
-pub fn workspace_delete_impl(state: &AppState, id: String) -> Result<(), AppError> {
-    let workspace_id = WorkspaceId::new(&id)?;
+fn delete_workspace(state: &AppState, id: &str, keep_last: bool) -> Result<(), AppError> {
+    let workspace_id = WorkspaceId::new(id)?;
     let (deleted, server_ids) = state.db().write(|tx| -> Result<_, AppError> {
+        if keep_last
+            && workspace::workspace_count(tx)? <= 1
+            && workspace::get_workspace(tx, &workspace_id)?.is_some()
+        {
+            return Err(AppError::validation(LAST_WORKSPACE_MESSAGE));
+        }
         let server_ids: Vec<String> = workspace::list_mock_servers(tx, workspace_id.as_str())?
             .into_iter()
             .map(|server| server.id)

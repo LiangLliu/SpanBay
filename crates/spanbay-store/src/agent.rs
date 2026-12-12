@@ -41,7 +41,9 @@ pub use attachments::{
 pub use attachments::{
     link_message_attachments, set_attachment_created_at_ms, set_attachment_thumb,
 };
-pub use binding::{SpanBayBinding, session_spanbay_binding, set_session_spanbay_binding};
+pub use binding::{
+    SpanBayBinding, count_bound_sessions, session_spanbay_binding, set_session_spanbay_binding,
+};
 pub use board::{
     BoardRunIds, PendingChanges, RunExtras, SessionBoardMeta, SubagentStatusCounts, UnseenRun,
     agent_cost_since, agent_pending_changes, agent_pending_changes_batch, agent_run_extras,

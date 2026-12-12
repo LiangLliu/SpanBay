@@ -187,11 +187,13 @@ pub use workspace_read_service::{
 #[cfg(test)]
 pub(crate) use workspace_service::folder_list_impl;
 pub use workspace_service::{
-    collection_list_impl, collection_save_checked_impl, collection_save_impl, folder_revision,
-    folder_save_checked_impl, folder_save_impl, globals_get_impl, globals_save_impl,
-    request_list_impl, request_move_impl, request_revision, request_save_checked_impl,
-    request_save_impl, workspace_create_impl, workspace_delete_impl, workspace_item_counts_impl,
-    workspace_list_impl, workspace_touch_impl,
+    LAST_WORKSPACE_MESSAGE, collection_list_impl, collection_save_checked_impl,
+    collection_save_impl, folder_revision, folder_save_checked_impl, folder_save_impl,
+    globals_get_impl, globals_save_impl, request_list_impl, request_move_impl, request_revision,
+    request_save_checked_impl, request_save_impl, workspace_bound_chat_count_impl,
+    workspace_create_impl, workspace_delete_impl, workspace_delete_synced_impl,
+    workspace_item_counts_impl, workspace_list_impl, workspace_rename_impl,
+    workspace_seed_default_impl, workspace_touch_impl,
 };
 
 // Cross-module helpers the services share through `super::`.

@@ -1,14 +1,15 @@
 //! Unified empty states, inline status/warning/error banners, and dismissible flash strips.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 
 use spanbay_desktop::state::ToastKind;
 
+use super::i18n::tr;
 use super::icons::{UiIcon, icon};
-use super::primitives::{Tone, btn_icon, h_row, v_col};
+use super::primitives::{Tone, btn_icon, btn_primary, h_row, v_col};
 use super::theme::{palette, to_hsla};
 use super::widgets::{StatusShape, status_indicator};
 
@@ -72,6 +73,31 @@ pub fn empty_state_with_actions(
         box_el = box_el.child(div().pt(px(4.0)).child(act));
     }
     box_el
+}
+
+/// Page-wide state for a data folder without any workspace (design §6). "Create workspace"
+/// dispatches [`NewWorkspace`](crate::app::actions::NewWorkspace) from `focus`, a handle tracked
+/// on this element, so it bubbles up to the shell that owns the New Workspace dialog.
+#[must_use]
+pub fn no_workspace_state(focus: &FocusHandle, cx: &App) -> Div {
+    let sh = tr(cx).shell();
+    let origin = focus.clone();
+    let create = btn_primary("no-workspace-create", sh.workspace_create_short()).on_click(
+        move |_, window, cx| {
+            origin.dispatch_action(&crate::app::actions::NewWorkspace, window, cx);
+        },
+    );
+    empty_state_with_actions(
+        UiIcon::Layers,
+        sh.no_workspace_title(),
+        sh.no_workspace_desc(),
+        Some(
+            super::track_test_bounds(div().child(create), || "no-workspace-create".to_owned())
+                .into_any_element(),
+        ),
+        cx,
+    )
+    .track_focus(focus)
 }
 
 /// Compact centered empty placeholder for narrow sidebars and nested panels.

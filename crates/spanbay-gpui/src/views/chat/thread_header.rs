@@ -22,7 +22,7 @@ use crate::ui::{
 
 use super::ChatView;
 use super::reasoning::reasoning_summary;
-use super::types::ChatModal;
+use super::types::{ChatHandoff, ChatModal};
 use super::welcome::context_binding_summary;
 
 pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {
@@ -515,6 +515,23 @@ pub(super) fn render_binding_popover_with_trigger<T: Selectable + IntoElement + 
                         })),
                     );
                 }
+            } else {
+                // No workspace to bind yet: offer the shell's New Workspace dialog (D-39).
+                let (ent, pop_h) = (chat_ent.clone(), pop_cx.entity().clone());
+                m = m.child(menu_item(
+                    "chat-bind-new-workspace",
+                    UiIcon::Plus,
+                    crate::ui::tr(pop_cx).shell().workspace_create_short(),
+                    false,
+                    pop_cx,
+                    move |_, w, cx| {
+                        ent.update(cx, |this, cx| {
+                            this.pending_handoff.set(Some(ChatHandoff::NewWorkspace));
+                            cx.notify();
+                        });
+                        pop_h.update(cx, |s, cx| s.dismiss(w, cx));
+                    },
+                ));
             }
             if let Some(wid_active) = &bound_ws_id
                 && !envs.is_empty()

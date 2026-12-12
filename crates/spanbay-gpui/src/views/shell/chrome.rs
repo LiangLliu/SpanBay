@@ -264,7 +264,13 @@ pub fn render_utility_overlay(
     cx: &mut Context<AppShell>,
 ) -> Option<AnyElement> {
     if let Some(input) = &shell.new_workspace_input {
-        return Some(render_new_workspace_modal(input, window, cx));
+        let rename = shell.workspace_rename_id.is_some();
+        return Some(render_new_workspace_modal(input, rename, window, cx));
+    }
+    if let Some(confirm) = &shell.workspace_delete {
+        return Some(super::workspace_manage::render_delete_workspace_dialog(
+            confirm, window, cx,
+        ));
     }
     match shell.state.active_utility {
         Some(UtilityDialog::ImportExport) => {
@@ -274,8 +280,10 @@ pub fn render_utility_overlay(
     }
 }
 
+/// New Workspace dialog; with `rename` it renames the current workspace instead (name only).
 fn render_new_workspace_modal(
     input: &gpui_kit::Entity<crate::ui::InputState>,
+    rename: bool,
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
@@ -301,12 +309,12 @@ fn render_new_workspace_modal(
                 )
                 .child(div().w_full().min_w_0().child(text_input(input))),
         )
-        .child(
+        .children((!rename).then(|| {
             div()
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(sh.workspace_modal_desc()),
-        )
+                .child(sh.workspace_modal_desc())
+        }))
         .into_any_element();
 
     let footer = h_row()
@@ -316,18 +324,29 @@ fn render_new_workspace_modal(
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_create_workspace(cx))),
         )
         .child(
-            btn_primary("ws-create-ok", sh.workspace_create_short())
-                .disabled(name_empty)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.submit_create_workspace(cx);
-                })),
+            btn_primary(
+                "ws-create-ok",
+                if rename {
+                    sh.workspace_rename_short()
+                } else {
+                    sh.workspace_create_short()
+                },
+            )
+            .disabled(name_empty)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.submit_create_workspace(cx);
+            })),
         )
         .into_any_element();
 
     let ent = cx.entity().clone();
     modal_dialog(
         "new-workspace-dialog",
-        sh.workspace_modal_title(),
+        if rename {
+            sh.workspace_rename_title()
+        } else {
+            sh.workspace_modal_title()
+        },
         440.0,
         body,
         footer,

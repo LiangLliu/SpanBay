@@ -6,8 +6,8 @@ use spanbay_desktop::state::UtilityDialog;
 
 use crate::ui::{
     Anchor, Popover, ScrollableElement as _, UiIcon, h_row, icon_xs, menu_divider, menu_item,
-    menu_option, meta_pill, palette, popover, popover_full_trigger, popover_trigger_btn, to_hsla,
-    tr, v_col,
+    menu_item_disabled, menu_option, meta_pill, palette, popover, popover_full_trigger,
+    popover_trigger_btn, to_hsla, tr, v_col,
 };
 
 use super::AppShell;
@@ -200,6 +200,45 @@ pub fn render_workspace_popover(
             let pop_new = pop_cx.entity().clone();
             let shell_imp = shell_entity.clone();
             let pop_imp = pop_cx.entity().clone();
+            let (shell_ren, pop_ren) = (shell_entity.clone(), pop_cx.entity().clone());
+            let (shell_del, pop_del) = (shell_entity.clone(), pop_cx.entity().clone());
+            let rename_item = active_ws_id.clone().map(|id| {
+                menu_item(
+                    "ws-rename-trigger",
+                    UiIcon::Pencil,
+                    sh.workspace_rename_menu(),
+                    false,
+                    pop_cx,
+                    move |_, window, cx| {
+                        pop_ren.update(cx, |st, cx| st.dismiss(window, cx));
+                        shell_ren.update(cx, |s, cx| {
+                            s.open_rename_workspace_modal(id.clone(), window, cx);
+                        });
+                    },
+                )
+            });
+            // The last workspace cannot be deleted (core rejects it too).
+            let delete_item = match active_ws_id.clone() {
+                Some(_) if workspaces_snapshot.len() <= 1 => Some(menu_item_disabled(
+                    "ws-delete-trigger",
+                    UiIcon::Trash,
+                    sh.workspace_delete_menu(),
+                    sh.workspace_keep_one(),
+                    pop_cx,
+                )),
+                Some(id) => Some(menu_item(
+                    "ws-delete-trigger",
+                    UiIcon::Trash,
+                    sh.workspace_delete_menu(),
+                    true,
+                    pop_cx,
+                    move |_, window, cx| {
+                        pop_del.update(cx, |st, cx| st.dismiss(window, cx));
+                        shell_del.update(cx, |s, cx| s.request_delete_workspace(id.clone(), cx));
+                    },
+                )),
+                None => None,
+            };
 
             v_col()
                 .w(px(content_w))
@@ -233,6 +272,8 @@ pub fn render_workspace_popover(
                         shell_new.update(cx, |s, cx| s.open_new_workspace_modal(window, cx));
                     },
                 ))
+                .children(rename_item)
+                .children(delete_item)
                 .child(menu_item(
                     "ws-import-export",
                     UiIcon::Upload,

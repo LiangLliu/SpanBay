@@ -288,6 +288,9 @@ impl MockView {
     }
 
     pub fn open_create_server_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_id.is_none() {
+            return;
+        }
         let idx = self.servers.len() + 1;
         let first_port = settings_get_impl(runtime(cx).state()).mock.first_port;
         let used_ports: Vec<u16> = self.servers.iter().map(|s| s.port).collect();

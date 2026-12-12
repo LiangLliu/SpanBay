@@ -412,6 +412,20 @@ window.SpanBayOverlays = (() => {
         const done = byId("chat-gate-resolved");
         if (card && done) { card.hidden = true; done.hidden = false; }
       }
+      if (t.dataset.wsRename || t.dataset.wsDelete) {
+        const ws = window.PD.wsUi;
+        if (t.dataset.wsRename) {
+          const name = byId("ws-rename-name")?.value.trim();
+          if (!name) return;
+          ws.list[ws.active].name = name;
+        } else {
+          ws.list.splice(ws.active, 1);
+          ws.active = 0;
+        }
+        const cur = ws.list[ws.active];
+        document.querySelectorAll(".ws-name").forEach((el) => { el.textContent = cur.name; });
+        document.querySelectorAll(".sidebar .ws-badge").forEach((el) => { el.textContent = cur.name[0]; });
+      }
       if (t.dataset.setFullAccess) {
         const chip = byId("chat-perm-chip");
         if (chip) { chip.className = "tag tag-warn"; chip.textContent = "▲ 完全权限 ▾"; }

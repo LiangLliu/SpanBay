@@ -557,6 +557,12 @@ fn deleting_a_workspace_keeps_its_chats_with_a_dangling_binding() {
         chat.deleted_at_ms = deleted_at_ms;
         write(&store, |tx| agent::save_agent_session(tx, &chat)).unwrap();
     }
+    let mut sub = session("s_sub", 1);
+    sub.spanbay_workspace_id = Some("ws_pay".to_owned());
+    sub.parent_session_id = Some("s1".to_owned());
+    write(&store, |tx| agent::save_agent_session(tx, &sub)).unwrap();
+    // Sub-agent chats and chats in the trash are not counted.
+    assert_eq!(agent::count_bound_sessions(&store, "ws_pay").unwrap(), 2);
     assert!(write(&store, |tx| workspace::delete_workspace(tx, &pay.id)).unwrap());
     // The id stays so the UI can tell "workspace deleted" from "never bound".
     let kept = agent::get_agent_session(&store, "s1")

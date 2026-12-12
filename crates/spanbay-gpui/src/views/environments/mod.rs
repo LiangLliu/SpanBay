@@ -39,9 +39,9 @@ use spanbay_desktop::i18n::resolve_language;
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, Tone, UiIcon, alert_banner, btn_icon, btn_primary, btn_secondary,
-    dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, palette,
-    resizable_panel, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla, toolbar_strip,
-    v_col,
+    dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, no_workspace_state,
+    palette, resizable_panel, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla,
+    toolbar_strip, v_col,
 };
 use crate::views::load_state::load_error_panel;
 
@@ -402,6 +402,10 @@ impl Render for EnvironmentsView {
                 global_context::render_global_profiles_panel(self, cx)
             }
             EnvResourceTab::GlobalVault => global_context::render_global_vault_panel(self, cx),
+            // shortcut: a per-frame handle only anchors the dispatch; store one if Environments needs focus.
+            _ if self.workspace_id.is_none() => {
+                no_workspace_state(&cx.focus_handle(), cx).into_any_element()
+            }
             EnvResourceTab::Environments => self.render_environment_detail(cx),
             EnvResourceTab::Globals => {
                 tab_vars::render_variables_panel(self, VarEditTarget::WorkspaceGlobals, cx)

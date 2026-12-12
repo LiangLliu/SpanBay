@@ -39,9 +39,9 @@ use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 use crate::bridge::runtime;
 use crate::ui::{
     Anchor, InputEvent, InputState, StatusShape, Tone, badge, dismissible_banner, h_resizable,
-    h_row, menu_divider, menu_option, meta_pill, palette, popover, popover_header, progress_bar,
-    resizable_panel, select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip,
-    v_col,
+    h_row, menu_divider, menu_option, meta_pill, no_workspace_state, palette, popover,
+    popover_header, progress_bar, resizable_panel, select_pill_with_dot, status_indicator,
+    text_input, to_hsla, toolbar_strip, v_col,
 };
 use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
@@ -289,6 +289,10 @@ impl FlowsView {
 impl Render for FlowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
+        if self.workspace_id.is_none() {
+            // shortcut: a per-frame handle only anchors the dispatch; store one if Flows needs focus.
+            return no_workspace_state(&cx.focus_handle(), cx).into_any_element();
+        }
         if self.pending_sync {
             self.sync_inputs(window, cx);
         }
@@ -580,6 +584,7 @@ impl Render for FlowsView {
                     .child(resizable_panel().child(right)),
             )
             .children(modals::render_modal(self, window, cx))
+            .into_any_element()
     }
 }
 

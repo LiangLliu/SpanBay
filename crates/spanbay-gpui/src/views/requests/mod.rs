@@ -81,8 +81,8 @@ use spanbay_desktop::core::{
 use crate::bridge::runtime;
 use crate::ui::{
     EditorState, InputState, ModelPickerState, TextareaState, Tone, UiIcon, btn_primary,
-    btn_secondary, dismissible_banner, empty_state, empty_state_with_actions, h_resizable, h_row,
-    icon_xs, palette, resizable_panel, to_hsla, v_col, v_resizable,
+    btn_secondary, dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs,
+    no_workspace_state, palette, resizable_panel, to_hsla, v_col, v_resizable,
 };
 
 pub use model::{ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
@@ -409,18 +409,7 @@ impl Render for RequestsView {
         let p = palette(cx);
 
         if self.workspace_id.is_none() {
-            return empty_state(
-                UiIcon::Send,
-                crate::ui::tr(cx)
-                    .requests()
-                    .requests_no_workspace_selected(),
-                crate::ui::tr(cx)
-                    .requests()
-                    .requests_select_or_create_a_workspace(),
-                cx,
-            )
-            .track_focus(&self.focus_handle)
-            .into_any_element();
+            return no_workspace_state(&self.focus_handle, cx).into_any_element();
         }
 
         let doc_tabbar = toolbar::render_doc_tabbar(self, cx);

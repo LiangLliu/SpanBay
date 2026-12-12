@@ -100,9 +100,14 @@ pub(super) fn render_import_tab(
             cx,
         ));
 
+    // Every import lands in the active workspace; without one the import controls are disabled.
+    let no_ws = modal.workspace_id.is_none();
     let mut col = v_col()
         .w_full()
         .gap(px(10.0))
+        .children(
+            no_ws.then(|| alert_banner(Tone::Warning, u.io_import_needs_workspace(), None, cx)),
+        )
         .child(
             h_row()
                 .w_full()
@@ -113,6 +118,7 @@ pub(super) fn render_import_tab(
                 .child(
                     btn_secondary("uio-pick-file", u.io_load_file())
                         .icon(icon_xs(UiIcon::Upload))
+                        .disabled(no_ws)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.pick_import_file(window, cx);
                         })),

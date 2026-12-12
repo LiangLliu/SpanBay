@@ -27,6 +27,28 @@ fn hierarchy_entities_round_trip_list_touch_and_cascade() {
         Some(billing.clone())
     );
 
+    assert!(
+        write(&store, |tx| workspace::rename_workspace(
+            tx,
+            &identity.id,
+            "Identity"
+        ))
+        .unwrap()
+    );
+    assert_eq!(
+        workspace::get_workspace(&store, &identity.id)
+            .unwrap()
+            .map(|w| w.name),
+        Some("Identity".to_owned())
+    );
+    assert!(
+        !write(&store, |tx| workspace::rename_workspace(
+            tx,
+            &WorkspaceId::new("ws_missing").unwrap(),
+            "Ghost"
+        ))
+        .unwrap()
+    );
     assert!(write(&store, |tx| workspace::touch_workspace(tx, &identity.id)).unwrap());
     assert!(
         !write(&store, |tx| workspace::touch_workspace(

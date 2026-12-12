@@ -44,6 +44,21 @@ pub fn save_workspace(tx: &Tx<'_>, workspace: &Workspace) -> Result<(), StorageE
     Ok(())
 }
 
+/// Renames a workspace, refreshing its update timestamp; returns whether the workspace exists.
+pub fn rename_workspace(tx: &Tx<'_>, id: &WorkspaceId, name: &str) -> Result<bool, StorageError> {
+    let affected_rows = tx
+        .prepare_cached(
+            "
+            UPDATE workspaces
+            SET name = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = ?1
+            ",
+        )?
+        .execute(params![id.as_str(), name])?;
+
+    Ok(affected_rows > 0)
+}
+
 /// Stamps a workspace's last-opened time; returns whether the workspace exists.
 pub fn touch_workspace(tx: &Tx<'_>, id: &WorkspaceId) -> Result<bool, StorageError> {
     let affected_rows = tx.execute(
@@ -103,9 +118,11 @@ pub fn delete_workspace(tx: &Tx<'_>, id: &WorkspaceId) -> Result<bool, StorageEr
     Ok(affected_rows > 0)
 }
 
-#[cfg(test)]
-pub(crate) fn workspace_count(connection: &Connection) -> Result<i64, StorageError> {
-    Ok(connection.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?)
+/// The number of workspaces.
+pub fn workspace_count(connection: &Connection) -> Result<i64, StorageError> {
+    Ok(connection
+        .prepare_cached("SELECT COUNT(*) FROM workspaces")?
+        .query_row([], |row| row.get(0))?)
 }
 
 /// Deletes every secret a workspace owns: those of its environment, global and collection

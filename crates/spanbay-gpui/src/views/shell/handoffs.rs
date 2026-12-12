@@ -471,6 +471,7 @@ impl AppShell {
                 ChatHandoff::OpenBoardModal { session_id, title } => {
                     self.open_board_modal(session_id, title, cx);
                 }
+                ChatHandoff::NewWorkspace => self.open_new_workspace_modal(window, cx),
             }
         }
 

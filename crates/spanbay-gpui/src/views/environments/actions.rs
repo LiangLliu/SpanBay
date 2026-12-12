@@ -163,6 +163,9 @@ impl EnvironmentsView {
     }
 
     pub fn open_create_env_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_id.is_none() {
+            return;
+        }
         let n = self.environments.len() + 1;
         let default_name = Tr(self.lang).environments().actions_environment(n);
         self.new_env_name_input.update(cx, |s, cx| {

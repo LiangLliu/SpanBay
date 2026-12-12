@@ -36,6 +36,8 @@ gpui_kit::actions!(
         ZoomOut,
         ZoomReset,
         CloseOverlay,
+        // Unbound: dispatched by the no-workspace state, handled by the shell.
+        NewWorkspace,
         // ── B. Navigation & Modules ──
         NavBack,
         NavForward,

@@ -83,6 +83,8 @@ pub enum ChatHandoff {
         session_id: String,
         title: String,
     },
+    /// Open the shell's New Workspace dialog (binding menu without any workspace).
+    NewWorkspace,
 }
 
 /// How the last approval card was answered, shown in the dock until the next gate or turn.

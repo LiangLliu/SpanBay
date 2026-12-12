@@ -1,6 +1,6 @@
 //! Tab editor snapshotting, workspace tab-session persistence, and unresolved-variable scanning.
 
-use std::sync::{Arc, PoisonError, atomic::Ordering};
+use std::sync::{Arc, Mutex, PoisonError, atomic::Ordering};
 
 use gpui_kit::Context;
 use spanbay_desktop::core::app::{
@@ -334,6 +334,21 @@ impl RequestsView {
             },
             |this, res, cx| this.report_tab_session_result(res, cx),
         );
+    }
+
+    /// Skips every queued tab-session save of `ws_id` and returns the write lock: a workspace
+    /// delete that holds it runs after any save already in progress, never before one.
+    pub fn retire_tab_session(&mut self, ws_id: &str) -> Arc<Mutex<()>> {
+        if let Some(version) = self.tab_session_versions.get(ws_id) {
+            version.fetch_add(1, Ordering::SeqCst);
+        }
+        Arc::clone(&self.tab_session_write_lock)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn tab_session_write_lock(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.tab_session_write_lock)
     }
 
     /// Raises one error toast per failure streak so unsaved drafts never vanish silently.

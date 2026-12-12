@@ -17,6 +17,7 @@ pub mod sidebar;
 pub mod sidebar_popovers;
 mod streams;
 pub mod titlebar;
+mod workspace_manage;
 
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
@@ -70,6 +71,9 @@ pub struct AppShell {
     pub(crate) workflow_modal: Entity<WorkflowMonitorModal>,
     pub(crate) new_workspace_input: Option<Entity<InputState>>,
     pub(crate) new_workspace_sub: Option<Subscription>,
+    /// Workspace the name dialog renames; `None` while it creates a new workspace.
+    pub(crate) workspace_rename_id: Option<String>,
+    pub(crate) workspace_delete: Option<workspace_manage::WorkspaceDelete>,
     pub(crate) proxy_url_input: Entity<InputState>,
     pub(crate) proxy_testing: bool,
     pub(crate) proxy_test_result: Option<ProxyTestDto>,
@@ -243,6 +247,8 @@ impl AppShell {
             workflow_modal,
             new_workspace_input: None,
             new_workspace_sub: None,
+            workspace_rename_id: None,
+            workspace_delete: None,
             proxy_url_input,
             proxy_testing: false,
             proxy_test_result: None,

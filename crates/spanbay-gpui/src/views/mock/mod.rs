@@ -40,8 +40,8 @@ use spanbay_desktop::services::clipboard;
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, StatusShape, Tone, UiIcon, alert_banner, badge, btn_icon, btn_primary,
-    btn_secondary, dismissible_banner, h_resizable, h_row, icon_xs, meta_pill, palette,
-    resizable_panel, status_indicator, subtab_strip, tab_bar_underline, tab_item, to_hsla,
+    btn_secondary, dismissible_banner, h_resizable, h_row, icon_xs, meta_pill, no_workspace_state,
+    palette, resizable_panel, status_indicator, subtab_strip, tab_bar_underline, tab_item, to_hsla,
     toolbar_strip, v_col,
 };
 
@@ -355,6 +355,9 @@ impl Render for MockView {
                 prev.focus(window, cx);
             }
         }
+        if self.workspace_id.is_none() {
+            return no_workspace_state(&self.focus_handle, cx).into_any_element();
+        }
         if self.pending_sync {
             self.sync_inputs(window, cx);
         }
@@ -571,6 +574,6 @@ impl Render for MockView {
         if let Some(modal) = modals::render_modal(self, window, cx) {
             root = root.child(modal);
         }
-        root
+        root.into_any_element()
     }
 }

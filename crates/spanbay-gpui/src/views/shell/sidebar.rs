@@ -52,7 +52,7 @@ pub fn render_sidebar(shell: &AppShell, cx: &mut Context<AppShell>) -> impl Into
         .as_deref()
         .and_then(|id| shell.state.workspaces.iter().find(|w| w.id.as_str() == id))
         .map(|w| w.name.clone())
-        .unwrap_or_else(|| sh.workspace_default_name().to_owned());
+        .unwrap_or_else(|| sh.workspace_none_selected().to_owned());
 
     let mut top = v_col().w_full().gap(px(6.0)).pb(px(6.0)).flex_shrink_0();
     if !collapsed {

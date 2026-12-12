@@ -22,6 +22,7 @@
   "util.io.imported_col": "已导入集合（{count}个请求）",
   "util.io.imported_env": "已导入环境：{name}",
   "util.io.imported_postman": "已导入 Postman 集合（{count}个请求）",
+  "util.io.import_needs_workspace": "导入的内容放进工作区，先创建一个工作区。",
   "util.io.input_placeholder": "粘贴 cURL、Postman JSON、OpenAPI YAML/JSON、HAR、Insomnia、Bruno、Hoppscotch 或环境 JSON…",
   "util.io.load_file": "从文件载入…",
   "util.io.opened_curl_draft": "已将 cURL 打开为请求草稿",

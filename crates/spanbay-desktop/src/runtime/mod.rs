@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use spanbay_core::{
     AppLifecycleExt as _,
-    app::{AppState, StartOptions, start_chat_retention_job},
+    app::{AppState, StartOptions, start_chat_retention_job, workspace_seed_default_impl},
     error::AppError,
     logging::{LogGuard, LogLevel, init_logging, install_panic_hook, log_line},
     platform::{DataDirs, default_database_path},
@@ -98,6 +98,7 @@ impl DesktopRuntime {
         state
             .on_start()
             .map_err(|error| StartFailure::failed(failure_message(Some(&path), error.message())))?;
+        seed_default_workspace(&state);
         Self::from_parts(
             state,
             Some(dirs),
@@ -115,6 +116,7 @@ impl DesktopRuntime {
         state
             .on_start()
             .map_err(|error| StartFailure::failed(failure_message(Some(path), error.message())))?;
+        seed_default_workspace(&state);
         Self::from_parts(
             state,
             Some(dirs),
@@ -329,6 +331,23 @@ impl Drop for DesktopRuntime {
     }
 }
 
+/// Gives a data folder without workspaces (first launch, or a sync deleted them all) a real one,
+/// named in the UI language. A failure is logged and does not stop startup.
+fn seed_default_workspace(state: &AppState) {
+    let language = crate::i18n::resolve_language(state.settings().general.language);
+    let name = crate::i18n::tr(language).shell().workspace_default_name();
+    if let Err(error) = workspace_seed_default_impl(state, name) {
+        log_line(
+            LogLevel::Warn,
+            "startup",
+            &format!(
+                "could not create the default workspace: {}",
+                error.message()
+            ),
+        );
+    }
+}
+
 fn start_logging(dirs: &DataDirs) {
     match init_logging(dirs) {
         Ok(guard) => {
@@ -456,6 +475,53 @@ mod tests {
         }));
         runtime.shutdown_blocking();
         assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_file_database_always_opens_with_at_least_one_workspace() {
+        use spanbay_core::app::{
+            workspace_create_impl, workspace_delete_impl, workspace_delete_synced_impl,
+            workspace_list_impl,
+        };
+
+        let dir = std::env::temp_dir().join(format!("spanbay-desktop-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("spanbay.sqlite3");
+        let list = |runtime: &DesktopRuntime| workspace_list_impl(runtime.state()).expect("list");
+
+        let runtime = DesktopRuntime::open_at(&path).expect("runtime opens");
+        let seeded = list(&runtime);
+        let language = crate::i18n::resolve_language(runtime.state().settings().general.language);
+        assert_eq!(seeded.len(), 1);
+        assert_eq!(
+            seeded[0].name,
+            crate::i18n::tr(language).shell().workspace_default_name()
+        );
+        let only = seeded[0].id.as_str().to_owned();
+        assert!(matches!(
+            workspace_delete_impl(runtime.state(), only.clone()),
+            Err(AppError::Validation { .. })
+        ));
+        workspace_create_impl(runtime.state(), "ws_second".into(), "Second".into())
+            .expect("create");
+        workspace_delete_impl(runtime.state(), only).expect("delete one of two");
+        runtime.shutdown_blocking();
+        drop(runtime);
+
+        let runtime = DesktopRuntime::open_at(&path).expect("runtime reopens");
+        let kept = list(&runtime);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id.as_str(), "ws_second");
+        workspace_delete_synced_impl(runtime.state(), "ws_second".into()).expect("synced delete");
+        assert!(list(&runtime).is_empty());
+        runtime.shutdown_blocking();
+        drop(runtime);
+
+        let runtime = DesktopRuntime::open_at(&path).expect("runtime reopens");
+        assert_eq!(list(&runtime).len(), 1);
+        runtime.shutdown_blocking();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

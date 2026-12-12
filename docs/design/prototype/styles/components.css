@@ -261,7 +261,13 @@
 html[data-ls="stale"] .ls-block[data-ls-show="stale"],
 html[data-ls="empty"] .ls-block[data-ls-show="empty"],
 html[data-ls="filtered"] .ls-block[data-ls-show="filtered"],
-html[data-ls="error"] .ls-block[data-ls-show="error"] { display: flex; }
+html[data-ls="error"] .ls-block[data-ls-show="error"],
+html[data-ls="no-ws"] .ls-block[data-ls-show="no-ws"] { display: flex; }
+html[data-ls="no-ws"] .ls-nows > :not(.ls-block),
+html[data-ls="no-ws"] .ls-ws-part { display: none !important; }
+.ls-nows-only { display: none; }
+html[data-ls="no-ws"] .ls-nows-only { display: inline-flex; }
+.ls-nows > .ls-block { flex: 1; min-height: 0; }
 html[data-ls="loading"] .ls-host > :not(.pane-head):not(.ls-block),
 html[data-ls="error"] .ls-host > :not(.pane-head):not(.ls-block),
 html[data-ls="empty"] .ls-host > :not(.pane-head):not(.ls-block),

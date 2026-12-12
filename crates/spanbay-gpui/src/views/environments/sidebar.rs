@@ -58,9 +58,10 @@ pub fn render_env_sidebar(
         )
         .into_any_element();
 
+    // Without a workspace only the app-global part stays: no workspace "New" / "Import".
     let header = pane_header(
         ev.sidebar_environments(),
-        Some(actions),
+        view.workspace_id.is_some().then_some(actions),
         Some(search_input(&view.env_search_input, cx).into_any_element()),
         cx,
     );
@@ -197,6 +198,20 @@ pub fn render_env_sidebar(
     }
     list = list.child(vault_row);
 
+    if view.workspace_id.is_some() {
+        list = render_workspace_sections(view, list, filtered, cx);
+    }
+    render_sidebar_frame(view, header, list, cx)
+}
+
+fn render_workspace_sections(
+    view: &EnvironmentsView,
+    mut list: gpui_kit::Div,
+    filtered: Vec<&spanbay_desktop::core::app::EnvironmentDto>,
+    cx: &mut Context<EnvironmentsView>,
+) -> gpui_kit::Div {
+    let p = palette(cx);
+    let ev = Tr(view.lang).environments();
     // === Section 2: Current Workspace Environments ===
     list = list
         .child(
@@ -367,6 +382,17 @@ pub fn render_env_sidebar(
         );
     }
 
+    list
+}
+
+fn render_sidebar_frame(
+    view: &EnvironmentsView,
+    header: gpui_kit::Div,
+    list: gpui_kit::Div,
+    cx: &mut Context<EnvironmentsView>,
+) -> AnyElement {
+    let p = palette(cx);
+    let ev = Tr(view.lang).environments();
     let footer = pane_footer(
         div()
             .text_size(px(11.0))

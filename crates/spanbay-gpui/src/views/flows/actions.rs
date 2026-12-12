@@ -137,6 +137,9 @@ impl FlowsView {
     }
 
     pub fn open_create_flow_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace_id.is_none() {
+            return;
+        }
         self.new_flow_name_input.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);

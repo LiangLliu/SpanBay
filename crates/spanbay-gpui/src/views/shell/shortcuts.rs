@@ -13,10 +13,10 @@ use super::AppShell;
 use crate::app::actions::{
     CloseOverlay, CloseTab, CopyAsCurl, CycleChatMode, CycleTranscriptDensity, DuplicateItem,
     FindInView, FocusComposer, FocusUrl, HideWindow, Nav1, Nav2, Nav3, Nav4, Nav5, Nav6, Nav7,
-    Nav8, Nav9, NavBack, NavForward, NavUsage, NewItem, NewTab, NextTab, OpenCommandPalette,
-    OpenSettings, PrevTab, QuitApp, RenameItem, RunPrimary, SaveActive, SaveAs, StopActive,
-    ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay, ToggleSidebar,
-    ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, current_shortcut_os,
+    Nav8, Nav9, NavBack, NavForward, NavUsage, NewItem, NewTab, NewWorkspace, NextTab,
+    OpenCommandPalette, OpenSettings, PrevTab, QuitApp, RenameItem, RunPrimary, SaveActive, SaveAs,
+    StopActive, ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay,
+    ToggleSidebar, ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, current_shortcut_os,
 };
 use crate::ui::{WindowExt as _, sync_window_scale};
 const UI_FONT_MIN: u8 = 10;
@@ -53,6 +53,9 @@ impl AppShell {
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
                 this.handle_close_overlay(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewWorkspace, window, cx| {
+                this.open_new_workspace_modal(window, cx);
             }))
             .on_action(cx.listener(|_, _: &HideWindow, _, cx| cx.hide()))
             .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
@@ -94,6 +97,7 @@ impl AppShell {
                     || this.workflow_modal.read(cx).is_open()
                     || this.state.active_utility.is_some()
                     || this.new_workspace_input.is_some()
+                    || this.workspace_delete.is_some()
                     || w.has_active_sheet(cx)
                 {
                     return;

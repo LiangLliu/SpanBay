@@ -4377,6 +4377,234 @@ mod gpui_integration {
     }
 
     #[gpui_kit::test]
+    fn no_workspace_blocks_create_and_empty_state_opens_new_workspace_dialog(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::Modifiers;
+
+        cx.background_executor.allow_parking();
+        // In-memory runtimes are not seeded with a default workspace.
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let (host, rx) = GpuiHostWindow::pair();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+
+        for module in [NavModule::Mock, NavModule::Flows, NavModule::Environments] {
+            visual.update(|window, cx| {
+                shell.update(cx, |s, cx| s.navigate(module, cx));
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            let modules = &shell.read(cx).modules;
+            let (mock, flows, envs) = (
+                modules.mock.clone().expect("mock mounted"),
+                modules.flows.clone().expect("flows mounted"),
+                modules.environments.clone().expect("environments mounted"),
+            );
+            assert!(!mock.update(cx, |m, cx| m.handle_new_shortcut(window, cx)));
+            mock.update(cx, |m, cx| m.open_create_server_modal(window, cx));
+            assert!(mock.read(cx).active_modal.is_none());
+            assert!(!flows.update(cx, |f, cx| f.handle_new_shortcut(window, cx)));
+            flows.update(cx, |f, cx| f.open_create_flow_modal(window, cx));
+            assert!(flows.read(cx).active_modal.is_none());
+            assert!(!envs.update(cx, |e, cx| e.handle_new_shortcut(window, cx)));
+            envs.update(cx, |e, cx| e.open_create_env_modal(window, cx));
+            assert!(envs.read(cx).active_modal.is_none());
+        });
+
+        // "Create workspace" inside a module bubbles NewWorkspace up to the shell, both from a
+        // module with its own focus handle (Mock) and one anchored per frame (Flows).
+        for module in [NavModule::Mock, NavModule::Flows] {
+            visual.update(|window, cx| {
+                shell.update(cx, |s, cx| {
+                    s.cancel_create_workspace(cx);
+                    s.navigate(module, cx);
+                });
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let at = test_bounds(visual, "no-workspace-create")
+                .expect("no-workspace state drawn")
+                .center();
+            visual.simulate_click(at, Modifiers::none());
+            visual.run_until_parked();
+            visual.update(|_, cx| {
+                let s = shell.read(cx);
+                assert!(
+                    s.new_workspace_input.is_some(),
+                    "{module:?} opens New Workspace"
+                );
+                assert!(s.workspace_rename_id.is_none());
+            });
+        }
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn workspace_rename_and_delete_lifecycle(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::{tab_session_load, workspace_list_impl};
+        use spanbay_desktop::state::ToastKind;
+
+        use crate::views::requests::NewRequestKind;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        workspace_create_impl(rt.state(), "ws-a".into(), "Alpha".into()).expect("ws a");
+        workspace_create_impl(rt.state(), "ws-b".into(), "Beta".into()).expect("ws b");
+        let settings = settings_get_impl(rt.state());
+        let (host, rx) = GpuiHostWindow::pair();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+        visual.run_until_parked();
+        let wait_for = |visual: &mut gpui_kit::VisualTestContext,
+                        done: &dyn Fn(&AppShell) -> bool| {
+            for _ in 0..200 {
+                visual.run_until_parked();
+                if visual.update(|_, cx| done(shell.read(cx))) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+
+        // Rename the current workspace through the name dialog.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.switch_workspace("ws-a".into(), cx);
+                s.open_rename_workspace_modal("ws-a".into(), window, cx);
+            });
+            let input = shell.read(cx).new_workspace_input.clone().expect("dialog");
+            assert_eq!(input.read(cx).value().as_ref(), "Alpha", "prefilled");
+            input.update(cx, |st, cx| st.set_value("Payments", window, cx));
+            assert!(shell.update(cx, |s, cx| s.submit_create_workspace(cx)));
+        });
+        assert!(wait_for(visual, &|s| s.state.workspaces.iter().any(|w| w
+            .id
+            .as_str()
+            == "ws-a"
+            && w.name == "Payments")));
+        assert_eq!(
+            workspace_list_impl(rt.state()).expect("list").len(),
+            2,
+            "rename does not create a workspace"
+        );
+
+        // An open request tab in the doomed workspace: switching away queues a background save
+        // of its tab session, which must not run against the deleted workspace.
+        let session_lock = visual.update(|window, cx| {
+            shell.update(cx, |s, cx| s.navigate(NavModule::Requests, cx));
+            let requests = shell
+                .read(cx)
+                .modules
+                .requests
+                .clone()
+                .expect("requests mounted");
+            requests.update(cx, |r, cx| {
+                r.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
+            });
+            assert!(!requests.read(cx).tabs.is_empty(), "request tab open");
+            window.refresh();
+            window.draw(cx).clear(cx);
+            requests.read(cx).tab_session_write_lock()
+        });
+        visual.run_until_parked();
+
+        // Deleting the current workspace switches to the other one and removes it.
+        visual.update(|_, cx| {
+            shell.update(cx, |s, cx| s.request_delete_workspace("ws-a".into(), cx));
+        });
+        assert!(wait_for(visual, &|s| s.workspace_delete.is_some()));
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .workspace_delete
+                    .as_ref()
+                    .map(|d| d.name.as_str()),
+                Some("Payments")
+            );
+        });
+        // Hold the session write lock so the switch's save is still pending when the delete is
+        // issued: the delete must neither overtake it nor let it write to the deleted workspace.
+        let held = session_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        visual.update(|_, cx| {
+            shell.update(cx, |s, cx| s.confirm_delete_workspace(cx));
+            assert_eq!(
+                shell.read(cx).state.active_workspace_id.as_deref(),
+                Some("ws-b")
+            );
+        });
+        for _ in 0..10 {
+            visual.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(held);
+        assert!(wait_for(visual, &|s| s.state.workspaces.len() == 1));
+        let remaining = workspace_list_impl(rt.state()).expect("list");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id.as_str(), "ws-b");
+        for _ in 0..20 {
+            visual.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|_, cx| {
+            let pending = crate::ui::take_toasts(cx);
+            let s = shell.read(cx);
+            assert!(
+                !pending.iter().any(|(kind, _)| *kind == ToastKind::Error)
+                    && !s.state.toasts.iter().any(|t| t.kind == ToastKind::Error),
+                "deleting a workspace with open tabs raises no error: {pending:?}"
+            );
+        });
+        assert!(
+            tab_session_load(rt.state(), "ws-a")
+                .expect("load")
+                .is_none(),
+            "no tab session left for the deleted workspace"
+        );
+
+        // The last workspace cannot be deleted.
+        visual.update(|_, cx| {
+            shell.update(cx, |s, cx| s.request_delete_workspace("ws-b".into(), cx));
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| assert!(shell.read(cx).workspace_delete.is_none()));
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
     fn add_provider_sniff_modal_dialog_lifecycle(cx: &mut TestAppContext) {
         use crate::views::providers::ProvidersView;
 
@@ -5481,6 +5709,8 @@ mod gpui_integration {
                 s2.position = 1;
                 flow.steps = vec![s1, s2];
                 v.draft = Some(flow);
+                // Without a workspace Flows shows only the no-workspace page.
+                v.workspace_id = Some("ws-flow-drag".to_owned());
                 v.view_mode = FlowViewMode::Graph;
                 v.selected_step_id = None;
                 v.inspector_open = false;

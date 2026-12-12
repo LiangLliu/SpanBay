@@ -5,6 +5,10 @@
  *   empty    — read succeeded, nothing there: one sentence and the next step.
  *   filtered — no match for the filter: the query restated and "清除筛选".
  *   stale    — a refresh failed over data still shown: "数据可能已过期 · 重试" banner, data kept.
+ *   no-ws    — no workspace at all (sync removed all, or the startup default failed): Requests,
+ *              Mock, Flows and History show one page-wide empty state with "创建工作区";
+ *              Environments only replaces the workspace part (app globals stay); the sidebar pill
+ *              reads "未选择工作区" and the chat header offers "创建工作区" instead of the binding.
  * Blocks are generated here so the module markup stays the happy path. */
 window.PD = window.PD || {};
 
@@ -71,13 +75,49 @@ window.PD = window.PD || {};
     );
   }
 
+  const NO_WS = `<div class="ls-center"><b>还没有工作区</b><span class="text-muted">请求、Mock、流程、环境与历史都放在工作区里。先创建一个工作区再开始。</span><div class="row-center" style="gap:8px"><button class="btn btn-sm btn-primary" data-modal="new-workspace">创建工作区</button></div></div>`;
+
+  function injectNoWorkspace() {
+    ["requests", "mock", "flows", "history"].forEach((id) => {
+      const section = document.querySelector(`section[data-module="${id}"]`);
+      if (!section) return;
+      section.classList.add("ls-nows");
+      section.insertAdjacentHTML("afterbegin", block("no-ws", NO_WS));
+    });
+    const env = document.querySelector('section[data-module="environments"]');
+    const envPane = env?.querySelector(".pane");
+    envPane?.querySelector(".pane-head .btn")?.classList.add("ls-ws-part");
+    let inWs = false;
+    envPane?.querySelectorAll(".pane-body > *").forEach((el) => {
+      if (el.classList.contains("list-group-head") && el.textContent.includes("当前工作区")) inWs = true;
+      if (inWs) el.classList.add("ls-ws-part");
+    });
+    const envWork = env?.querySelector(".work");
+    if (envWork) {
+      envWork.classList.add("ls-nows");
+      envWork.insertAdjacentHTML("afterbegin", block("no-ws", NO_WS));
+    }
+    const chip = document.querySelector('[data-popover="chat-ws"]');
+    if (chip) {
+      chip.classList.add("ls-ws-part");
+      chip.insertAdjacentHTML("afterend", `<button class="tag ls-nows-only" data-modal="new-workspace">+ 创建工作区</button>`);
+    }
+  }
+
+  let wsName = null;
   function setState(state) {
     document.documentElement.dataset.ls = state;
+    const pill = document.querySelector(".sidebar .ws-name");
+    if (pill) {
+      if (state === "no-ws") { wsName ??= pill.textContent; pill.textContent = "未选择工作区"; }
+      else if (wsName !== null) { pill.textContent = wsName; wsName = null; }
+    }
     document.querySelectorAll("[data-ls-set]").forEach((b) => b.classList.toggle("active", b.dataset.lsSet === state));
   }
 
   function init() {
     Object.entries(MODULES).forEach(([id, m]) => inject(id, m));
+    injectNoWorkspace();
     PD.swapIcons?.();
     setState("ok");
     document.addEventListener("click", (e) => {

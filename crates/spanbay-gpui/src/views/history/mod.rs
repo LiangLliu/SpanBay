@@ -28,8 +28,8 @@ use spanbay_desktop::i18n::resolve_language;
 use crate::bridge::runtime;
 use crate::ui::{
     DialogFocus, Disableable as _, InputEvent, InputState, PayloadViewer, Tone, alert_banner,
-    btn_danger, btn_secondary, h_resizable, h_row, palette, resizable_panel, to_hsla,
-    toned_modal_dialog, v_col,
+    btn_danger, btn_secondary, h_resizable, h_row, no_workspace_state, palette, resizable_panel,
+    to_hsla, toned_modal_dialog, v_col,
 };
 
 use state::{HistoryDetailTab, HistoryModal};
@@ -179,6 +179,10 @@ impl HistoryView {
 impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
+        if self.workspace_id.is_none() {
+            // shortcut: a per-frame handle only anchors the dispatch; store one if History needs focus.
+            return no_workspace_state(&cx.focus_handle(), cx).into_any_element();
+        }
         if let Some(entry) = self.active_entry() {
             let len = entry.response_body_preview.len();
             let shown = self
@@ -277,7 +281,7 @@ impl Render for HistoryView {
             ));
         }
 
-        root
+        root.into_any_element()
     }
 }
 

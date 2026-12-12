@@ -22,6 +22,7 @@
   "util.io.imported_col": "Imported collection ({count} requests)",
   "util.io.imported_env": "Imported environment: {name}",
   "util.io.imported_postman": "Imported Postman collection ({count} requests)",
+  "util.io.import_needs_workspace": "Imports go into a workspace. Create a workspace first.",
   "util.io.input_placeholder": "Paste cURL, Postman JSON, OpenAPI YAML/JSON, HAR, Insomnia, Bruno, Hoppscotch, or Environment JSON…",
   "util.io.load_file": "Load File…",
   "util.io.opened_curl_draft": "Opened cURL as a request draft",

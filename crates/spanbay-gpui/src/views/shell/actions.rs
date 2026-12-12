@@ -195,12 +195,44 @@ impl AppShell {
 
     /// Opens the full-window New Workspace modal dialog and focuses its name field.
     pub fn open_new_workspace_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_workspace_name_modal(None, window, cx);
+    }
+
+    /// Opens the same dialog to rename workspace `id`, prefilled with its current name.
+    pub fn open_rename_workspace_modal(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_workspace_name_modal(Some(id), window, cx);
+    }
+
+    fn open_workspace_name_modal(
+        &mut self,
+        rename: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_module_popovers(cx);
         self.state.palette_open = false;
         self.state.active_utility = None;
+        let current = rename.as_deref().and_then(|id| {
+            self.state
+                .workspaces
+                .iter()
+                .find(|w| w.id.as_str() == id)
+                .map(|w| w.name.clone())
+        });
         let placeholder = tr(cx).shell().workspace_new_placeholder();
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        input.update(cx, |s, cx| s.focus_handle(cx).focus(window, cx));
+        input.update(cx, |s, cx| {
+            if let Some(name) = current {
+                s.set_value(name, window, cx);
+                s.select_all(window, cx);
+            }
+            s.focus_handle(cx).focus(window, cx);
+        });
         let sub = cx.subscribe_in(
             &input,
             window,
@@ -214,6 +246,7 @@ impl AppShell {
         );
         self.new_workspace_input = Some(input);
         self.new_workspace_sub = Some(sub);
+        self.workspace_rename_id = rename;
         cx.notify();
     }
 
@@ -233,6 +266,11 @@ impl AppShell {
         }
         self.new_workspace_input = None;
         self.new_workspace_sub = None;
+        if let Some(id) = self.workspace_rename_id.take() {
+            self.submit_rename_workspace(id, name, cx);
+            cx.notify();
+            return true;
+        }
         let id = format!("ws-{}", spanbay_desktop::core::time::now_ms());
         self.run_blocking(
             cx,
@@ -392,6 +430,9 @@ impl AppShell {
         }
         if self.new_workspace_input.is_some() {
             self.cancel_create_workspace(cx);
+            return;
+        }
+        if self.dismiss_delete_workspace(cx) {
             return;
         }
         if self.state.active_utility.take().is_some() {

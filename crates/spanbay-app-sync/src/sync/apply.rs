@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use spanbay_app::app::{
     DeletedKind, delete_discarding, ensure_workspace_exists, environment_delete_discarding_secrets,
     first_free_environment_name, first_issue_error, flow_delete_impl, mock_server_delete_impl,
-    notify_environments_changed, validate_flow, validate_mock_server, workspace_delete_impl,
+    notify_environments_changed, validate_flow, validate_mock_server, workspace_delete_synced_impl,
 };
 use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
 use spanbay_app_llm::import_policy::{
@@ -722,7 +722,7 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
             spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
-        SyncKind::Workspace => done(workspace_delete_impl(state, local.key.clone())),
+        SyncKind::Workspace => done(workspace_delete_synced_impl(state, local.key.clone())),
         SyncKind::Collection => done(delete_discarding(
             state,
             &workspace,

@@ -52,8 +52,8 @@ pub use hierarchy::{
     collection_workspace_id, delete_collection, delete_folder, delete_workspace,
     folder_request_links, get_collection, get_folder, get_workspace, import_ids_occupied,
     list_collections, list_folders, list_request_sidebar_rows, list_workspace_folders,
-    list_workspaces, relink_request_folder, save_collection, save_folder, save_imported_collection,
-    save_script_state, save_workspace, touch_workspace,
+    list_workspaces, relink_request_folder, rename_workspace, save_collection, save_folder,
+    save_imported_collection, save_script_state, save_workspace, touch_workspace, workspace_count,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use history::list_execution_history;

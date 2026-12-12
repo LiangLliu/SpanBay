@@ -42,13 +42,26 @@ window.PD.POPOVER_TEMPLATES = {
         </div>
       </div>`;
   },
-  workspace: () => `
+  // Rename / delete act on the current workspace; the last workspace cannot be deleted.
+  workspace: () => {
+    const ws = window.PD.wsUi;
+    const rows = ws.list.map((w, i) => i === ws.active
+      ? `<button class="pop-opt active" data-pop-toast="当前工作区：${w.name}"><span class="ws-badge" style="width:18px;height:18px;font-size:10px">${w.name[0]}</span><div class="pop-opt-col"><span>${w.name}</span><span class="pop-opt-sub">${w.sub}</span></div><span>✓</span></button>`
+      : `<button class="pop-opt" data-modal="switch-workspace"><span class="ws-badge" style="width:18px;height:18px;font-size:10px;background:var(--accent)">${w.name[0]}</span><div class="pop-opt-col"><span>${w.name}</span><span class="pop-opt-sub">${w.sub}</span></div></button>`).join("");
+    const last = ws.list.length <= 1;
+    // Unsaved changes or running flow/collection runs hold back deleting the current workspace.
+    const del = window.PD?.flowUi?.running
+      ? `data-toast="先停止运行中的流程与集合运行，并保存或放弃未保存的更改，再删除当前工作区" data-toast-tone="warn"`
+      : `data-modal="delete-workspace"`;
+    return `
     <div class="pop-head"><span>切换工作区</span><span class="tag">本地存储</span></div>
-    <button class="pop-opt active" data-pop-toast="当前工作区：Billing platform"><span class="ws-badge" style="width:18px;height:18px;font-size:10px">B</span><div class="pop-opt-col"><span>Billing platform</span><span class="pop-opt-sub">17 个请求 · 3 个环境 · 仅本机</span></div><span>✓</span></button>
-    <button class="pop-opt" data-modal="switch-workspace"><span class="ws-badge" style="width:18px;height:18px;font-size:10px;background:var(--accent)">I</span><div class="pop-opt-col"><span>Internal Gateway</span><span class="pop-opt-sub">9 个请求 · 2 个环境 · 文件夹同步</span></div></button>
+    ${rows}
     <div class="pop-sep"></div>
     <button class="pop-opt" data-modal="new-workspace">+ 新建工作区…</button>
-    <button class="pop-opt" data-modal="import-export">导入 / 导出工作区…</button>`,
+    <button class="pop-opt" data-modal="rename-workspace">重命名工作区…</button>
+    <button class="pop-opt" ${del}${last ? ` disabled title="至少保留一个工作区"` : ""}><div class="pop-opt-col"><span>删除工作区…</span>${last ? `<span class="pop-opt-sub">至少保留一个工作区</span>` : ""}</div></button>
+    <button class="pop-opt" data-modal="import-export">导入 / 导出工作区…</button>`;
+  },
   method: () => ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"].map((m) =>
     `<button class="pop-opt" data-pick-method="${m}"><span class="m-${m.toLowerCase()}" style="width:52px">${m}</span><span class="text-muted">${m === "GET" ? "读取资源" : m === "POST" ? "创建/提交" : m === "PUT" ? "全量替换" : m === "PATCH" ? "局部更新" : m === "DELETE" ? "删除资源" : m === "TRACE" ? "回显请求" : "元信息/预检"}</span></button>`
   ).join(""),
@@ -222,7 +235,16 @@ window.PD.POPOVER_TEMPLATES = {
   },
 };
 
+window.PD.wsUi = window.PD.wsUi || {
+  active: 0,
+  list: [
+    { name: "Billing platform", sub: "17 个请求 · 3 个环境 · 仅本机", reqs: 17, mocks: 2, chats: 3 },
+    { name: "Internal Gateway", sub: "9 个请求 · 2 个环境 · 文件夹同步", reqs: 9, mocks: 1, chats: 0 },
+  ],
+};
+
 window.PD.renderDialogSpec = (id, state) => {
+  const curWs = window.PD.wsUi.list[window.PD.wsUi.active] || window.PD.wsUi.list[0];
   const {
     sniffStep,
     sniffName = "relay.acme.dev",
@@ -303,6 +325,21 @@ window.PD.renderDialogSpec = (id, state) => {
         <div class="field-col"><span class="field-label">工作区名称</span><div class="input-box"><input placeholder="例如：Payments API" /></div></div>
         <p class="set-row-desc">工作区隔离集合、环境、Mock 与流程；AI 服务商、网关与对话在所有工作区之间共用。</p>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-dialog-done="已创建新工作区">创建工作区</button>`,
+    },
+    "rename-workspace": {
+      title: "重命名工作区",
+      body: `
+        <div class="field-col"><span class="field-label">工作区名称</span><div class="input-box"><input id="ws-rename-name" value="${escAttr(curWs.name)}" /></div></div>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-primary" data-ws-rename="1" data-dialog-done="已重命名工作区">重命名</button>`,
+    },
+    "delete-workspace": {
+      size: "sm", tone: "danger",
+      title: "删除工作区？",
+      body: `
+        <p>删除「<b>${curWs.name}</b>」会一并删除其中的 ${curWs.reqs} 个请求、${curWs.mocks} 个 Mock 服务，以及集合、环境、流程、历史、Cookie 与证书。</p>
+        <p>${curWs.chats} 个对话会解除与它的绑定，对话本身保留。</p>
+        <p class="text-bad fw-600">删除不能撤销。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-ws-delete="1" data-dialog-done="已删除工作区" data-toast-tone="warn">删除工作区</button>`,
     },
     "import-export": {
       size: "lg",

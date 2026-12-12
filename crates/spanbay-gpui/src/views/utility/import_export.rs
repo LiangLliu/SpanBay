@@ -21,9 +21,9 @@ use spanbay_desktop::core::model::Request;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    CodeLanguage, EditorState, ScrollableElement as _, Tone, badge, btn_primary, btn_secondary,
-    h_row, modal_dialog, new_code_editor_state, palette, tab_bar_segmented, tab_item, to_hsla, tr,
-    v_col,
+    CodeLanguage, Disableable as _, EditorState, ScrollableElement as _, Tone, badge, btn_primary,
+    btn_secondary, h_row, modal_dialog, new_code_editor_state, palette, tab_bar_segmented,
+    tab_item, to_hsla, tr, v_col,
 };
 
 use super::import_export_tabs::{render_export_tab, render_import_tab};
@@ -304,13 +304,16 @@ impl Render for ImportExportModal {
             })),
         );
         if self.io_tab == IoTab::Import {
+            let no_ws = self.workspace_id.is_none();
             footer_right = footer_right
                 .child(
                     btn_secondary("uio-preview", u.io_preview_btn())
+                        .disabled(no_ws)
                         .on_click(cx.listener(|this, _, _, cx| this.run_io_preview(cx))),
                 )
                 .child(
                     btn_primary("uio-commit", u.io_commit_btn())
+                        .disabled(no_ws)
                         .on_click(cx.listener(|this, _, _, cx| this.run_io_import(cx))),
                 );
         }

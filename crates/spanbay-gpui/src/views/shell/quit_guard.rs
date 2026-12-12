@@ -57,7 +57,7 @@ pub struct QuitConfirmState {
 impl QuitConfirmState {
     /// Guards workspace switch `switch` (or a quit, for `None`). Agent instructions are global
     /// settings: switching workspace does not touch them, so they are no blocker of a switch.
-    fn guarding(mut self, switch: Option<WorkspaceSwitch>) -> Self {
+    pub(super) fn guarding(mut self, switch: Option<WorkspaceSwitch>) -> Self {
         if switch.is_some() {
             self.unsaved_items
                 .retain(|item| !matches!(item, UnsavedItem::AgentInstructions));
