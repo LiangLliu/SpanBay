@@ -119,15 +119,11 @@ impl ModuleHost {
                 .history
                 .as_ref()
                 .is_some_and(|v| v.update(cx, |h, cx| h.handle_find_shortcut(window, cx))),
-            NavModule::Runs => self
-                .runs
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |r, cx| r.handle_find_shortcut(window, cx))),
             NavModule::Usage => self
                 .usage
                 .as_ref()
                 .is_some_and(|v| v.update(cx, |u, cx| u.handle_find_shortcut(window, cx))),
-            NavModule::Settings => false,
+            NavModule::Runs | NavModule::Settings => false,
         }
     }
 

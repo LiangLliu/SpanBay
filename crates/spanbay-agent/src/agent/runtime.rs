@@ -20,6 +20,9 @@ use spanbay_store::{Tx, agent};
 
 use super::approvals::Approvals;
 use super::attention::AgentAttention;
+use spanbay_model::agent::board::BoardMode;
+
+use super::dto::BoardEvent;
 use super::gate::{GateKind, GateWatch, HumanGate};
 use super::mcp::McpManager;
 use super::registry::{ActiveRun, RunRegistry};
@@ -29,6 +32,8 @@ use super::tools::{ProcessRegistry, ReadHashes};
 const ATTENTION_SUBSCRIBERS: usize = 16;
 /// Attention snapshots the hub replays.
 const ATTENTION_REPLAY: usize = 64;
+/// Board events kept for a late subscriber.
+const BOARD_REPLAY: usize = 256;
 
 /// The MCP tool names the Tools page has shown (what marks an MCP tool "new").
 #[derive(Default)]
@@ -69,6 +74,22 @@ impl FolderWriteLocks {
     }
 }
 
+/// The in-memory part of one chat's running board: its root run (the board's top-level slot,
+/// cost tree and cancellation) and the node runs it has dispatched. The scheduler
+/// (`app::agent_service::board_scheduler`) owns the logic; the store owns the board.
+pub struct LiveBoard {
+    /// The board this belongs to; a replaced board's live part is dropped.
+    pub board_id: String,
+    /// The board's root run: parent of every node run.
+    pub root: Arc<ActiveRun>,
+    /// Whether the root holds its top-level slot (nodes dispatch only then).
+    pub has_slot: bool,
+    /// Running nodes by board task id; `None` while the node's run is being created.
+    pub nodes: HashMap<String, Option<Arc<ActiveRun>>>,
+    /// Whether a running node waits for the user (the board shows `attention`).
+    pub attention: bool,
+}
+
 /// Everything the agent use-cases share between calls.
 pub struct AgentRuntime {
     /// Live MCP server connections.
@@ -87,11 +108,17 @@ pub struct AgentRuntime {
     pub write_locks: FolderWriteLocks,
     /// What needs the user across every chat; one snapshot per change.
     pub attention_hub: EventHub<AgentAttention>,
+    /// Changes to the chats' run boards, with replay for late subscribers.
+    pub board_hub: EventHub<BoardEvent>,
+    /// The composer's board switch of each chat's current turn (absent: auto).
+    board_modes: Mutex<HashMap<String, BoardMode>>,
+    /// The running boards' live parts, by chat.
+    pub boards: Mutex<HashMap<String, LiveBoard>>,
     last_attention: Mutex<AgentAttention>,
     /// Folder of imported skills; `None` for an in-memory state.
     pub managed_skills_dir: Option<PathBuf>,
     /// Chats in Plan (read-only) mode, mirrored to `agent_sessions.plan_mode`; never inherited
-    /// by a fork or a sub-agent.
+    /// by a sub-agent.
     plans: Mutex<HashSet<String>>,
     /// The unopened finished runs of earlier sessions were read from the store.
     unseen_seeded: AtomicBool,
@@ -120,6 +147,9 @@ impl AgentRuntime {
             read_hashes: ReadHashes::new(),
             write_locks: FolderWriteLocks::default(),
             attention_hub: EventHub::new(ATTENTION_SUBSCRIBERS, ATTENTION_REPLAY),
+            board_hub: EventHub::new(ATTENTION_SUBSCRIBERS, BOARD_REPLAY),
+            board_modes: Mutex::new(HashMap::new()),
+            boards: Mutex::new(HashMap::new()),
             last_attention: Mutex::new(AgentAttention::default()),
             managed_skills_dir,
             plans: Mutex::new(HashSet::new()),
@@ -127,6 +157,29 @@ impl AgentRuntime {
             seen_tools: SeenTools::default(),
             window_focused: AtomicBool::new(true),
         }
+    }
+
+    /// Records the board switch of chat `session_id`'s current turn.
+    pub fn set_board_mode(&self, session_id: &str, mode: BoardMode) {
+        let mut modes = self
+            .board_modes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if mode == BoardMode::Auto {
+            modes.remove(session_id);
+        } else {
+            modes.insert(session_id.to_owned(), mode);
+        }
+    }
+
+    /// The board switch of chat `session_id`'s current turn.
+    pub fn board_mode(&self, session_id: &str) -> BoardMode {
+        self.board_modes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session_id)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Records whether the main window has focus; open gates read it for the timeout rule.
@@ -156,6 +209,7 @@ impl AgentRuntime {
             run.cancel.cancel();
         }
         self.read_hashes.forget_session(session_id);
+        self.set_board_mode(session_id, BoardMode::Auto);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let (processes, id) = (self.processes.clone(), session_id.to_owned());
             runtime.spawn(async move { processes.kill_session(&id).await });
@@ -268,6 +322,11 @@ impl GateWatch for RunGate<'_> {
             .parent_run_id
             .as_deref()
             .and_then(|id| self.runtime.runs.get(id));
+        // A board node (or a sub-agent under one) waiting for the user keeps waiting when
+        // steered: the guidance goes with its next step (D-398).
+        if self.runtime.runs.under_board_root(self.run) {
+            return std::future::pending().boxed();
+        }
         async move {
             match parent {
                 Some(parent) => {

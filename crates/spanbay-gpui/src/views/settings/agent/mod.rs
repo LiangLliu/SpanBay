@@ -95,6 +95,7 @@ pub struct AgentSettingsView {
     pub max_image_input: Entity<InputState>,
     pub max_file_input: Entity<InputState>,
     pub max_subagents_input: Entity<InputState>,
+    pub board_concurrency_input: Entity<InputState>,
     pub approval_timeout_input: Entity<InputState>,
     pub shell_timeout_input: Entity<InputState>,
     pub blocked_cmd_input: Entity<InputState>,
@@ -161,6 +162,7 @@ impl AgentSettingsView {
         let max_image_input = mk_val(ag.max_image_mb.to_string(), "10", window, cx);
         let max_file_input = mk_val(ag.max_file_mb.to_string(), "20", window, cx);
         let max_subagents_input = mk_val(ag.max_subagents.to_string(), "3", window, cx);
+        let board_concurrency_input = mk_val(ag.board_concurrency.to_string(), "3", window, cx);
         let approval_timeout_input = mk_val(ag.approval_timeout_s.to_string(), "600", window, cx);
         let shell_timeout_input = mk_val(ag.shell_timeout_s.to_string(), "120", window, cx);
         let blocked_cmd_input = mk_ph("git push *", window, cx);
@@ -206,6 +208,7 @@ impl AgentSettingsView {
         on_commit!(max_image_input, commit_max_image);
         on_commit!(max_file_input, commit_max_file);
         on_commit!(max_subagents_input, commit_max_subagents);
+        on_commit!(board_concurrency_input, commit_board_concurrency);
         on_commit!(approval_timeout_input, commit_approval_timeout);
         on_commit!(shell_timeout_input, commit_shell_timeout);
         on_commit!(searxng_url_input, commit_searxng_url);
@@ -298,6 +301,7 @@ impl AgentSettingsView {
             max_image_input,
             max_file_input,
             max_subagents_input,
+            board_concurrency_input,
             approval_timeout_input,
             shell_timeout_input,
             blocked_cmd_input,

@@ -414,6 +414,7 @@ async fn stop_stop_all_steer_and_queue_pause_resume_lifecycle() {
         vec![HubPart::text("queued")],
         Vec::new(),
         &[],
+        spanbay_model::agent::board::BoardMode::Auto,
     )
     .await
     .unwrap();
@@ -473,6 +474,7 @@ async fn queue_steer_joins_the_run_or_goes_back_to_the_front() {
             vec![HubPart::text(text)],
             Vec::new(),
             &[],
+            spanbay_model::agent::board::BoardMode::Auto,
         )
     };
     let texts = || {

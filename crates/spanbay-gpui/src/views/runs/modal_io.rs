@@ -1,406 +1,140 @@
-//! Async loaders, mutations, and live 1s refresh ticker for [`WorkflowMonitorModal`].
+//! Loaders, live updates and the board and node controls of [`WorkflowMonitorModal`].
 
 use std::time::Duration;
 
-use gpui_kit::{App, Context, Task, WeakEntity, Window};
+use gpui_kit::{Context, Task, WeakEntity, Window};
+use spanbay_desktop::core::agent::dto::{BoardEvent, BoardEventKind};
 use spanbay_desktop::core::app::{
-    agent_change_diff_impl, agent_change_keep_impl, agent_change_net_diff_impl,
-    agent_change_undo_impl, agent_changes_list_impl, agent_process_kill_impl,
-    agent_process_list_impl, agent_run_stop_impl, agent_run_topology_impl,
-    agent_session_latest_topology_impl, agent_session_run_history_impl,
-    agent_task_node_recover_impl, agent_tool_output_read_impl,
+    agent_board_get_impl, agent_board_node_changes_impl, agent_board_node_retry_impl,
+    agent_board_node_skip_impl, agent_board_node_stop_impl, agent_board_pause_impl,
+    agent_board_resume_impl, agent_board_stop_impl, agent_change_diff_impl, agent_run_steer_impl,
+    agent_run_topology_impl, agent_tool_output_read_impl,
 };
-use spanbay_desktop::core::model::agent::{FileChangeStatus, NodeRecoveryAction};
-use spanbay_desktop::core::model::settings::Language;
-use spanbay_desktop::state::ExecutionGraphLayout;
+use spanbay_desktop::core::error::AppError;
+use spanbay_desktop::core::model::agent::board::{BoardStatus, BoardTaskStatus};
 use spanbay_desktop::state::clean_tool_output_for_modal;
 
 use crate::bridge::{TaskBag, spawn_blocking_into};
 use crate::ui::Tone;
 
-use super::graph::build_modal_graph_layout;
 use super::modal::WorkflowMonitorModal;
-use super::types::WorkflowTab;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct GraphLayoutCacheKey {
-    layout_version: u64,
-    lang: Language,
-}
-
-/// Single-slot task handles and cached execution-graph layout for [`WorkflowMonitorModal`].
+/// Single-slot loaders and the bag of fire-and-forget actions.
 #[derive(Default)]
 pub(super) struct ModalTaskState {
-    pub topology_task: Option<Task<()>>,
-    pub history_task: Option<Task<()>>,
-    pub changes_task: Option<Task<()>>,
-    pub processes_task: Option<Task<()>>,
-    pub change_diff_task: Option<Task<()>>,
+    pub board_task: Option<Task<()>>,
+    pub detail_task: Option<Task<()>>,
     pub pending_tasks: TaskBag,
-    pub layout_version: u64,
-    pub cached_graph_layout: Option<(GraphLayoutCacheKey, ExecutionGraphLayout)>,
 }
 
-impl ModalTaskState {
-    pub(super) fn invalidate_layout(&mut self) {
-        self.layout_version = self.layout_version.wrapping_add(1);
-        self.cached_graph_layout = None;
-    }
-}
 impl WorkflowMonitorModal {
-    /// Rebuilds the cached `ExecutionGraphLayout` only when topology, policy, pinned positions,
-    /// expanded groups, or language changed and the graph or inspector actually needs it.
-    pub(super) fn ensure_graph_layout_cache(&mut self, cx: &App) {
-        let Some(topo) = &self.topology else {
-            self.tasks.cached_graph_layout = None;
-            return;
-        };
-        let (active_tab, _) = self.effective_tab(topo);
-        if active_tab != WorkflowTab::Graph && self.selected_node_id.is_none() {
+    /// Loads the chat's board (and the board concurrency setting).
+    pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        if self.session_id.is_empty() {
             return;
         }
-        let key = GraphLayoutCacheKey {
-            layout_version: self.tasks.layout_version,
-            lang: crate::ui::active_language(cx),
-        };
-        if self
-            .tasks
-            .cached_graph_layout
-            .as_ref()
-            .is_some_and(|(k, _)| *k == key)
-        {
-            return;
-        }
-        let layout = build_modal_graph_layout(self, topo, cx);
-        self.tasks.cached_graph_layout = Some((key, layout));
-    }
-
-    pub fn open_full_tool_output(&mut self, call_id: String, name: String, cx: &mut Context<Self>) {
         let sid = self.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        self.tasks.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_tool_output_read_impl(state, &sid, &call_id, 0, 32_768),
-            move |this, res, cx| match res {
-                Ok(page) => {
-                    let cleaned = clean_tool_output_for_modal(&name, &page.text);
-                    this.full_output_dialog = Some((name.clone(), cleaned));
-                    cx.notify();
-                }
-                Err(err) => {
-                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn open_text_dialog(&mut self, title: String, content: String, cx: &mut Context<Self>) {
-        self.full_output_dialog = Some((title, content));
-        cx.notify();
-    }
-
-    pub fn stop_run_by_id(&mut self, run_id: String, cx: &mut Context<Self>) {
-        self.tasks.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_run_stop_impl(state, &run_id),
-            |this, _, cx| this.reload_all(cx),
-        );
-    }
-
-    pub fn recover_task_node(
-        &mut self,
-        node_id: String,
-        action: NodeRecoveryAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let sid = self.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        let guidance = self.node_recovery_input.read(cx).value().trim().to_owned();
-        let guidance_opt = (!guidance.is_empty()).then_some(guidance);
-        self.node_recovery_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.tasks.pending_tasks.spawn_async(
-            cx,
-            move |state| async move {
-                agent_task_node_recover_impl(&state, &sid, &node_id, action, guidance_opt).await
-            },
-            |this, res, cx| match res {
-                Ok(started) => {
-                    this.run_id = Some(started.run_id);
-                    this.selected_node_id = None;
-                    this.user_cleared_selection = false;
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn select_change(&mut self, change_id: String, cx: &mut Context<Self>) {
-        self.selected_change_id = Some(change_id.clone());
-        self.selected_change_diff_err = None;
-        let cid_check = change_id.clone();
-        // Several edits of one file in the same session: also fetch the file's net change (product.md §7).
-        let same_file: Vec<String> = self
-            .changes
-            .iter()
-            .find(|c| c.id == change_id)
-            .filter(|sel| sel.status != FileChangeStatus::Undone)
-            .map(|sel| {
-                self.changes
-                    .iter()
-                    .filter(|c| {
-                        c.session_id == sel.session_id
-                            && c.path == sel.path
-                            && c.folder == sel.folder
-                            && c.status != FileChangeStatus::Undone
-                    })
-                    .map(|c| c.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let task = spawn_blocking_into(
+        let sid_check = sid.clone();
+        self.tasks.board_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let net = (same_file.len() > 1)
-                    .then(|| agent_change_net_diff_impl(state, &same_file).ok())
-                    .flatten();
-                (agent_change_diff_impl(state, &change_id), net)
+                (
+                    agent_board_get_impl(state, &sid),
+                    state.settings().ai.agent.board_concurrency,
+                )
             },
-            move |this, (res, net), cx| {
-                if this.selected_change_id.as_deref() != Some(cid_check.as_str()) {
+            move |this, (res, max_nodes), cx| {
+                this.tasks.board_task = None;
+                if this.session_id != sid_check {
                     return;
                 }
+                this.board_loaded = true;
+                this.max_nodes = max_nodes;
                 match res {
-                    Ok(dto) => {
-                        this.selected_change_diff = Some((cid_check, dto.unified_diff, dto.binary));
-                        this.selected_change_diff_err = None;
-                        this.selected_net_diff = net.map(|d| (d.unified_diff, d.binary));
-                    }
-                    Err(err) => {
-                        this.selected_change_diff = None;
-                        this.selected_change_diff_err = Some((cid_check, err.message().to_owned()));
-                        this.selected_net_diff = None;
-                    }
-                }
-                cx.notify();
-            },
-        );
-        self.tasks.change_diff_task = Some(task);
-        cx.notify();
-    }
-
-    pub fn keep_changes(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        self.tasks.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_change_keep_impl(state, &ids),
-            |this, res, cx| match res {
-                Ok(_) => this.reload_all(cx),
-                Err(err) => {
-                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn undo_change(&mut self, change_id: String, force: bool, cx: &mut Context<Self>) {
-        self.tasks.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_change_undo_impl(state, &[change_id], force),
-            |this, res, cx| match res {
-                Ok(touched) => {
-                    if touched
-                        .iter()
-                        .any(|c| c.status == FileChangeStatus::Conflict)
-                    {
-                        this.status_msg = Some((
-                            Tone::Warning,
-                            crate::ui::tr(cx).common().change_conflict_hint().to_owned(),
-                        ));
-                    }
-                    this.reload_all(cx);
-                }
-                Err(err) => {
-                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
-                    cx.notify();
-                }
-            },
-        );
-    }
-
-    pub fn kill_process(&mut self, proc_id: String, cx: &mut Context<Self>) {
-        self.tasks.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_process_kill_impl(state, &proc_id),
-            |this, _, cx| this.load_processes(cx),
-        );
-    }
-
-    pub fn load_topology(&mut self, cx: &mut Context<Self>) {
-        let sid = self.session_id.clone();
-        let rid = self.run_id.clone();
-        let sid_check = sid.clone();
-        let rid_check = rid.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| match rid {
-                Some(r) => agent_run_topology_impl(state, &r).map(Some),
-                None => agent_session_latest_topology_impl(state, &sid),
-            },
-            move |this, res, cx| {
-                if this.session_id != sid_check || this.run_id != rid_check {
-                    return;
-                }
-                match res {
-                    Ok(Some(topo)) => {
-                        let actual_rid = topo.run.run_id.clone();
-                        let is_active = topo.run.status.is_active();
-                        if this
-                            .topology
-                            .as_ref()
-                            .is_some_and(|prev| prev.run.run_id != actual_rid)
-                        {
-                            this.selected_node_id = None;
-                            this.user_cleared_selection = false;
-                            this.expanded_sections.clear();
-                            this.pinned_positions.clear();
-                            this.drag_state = None;
-                            this.alignment_guides.clear();
-                        }
-                        this.run_id = Some(actual_rid.clone());
-                        if let Some(init_tab) = this.pending_initial_tab.take() {
-                            this.tab_overrides.insert(actual_rid, init_tab);
-                        }
-                        // Smart default focus: auto-select first waiting/failed node if user hasn't
-                        // manually picked or cleared selection.
-                        if this.selected_node_id.is_none() && !this.user_cleared_selection {
-                            let layout = build_modal_graph_layout(this, &topo, cx);
-                            this.selected_node_id = layout.default_focus_node_id();
-                        }
-                        this.topology = Some(topo);
-                        this.tasks.invalidate_layout();
-                        this.topology_loaded = true;
-                        this.topology_error = None;
-                        if is_active && this.open {
-                            this.start_live_ticker(cx);
+                    Ok(Some(view)) => {
+                        this.load_error = None;
+                        this.node_runs = view.node_runs;
+                        let opened = this
+                            .boards
+                            .open_board()
+                            .is_some_and(|open| open.session_id == view.board.session_id);
+                        if opened {
+                            this.boards.apply_snapshot(view.board);
                         } else {
-                            this.tick_task = None;
+                            this.boards.open(&sid_check, |_| Some(view.board));
                         }
+                        this.load_node_detail(cx);
                     }
                     Ok(None) => {
-                        this.topology = None;
-                        this.tasks.invalidate_layout();
-                        this.topology_loaded = true;
-                        this.topology_error = None;
-                        this.tick_task = None;
+                        this.load_error = None;
+                        this.boards.close();
+                        this.node_runs.clear();
                     }
-                    Err(err) => {
-                        let msg = err.message().to_owned();
-                        this.topology = None;
-                        this.topology_loaded = true;
-                        this.topology_error = Some(msg.clone());
-                        this.status_msg = Some((Tone::Danger, msg));
-                        this.tick_task = None;
-                    }
+                    Err(err) => this.load_error = Some(err.message().to_owned()),
                 }
                 cx.notify();
             },
-        );
-        self.tasks.topology_task = Some(task);
+        ));
     }
 
-    pub(super) fn load_session_history(&mut self, cx: &mut Context<Self>) {
+    /// Follows a batch of board changes: any event about the open chat reloads its board once (a
+    /// replaced board's late events are dropped by the snapshot's board id and time).
+    pub fn on_board_events(&mut self, events: &[BoardEvent], cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let shown = self.boards.open_board().map(|open| open.board.id.as_str());
+        let relevant = events.iter().any(|event| {
+            event.session_id == self.session_id
+                && !(event.kind == BoardEventKind::Updated
+                    && shown.is_some_and(|id| id != event.board_id))
+        });
+        if relevant {
+            self.reload_all(cx);
+        }
+    }
+
+    /// Loads the selected node's latest run and the pending changes of all its runs (what undo
+    /// and retry reverts); repeats every second while it runs.
+    pub(super) fn load_node_detail(&mut self, cx: &mut Context<Self>) {
+        let task_id = self
+            .boards
+            .open_board()
+            .and_then(|open| open.selected_task_id.clone());
+        let (Some(task_id), Some(run_id)) = (task_id, self.selected_run_id().map(str::to_owned))
+        else {
+            self.node_detail = None;
+            self.node_pending_changes.clear();
+            self.tick_task = None;
+            return;
+        };
         let sid = self.session_id.clone();
-        let sid_check = sid.clone();
-        let task = spawn_blocking_into(
+        let rid_check = run_id.clone();
+        self.tasks.detail_task = Some(spawn_blocking_into(
             cx,
-            move |state| agent_session_run_history_impl(state, &sid, Some(30)),
-            move |this, res, cx| {
-                if this.session_id != sid_check {
+            move |state| {
+                let detail = agent_run_topology_impl(state, &run_id);
+                let changes = agent_board_node_changes_impl(state, &sid, &task_id);
+                (detail, changes)
+            },
+            move |this, (detail, changes), cx| {
+                if this.selected_run_id() != Some(rid_check.as_str()) {
                     return;
                 }
-                if let Ok(items) = res {
-                    this.session_history = items;
-                    cx.notify();
+                let running = detail.as_ref().is_ok_and(|d| d.run.status.is_active());
+                this.node_detail = detail.ok();
+                this.node_pending_changes = changes.unwrap_or_default();
+                if running && this.open {
+                    this.start_detail_ticker(cx);
+                } else {
+                    this.tick_task = None;
                 }
+                cx.notify();
             },
-        );
-        self.tasks.history_task = Some(task);
+        ));
     }
 
-    pub(super) fn load_changes(&mut self, cx: &mut Context<Self>) {
-        let sid = self.session_id.clone();
-        let sid_check = sid.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_changes_list_impl(state, &sid),
-            move |this, res, cx| {
-                if this.session_id != sid_check {
-                    return;
-                }
-                if let Ok(list) = res {
-                    let unchanged = this.changes == list;
-                    if unchanged
-                        && (this.selected_change_diff.is_some()
-                            || this.selected_change_diff_err.is_some()
-                            || list.is_empty())
-                    {
-                        return;
-                    }
-                    let first_id = list.first().map(|c| c.id.clone());
-                    this.changes = list;
-                    if let Some(sel) = this.selected_change_id.clone() {
-                        if this.changes.iter().any(|c| c.id == sel) {
-                            this.select_change(sel, cx);
-                        } else {
-                            this.selected_change_id = None;
-                            this.selected_change_diff = None;
-                            this.selected_change_diff_err = None;
-                            this.selected_net_diff = None;
-                            if let Some(fid) = first_id {
-                                this.select_change(fid, cx);
-                            }
-                        }
-                    } else if let Some(fid) = first_id {
-                        this.select_change(fid, cx);
-                    }
-                    cx.notify();
-                }
-            },
-        );
-        self.tasks.changes_task = Some(task);
-    }
-
-    pub(super) fn load_processes(&mut self, cx: &mut Context<Self>) {
-        let sid = self.session_id.clone();
-        let sid_check = sid.clone();
-        let task = spawn_blocking_into(
-            cx,
-            move |state| agent_process_list_impl(state, Some(&sid)),
-            move |this, res, cx| {
-                if this.session_id != sid_check {
-                    return;
-                }
-                if let Ok(list) = res {
-                    this.processes = list;
-                    cx.notify();
-                }
-            },
-        );
-        self.tasks.processes_task = Some(task);
-    }
-
-    fn start_live_ticker(&mut self, cx: &mut Context<Self>) {
+    fn start_detail_ticker(&mut self, cx: &mut Context<Self>) {
         if self.tick_task.is_some() {
             return;
         }
@@ -412,11 +146,8 @@ impl WorkflowMonitorModal {
                         if !m.open {
                             return false;
                         }
-                        m.load_topology(cx);
-                        m.load_changes(cx);
-                        m.topology
-                            .as_ref()
-                            .is_some_and(|t| t.run.status.is_active())
+                        m.load_node_detail(cx);
+                        true
                     })
                     .unwrap_or(false);
                 if !keep {
@@ -426,4 +157,214 @@ impl WorkflowMonitorModal {
             let _ = this.update(cx, |m, _| m.tick_task = None);
         }));
     }
+
+    pub fn pause_board(&mut self, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_async(
+            cx,
+            move |state| async move { agent_board_pause_impl(&state, &sid).await },
+            move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
+        );
+    }
+
+    pub fn resume_board(&mut self, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_async(
+            cx,
+            move |state| async move { agent_board_resume_impl(&state, &sid).await },
+            move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
+        );
+    }
+
+    /// Stops the whole board: unfinished nodes are cancelled, done ones stay; resume restarts them.
+    pub fn stop_board(&mut self, cx: &mut Context<Self>) {
+        self.stop_confirm = false;
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_async(
+            cx,
+            move |state| async move { agent_board_stop_impl(&state, &sid).await },
+            move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
+        );
+    }
+
+    /// Stops the selected node's run alone.
+    pub fn stop_node(&mut self, task_id: String, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_board_node_stop_impl(state, &sid, &task_id),
+            move |this, stopped, cx| {
+                let msg = stopped.then(|| crate::ui::tr(cx).chat().board_node_stopped().to_owned());
+                this.after_action(&sid_cb, Ok(msg), cx);
+            },
+        );
+    }
+
+    /// Sends the steer input to the node's run; waiting for an approval, it is queued.
+    pub fn steer_node(&mut self, task_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.steer_input.read(cx).value().trim().to_owned();
+        let Some(run_id) = self.node_runs.get(task_id).cloned() else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.steer_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let sid_cb = self.session_id.clone();
+        let waiting = self
+            .node_detail
+            .as_ref()
+            .is_some_and(|d| d.pending_approval.is_some());
+        self.tasks.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_run_steer_impl(state, &run_id, &text, &[], Vec::new(), &[]),
+            move |this, res, cx| {
+                let ch = crate::ui::tr(cx).chat();
+                let msg = if waiting {
+                    ch.board_node_steer_queued()
+                } else {
+                    ch.board_node_steer_sent()
+                };
+                this.after_action(&sid_cb, res.map(|_| Some(msg.to_owned())), cx);
+            },
+        );
+    }
+
+    /// Runs node `task_id` again with the retry input as guidance, after undoing its file changes
+    /// when `undo`.
+    pub fn retry_node(
+        &mut self,
+        task_id: String,
+        undo: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let guidance = Some(self.retry_input.read(cx).value().trim().to_owned())
+            .filter(|text| !text.is_empty());
+        self.retry_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        // Retrying on a paused or interrupted board resumes the whole board (D-398).
+        let resumes = self.boards.open_board().is_some_and(|open| {
+            matches!(
+                open.board.status,
+                BoardStatus::Paused | BoardStatus::Interrupted
+            )
+        });
+        self.tasks.pending_tasks.spawn_async(
+            cx,
+            move |state| async move {
+                agent_board_node_retry_impl(&state, &sid, &task_id, guidance, undo).await
+            },
+            move |this, res, cx| {
+                let ch = crate::ui::tr(cx).chat();
+                let msg = if resumes {
+                    ch.board_node_retrying_resumed()
+                } else {
+                    ch.board_node_retrying()
+                }
+                .to_owned();
+                this.after_action(&sid_cb, res.map(|()| Some(msg)), cx);
+            },
+        );
+    }
+
+    pub fn skip_node(&mut self, task_id: String, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_async(
+            cx,
+            move |state| async move { agent_board_node_skip_impl(&state, &sid, &task_id).await },
+            move |this, res, cx| {
+                let msg = crate::ui::tr(cx).chat().board_node_skipped().to_owned();
+                this.after_action(&sid_cb, res.map(|()| Some(msg)), cx);
+            },
+        );
+    }
+
+    /// Shows an action's outcome and reloads, unless the modal moved to another chat meanwhile.
+    fn after_action(
+        &mut self,
+        session_id: &str,
+        res: Result<Option<String>, AppError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_id != session_id {
+            return;
+        }
+        self.status_msg = match res {
+            Ok(msg) => msg.map(|m| (Tone::Success, m)),
+            Err(err) => Some((Tone::Danger, err.message().to_owned())),
+        };
+        self.reload_all(cx);
+        cx.notify();
+    }
+
+    pub fn open_full_tool_output(&mut self, call_id: String, name: String, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_tool_output_read_impl(state, &sid, &call_id, 0, 32_768),
+            move |this, res, cx| match res {
+                _ if this.session_id != sid_cb => {}
+                Ok(page) => {
+                    let cleaned = clean_tool_output_for_modal(&name, &page.text);
+                    this.open_text_dialog(name.clone(), cleaned, cx);
+                }
+                Err(err) => {
+                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Opens a file change's diff in the text dialog.
+    pub fn open_change_diff(&mut self, change_id: String, path: String, cx: &mut Context<Self>) {
+        let sid_cb = self.session_id.clone();
+        self.tasks.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_change_diff_impl(state, &change_id),
+            move |this, res, cx| match res {
+                _ if this.session_id != sid_cb => {}
+                Ok(dto) => this.open_text_dialog(path.clone(), dto.unified_diff, cx),
+                Err(err) => {
+                    this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                    cx.notify();
+                }
+            },
+        );
+    }
+}
+
+/// Whether a node in `status` may run again (the retry and undo-and-retry controls).
+#[must_use]
+pub const fn can_retry(status: BoardTaskStatus) -> bool {
+    matches!(
+        status,
+        BoardTaskStatus::Failed
+            | BoardTaskStatus::Paused
+            | BoardTaskStatus::Cancelled
+            | BoardTaskStatus::Done
+            | BoardTaskStatus::Skipped
+    )
+}
+
+/// Whether a node in `status` may be skipped.
+#[must_use]
+pub const fn can_skip(status: BoardTaskStatus) -> bool {
+    matches!(
+        status,
+        BoardTaskStatus::Failed
+            | BoardTaskStatus::Blocked
+            | BoardTaskStatus::Pending
+            | BoardTaskStatus::Paused
+    )
 }

@@ -14,14 +14,13 @@ use spanbay_desktop::state::GraphNodeStatus;
 use crate::app::actions::{SkipGate, SubmitGate, ToggleGateOption, format_live_key};
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, WaitKind, badge, btn_ghost, btn_primary,
-    btn_secondary, choice_chip, h_row, markdown_view, palette, segmented_toggle, status_badge,
-    text_input, to_hsla, v_col,
+    btn_secondary, choice_chip, h_row, markdown_view, palette, status_badge, text_input, to_hsla,
+    v_col,
 };
-
-use crate::views::runs::graph::render_plan_preview_graph;
 
 use super::ChatView;
 use super::composer_triggers_tokens::ComposerSubmitBackup;
+use super::gates_extra::board_draft_preview;
 
 impl ChatView {
     pub fn approve_plan(
@@ -195,6 +194,7 @@ pub fn render_human_gate(
             question,
             options,
             multi,
+            ..
         } => {
             let selected = view
                 .question_draft_choices
@@ -391,22 +391,11 @@ pub fn render_human_gate(
             markdown,
             title,
             steps,
-            tasks,
+            board,
+            ..
         } => {
-            let has_graph = tasks.len() >= 2;
-            let show_md = !has_graph || view.plan_gate_show_markdown.contains(&gate.id);
-            let empty_groups = std::collections::HashSet::new();
-            let graph_preview =
-                has_graph.then(|| render_plan_preview_graph(&gate.id, tasks, &empty_groups, cx));
-            let count_badge = match &graph_preview {
-                Some((stages, _)) => ch.gates_plan_graph_summary(*stages, tasks.len()),
-                None => ch.gates_steps(steps),
-            };
-            let gid_graph = gate.id.clone();
-
-            let body_el = if !show_md && let Some((_, graph_el)) = graph_preview {
-                graph_el
-            } else {
+            let count_badge = ch.gates_steps(steps);
+            let body_el = {
                 div()
                     .id(SharedString::from(format!("plan-md-{}", gate.id)))
                     .max_h(px(220.0))
@@ -465,31 +454,11 @@ pub fn render_human_gate(
                                             .child(ch.gates_plan_submitted()),
                                     ),
                             )
-                            .child(
-                                h_row()
-                                    .gap(px(5.0))
-                                    .children(has_graph.then(|| {
-                                        let plan_labels = [
-                                            ch.gates_plan_view_graph(),
-                                            ch.gates_plan_view_markdown(),
-                                        ];
-                                        let ent_pg = cx.entity().clone();
-                                        let gid_pg = gid_graph.clone();
-                                        segmented_toggle(
-                                            SharedString::from(format!("plan-tab-{}", gate.id)),
-                                            &plan_labels,
-                                            usize::from(show_md),
-                                            move |idx, _, cx| {
-                                                let gid = gid_pg.clone();
-                                                ent_pg.update(cx, |this, cx| {
-                                                    this.set_plan_gate_markdown(gid, idx == 1, cx);
-                                                });
-                                            },
-                                            cx,
-                                        )
-                                    }))
-                                    .child(badge(count_badge, Tone::Neutral, cx)),
-                            ),
+                            .child(h_row().gap(px(5.0)).child(badge(
+                                count_badge,
+                                Tone::Neutral,
+                                cx,
+                            ))),
                     )
                     .children(title.as_ref().map(|t| {
                         div()
@@ -499,6 +468,7 @@ pub fn render_human_gate(
                             .child(SharedString::from(t.clone()))
                     }))
                     .child(body_el)
+                    .children(board.as_ref().map(|draft| board_draft_preview(draft, cx)))
                     .children(view.plan_revising.then(|| {
                         div()
                             .text_xs()

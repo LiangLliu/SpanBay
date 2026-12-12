@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_base::error::{AppError, ErrorCode};
 
 use super::limits::CaptureMode;
-use crate::agent::SubagentRole;
+use crate::agent::{AgentModelRole, SubagentRole};
 use crate::agent_target::AgentTarget;
 use crate::models::{HttpVersionPreference, MAX_REDIRECT_HOPS, NetworkField, NetworkOptions};
 
@@ -891,6 +891,8 @@ pub struct AiAgentSettings {
     pub max_concurrent_runs: u8,
     /// Sub-agents one run may start (their nesting depth is fixed at 1).
     pub max_subagents: u8,
+    /// Nodes of one run board running at once (board nodes do not count as `max_subagents`).
+    pub board_concurrency: u8,
     /// Largest image attachment in megabytes.
     pub max_image_mb: u8,
     /// Largest file attachment in megabytes.
@@ -914,8 +916,9 @@ pub struct AiAgentSettings {
     pub shell_env_passthrough: Vec<String>,
     /// Directories scanned for skills (`~` expands to the home directory).
     pub skill_dirs: Vec<String>,
-    /// The models `task` sub-agents may run on, by role (model references in id form
-    /// `provider_id/model`). Left out of the serialized settings while no role is set.
+    /// The model of each model role (model references in id form `provider_id/model`); a purpose
+    /// role without one follows its base role. Left out of the serialized settings while no role
+    /// is set.
     #[serde(skip_serializing_if = "RoleModels::is_empty")]
     pub role_models: RoleModels,
     /// The fallback chain of each agent usage site (model references in id form
@@ -974,45 +977,67 @@ const fn is_on(value: &bool) -> bool {
     *value
 }
 
-/// The model of each sub-agent role (`ai.agent.role_models`); a role without one is not offered.
+/// The model of each model role (`ai.agent.role_models`, keyed by [`AgentModelRole`]). A stored
+/// key no role has, or a null, is dropped on load; a patch naming one is refused by the schema.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RoleModels {
-    /// Quick, cheap work.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fast: Option<String>,
-    /// Hard reasoning.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deep: Option<String>,
-    /// Reading images.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vision: Option<String>,
+#[serde(from = "BTreeMap<String, Option<String>>")]
+pub struct RoleModels(BTreeMap<AgentModelRole, String>);
+
+impl From<BTreeMap<String, Option<String>>> for RoleModels {
+    fn from(stored: BTreeMap<String, Option<String>>) -> Self {
+        Self(
+            stored
+                .into_iter()
+                .filter_map(|(key, model)| Some((AgentModelRole::parse(&key)?, model?)))
+                .collect(),
+        )
+    }
 }
 
 impl RoleModels {
     /// Whether no role has a model.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.fast.is_none() && self.deep.is_none() && self.vision.is_none()
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
-    /// The model reference of `role`, if it has one.
+    /// The model reference `role` itself has, if any.
     #[must_use]
-    pub fn get(&self, role: SubagentRole) -> Option<&str> {
-        match role {
-            SubagentRole::Fast => self.fast.as_deref(),
-            SubagentRole::Deep => self.deep.as_deref(),
-            SubagentRole::Vision => self.vision.as_deref(),
-        }
+    pub fn get(&self, role: AgentModelRole) -> Option<&str> {
+        self.0.get(&role).map(String::as_str)
     }
 
-    /// The roles that have a model, in display order, with their references.
+    /// The model `role` runs on: its own, else its base role's, with the role that supplied it;
+    /// `None` leaves the work to the chat's model.
     #[must_use]
-    pub fn configured(&self) -> Vec<(SubagentRole, &str)> {
-        SubagentRole::ALL
-            .into_iter()
-            .filter_map(|role| self.get(role).map(|model| (role, model)))
+    pub fn resolve(&self, role: AgentModelRole) -> Option<(AgentModelRole, &str)> {
+        let base = AgentModelRole::from(role.base());
+        self.get(role)
+            .map(|model| (role, model))
+            .or_else(|| self.get(base).map(|model| (base, model)))
+    }
+
+    /// The roles that have a model of their own, in display order, with their references.
+    #[must_use]
+    pub fn configured(&self) -> Vec<(AgentModelRole, &str)> {
+        self.0
+            .iter()
+            .map(|(role, model)| (*role, model.as_str()))
             .collect()
+    }
+
+    /// The base roles that have a model of their own, in display order.
+    #[must_use]
+    pub fn configured_base(&self) -> Vec<SubagentRole> {
+        self.0.keys().filter_map(|role| role.as_base()).collect()
+    }
+
+    /// Sets (`Some`) or clears (`None`) the model of `role`.
+    pub fn set(&mut self, role: AgentModelRole, model: Option<String>) {
+        match model {
+            Some(model) => self.0.insert(role, model),
+            None => self.0.remove(&role),
+        };
     }
 }
 
@@ -1092,6 +1117,7 @@ impl Default for AiAgentSettings {
             max_tool_iterations: 20,
             max_concurrent_runs: 3,
             max_subagents: 3,
+            board_concurrency: 3,
             max_image_mb: 10,
             max_file_mb: 20,
             auto_compact: true,
@@ -1155,6 +1181,7 @@ impl AiAgentSettings {
             8,
         )?;
         within("ai.agent.max_subagents", self.max_subagents, 1, 8)?;
+        within("ai.agent.board_concurrency", self.board_concurrency, 1, 8)?;
         if let Some(tokens) = self.max_run_tokens {
             within("ai.agent.max_run_tokens", tokens, 1_000, 1_000_000_000)?;
         }
@@ -1512,7 +1539,10 @@ impl Validate for AiSettings {
         {
             agent.insert(
                 "role_models".to_owned(),
-                serde_json::json!({"fast": null, "deep": null, "vision": null}),
+                AgentModelRole::ALL
+                    .into_iter()
+                    .map(|role| (role.as_str().to_owned(), serde_json::Value::Null))
+                    .collect(),
             );
             agent.insert(
                 "fallbacks".to_owned(),
@@ -1539,6 +1569,7 @@ impl Validate for AiSettings {
             (*timeout).clamp(60, 3600)
         };
         self.agent.max_subagents = self.agent.max_subagents.clamp(1, 8);
+        self.agent.board_concurrency = self.agent.board_concurrency.clamp(1, 8);
         if self.agent.default_permission_mode == ToolApproval::AutoAll {
             self.agent.default_permission_mode = ToolApproval::AutoReadOnly;
         }

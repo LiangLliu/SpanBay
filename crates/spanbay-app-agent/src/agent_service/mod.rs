@@ -8,7 +8,8 @@
 mod approval;
 mod attachments;
 mod board;
-mod branch_state;
+mod board_controls;
+mod board_scheduler;
 mod catalog;
 mod change_diff;
 mod changes;
@@ -30,13 +31,13 @@ mod search_check;
 mod sessions;
 mod skill_delivery;
 mod subagent;
-mod task_recovery;
 #[cfg(test)]
 mod tests;
 mod title;
 mod tool_output;
 mod tools;
 mod topology;
+mod transcribe;
 mod trust;
 mod untracked;
 mod work;
@@ -51,7 +52,12 @@ pub use attachments::{
     agent_blob_read_impl,
 };
 pub use board::agent_board_impl;
-pub use branch_state::on_head_moved;
+pub use board_controls::{
+    BoardView, agent_board_cards_impl, agent_board_get_impl, agent_board_node_changes_impl,
+    agent_board_node_retry_impl, agent_board_node_skip_impl, agent_board_node_stop_impl,
+    agent_board_pause_impl, agent_board_resume_impl, agent_board_stop_impl,
+    agent_board_subscribe_impl, agent_board_unsubscribe_impl,
+};
 pub use catalog::tool_entries;
 pub use catalog::{
     AgentSkillEntry, AgentToolEntry, PermissionRuleView, RuleInactive,
@@ -93,25 +99,20 @@ pub use run::{
     agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_turn_changes_impl, queue_changed,
 };
 pub use search_check::{SearchTestResultDto, ai_search_test_impl};
+#[cfg(test)]
+pub(crate) use sessions::agent_session_delete_message_preview_impl;
 pub use sessions::{
     AgentPageRequest, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
-    agent_session_bind_spanbay_impl, agent_session_branch_impl, agent_session_create_impl,
-    agent_session_delete_impl, agent_session_delete_message_impl,
-    agent_session_dismiss_notice_impl, agent_session_export_redacted_impl, agent_session_get_impl,
-    agent_session_list_impl, agent_session_restore_impl, agent_session_search_impl,
-    agent_session_update_impl,
+    agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_delete_impl,
+    agent_session_delete_message_impl, agent_session_dismiss_notice_impl,
+    agent_session_export_redacted_impl, agent_session_get_impl, agent_session_list_impl,
+    agent_session_restore_impl, agent_session_search_impl, agent_session_update_impl,
 };
-#[cfg(test)]
-pub(crate) use sessions::{agent_session_delete_message_preview_impl, agent_session_set_head_impl};
 pub(crate) use subagent::run_subagent;
-pub use task_recovery::agent_task_node_recover_impl;
 pub use title::agent_session_generate_title_impl;
 pub(crate) use tool_output::agent_tool_output_read_all_impl;
 pub use tool_output::agent_tool_output_read_impl;
-pub use topology::{
-    agent_all_runs_history_impl, agent_run_topology_impl, agent_session_latest_topology_impl,
-    agent_session_run_history_impl, agent_session_runs_impl,
-};
+pub use topology::agent_run_topology_impl;
 pub use trust::{
     agent_folder_trust_list_impl, agent_folder_trust_revoke_impl, agent_folder_trust_set_impl,
 };

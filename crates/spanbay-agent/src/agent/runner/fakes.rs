@@ -137,6 +137,8 @@ pub(super) struct FakeBackend {
     completions: Mutex<VecDeque<Result<String, AppError>>>,
     pub requests: Mutex<Vec<HubRequest>>,
     pub summaries: Mutex<Vec<HubRequest>>,
+    /// The target of every summary call.
+    pub summary_targets: Mutex<Vec<ChatTarget>>,
     /// The run key of every call, streamed or not, in call order.
     pub metas: Mutex<Vec<CallMeta>>,
 }
@@ -149,6 +151,7 @@ impl FakeBackend {
             completions: Mutex::default(),
             requests: Mutex::default(),
             summaries: Mutex::default(),
+            summary_targets: Mutex::default(),
             metas: Mutex::default(),
         }
     }
@@ -243,11 +246,12 @@ impl ChatBackend for FakeBackend {
     fn complete(
         &self,
         meta: &CallMeta,
-        _target: &ChatTarget,
+        target: &ChatTarget,
         request: HubRequest,
         _cancel: Option<&CancelToken>,
     ) -> impl Future<Output = Result<(HubResponse, Option<ModelRef>), AppError>> + Send {
         self.summaries.lock().unwrap().push(request);
+        self.summary_targets.lock().unwrap().push(target.clone());
         self.metas.lock().unwrap().push(meta.clone());
         let next = self
             .completions
@@ -610,8 +614,6 @@ fn agent_message(stored: &Stored) -> AgentMessage {
         model: None,
         error: stored.error.clone(),
         run_id: Some("r".into()),
-        parent_id: None,
-        branch_index: 0,
         partial: stored.partial,
         cost_micro_usd: 0,
         cost_currency: None,
@@ -620,7 +622,6 @@ fn agent_message(stored: &Stored) -> AgentMessage {
             failure: stored.failure.clone(),
             ..AgentMessageMeta::default()
         },
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: 0,
     }

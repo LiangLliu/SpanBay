@@ -20,108 +20,6 @@ window.SpanBayOverlays = (() => {
     mockName: undefined,
     mockPort: "3001",
   };
-  const rmState = {
-    runIdx: 0,
-    view: "graph",
-    direction: "lr",
-    align: "center",
-    swimlanes: true,
-    zoom: 1,
-    selectedId: "root",
-    pinned: {},
-  };
-
-  function renderRunMonitor() {
-    const runs = window.PD?.AGENT_WORKFLOWS || [];
-    const model = runs[rmState.runIdx] || runs[0];
-    const stage = byId("rm-stage-main");
-    const detail = byId("rm-node-detail");
-    if (!model || !stage || !detail) return;
-    if (!model.nodes.some((n) => n.id === rmState.selectedId)) {
-      rmState.selectedId = model.nodes[0]?.id || null;
-    }
-
-    const lbl = byId("rm-run-label");
-    if (lbl) lbl.textContent = model.runLabel;
-    const kpiBox = byId("rm-kpis");
-    if (kpiBox) {
-      kpiBox.innerHTML = model.kpis
-        .map((k) => `<span class="tag ${k.tone === "text-warn" ? "tag-warn" : k.tone === "text-ok" ? "tag-ok" : ""}"><b>${k.label}</b> ${k.val}</span>`)
-        .join("");
-    }
-    const root = byId("rm-canvas-root");
-    root?.querySelectorAll("[data-rm-view]").forEach((b) => b.classList.toggle("active", b.dataset.rmView === rmState.view));
-    root?.querySelectorAll("[data-rm-dir]").forEach((b) => b.classList.toggle("active", b.dataset.rmDir === rmState.direction));
-    const lanesBtn = byId("rm-toggle-lanes");
-    if (lanesBtn) lanesBtn.classList.toggle("tag-accent", rmState.swimlanes);
-    const alignBtn = byId("rm-toggle-align");
-    if (alignBtn) {
-      alignBtn.classList.toggle("tag-accent", rmState.align === "center");
-      alignBtn.textContent = rmState.align === "center" ? "居中" : "顶对齐";
-    }
-    const resetBtn = byId("rm-reset-layout");
-    if (resetBtn) resetBtn.hidden = Object.keys(rmState.pinned).length === 0;
-    const zoomLbl = byId("rm-zoom-lbl");
-    if (zoomLbl) zoomLbl.textContent = `${Math.round(rmState.zoom * 100)}%`;
-
-    const pv = window.PD?.ProcessView;
-    const opts = {
-      instanceId: "rm",
-      editable: false,
-      onSelect: (id) => { rmState.selectedId = id; renderRunMonitor(); },
-      onBlankClick: () => { rmState.selectedId = null; renderRunMonitor(); },
-      onMutate: () => renderRunMonitor(),
-      onLaneChange: (node, band) => toast(`已将「${node.title}」移入泳道「${band.label}」`),
-    };
-
-    if (rmState.view === "changes") {
-      stage.innerHTML = `
-        <div class="pv-steps-wrap">
-          <div class="card-panel">
-            <div class="card-panel-head">
-              <span><b>crates/spanbay-core/src/llm/router.rs</b></span>
-              <span class="mono"><span class="text-ok">+18</span> <span class="text-bad">-4</span></span>
-            </div>
-            <div class="diff-box" style="margin-top:0">
-              <div class="diff-head"><span>@@ -212,7 +212,8 @@ impl Router</span><button type="button" class="btn btn-sm" data-toast="已从编辑前快照撤销 router.rs 改动">撤销此文件改动</button></div>
-              <div class="diff-row">  214   match status {</div>
-              <div class="diff-row del">- 215     429 | 500..=599 =&gt; breaker.trip(target, Duration::from_secs(60)),</div>
-              <div class="diff-row add">+ 215     429 =&gt; honor_retry_after(&amp;headers, MAX_RETRY_WAIT),</div>
-              <div class="diff-row add">+ 216     500..=599 =&gt; breaker.record_failure(target, FAILURES_BEFORE_TRIP),</div>
-            </div>
-          </div>
-        </div>`;
-    } else if (rmState.view === "steps") {
-      pv?.renderSteps(stage, model, rmState, opts);
-    } else if (rmState.view === "timeline") {
-      pv?.renderTimeline(stage, model, rmState, opts);
-    } else {
-      pv?.renderGraph(stage, model, rmState, opts);
-    }
-
-    const selNode = model.nodes.find((n) => n.id === rmState.selectedId);
-    detail.hidden = !selNode || rmState.view === "changes";
-    if (selNode) {
-      const toneCls = selNode.status === "warn" ? "tag-warn" : selNode.status === "bad" ? "tag-bad" : "tag-ok";
-      const laneName = model.lanes?.find((l) => l.id === selNode.lane)?.label || "默认";
-      detail.innerHTML = `
-        <div class="pane-head">
-          <span class="pane-title truncate" style="font-size:13px">${selNode.title}</span>
-          <button type="button" class="btn-icon" data-rm-close-detail title="关闭详情">×</button>
-        </div>
-        <div class="pv-inspector-body">
-          <div class="row-between"><span class="tag ${toneCls}">${selNode.metric || "已完成"}</span><span class="tag">泳道：${laneName}</span></div>
-          <div class="card-panel">
-            <div class="card-panel-head"><span>执行信息</span></div>
-            <div class="fs-xs text-muted">模型：<code class="text-ink1">${selNode.model || "—"}</code></div>
-            <div class="fs-xs text-muted">统计：<b class="mono text-ink1">${selNode.meta || selNode.metric || "—"}</b></div>
-          </div>
-          ${window.PD?.renderPayloadBlock ? window.PD.renderPayloadBlock(selNode.log || "无日志", { title: "节点摘要与输出" }) : `<div class="code-box fs-2xs" style="white-space:pre-wrap">${selNode.log || "无日志"}</div>`}
-          ${selNode.status === "warn" ? `<button type="button" class="btn btn-sm btn-primary" data-action="close-dialog" data-nav-to="chat">前往对话关卡区审批 →</button>` : ""}
-        </div>`;
-    }
-  }
-
   function toast(msg, opts = {}) {
     const { tone = "ok", undo } = opts;
     const host = toastRoot();
@@ -319,7 +217,7 @@ window.SpanBayOverlays = (() => {
         byId("sniff-name")?.focus();
       }
     }
-    if (id === "run-monitor") renderRunMonitor();
+    if (id === "run-monitor") window.PD?.Board?.renderModal();
     if (id === "new-mock") {
       syncNewMockDialogUi();
       const nameInp = byId("new-mock-name");
@@ -375,7 +273,7 @@ window.SpanBayOverlays = (() => {
       return;
     }
 
-    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-new-req], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-ai-proto], [data-pick-range], [data-pick-usage-ret], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-flow-run], [data-pick-lang], [data-rm-view], [data-rm-dir], [data-rm-toggle], [data-rm-reset], [data-rm-zoom], [data-rm-run-prev], [data-rm-run-next], [data-rm-close-detail], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-snippet-lang], [data-import-tab], [data-toast]");
+    const t = e.target.closest("[data-modal], [data-drawer], [data-popover], [data-action], [data-new-req], [data-dialog-done], [data-dialog-undo], [data-drawer-done], [data-pop-toast], [data-pick-method], [data-pick-env], [data-pick-flow-env], [data-pick-profile], [data-insert-global-ref], [data-qv-tab], [data-qv-define], [data-pick-perm], [data-pick-ai-proto], [data-pick-range], [data-pick-usage-ret], [data-pick-proxy], [data-pick-basis], [data-pick-curr], [data-pick-flow-run], [data-pick-lang], [data-sniff-step], [data-sniff-preset], [data-sniff-toggle-key], [data-sniff-toggle-adv], [data-snippet-lang], [data-import-tab], [data-toast]");
     if (!t) {
       if (!e.target.closest(".pop-box")) closeAllPopovers();
       return;
@@ -435,11 +333,6 @@ window.SpanBayOverlays = (() => {
       if (t.dataset.modal === "new-mock") {
         wizardState.mockName = undefined;
         wizardState.mockPort = "3001";
-      }
-      if (t.dataset.modal === "run-monitor") {
-        if (t.dataset.rmRunIdx !== undefined) rmState.runIdx = Number(t.dataset.rmRunIdx) || 0;
-        rmState.view = t.dataset.rmInitialTab || "graph";
-        rmState.pinned = {};
       }
       openDialog(t.dataset.modal);
       return;
@@ -713,27 +606,6 @@ window.SpanBayOverlays = (() => {
       closeAllPopovers();
       return;
     }
-    if (t.dataset.rmView) { rmState.view = t.dataset.rmView; renderRunMonitor(); return; }
-    if (t.dataset.rmDir) { rmState.direction = t.dataset.rmDir; renderRunMonitor(); return; }
-    if (t.dataset.rmToggle === "lanes") { rmState.swimlanes = !rmState.swimlanes; renderRunMonitor(); return; }
-    if (t.dataset.rmToggle === "align") { rmState.align = rmState.align === "center" ? "top" : "center"; renderRunMonitor(); return; }
-    if (t.dataset.rmReset !== undefined) { rmState.pinned = {}; renderRunMonitor(); toast("已恢复自动排版"); return; }
-    if (t.dataset.rmZoom) { rmState.zoom = Math.min(1.6, Math.max(0.55, +(rmState.zoom + Number(t.dataset.rmZoom)).toFixed(2))); renderRunMonitor(); return; }
-    if (t.dataset.rmRunPrev !== undefined) {
-      const n = (window.PD?.AGENT_WORKFLOWS || []).length || 1;
-      rmState.runIdx = (rmState.runIdx + n - 1) % n;
-      rmState.pinned = {};
-      renderRunMonitor();
-      return;
-    }
-    if (t.dataset.rmRunNext !== undefined) {
-      const n = (window.PD?.AGENT_WORKFLOWS || []).length || 1;
-      rmState.runIdx = (rmState.runIdx + 1) % n;
-      rmState.pinned = {};
-      renderRunMonitor();
-      return;
-    }
-    if (t.dataset.rmCloseDetail !== undefined) { rmState.selectedId = null; renderRunMonitor(); return; }
 
     switch (t.dataset.action) {
       case "close-dialog": closeDialog(); break;

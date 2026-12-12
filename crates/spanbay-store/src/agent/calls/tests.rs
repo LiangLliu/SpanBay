@@ -219,3 +219,75 @@ fn a_chats_journal_includes_its_sub_agents_and_lookups_skip_applying_rows() {
         ["x", "w"]
     );
 }
+
+#[test]
+fn a_turns_changes_stop_at_the_next_turn_and_any_message_of_the_turn_finds_them() {
+    let store = store_with(&["s"]);
+    // Turn 1: u1 (r1) · a1 · steer s1 (r1). Turn 2: u2 (r2) · a2. Turn 3: u3 (r3).
+    let mut steer = message("s", "s1", "also this", 3);
+    steer.meta.steered = true;
+    steer.run_id = Some("r1".to_owned());
+    let with_run = |mut message: AgentMessage, run: &str| {
+        message.run_id = Some(run.to_owned());
+        message
+    };
+    for message in [
+        with_run(message("s", "u1", "one", 1), "r1"),
+        with_run(assistant("s", "a1", "ok", 2), "r1"),
+        steer,
+        with_run(message("s", "u2", "two", 4), "r2"),
+        with_run(assistant("s", "a2", "ok", 5), "r2"),
+        with_run(message("s", "u3", "three", 6), "r3"),
+    ] {
+        write(&store, |tx| agent::append_agent_message(tx, &message)).unwrap();
+    }
+    for (id, run) in [("c1", "r1"), ("c2", "r2"), ("c3", "r3")] {
+        write(&store, |tx| {
+            agent::insert_file_change(tx, &change("s", id, run, FileChangeStatus::Pending))
+        })
+        .unwrap();
+    }
+    let ids = |message_id: &str| -> Vec<String> {
+        agent::turn_file_changes(&store, "s", message_id)
+            .unwrap()
+            .into_iter()
+            .map(|change| change.id)
+            .collect()
+    };
+    assert_eq!(ids("u1"), ["c1"]);
+    // A mid-turn assistant message and a steer belong to the turn that holds them.
+    assert_eq!(ids("a1"), ["c1"]);
+    assert_eq!(ids("s1"), ["c1"]);
+    assert_eq!(ids("a2"), ["c2"]);
+    assert_eq!(ids("u3"), ["c3"]);
+    assert!(ids("ghost").is_empty());
+}
+
+#[test]
+fn a_runs_journal_lists_only_those_runs_of_the_chat_and_skips_applying_rows() {
+    let store = store_with(&["a", "b"]);
+    let at = |session: &str, id: &str, run: &str, status, created_at_ms| FileChange {
+        created_at_ms,
+        ..change(session, id, run, status)
+    };
+    for change in [
+        at("a", "x", "r1", FileChangeStatus::Pending, 10),
+        at("a", "y", "r2", FileChangeStatus::Kept, 5),
+        at("a", "z", "r1", FileChangeStatus::Applying, 1),
+        at("a", "w", "r3", FileChangeStatus::Pending, 20),
+        at("b", "v", "r1", FileChangeStatus::Pending, 30),
+    ] {
+        write(&store, |tx| agent::insert_file_change(tx, &change)).unwrap();
+    }
+    let ids: Vec<String> = agent::list_runs_file_changes(&store, "a", &["r1".into(), "r2".into()])
+        .unwrap()
+        .into_iter()
+        .map(|change| change.id)
+        .collect();
+    assert_eq!(ids, ["y", "x"]);
+    assert!(
+        agent::list_runs_file_changes(&store, "a", &[])
+            .unwrap()
+            .is_empty()
+    );
+}

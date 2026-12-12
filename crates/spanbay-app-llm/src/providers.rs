@@ -275,13 +275,9 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
         changed |= chain.len() != before;
     }
     let mut roles = serde_json::Map::new();
-    for (role, model) in [
-        ("fast", &agent.role_models.fast),
-        ("deep", &agent.role_models.deep),
-        ("vision", &agent.role_models.vision),
-    ] {
-        if model.as_deref().is_some_and(&gone) {
-            roles.insert(role.to_owned(), serde_json::Value::Null);
+    for (role, model) in agent.role_models.configured() {
+        if gone(model) {
+            roles.insert(role.as_str().to_owned(), serde_json::Value::Null);
         }
     }
     if !changed && roles.is_empty() {

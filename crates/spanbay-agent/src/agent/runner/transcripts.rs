@@ -164,6 +164,7 @@ fn input() -> RunInput {
         wrap_up_last_step: true,
         prompt_cache: None,
         max_run_tokens: None,
+        summarizer: None,
     }
 }
 

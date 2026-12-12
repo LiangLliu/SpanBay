@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::{AgentRunSummary, CurrencyCost};
 
 use super::attention::PendingApprovalSummary;
@@ -34,6 +35,31 @@ pub struct AgentRunInput {
     pub contexts: Vec<ContextRef>,
     /// Which byte budget `contexts` use.
     pub context_use: ContextUse,
+    /// The composer's board switch for this turn (D-394).
+    pub board_mode: BoardMode,
+}
+
+/// A change to a chat's run board, for live views (`agent_board_subscribe_impl`). A view keeps
+/// the board id it shows and drops events of any other id, so a replaced board's late events
+/// change nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardEvent {
+    /// The chat.
+    pub session_id: String,
+    /// The board the event is about.
+    pub board_id: String,
+    /// What happened.
+    pub kind: BoardEventKind,
+}
+
+/// What a [`BoardEvent`] reports; the view reloads the board (`agent_board_get_impl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardEventKind {
+    /// A new board replaced the chat's board (or the first one was built).
+    Replaced,
+    /// A node, a stage or the board's status changed.
+    Updated,
 }
 
 /// What `agent_run_start` returns at once, before the run has done anything.
@@ -333,10 +359,6 @@ pub struct AgentRunTopology {
     pub queue_paused: bool,
     pub waves: Vec<ExecutionWave>,
     pub subagent_counts: BoardSubagentCounts,
-    /// Structured Task Graph (`任务图`) persisted on the session (`todos_json`), overlaid with
-    /// live sub-agent runtime bindings when present.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub task_graph: Vec<spanbay_model::agent::AgentTodoItem>,
     /// User prompt text that triggered this run when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_prompt: Option<String>,
@@ -346,29 +368,6 @@ pub struct AgentRunTopology {
     /// Bounded full Markdown final answer produced by this run when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_answer: Option<String>,
-}
-
-/// Compact summary row for session-scoped or workspace-wide Run History pickers and feeds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionRunHistoryItem {
-    pub run: AgentRunSummary,
-    /// Parent chat session title.
-    pub title: String,
-    /// First line of the user prompt that triggered this run when available.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_preview: Option<String>,
-    pub awake_ms: u64,
-    /// Total tool calls recorded on this top-level run.
-    pub tool_count: u32,
-    /// Total sub-agent runs spawned by this top-level run.
-    pub subagent_count: u32,
-    /// Whether this run dispatched parallel sub-agents or parallel tool waves.
-    pub has_parallel: bool,
-    /// Whether the owning session carries a structured Task Graph (`任务图`).
-    pub has_task_graph: bool,
-    pub pending_changes: BoardChanges,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cost_currency: Option<String>,
 }
 
 /// How the payload is used; it fixes the byte budget.

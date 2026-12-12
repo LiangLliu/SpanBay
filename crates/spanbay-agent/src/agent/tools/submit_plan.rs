@@ -1,13 +1,13 @@
-//! `submit_plan`: the model hands its finished plan (Markdown + optional structured Task Graph)
-//! to the user.
+//! `submit_plan`: the model hands its finished plan (Markdown, plus a run board draft for a
+//! complex task) to the user.
 //!
-//! Single responsibility: the tool's spec, its arguments (including Kahn cycle validation on
-//! `tasks`), the gate card built from them and the texts the model reads back. Offered only to a
-//! main run in Plan mode. The run host opens a `Plan` gate with [`plan_card`] and waits
-//! ([`super::super::gate`]); approving persists any structured `tasks` into `todos_json` and
-//! starts the execution run in the chosen permission mode.
+//! Single responsibility: the tool's spec, its arguments (the draft is checked like
+//! `board_create`'s), the gate card built from them and the texts the model reads back. Offered
+//! only to a main run in Plan mode. The run host opens a `Plan` gate with [`plan_card`] and waits
+//! ([`super::super::gate`]); approving replaces the chat's board with the draft in one write
+//! (D-396) and starts the execution run in the chosen permission mode; any other answer keeps
+//! the old board.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -15,13 +15,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
+use spanbay_model::agent::board::{BoardDraft, BoardOrigin};
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
-use spanbay_model::agent::{
-    AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, validate_task_graph_dependencies,
-};
 use spanbay_model::agent::{HumanGateBody, HumanGateDto, HumanGateKind};
 use spanbay_model::settings::ToolApproval;
 
+use super::board::{parse_draft, stages_schema};
 use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 
 /// The tool's function name.
@@ -30,14 +29,6 @@ pub const SUBMIT_PLAN: &str = "submit_plan";
 pub const MAX_PLAN_BYTES: usize = 16 * 1024;
 /// Longest title, in characters.
 const MAX_TITLE_CHARS: usize = 120;
-/// Maximum structured Task Graph nodes allowed in one plan.
-pub const MAX_PLAN_TASKS: usize = 20;
-/// Longest task id in characters.
-const MAX_TASK_ID_CHARS: usize = 64;
-/// Longest task description in characters.
-const MAX_TASK_CONTENT_CHARS: usize = 500;
-/// Longest parallel group label in characters.
-const MAX_GROUP_CHARS: usize = 64;
 
 /// The tool result of an approved plan; the run ends after it.
 pub const PLAN_APPROVED_RESULT: &str =
@@ -80,26 +71,12 @@ pub fn plan_outcome_line(outcome: PlanOutcomeKind, mode: Option<ToolApproval>) -
 }
 
 #[derive(Debug, Deserialize)]
-struct PlanTaskArg {
-    id: String,
-    content: String,
-    #[serde(default)]
-    depends_on: Vec<String>,
-    #[serde(default)]
-    kind: Option<TaskNodeKind>,
-    #[serde(default)]
-    role: Option<SubagentRole>,
-    #[serde(default)]
-    group: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct Args {
     plan: String,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
-    tasks: Vec<PlanTaskArg>,
+    board: Option<Value>,
 }
 
 /// Parsed and validated `submit_plan` arguments.
@@ -107,14 +84,14 @@ struct Args {
 pub struct ParsedPlan {
     pub plan: String,
     pub title: Option<String>,
-    pub tasks: Vec<AgentTodoItem>,
+    /// The run board the approved plan builds (`origin` plan); `None` for a simple plan.
+    pub board: Option<BoardDraft>,
 }
 
-/// The plan, its title, and optional validated structured Task Graph (`tasks`).
+/// The plan, its title, and the optional board draft.
 ///
 /// # Errors
-/// [`AppError::Validation`] for empty/oversized fields, duplicate IDs, unknown dependencies,
-/// self-dependencies, or cycles.
+/// [`AppError::Validation`] for empty or oversized fields and a draft that breaks a board rule.
 pub fn parse(arguments: &Value) -> Result<ParsedPlan, AppError> {
     let args: Args = serde_json::from_value(arguments.clone())
         .map_err(|error| AppError::validation(format!("Invalid arguments: {error}")))?;
@@ -139,79 +116,14 @@ pub fn parse(arguments: &Value) -> Result<ParsedPlan, AppError> {
             "title is longer than {MAX_TITLE_CHARS} characters"
         )));
     }
-    if args.tasks.len() > MAX_PLAN_TASKS {
-        return Err(AppError::validation(format!(
-            "tasks holds {} nodes; at most {MAX_PLAN_TASKS} are allowed",
-            args.tasks.len()
-        )));
-    }
-
-    let mut seen_ids = HashSet::with_capacity(args.tasks.len());
-    let mut tasks = Vec::with_capacity(args.tasks.len());
-    for (index, item) in args.tasks.into_iter().enumerate() {
-        let id = item.id.trim().to_owned();
-        if id.is_empty() {
-            return Err(AppError::validation(format!("tasks[{index}].id is empty")));
-        }
-        if id.chars().count() > MAX_TASK_ID_CHARS {
-            return Err(AppError::validation(format!(
-                "tasks[{index}].id is longer than {MAX_TASK_ID_CHARS} characters"
-            )));
-        }
-        if !seen_ids.insert(id.clone()) {
-            return Err(AppError::validation(format!(
-                "tasks[{index}].id '{id}' is used twice"
-            )));
-        }
-        let content = item.content.trim().to_owned();
-        if content.is_empty() {
-            return Err(AppError::validation(format!(
-                "tasks[{index}].content is empty"
-            )));
-        }
-        if content.chars().count() > MAX_TASK_CONTENT_CHARS {
-            return Err(AppError::validation(format!(
-                "tasks[{index}].content is longer than {MAX_TASK_CONTENT_CHARS} characters"
-            )));
-        }
-        let group = item
-            .group
-            .map(|g| g.trim().to_owned())
-            .filter(|g| !g.is_empty());
-        if group
-            .as_ref()
-            .is_some_and(|g| g.chars().count() > MAX_GROUP_CHARS)
-        {
-            return Err(AppError::validation(format!(
-                "tasks[{index}].group is longer than {MAX_GROUP_CHARS} characters"
-            )));
-        }
-        let depends_on: Vec<String> = item
-            .depends_on
-            .into_iter()
-            .map(|d| d.trim().to_owned())
-            .filter(|d| !d.is_empty())
-            .collect();
-        tasks.push(AgentTodoItem {
-            id,
-            content,
-            status: AgentTodoStatus::Pending,
-            depends_on,
-            kind: item.kind,
-            role: item.role,
-            group,
-            ..AgentTodoItem::default()
-        });
-    }
-
-    if !tasks.is_empty() {
-        validate_task_graph_dependencies(&tasks).map_err(AppError::validation)?;
-    }
-
+    let board = args
+        .board
+        .map(|board| parse_draft(&board, BoardOrigin::Plan))
+        .transpose()?;
     Ok(ParsedPlan {
         plan: plan.to_owned(),
         title,
-        tasks,
+        board,
     })
 }
 
@@ -237,13 +149,13 @@ pub fn plan_card(
     call_id: &str,
     plan: String,
     title: Option<String>,
-    tasks: Vec<AgentTodoItem>,
+    board: Option<BoardDraft>,
     now_ms: i64,
 ) -> HumanGateDto {
-    let steps = if tasks.is_empty() {
-        step_count(&plan)
-    } else {
-        u32::try_from(tasks.len()).unwrap_or(u32::MAX)
+    let steps = match &board {
+        Some(board) => u32::try_from(board.stages.iter().map(|s| s.tasks.len()).sum::<usize>())
+            .unwrap_or(u32::MAX),
+        None => step_count(&plan),
     };
     HumanGateDto {
         id: call_id.to_owned(),
@@ -255,7 +167,7 @@ pub fn plan_card(
             steps,
             markdown: plan,
             title,
-            tasks,
+            board,
         },
     }
 }
@@ -270,32 +182,21 @@ pub fn register(registry: &mut ToolRegistry) {
     registry.register(Arc::new(SubmitPlanTool {
         spec: ToolSpec {
             name: SUBMIT_PLAN.to_owned(),
-            description: "Submit the finished plan for the user's approval. Write `plan` as Markdown with numbered steps, and for multi-stage or parallelizable work include structured `tasks` (an acyclic Task Graph with `id`, `depends_on`, `kind`, optional `role` and `group`) so the user can preview the Execution Graph before approving. Nothing is changed until approved.".to_owned(),
+            description: "Submit the finished plan for the user's approval. Write `plan` as Markdown with numbered steps; for a complex task (two or more stages, three or more dependent steps, or parallel work) also give `board`, the run board the approved plan builds. Nothing is changed until approved; approving replaces the chat's current board.".to_owned(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "plan": {"type": "string", "description": "The plan, in Markdown, with numbered steps."},
                     "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "A short title."},
-                    "tasks": {
-                        "type": "array",
-                        "maxItems": MAX_PLAN_TASKS,
-                        "description": "Optional structured Task Graph (DAG) nodes executed after approval.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": {"type": "string", "maxLength": MAX_TASK_ID_CHARS, "description": "Short unique node id (e.g. 'explore_auth', 'impl_api', 'verify')."},
-                                "content": {"type": "string", "maxLength": MAX_TASK_CONTENT_CHARS, "description": "Concise action title for this node."},
-                                "depends_on": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                    "description": "IDs of upstream prerequisite nodes that must complete first."
-                                },
-                                "kind": {"type": "string", "enum": ["explore", "implement", "verify", "gate"]},
-                                "role": {"type": "string", "enum": ["fast", "deep", "vision"]},
-                                "group": {"type": "string", "maxLength": MAX_GROUP_CHARS, "description": "Optional parallel group label shared by concurrent sibling nodes."}
-                            },
-                            "required": ["id", "content"]
-                        }
+                    "board": {
+                        "type": "object",
+                        "description": "Optional run board draft: serial stages of nodes.",
+                        "properties": {
+                            "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
+                            "goal": {"type": "string"},
+                            "stages": stages_schema()
+                        },
+                        "required": ["title", "stages"]
                     }
                 },
                 "required": ["plan"]
@@ -360,38 +261,21 @@ mod tests {
     }
 
     #[test]
-    fn parse_validates_structured_task_graph_and_rejects_cycles_or_missing_deps() {
+    fn a_plan_board_is_a_plan_origin_draft_and_a_cycle_is_refused() {
+        let node = |key: &str, deps: Value| json!({"key": key, "title": key, "function": "implementer", "depends_on": deps});
         let valid = parse(&json!({
-            "title": "Auth refactor",
-            "plan": "1. Explore\n2. Implement\n3. Verify",
-            "tasks": [
-                {"id": "t1", "content": "Explore router", "kind": "explore", "role": "fast", "group": "Audit"},
-                {"id": "t2", "content": "Explore store", "kind": "explore", "role": "fast", "group": "Audit"},
-                {"id": "t3", "content": "Implement changes", "depends_on": ["t1", "t2"], "kind": "implement"},
-                {"id": "t4", "content": "Run cargo test", "depends_on": ["t3"], "kind": "verify"}
-            ]
-        }))
-        .expect("valid DAG plan");
-        assert_eq!(valid.tasks.len(), 4);
-        assert_eq!(valid.tasks[2].depends_on, vec!["t1", "t2"]);
-
-        let cycle = parse(&json!({
             "plan": "1. A\n2. B",
-            "tasks": [
-                {"id": "a", "content": "A", "depends_on": ["b"]},
-                {"id": "b", "content": "B", "depends_on": ["a"]}
-            ]
+            "board": {"title": "Auth", "stages": [{"title": "s", "tasks": [node("a", json!([])), node("b", json!(["a"]))]}]}
+        }))
+        .expect("valid board plan");
+        let board = valid.board.expect("a draft");
+        assert_eq!(board.origin, BoardOrigin::Plan);
+        assert_eq!(board.stages[0].tasks.len(), 2);
+        let cycle = parse(&json!({
+            "plan": "1. A",
+            "board": {"title": "Auth", "stages": [{"title": "s", "tasks": [node("a", json!(["b"])), node("b", json!(["a"]))]}]}
         }))
         .expect_err("cycle must fail");
         assert!(cycle.message().contains("cycle"));
-
-        let missing = parse(&json!({
-            "plan": "1. A",
-            "tasks": [
-                {"id": "a", "content": "A", "depends_on": ["ghost"]}
-            ]
-        }))
-        .expect_err("missing dependency must fail");
-        assert!(missing.message().contains("unknown task"));
     }
 }

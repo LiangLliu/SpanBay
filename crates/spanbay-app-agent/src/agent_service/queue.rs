@@ -6,6 +6,7 @@ use spanbay_agent::agent::registry::SteerMessage;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::{QueuedContent, QueuedTurn};
 use spanbay_store::agent;
 
@@ -15,7 +16,12 @@ use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_fro
 use super::sessions::{load_session, validate_user_parts_with_contexts};
 
 /// A queued message's content from the command's arguments.
-fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) -> QueuedContent {
+fn content(
+    parts: Vec<HubPart>,
+    skills: Vec<String>,
+    contexts: &[ContextRef],
+    board_mode: BoardMode,
+) -> QueuedContent {
     QueuedContent {
         parts,
         skills,
@@ -23,6 +29,7 @@ fn content(parts: Vec<HubPart>, skills: Vec<String>, contexts: &[ContextRef]) ->
             .iter()
             .filter_map(|context| serde_json::to_value(context).ok())
             .collect(),
+        board_mode,
     }
 }
 
@@ -68,7 +75,15 @@ fn update_queue(
     validate_user_parts_with_contexts(&content.parts, !content.contexts.is_empty())?;
     load_session(state, session_id)?;
     state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
-        if !agent::update_queued_turn(tx, session_id, queue_id, content)? {
+        // An edit keeps the board switch the message was queued with.
+        let mut content = content.clone();
+        if let Some(turn) = agent::list_queue(tx, session_id)?
+            .into_iter()
+            .find(|turn| turn.id == queue_id)
+        {
+            content.board_mode = turn.board_mode;
+        }
+        if !agent::update_queued_turn(tx, session_id, queue_id, &content)? {
             return Err(AppError::not_found(format!(
                 "queued message {queue_id} not found"
             )));
@@ -124,8 +139,9 @@ pub async fn agent_queue_add_impl(
     parts: Vec<HubPart>,
     skills: Vec<String>,
     contexts: &[ContextRef],
+    board_mode: BoardMode,
 ) -> Result<Vec<QueuedTurn>, AppError> {
-    let queued = content(parts, skills, contexts);
+    let queued = content(parts, skills, contexts, board_mode);
     let id = session_id.to_owned();
     let queue = blocking(state, move |state| {
         let queue = add_queue(state, &id, &queued)?;
@@ -159,7 +175,7 @@ pub fn agent_queue_update_impl(
         state,
         session_id,
         queue_id,
-        &content(parts, skills, contexts),
+        &content(parts, skills, contexts, BoardMode::Auto),
     )?;
     queue_changed(state, session_id);
     Ok(queue)
@@ -224,6 +240,7 @@ pub async fn agent_queue_steer_impl(
             parts: turn.parts,
             skills: turn.skills,
             contexts: turn.contexts,
+            board_mode: turn.board_mode,
         };
         // Mentions are read before the message leaves the queue, so a failure keeps it there.
         let (context_parts, context_meta) = queued_context_parts(state, &id, &content)?;
@@ -254,6 +271,7 @@ pub async fn agent_queue_steer_impl(
                 parts: steer.parts,
                 skills: steer.skills,
                 contexts: steer.contexts,
+                board_mode: BoardMode::Auto,
             };
             requeue_front(state, session_id, content).await;
             queue_changed(state, session_id);

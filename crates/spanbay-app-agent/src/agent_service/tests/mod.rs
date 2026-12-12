@@ -68,13 +68,10 @@ fn message(session_id: &str, id: &str, role: AgentRole, text: &str, at: i64) -> 
         model: None,
         error: None,
         run_id: None,
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: None,
         meta: AgentMessageMeta::default(),
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: at,
     }
@@ -117,6 +114,7 @@ fn stdio_server(name: &str) -> AgentMcpServer {
 
 mod ask_user;
 mod attachments;
+mod board;
 mod changes;
 mod config;
 mod plan;

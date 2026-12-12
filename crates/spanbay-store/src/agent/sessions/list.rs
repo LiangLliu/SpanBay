@@ -65,7 +65,7 @@ fn list_sql(text_match: &str) -> String {
         WITH page AS MATERIALIZED (
             SELECT s.id, s.title, s.target_json, s.updated_at_ms, s.pinned_at_ms,
                    s.archived_at_ms, s.workspace_dir, s.parent_session_id,
-                   s.spanbay_workspace_id, s.forked_from
+                   s.spanbay_workspace_id
             FROM agent_sessions s
             WHERE (?1 IS NULL OR s.title LIKE ?1 ESCAPE '\\' {text_match})
               AND (?2 = 0 OR s.pinned_at_ms IS NOT NULL)
@@ -104,7 +104,6 @@ fn list_sql(text_match: &str) -> String {
                          ORDER BY m.seq DESC LIMIT 1), ''),
                p.spanbay_workspace_id,
                w.name,
-               p.forked_from,
                COALESCE(fc.pending_added, 0),
                COALESCE(fc.pending_removed, 0)
         FROM page p
@@ -138,9 +137,8 @@ fn summary_from_row(
                 .collect(),
             spanbay_workspace_id: row.get(11)?,
             spanbay_workspace_name: row.get(12)?,
-            forked_from: row.get(13)?,
-            pending_added: row.get(14)?,
-            pending_removed: row.get(15)?,
+            pending_added: row.get(13)?,
+            pending_removed: row.get(14)?,
         },
         row.get::<_, Option<String>>(2)?,
     ))

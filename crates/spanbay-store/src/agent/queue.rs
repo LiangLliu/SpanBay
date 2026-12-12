@@ -7,6 +7,7 @@ use rusqlite::{Connection, params};
 
 use spanbay_base::id::uuid_v4;
 use spanbay_base::time::now_ms;
+use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::{MAX_QUEUED_TURNS, QueuedContent, QueuedTurn};
 
 use super::require_session;
@@ -23,6 +24,7 @@ fn turn_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(QueuedTurn, Strin
             skills: Vec::new(),
             contexts: Vec::new(),
             created_at_ms: row.get(4)?,
+            board_mode: BoardMode::Auto,
         },
         row.get(3)?,
     ))
@@ -38,8 +40,12 @@ fn list(connection: &Connection, session_id: &str) -> Result<Vec<QueuedTurn>, St
     for row in rows {
         let (mut turn, content) = row?;
         let content: QueuedContent = serde_json::from_str(&content)?;
-        (turn.parts, turn.skills, turn.contexts) =
-            (content.parts, content.skills, content.contexts);
+        (turn.parts, turn.skills, turn.contexts, turn.board_mode) = (
+            content.parts,
+            content.skills,
+            content.contexts,
+            content.board_mode,
+        );
         turns.push(turn);
     }
     Ok(turns)
@@ -83,6 +89,7 @@ pub fn add_queued_turn(
         skills: content.skills.clone(),
         contexts: content.contexts.clone(),
         created_at_ms: now_ms(),
+        board_mode: content.board_mode,
     };
     tx.execute(
         "INSERT INTO agent_queue (id, session_id, ord, content_json, created_ms)

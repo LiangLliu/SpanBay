@@ -2,12 +2,17 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, WeakEntity, Window};
+use gpui_kit::{Context, Task, WeakEntity, Window};
+use spanbay_desktop::core::agent::dto::BoardEvent;
+use spanbay_desktop::core::app::agent_board_subscribe_impl;
+use spanbay_desktop::core::model::events::Sequenced;
+use spanbay_desktop::streams::channel_sink;
 
 use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, PaletteAction, ToastKind};
 
 use super::AppShell;
 use super::module_host::ModuleHost;
+use crate::bridge::{runtime, subscribe_stream_into};
 use crate::views::{
     chat::ChatHandoff,
     environments::state::EnvResourceTab,
@@ -459,12 +464,8 @@ impl AppShell {
                     self.modules
                         .open_saved_request_by_id(ws_id, request_id, window, cx);
                 }
-                ChatHandoff::OpenWorkflowModal {
-                    session_id,
-                    run_id,
-                    initial_tab,
-                } => {
-                    self.open_workflow_modal(session_id, run_id, initial_tab, cx);
+                ChatHandoff::OpenBoardModal { session_id, title } => {
+                    self.open_board_modal(session_id, title, cx);
                 }
             }
         }
@@ -472,12 +473,8 @@ impl AppShell {
         // 11. Standalone Run Monitor handoffs
         if let Some(handoff) = self.modules.poll_runs_handoff(cx) {
             match handoff {
-                RunsHandoff::OpenWorkflowModal {
-                    session_id,
-                    run_id,
-                    initial_tab,
-                } => {
-                    self.open_workflow_modal(session_id, run_id, initial_tab, cx);
+                RunsHandoff::OpenBoardModal { session_id, title } => {
+                    self.open_board_modal(session_id, title, cx);
                 }
                 RunsHandoff::OpenChatSession(session_id) => {
                     self.navigate(NavModule::Chat, cx);
@@ -501,5 +498,21 @@ impl AppShell {
                 }
             }
         }
+    }
+}
+
+impl AppShell {
+    /// Follows run board changes: the Runs cards, the open board modal and the chat header.
+    pub(super) fn subscribe_board_events(cx: &mut Context<Self>) -> Task<()> {
+        let (sink, rx) = channel_sink::<Sequenced<BoardEvent>>();
+        let _ = agent_board_subscribe_impl(runtime(cx).state(), None, sink);
+        subscribe_stream_into(cx, rx, 32, |this, batch, cx| {
+            // One reload per batch: a burst of node updates costs one read per view.
+            let events: Vec<BoardEvent> = batch.into_iter().map(|e| e.event).collect();
+            this.modules.on_board_events(&events, cx);
+            this.workflow_modal
+                .update(cx, |m, cx| m.on_board_events(&events, cx));
+            cx.notify();
+        })
     }
 }

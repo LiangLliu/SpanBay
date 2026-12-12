@@ -260,6 +260,32 @@ pub fn get_file_changes(
     rows.map(|row| row?.into_domain()).collect()
 }
 
+/// The journal rows of chat `session_id` (its sub-agent chats included) made by the runs
+/// `run_ids`, oldest first; rows still being applied are not returned (a board node's changes over
+/// all its runs).
+pub fn list_runs_file_changes(
+    connection: &Connection,
+    session_id: &str,
+    run_ids: &[String],
+) -> Result<Vec<FileChange>, StorageError> {
+    if run_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+         WHERE run_id IN (SELECT value FROM json_each(?2))
+           AND (session_id = ?1
+            OR session_id IN (SELECT id FROM agent_sessions WHERE parent_session_id = ?1))
+           AND status <> 'applying'
+         ORDER BY created_ms, rowid"
+    ))?;
+    let rows = statement.query_map(
+        params![session_id, serde_json::to_string(run_ids)?],
+        change_from_row,
+    )?;
+    rows.map(|row| row?.into_domain()).collect()
+}
+
 /// Sets the review state of the journal rows `ids` of `session_id`; returns how many
 /// existed in that session.
 pub fn set_file_change_status(
@@ -330,21 +356,27 @@ pub fn list_applying_file_changes(
     rows.map(|row| row?.into_domain()).collect()
 }
 
-/// The file changes made in the turn that `boundary_message_id` (the user message that
-/// opened it) starts: those of every run that stored a message in the turn, retried answers
-/// and sub-agent chats included, up to the next boundary. Oldest first. Empty when the
-/// message is not a message of the session; retry and edit-and-run ask this before they start.
+/// The file changes made in the turn that holds `message_id` (from the user message that opened
+/// it up to the next one): those of every run that stored a message in the turn, sub-agent chats
+/// included. Oldest first. Empty when the message is not a message of the session; retry and
+/// edit-and-run ask this before they start.
 pub fn turn_file_changes(
     connection: &Connection,
     session_id: &str,
-    boundary_message_id: &str,
+    message_id: &str,
 ) -> Result<Vec<FileChange>, StorageError> {
     let mut statement = connection.prepare_cached(&format!(
-        "WITH RECURSIVE sub(id) AS (
-             SELECT id FROM agent_messages WHERE id = ?2 AND session_id = ?1
-             UNION ALL
-             SELECT m.id FROM agent_messages m JOIN sub ON m.parent_id = sub.id
-             WHERE m.session_id = ?1 AND NOT {BOUNDARY_SQL}
+        "WITH start(seq) AS (
+             SELECT MAX(m.seq) FROM agent_messages m
+             WHERE m.session_id = ?1 AND {BOUNDARY_SQL}
+               AND m.seq <= (SELECT seq FROM agent_messages WHERE id = ?2 AND session_id = ?1)
+         ), stop(seq) AS (
+             SELECT MIN(m.seq) FROM agent_messages m, start
+             WHERE m.session_id = ?1 AND m.seq > start.seq AND {BOUNDARY_SQL}
+         ), sub(id) AS (
+             SELECT m.id FROM agent_messages m, start, stop
+             WHERE m.session_id = ?1 AND m.seq >= start.seq
+               AND (stop.seq IS NULL OR m.seq < stop.seq)
          ), runs(id) AS (
              SELECT DISTINCT run_id FROM agent_messages
              WHERE id IN (SELECT id FROM sub) AND run_id IS NOT NULL
@@ -360,7 +392,7 @@ pub fn turn_file_changes(
                                       AND parent_run_id IN (SELECT id FROM runs)))
          ORDER BY c.created_ms, c.rowid"
     ))?;
-    let rows = statement.query_map(params![session_id, boundary_message_id], change_from_row)?;
+    let rows = statement.query_map(params![session_id, message_id], change_from_row)?;
     rows.map(|row| row?.into_domain()).collect()
 }
 

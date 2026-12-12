@@ -45,8 +45,8 @@ use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, st
 use super::model_info::resolve_model;
 use super::resolve::{Resolved, resolve};
 use super::sessions::{
-    DEFAULT_TITLE, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, load_session,
-    validate_user_parts,
+    DEFAULT_TITLE, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, ensure_ready,
+    load_session, validate_user_parts,
 };
 use super::tools::Role;
 
@@ -354,7 +354,11 @@ pub async fn agent_run_start_impl(
         environment_id,
         contexts,
         context_use,
+        board_mode,
     } = input;
+    // shortcut: the switch is per chat, not per queued turn; a turn queued behind a running one
+    // changes the running one's switch from its next step. Store it on the queue row if that matters.
+    state.agent.set_board_mode(&session_id, board_mode);
     let (parts, context_meta) = {
         let (state, text, id) = (state.clone(), text, session_id.clone());
         blocking(&state.clone(), move |_| {
@@ -432,19 +436,19 @@ fn bind_workspace(
     })
 }
 
-/// The file changes the turn that opened with `boundary_message_id` left pending, newest first:
-/// what "This turn changed 3 files. Undo them first?" counts.
+/// The file changes the turn that holds `message_id` left pending, newest first: what "This turn
+/// changed 3 files. Undo them first?" counts.
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat.
 pub fn agent_turn_changes_impl(
     state: &AppState,
     session_id: &str,
-    boundary_message_id: &str,
+    message_id: &str,
 ) -> Result<Vec<FileChange>, AppError> {
     load_session(state, session_id)?;
     let mut rows: Vec<FileChange> =
-        agent::turn_file_changes(&*state.db().conn()?, session_id, boundary_message_id)?
+        agent::turn_file_changes(&*state.db().conn()?, session_id, message_id)?
             .into_iter()
             .filter(|row| {
                 matches!(
@@ -459,12 +463,8 @@ pub fn agent_turn_changes_impl(
 
 /// Undoes the pending changes of the turn first (the "Undo and retry" choice). Stops at a file
 /// that changed since, naming it, so the retry never starts on a half-undone folder.
-fn undo_turn_changes(
-    state: &AppState,
-    session_id: &str,
-    boundary_message_id: &str,
-) -> Result<(), AppError> {
-    let ids: Vec<String> = agent_turn_changes_impl(state, session_id, boundary_message_id)?
+fn undo_turn_changes(state: &AppState, session_id: &str, message_id: &str) -> Result<(), AppError> {
+    let ids: Vec<String> = agent_turn_changes_impl(state, session_id, message_id)?
         .into_iter()
         .map(|row| row.id)
         .collect();
@@ -484,10 +484,20 @@ fn undo_turn_changes(
     }
 }
 
-/// Edit: stores the new text as a sibling of `message_id`, makes it the head and starts the run
-/// that answers it. With `undo_first` the turn's pending file changes are undone before the run
-/// starts. A start that fails (an active run, no model, an undo conflict) restores the previous
-/// branch.
+/// Undoes the pending changes of the turn that holds `message_id` before an edit or retry
+/// truncates it, once the chat could start the run that follows (D-393).
+fn undo_before_truncation(
+    state: &AppState,
+    session_id: &str,
+    message_id: &str,
+) -> Result<(), AppError> {
+    ensure_ready(state, &*state.db().conn()?, session_id)?;
+    undo_turn_changes(state, session_id, message_id)
+}
+
+/// Edit: replaces `message_id` and every later message with the new text and starts the run
+/// that answers it. With `undo_first` the turn's pending file changes are undone first; an undo
+/// that stops at a changed file leaves the chat untouched.
 ///
 /// # Errors
 /// As [`agent_message_prepare_edit_impl`] and [`agent_run_start_impl`]; [`AppError::Conflict`]
@@ -501,25 +511,30 @@ pub async fn agent_message_edit_impl(
     undo_first: bool,
 ) -> Result<AgentRunStarted, AppError> {
     let (id, message, owner) = (session_id.to_owned(), message_id.to_owned(), state.clone());
-    let (user, head) = blocking(state, move |state| {
-        let head = load_session(state, &id)?.head_message_id;
+    let user = blocking(state, move |state| {
         let parts = user_parts(state, &text, &attachment_ids)?;
-        let user = agent_message_prepare_edit_impl(&owner, &id, &message, parts)?;
-        if undo_first && let Err(error) = undo_turn_changes(state, &id, &message) {
-            if let Some(head) = &head {
-                let _ = state.db().write(|tx| agent::set_head(tx, &id, head));
+        if undo_first {
+            // A message that cannot be edited must not cost the user their file changes.
+            super::sessions::validate_user_parts(&parts)?;
+            let boundary = agent::get_agent_message(&*state.db().conn()?, &id, &message)?
+                .ok_or_else(|| AppError::not_found(format!("message {message} not found")))?
+                .is_turn_boundary();
+            if !boundary {
+                return Err(AppError::validation(
+                    "only a message you wrote that opens a turn can be edited",
+                ));
             }
-            return Err(error);
+            undo_before_truncation(state, &id, &message)?;
         }
-        Ok((user, head))
+        agent_message_prepare_edit_impl(&owner, &id, &message, parts)
     })
     .await??;
-    launch_stored(state, session_id, user, head).await
+    launch_stored(state, session_id, user).await
 }
 
-/// Retry: makes the user message that opened the turn of `message_id` the head and starts the run
-/// whose first answer becomes a sibling of the retried one. With `undo_first` the turn's pending
-/// file changes are undone before the run starts.
+/// Retry: deletes every message after the user message that opened the turn of `message_id` and
+/// starts the run that answers it again. With `undo_first` the turn's pending file changes are
+/// undone first; an undo that stops at a changed file leaves the chat untouched.
 ///
 /// # Errors
 /// As [`agent_message_prepare_retry_impl`] and [`agent_run_start_impl`]; [`AppError::Conflict`]
@@ -531,42 +546,25 @@ pub async fn agent_message_retry_impl(
     undo_first: bool,
 ) -> Result<AgentRunStarted, AppError> {
     let (id, message, owner) = (session_id.to_owned(), message_id.to_owned(), state.clone());
-    let (user, head) = blocking(state, move |state| {
-        let head = load_session(state, &id)?.head_message_id;
-        let user = agent_message_prepare_retry_impl(&owner, &id, &message)?;
-        if undo_first && let Err(error) = undo_turn_changes(state, &id, &user.id) {
-            if let Some(head) = &head {
-                let _ = state.db().write(|tx| agent::set_head(tx, &id, head));
-            }
-            return Err(error);
+    let user = blocking(state, move |state| {
+        if undo_first {
+            undo_before_truncation(state, &id, &message)?;
         }
-        Ok((user, head))
+        agent_message_prepare_retry_impl(&owner, &id, &message)
     })
     .await??;
-    launch_stored(state, session_id, user, head).await
+    launch_stored(state, session_id, user).await
 }
 
-/// Starts the run for a message `prepare_*` stored; on failure the head goes back to where it was.
+/// Starts the run for a message `prepare_*` stored. The truncation stays when the start fails
+/// (a race the prepare checks did not see): the chat ends on that message and can be retried.
 async fn launch_stored(
     state: &AppState,
     session_id: &str,
     user: AgentMessage,
-    previous_head: Option<String>,
 ) -> Result<AgentRunStarted, AppError> {
     super::board::session_seen(state, session_id).await;
-    match launch(state, session_id, Turn::Stored(Box::new(user))).await {
-        Ok(started) => Ok(started),
-        Err(error) => {
-            if let Some(head) = previous_head {
-                let id = session_id.to_owned();
-                let _ = blocking(state, move |state| {
-                    state.db().write(|tx| agent::set_head(tx, &id, &head))
-                })
-                .await;
-            }
-            Err(error)
-        }
-    }
+    launch(state, session_id, Turn::Stored(Box::new(user))).await
 }
 
 /// Subscribes `sink` to a run's events or a chat's runs; see [`spanbay_agent::agent::registry`]. A chat
@@ -610,7 +608,8 @@ pub fn agent_attention_subscribe_impl(
 
 /// Stops a run (and its sub-agents); `false` when the run is unknown or already ended. The run
 /// ends `Cancelled`: open tool calls are answered, shell commands are killed with their process
-/// groups, a pending approval or cost pause is released.
+/// groups, a pending approval or cost pause is released. A run board's root run stops its
+/// board: its nodes go back to pending and the board is paused (Resume continues it).
 pub fn agent_run_stop_impl(state: &AppState, run_id: &str) -> bool {
     let Some(run) = state
         .agent
@@ -620,25 +619,35 @@ pub fn agent_run_stop_impl(state: &AppState, run_id: &str) -> bool {
     else {
         return false;
     };
-    run.cancel.cancel();
+    cancel(state, &run);
     true
 }
 
-/// Stops every active top-level run; returns how many were stopped.
+/// Stops every active top-level run (run boards are paused); returns how many were stopped.
 pub fn agent_run_stop_all_impl(state: &AppState) -> u32 {
     let mut stopped = 0;
     for run in state.agent.runs.active_runs() {
         if run.kind != AgentRunKind::Subagent && run.status().is_active() {
-            run.cancel.cancel();
+            cancel(state, &run);
             stopped += 1;
         }
     }
     stopped
 }
 
+/// Cancels `run`; a board root's scheduler then pauses its board and ends the root once the
+/// nodes drained, so it is woken now (no node may be running to wake it).
+fn cancel(state: &AppState, run: &ActiveRun) {
+    run.cancel.cancel();
+    if run.is_board_root() {
+        super::board_scheduler::kick(state, &run.session_id);
+    }
+}
+
 /// Sends a message into a running turn: it is stored as a steer message at the next step boundary
-/// and the calls still waiting for approval are superseded. `false` when the run is unknown or
-/// ended.
+/// and the calls still waiting for approval are superseded, except a board node's: its approval
+/// stays pending and the message goes with its next step (D-398). `false` when the run is
+/// unknown, ended or a background run.
 ///
 /// # Errors
 /// [`AppError::Validation`] for a blank message or an attachment the model cannot take.
@@ -655,11 +664,12 @@ pub fn agent_run_steer_impl(
     } else {
         Vec::new()
     };
+    // A background run (a compaction, a board's root) has no conversation to steer.
     let Some(run) = state
         .agent
         .runs
         .get(run_id)
-        .filter(|run| run.status().is_active())
+        .filter(|run| run.status().is_active() && run.kind != AgentRunKind::Background)
     else {
         return Ok(false);
     };
@@ -694,8 +704,16 @@ pub fn agent_run_steer_impl(
         return Ok(false);
     }
     // A sub-agent waiting for an approval ends with the steer: it is stopped and the parent's
-    // `task` call ends superseded, so the parent reads the new message.
-    for child in state.agent.runs.active_runs() {
+    // `task` call ends superseded, so the parent reads the new message. On a board the
+    // approvals stay and the message goes with the next step (D-398).
+    let on_board = state.agent.runs.under_board_root(&run);
+    for child in state
+        .agent
+        .runs
+        .active_runs()
+        .into_iter()
+        .filter(|_| !on_board)
+    {
         if child.parent_run_id.as_deref() == Some(run_id)
             && child.status() == AgentRunStatus::WaitingApproval
         {
@@ -772,7 +790,10 @@ pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'st
             parts: turn.parts,
             skills: turn.skills,
             contexts: turn.contexts,
+            board_mode: turn.board_mode,
         };
+        // The turn runs with the board switch it was queued with.
+        state.agent.set_board_mode(&session_id, content.board_mode);
         let (owner, sid, queued) = (state.clone(), session_id.clone(), content.clone());
         let resolved = blocking(&state, move |_| {
             let (ctx_parts, ctx_meta) = queued_context_parts(&owner, &sid, &queued)?;
@@ -927,7 +948,14 @@ pub(super) async fn prepare(
         .ok_or_else(super::sessions::no_model)?;
     let settings = state.settings();
     let mut resolved = resolve(state, session, &model, role, true).await;
-    super::branch_state::on_run_start(state, &session.id, resolved.branch.as_deref());
+    // A git branch switch outside the app since the last run voids the read-before-write record.
+    if state
+        .agent
+        .read_hashes
+        .note_branch(&session.id, resolved.branch.as_deref())
+    {
+        state.agent.read_hashes.forget_reads(&session.id);
+    }
     let connecting = resolved.connecting.clone();
     let skills = std::mem::take(&mut resolved.skills);
     let names = attached_skills.to_owned();
@@ -943,6 +971,7 @@ pub(super) async fn prepare(
     })
     .await??;
     resolved.skills = skills;
+    let summarizer = super::roles::summarizer(state).await;
     let agent = &settings.ai.agent;
     let input = RunInput {
         target: chat_target(&target, &agent.fallbacks, run),
@@ -971,10 +1000,14 @@ pub(super) async fn prepare(
                     };
                     format!("{parent_id}:sub:{tag}")
                 }
+                (Some(parent_id), Role::Node(function)) => {
+                    format!("{parent_id}:node:{function:?}")
+                }
                 _ => session.id.clone(),
             },
         ),
         max_run_tokens: agent.max_run_tokens,
+        summarizer,
     };
     let host = ServiceHost::new(HostParts {
         state: state.clone(),
@@ -1139,6 +1172,7 @@ pub(super) async fn finish(
                         parts: steer.parts,
                         skills: steer.skills,
                         contexts: steer.contexts,
+                        board_mode: spanbay_model::agent::board::BoardMode::Auto,
                     };
                     agent::requeue_front(tx, &session_id, &content)?;
                 }
@@ -1273,6 +1307,7 @@ async fn compact_now(
         .ok_or_else(super::sessions::no_model)?;
     let settings = state.settings();
     let model = resolve_model(state, &target).await;
+    let summarizer = super::roles::summarizer(state).await;
     let agent = &settings.ai.agent;
     // A compaction request carries no tools and no prompt of its own.
     let input = RunInput {
@@ -1293,6 +1328,7 @@ async fn compact_now(
         wrap_up_last_step: false,
         prompt_cache: None,
         max_run_tokens: None,
+        summarizer,
     };
     let host = ServiceHost::new(HostParts {
         state: state.clone(),

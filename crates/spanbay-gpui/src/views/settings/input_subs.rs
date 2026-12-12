@@ -444,6 +444,7 @@ impl SettingsView {
                     CoreSection::Ai,
                     keys(&[
                         "agent.max_subagents",
+                        "agent.board_concurrency",
                         "agent.role_models",
                         "agent.fallbacks.fast",
                         "agent.fallbacks.deep",

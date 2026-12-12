@@ -102,13 +102,10 @@ fn message(id: &str, seq: i64, role: AgentRole, parts: Vec<HubPart>) -> AgentMes
         model: None,
         error: None,
         run_id: Some("r1".into()),
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: None,
         meta: Default::default(),
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: seq * 1000,
     }
@@ -286,7 +283,7 @@ fn cancellation_is_not_a_failure_and_the_run_end_closes_gates() {
             markdown: "plan".into(),
             title: None,
             steps: 1,
-            tasks: Vec::new(),
+            board: None,
         },
     };
     let mut state = ChatThreadState::new("s1", "t");
@@ -388,14 +385,6 @@ fn child_todos_resolutions_and_output_streams_are_kept() {
         id: "t1".into(),
         content: "audit".into(),
         status: AgentTodoStatus::InProgress,
-        depends_on: Vec::new(),
-        kind: None,
-        role: None,
-        group: None,
-        run_id: None,
-        attempt: 0,
-        summary: None,
-        error: None,
     };
     apply(
         &mut state,
@@ -734,32 +723,55 @@ fn inline_images_decode_and_remote_ones_do_not() {
 }
 
 #[test]
-fn merge_latest_snapshot_drops_abandoned_root_branch_and_handles_empty_clear() {
-    let mut u1 = message("u1", 1, AgentRole::User, vec![HubPart::text("old")]);
-    u1.branch_index = 0;
-    let mut a1 = message("a1", 2, AgentRole::Assistant, vec![HubPart::text("ans1")]);
-    a1.parent_id = Some("u1".into());
-
-    let mut u1_edit = message("u1_edit", 3, AgentRole::User, vec![HubPart::text("new")]);
-    u1_edit.parent_id = None;
-    u1_edit.branch_index = 1;
-    let mut a1_edit = message(
-        "a1_edit",
-        4,
-        AgentRole::Assistant,
-        vec![HubPart::text("ans2")],
-    );
-    a1_edit.parent_id = Some("u1_edit".into());
+fn merge_latest_snapshot_drops_the_truncated_suffix_and_handles_empty_clear() {
+    let held = vec![
+        message("u1", 1, AgentRole::User, vec![HubPart::text("q1")]),
+        message("a1", 2, AgentRole::Assistant, vec![HubPart::text("ans1")]),
+        message("u2", 3, AgentRole::User, vec![HubPart::text("old")]),
+        message("a2", 4, AgentRole::Assistant, vec![HubPart::text("ans2")]),
+    ];
+    // `u2` was edited: the newest page starts at the replacement, which took its `seq`.
+    let latest = vec![
+        message("u2_edit", 3, AgentRole::User, vec![HubPart::text("new")]),
+        message(
+            "a2_edit",
+            4,
+            AgentRole::Assistant,
+            vec![HubPart::text("ans")],
+        ),
+    ];
 
     let mut state = ChatThreadState::new("s1", "t");
-    state.replace_snapshot("t".into(), vec![u1, a1]);
-    state.merge_latest_snapshot("t".into(), vec![u1_edit, a1_edit]);
+    state.replace_snapshot("t".into(), held);
+    state.merge_latest_snapshot("t".into(), latest);
     let ids: Vec<&str> = state.messages.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["u1_edit", "a1_edit"]);
+    assert_eq!(ids, ["u1", "a1", "u2_edit", "a2_edit"]);
 
     // Empty latest snapshot must clear stale messages instead of returning early.
     state.merge_latest_snapshot("t".into(), Vec::new());
     assert!(state.messages.is_empty());
+}
+
+#[test]
+fn an_edit_cut_holds_when_messages_are_out_of_seq_order() {
+    // A later page loaded after a live event leaves `a2` (seq 4) before `a1` (seq 2); the edit
+    // replaces `u2` (seq 3), so `a1` must stay and `a2` must go.
+    let held = vec![
+        message("u1", 1, AgentRole::User, vec![HubPart::text("q1")]),
+        message("a2", 4, AgentRole::Assistant, vec![HubPart::text("ans2")]),
+        message("a1", 2, AgentRole::Assistant, vec![HubPart::text("ans1")]),
+    ];
+    let latest = vec![message(
+        "u2_edit",
+        3,
+        AgentRole::User,
+        vec![HubPart::text("new")],
+    )];
+    let mut state = ChatThreadState::new("s1", "t");
+    state.replace_snapshot("t".into(), held);
+    state.merge_latest_snapshot("t".into(), latest);
+    let ids: Vec<&str> = state.messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["u1", "a1", "u2_edit"]);
 }
 
 #[test]
@@ -1079,7 +1091,7 @@ fn starting_or_resyncing_a_run_discards_old_live_controls() {
                 markdown: "plan".into(),
                 title: None,
                 steps: 1,
-                tasks: Vec::new(),
+                board: None,
             },
         },
     ));

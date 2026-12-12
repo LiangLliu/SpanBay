@@ -413,7 +413,7 @@ fn render_error(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
             || view
                 .session
                 .as_ref()
-                .and_then(|s| s.head_message_id.as_ref())
+                .and_then(|s| s.last_message_id.as_ref())
                 .is_some());
     let actions = h_row()
         .gap(px(4.0))

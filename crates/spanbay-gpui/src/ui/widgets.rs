@@ -40,7 +40,8 @@ pub fn wrap_root(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) ->
 ///
 /// Every semantic state has a distinct geometry so status remains legible under color-vision
 /// deficiency: filled circle (`Ok`), haloed dot (`Live`), triangle (`Warn`), 45-degree diamond
-/// (`Bad`), hollow ring (`Idle`), rotating arc (`Run`), and hollow square (`Stopped`).
+/// (`Bad`), hollow ring (`Idle`), rotating arc (`Run`), hollow square (`Stopped`), and two bars
+/// (`Paused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusShape {
     Ok,
@@ -50,6 +51,7 @@ pub enum StatusShape {
     Idle,
     Run,
     Stopped,
+    Paused,
 }
 
 /// Renders an accessible geometric status indicator.
@@ -106,6 +108,12 @@ pub fn status_indicator(shape: StatusShape, cx: &App) -> AnyElement {
             .border_2()
             .border_color(to_hsla(p.faint))
             .flex_shrink_0()
+            .into_any_element(),
+        StatusShape::Paused => div()
+            .flex()
+            .gap(px(2.0))
+            .flex_shrink_0()
+            .children((0..2).map(|_| div().w(px(2.5)).h(px(8.0)).bg(to_hsla(p.ink_2))))
             .into_any_element(),
     }
 }

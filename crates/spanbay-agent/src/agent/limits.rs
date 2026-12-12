@@ -12,6 +12,12 @@ pub const MAX_CONCURRENT_RUNS: u8 = 3;
 pub const MAX_SUBAGENTS: u8 = 3;
 /// Steps per run (Settings range 1 to 100).
 pub const MAX_STEPS: u32 = 20;
+/// Nodes of one run board running at once (Settings range 1 to 8).
+pub const MAX_BOARD_NODES: u8 = 3;
+/// Stages one run board may have.
+pub const BOARD_STAGES: usize = 10;
+/// Nodes one run board may have, all stages together.
+pub const BOARD_NODES: usize = 50;
 /// Approval wait of a run with no attached UI, in seconds (Settings range 60 to 3,600).
 pub const APPROVAL_TIMEOUT_S: u32 = 600;
 /// A model stream that sent no byte for this long after its first event has stalled; before the
@@ -69,6 +75,7 @@ mod tests {
         let agent = AiAgentSettings::default();
         assert_eq!(agent.max_concurrent_runs, MAX_CONCURRENT_RUNS);
         assert_eq!(agent.max_subagents, MAX_SUBAGENTS);
+        assert_eq!(agent.board_concurrency, MAX_BOARD_NODES);
         assert_eq!(agent.max_tool_iterations, MAX_STEPS);
         assert_eq!(agent.approval_timeout_s, APPROVAL_TIMEOUT_S);
         assert_eq!(agent.compact_threshold_pct, AUTO_COMPACT_PCT);

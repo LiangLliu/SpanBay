@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="./styles/chat-states.css" />
   <link rel="stylesheet" href="./styles/mcp.css" />
   <link rel="stylesheet" href="./styles/models.css" />
+  <link rel="stylesheet" href="./styles/board.css" />
 </head>
 <body>
   <!-- ── Prototype Review Bar (outside the app window) ── -->
@@ -1119,7 +1120,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   </div>
                   <div class="work-actions" style="gap:6px;position:relative">
                     <button class="btn btn-sm mono cs-changes-pill" data-cs="toggle-review" title="打开/收起右侧代码改动审查面板 (⇧⌘D)" data-kbd-title-id="chat.toggle_review" data-kbd-title-zh="打开/收起右侧代码改动审查面板" data-kbd-title-en="Toggle Review Panel">±2 <span class="text-ok">+24</span> <span class="text-bad">−6</span></button>
-                    <button class="btn btn-sm btn-ghost" data-modal="run-monitor" data-rm-run-idx="0" title="打开工作流执行图与瀑布时间轴 (⇧⌘A)" data-kbd-title-id="chat.workflow_modal" data-kbd-title-zh="打开对话工作流监控模态" data-kbd-title-en="Toggle Chat Workflow Modal">工作流</button>
+                    <button id="chat-board-btn" class="btn btn-sm btn-ghost" data-modal="run-monitor" data-bd-board="0" title="看板 (⇧⌘A)" data-kbd-title-id="chat.workflow_modal" data-kbd-title-zh="打开本对话的运行看板" data-kbd-title-en="Open this chat's run board">看板</button>
                     <button class="btn-icon" data-cs="toggle-head-more" title="更多操作与过程详略切换 (⌃O)" data-kbd-title-id="chat.cycle_density" data-kbd-title-zh="更多操作与过程详略切换" data-kbd-title-en="More & Cycle Transcript Density">⋯</button>
                   </div>
                 </div>
@@ -1148,6 +1149,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                     <button class="btn-icon" data-cs="attach-demo" title="添加附件、截图或工作区请求 (+)">+</button>
                     <button id="chat-skills-btn" class="btn btn-sm btn-ghost mono ct-slash-btn" data-cs="trigger-slash" title="调用技能或斜杠命令 (/)">/ 技能</button>
                     <button id="chat-perm-chip" class="tag tag-ok" data-popover="chat-perm" title="切换执行与权限模式 (⇧⌘O)" data-kbd-title-id="chat.cycle_mode" data-kbd-title-zh="轮换执行与权限模式" data-kbd-title-en="Cycle Execution Mode">自动批准只读 ▾</button>
+                    <button id="chat-board-mode" type="button" class="tag" data-bd-mode title="自动：智能体按任务复杂度决定；建：这一轮建看板；不建：只用待办清单">看板：自动 ▾</button>
                     <span id="cs-ctx-slot" class="cs-ctx-wrap ml-auto"></span>
                     <button id="chat-model-label" class="btn btn-sm btn-ghost mono" data-cs="toggle-model-pop" title="选择模型、推理强度与联网开关">deepseek-v4-pro · 低 ▾</button>
                     <span id="chat-send-slot" class="row-center" style="gap:4px">
@@ -1165,93 +1167,8 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
           <!-- MODULE 6B: GLOBAL RUNS WORKBENCH (Cross-Workspace Agent Runs)    -->
           <!-- ================================================================ -->
           <section class="module-view" data-module="runs">
-            <div class="runs-work">
-              <div class="work-head">
-                <span class="work-title">运行看板</span>
-                <span class="runs-slots" title="当前全局并发槽位">
-                  <span class="runs-slot-dot busy"></span>
-                  <span class="runs-slot-dot"></span>
-                  <span class="runs-slot-dot"></span>
-                  <span>并发槽位 1/3</span>
-                </span>
-                <span class="work-meta">24h 成功 2 · 失败 0</span>
-                <div class="work-actions">
-                  <span class="mono fs-xs text-muted">今日 1.6M tok · USD 0.061</span>
-                  <button type="button" class="btn btn-sm" data-toast="已刷新全局运行快照">刷新</button>
-                </div>
-              </div>
-              <div class="runs-filter-bar">
-                <div class="input-box sm sunken" style="width:260px">
-                  <input data-filter-rows="#runs-card-list .runs-card" placeholder="按对话标题、模型或错误筛选…" />
-                </div>
-                <div class="row-wrap" data-pill-group="runs-status">
-                  <button type="button" class="tag tag-accent" data-pill-pick>全部</button>
-                  <button type="button" class="tag" data-pill-pick>需要你 (1)</button>
-                  <button type="button" class="tag" data-pill-pick>运行中 (0)</button>
-                  <button type="button" class="tag" data-pill-pick>失败 (0)</button>
-                  <button type="button" class="tag" data-pill-pick>已完成</button>
-                </div>
-                <div class="seg ml-auto">
-                  <button type="button" class="active" data-action="seg-pick">近期 24h</button>
-                  <button type="button" data-action="seg-pick">全部历史</button>
-                </div>
-              </div>
-              <div id="runs-card-list" class="runs-list-scroll">
-                <div class="fs-2xs fw-600 text-warn">需要你处理 (1)</div>
-                <div class="runs-card" style="border-color:var(--warn-border)">
-                  <div class="runs-card-info">
-                    <div class="runs-card-head">
-                      <span class="dot dot-warn"></span>
-                      <b>修复网关 429 熔断与退避</b>
-                      <span class="tag tag-warn">待审批</span>
-                      <span class="tag tag-accent">计划 3/4</span>
-                      <span class="tag">2 子智能体</span>
-                    </div>
-                    <div class="fs-xs text-ink2">等待批准：<code>cargo clippy -p spanbay-core -- -D warnings</code></div>
-                    <div class="runs-card-meta mono">
-                      <span>DeepSeek/deepseek-v4-pro</span>
-                      <span>~/me/SpanBay</span>
-                      <span>5/20 步</span>
-                      <span>11.4 s</span>
-                      <span>28.9K tok</span>
-                      <span>¥0.025</span>
-                      <span>刚刚</span>
-                    </div>
-                  </div>
-                  <div class="row-center" style="flex:none">
-                    <button type="button" class="btn btn-sm" data-nav-to="chat">进入对话</button>
-                    <button type="button" class="btn btn-sm btn-primary" data-modal="run-monitor" data-rm-run-idx="0">查看工作流</button>
-                  </div>
-                </div>
-
-                <div class="fs-2xs fw-600 text-muted" style="margin-top:6px">近期结束 (24h) (1)</div>
-                <div class="runs-card">
-                  <div class="runs-card-info">
-                    <div class="runs-card-head">
-                      <span class="dot dot-ok"></span>
-                      <b>password-cracking 开发</b>
-                      <span class="tag tag-ok">成功</span>
-                      <span class="tag tag-accent">计划 3/3</span>
-                      <span class="tag">3 子智能体</span>
-                    </div>
-                    <div class="fs-xs text-ink2"># 第四轮深度分析：并行复核密码路径、CLI 边界与仓库资产</div>
-                    <div class="runs-card-meta mono">
-                      <span>my-sub2api/gpt-6-luna</span>
-                      <span>password-cracking</span>
-                      <span>9/20 步</span>
-                      <span>3m 50s</span>
-                      <span>1.1M tok</span>
-                      <span>USD 0.0298</span>
-                      <span>1 时前</span>
-                    </div>
-                  </div>
-                  <div class="row-center" style="flex:none">
-                    <button type="button" class="btn btn-sm" data-nav-to="chat">进入对话</button>
-                    <button type="button" class="btn btn-sm btn-primary" data-modal="run-monitor" data-rm-run-idx="1">查看工作流</button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <!-- One card per chat that has a board, grouped 执行中 / 需处理与报错 / 已暂停 / 已完成; no history (js/board.js) -->
+            <div id="bd-runs-root" class="runs-work"></div>
           </section>
 
           <!-- ================================================================ -->
@@ -1668,7 +1585,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <button class="list-row" data-set-page="ai/agent"><span class="list-row-title">默认</span></button>
                 <button class="list-row" data-set-page="ai/personalization"><span class="list-row-title">个性化</span></button>
                 <button class="list-row" data-set-page="ai/memory"><span class="list-row-title">项目指令与信任</span></button>
-                <button class="list-row" data-set-page="ai/subagents"><span class="list-row-title">子智能体</span></button>
+                <button class="list-row" data-set-page="ai/subagents"><span class="list-row-title">子智能体与角色</span></button>
                 <button class="list-row" data-set-page="ai/tools"><span class="list-row-title">工具</span></button>
                 <button class="list-row" data-set-page="ai/permissions"><span class="list-row-title">权限</span></button>
                 <button class="list-row" data-set-page="ai/mcp"><span class="list-row-title">MCP 服务器</span><span class="set-nav-badge"><span class="dot dot-warn"></span>需要你</span></button>
@@ -2175,6 +2092,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <script src="./js/data-process.js"></script>
   <script src="./js/data-overlays.js"></script>
   <script src="./js/overlays.js"></script>
+  <script src="./js/board.js"></script>
   <script src="./js/mcp-redesign.js"></script>
   <script src="./js/models-redesign.js"></script>
   <script src="./js/app.js"></script>

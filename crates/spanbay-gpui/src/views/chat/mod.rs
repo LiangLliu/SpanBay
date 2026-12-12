@@ -12,6 +12,7 @@ pub mod composer_triggers_tokens;
 pub mod composer_triggers_ui;
 pub mod context_meter;
 pub mod gates;
+pub mod gates_board;
 pub mod gates_extra;
 pub mod live_turn;
 pub mod media;
@@ -107,7 +108,13 @@ pub struct ChatView {
     pub(super) pending_placeholder_reset: bool,
     pub board: Option<AgentBoard>,
     pub latest_session_run_id: Option<String>,
-    pub plan_gate_show_markdown: HashSet<String>,
+    /// The open chat has a run board: the header button is enabled.
+    pub has_board: bool,
+    /// The composer's board switch for the next turn.
+    pub board_mode: spanbay_desktop::core::model::agent::board::BoardMode,
+    /// Bumped by every `has_board` read and board event; a read whose generation is stale is
+    /// dropped.
+    pub(super) has_board_gen: u64,
     pub search_input: Entity<InputState>,
     pub model_picker: Entity<ModelPickerState>,
     pub question_other_input: Entity<InputState>,
@@ -353,7 +360,9 @@ impl ChatView {
             pending_placeholder_reset: false,
             board: None,
             latest_session_run_id: None,
-            plan_gate_show_markdown: HashSet::new(),
+            has_board: false,
+            board_mode: spanbay_desktop::core::model::agent::board::BoardMode::Auto,
+            has_board_gen: 0,
             search_input,
             model_picker,
             question_other_input,

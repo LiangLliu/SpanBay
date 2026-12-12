@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Persisted LLM vocabulary and the pure rules on it: gateway and provider records, client app
+//! Persisted LLM vocabulary and the pure rules on it: gateway client, provider, key and log
 //! records, provider validation, presets, probe planning and apply rules, health, failure and
 //! status rules, usage pricing, catalog entries and grouping, models.dev parsing, and the stored
 //! shapes of balance readings, captures and scan summaries. Both the store and the LLM operations

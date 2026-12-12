@@ -1,8 +1,9 @@
 //! The `task` tool: hand a self-contained job to a sub-agent and use its report.
 //!
 //! Single responsibility: the tool's contract: arguments and their limits, the model role a job
-//! runs with (`role`, offered only for the roles `ai.agent.role_models` sets; an `explore` job
-//! without one takes `fast` when it is set), the images a vision job looks at, the per-run budget
+//! runs with (`role`, offered only for the base roles `ai.agent.role_models` sets; an `explore`
+//! job without one takes `fast` when it is set, any other job the `task` purpose role, which
+//! follows `fast`), the images a vision job looks at, the per-run budget
 //! of `ai.agent.max_subagents` calls, depth 1 (a sub-agent has no `task` tool and refuses the call
 //! if it somehow gets one) and the text the parent model reads back (the child's last answer, or
 //! why the child stopped). Creating the child chat, running it and forwarding its events is the
@@ -21,7 +22,8 @@ use spanbay_agent::agent::tools::{
 use spanbay_agent::agent::untrusted::sanitize_untrusted;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
-use spanbay_model::agent::{AgentRunKind, SubagentRole};
+use spanbay_model::agent::{AgentModelRole, AgentRunKind, SubagentRole};
+use spanbay_model::settings::RoleModels;
 
 /// The tool's function name.
 pub const TASK: &str = "task";
@@ -142,28 +144,27 @@ impl TaskBrief {
         })
     }
 
-    /// The role the job runs with, given the roles that have a model: the one asked for (which
-    /// must have a model), else `fast` for an `explore` job when it has one, else none (the
-    /// parent's model).
+    /// The model role the job runs with, given the configured `roles`: the base role asked for
+    /// (which must have a model), else `fast` for an `explore` job when it has one, else the
+    /// `task` role when it or `fast` has a model, else none (the parent's model).
     ///
     /// # Errors
     /// [`AppError::Validation`] for a role without a model.
-    pub fn effective_role(
-        &self,
-        configured: &[SubagentRole],
-    ) -> Result<Option<SubagentRole>, AppError> {
+    pub fn effective_role(&self, roles: &RoleModels) -> Result<Option<AgentModelRole>, AppError> {
         match self.role {
-            Some(role) if configured.contains(&role) => Ok(Some(role)),
+            Some(role) if roles.get(role.into()).is_some() => Ok(Some(role.into())),
             Some(role) => Err(AppError::validation(format!(
-                "the {} role has no model; leave `role` out to use your own model",
+                "the {} role has no model; leave `role` out to use the default model",
                 role.as_str()
             ))),
             None if self.kind == SubagentKind::Explore
-                && configured.contains(&SubagentRole::Fast) =>
+                && roles.get(AgentModelRole::Fast).is_some() =>
             {
-                Ok(Some(SubagentRole::Fast))
+                Ok(Some(AgentModelRole::Fast))
             }
-            None => Ok(None),
+            None => Ok(roles
+                .resolve(AgentModelRole::Task)
+                .map(|_| AgentModelRole::Task)),
         }
     }
 }
@@ -177,7 +178,7 @@ pub struct ChildRequest {
     /// What to do.
     pub brief: TaskBrief,
     /// The model role the child runs with; `None` for the parent's model.
-    pub role: Option<SubagentRole>,
+    pub role: Option<AgentModelRole>,
 }
 
 /// Why a child run ended.
@@ -323,7 +324,7 @@ impl TaskTool {
                 ""
             };
             description.push_str(&format!(
-                " `role` picks the model that does the job; without it the sub-agent uses your model.{default}"
+                " `role` picks the model that does the job; without it the sub-agent uses the task model, else fast, else your model.{default}"
             ));
             let lines: Vec<String> = roles
                 .iter()
@@ -407,16 +408,7 @@ impl AgentTool for TaskTool {
                     "Plan mode is read-only: use kind \"explore\" for sub-agents while planning.",
                 );
             }
-            let configured: Vec<SubagentRole> = ctx
-                .settings
-                .ai
-                .agent
-                .role_models
-                .configured()
-                .into_iter()
-                .map(|(role, _)| role)
-                .collect();
-            let role = match brief.effective_role(&configured) {
+            let role = match brief.effective_role(&ctx.settings.ai.agent.role_models) {
                 Ok(role) => role,
                 Err(error) => return ToolOutput::error(error.message()),
             };
@@ -575,23 +567,32 @@ mod tests {
     }
 
     #[test]
-    fn the_role_is_the_one_asked_for_or_fast_for_an_explore_job() {
-        let all = [SubagentRole::Fast, SubagentRole::Deep, SubagentRole::Vision];
-        let role_of = |args: Value, configured: &[SubagentRole]| {
+    fn the_role_is_the_one_asked_for_fast_for_an_explore_job_else_the_task_role() {
+        let roles = |value: Value| serde_json::from_value::<RoleModels>(value).unwrap();
+        let all = roles(json!({"fast": "p/f", "deep": "p/d", "vision": "p/v"}));
+        let role_of = |args: Value, configured: &RoleModels| {
             brief(&args)
                 .unwrap()
                 .effective_role(configured)
                 .map_err(|error| error.message().to_owned())
         };
         let base = json!({"description": "abc", "prompt": "p"});
-        assert_eq!(role_of(base, &all), Ok(None));
+        // The task role follows fast.
+        assert_eq!(role_of(base.clone(), &all), Ok(Some(AgentModelRole::Task)));
+        assert_eq!(role_of(base, &roles(json!({"deep": "p/d"}))), Ok(None));
         let explore = json!({"description": "abc", "prompt": "p", "kind": "explore"});
-        assert_eq!(role_of(explore.clone(), &all), Ok(Some(SubagentRole::Fast)));
-        assert_eq!(role_of(explore, &[SubagentRole::Deep]), Ok(None));
+        assert_eq!(
+            role_of(explore.clone(), &all),
+            Ok(Some(AgentModelRole::Fast))
+        );
+        assert_eq!(
+            role_of(explore, &roles(json!({"task": "p/t"}))),
+            Ok(Some(AgentModelRole::Task))
+        );
         let deep = json!({"description": "abc", "prompt": "p", "kind": "explore", "role": "deep"});
-        assert_eq!(role_of(deep.clone(), &all), Ok(Some(SubagentRole::Deep)));
+        assert_eq!(role_of(deep.clone(), &all), Ok(Some(AgentModelRole::Deep)));
         assert!(
-            role_of(deep, &[SubagentRole::Fast])
+            role_of(deep, &roles(json!({"fast": "p/f"})))
                 .unwrap_err()
                 .contains("no model")
         );

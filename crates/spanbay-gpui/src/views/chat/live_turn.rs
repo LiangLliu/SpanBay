@@ -17,7 +17,7 @@ use spanbay_desktop::{
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, WaitKind, alert_banner, badge, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, h_row, icon_xs, labeled_divider, mono_font_family, palette, status_badge,
+    btn_secondary, h_row, labeled_divider, mono_font_family, palette, status_badge,
     status_indicator, to_hsla, v_col,
 };
 
@@ -311,16 +311,10 @@ pub fn render_turn_footer(
         .first_assistant_id
         .clone()
         .or_else(|| turn.user_message_id.clone());
-    let branch_id = turn
-        .last_assistant_id
-        .clone()
-        .or_else(|| turn.first_assistant_id.clone());
     let delete_id = turn
         .last_assistant_id
         .clone()
         .or_else(|| turn.first_assistant_id.clone());
-    let wf_run_id = turn.run_id.clone();
-    let has_tools = turn.totals.visible_tool_count > 0;
     let has_active_changes = turn
         .turn_changes
         .iter()
@@ -387,27 +381,6 @@ pub fn render_turn_footer(
                             ))
                         }),
                 )
-                .children(branch_id.map(|mid_br| {
-                    btn_icon(
-                        SharedString::from(format!("a-br-{}", turn.turn_id)),
-                        UiIcon::Branch,
-                    )
-                    .tooltip(ch.thread_branch_2())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.branch_from_message(mid_br.clone(), cx);
-                    }))
-                }))
-                .children(has_tools.then_some(wf_run_id).flatten().map(|rid| {
-                    let count = turn.totals.visible_tool_count;
-                    btn_ghost(
-                        SharedString::from(format!("a-wf-{}", turn.turn_id)),
-                        ch.monitor_turn_pill(count),
-                    )
-                    .icon(icon_xs(UiIcon::Activity))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_workflow_modal(Some(rid.clone()), None, cx);
-                    }))
-                }))
                 .children(idle.then_some(delete_id).flatten().map(|mid_dl| {
                     btn_icon(
                         SharedString::from(format!("a-dl-{}", turn.turn_id)),

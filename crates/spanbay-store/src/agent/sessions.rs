@@ -18,12 +18,13 @@ use crate::{StorageError, Tx};
 
 const SESSION_COLUMNS: &str = "id, title, target_json, workspace_dir, permission_mode, \
     reasoning_effort, disabled_tools_json, disabled_skills_json, web_enabled, title_locked, \
-    head_message_id, pinned_at_ms, archived_at_ms, deleted_at_ms, forked_from, \
-    forked_from_message_id, parent_session_id, parent_run_id, todos_json, total_usage_json, \
+    pinned_at_ms, archived_at_ms, deleted_at_ms, parent_session_id, parent_run_id, todos_json, \
+    total_usage_json, \
     total_cost_micro_usd, last_context_tokens, created_at_ms, updated_at_ms, \
     spanbay_workspace_id, spanbay_environment_id, \
     (SELECT name FROM workspaces WHERE id = agent_sessions.spanbay_workspace_id), notice, \
-    instructions";
+    instructions, \
+    (SELECT id FROM agent_messages WHERE session_id = agent_sessions.id ORDER BY seq DESC LIMIT 1)";
 
 /// A session row as SQLite returns it, before its JSON columns are parsed.
 struct RawSession {
@@ -37,12 +38,9 @@ struct RawSession {
     disabled_skills_json: String,
     web_enabled: bool,
     title_locked: bool,
-    head_message_id: Option<String>,
     pinned_at_ms: Option<i64>,
     archived_at_ms: Option<i64>,
     deleted_at_ms: Option<i64>,
-    forked_from: Option<String>,
-    forked_from_message_id: Option<String>,
     parent_session_id: Option<String>,
     parent_run_id: Option<String>,
     todos_json: String,
@@ -56,6 +54,7 @@ struct RawSession {
     spanbay_workspace_name: Option<String>,
     notice: Option<String>,
     instructions: Option<String>,
+    last_message_id: Option<String>,
 }
 
 fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSession> {
@@ -70,25 +69,23 @@ fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSession> {
         disabled_skills_json: row.get(7)?,
         web_enabled: row.get(8)?,
         title_locked: row.get(9)?,
-        head_message_id: row.get(10)?,
-        pinned_at_ms: row.get(11)?,
-        archived_at_ms: row.get(12)?,
-        deleted_at_ms: row.get(13)?,
-        forked_from: row.get(14)?,
-        forked_from_message_id: row.get(15)?,
-        parent_session_id: row.get(16)?,
-        parent_run_id: row.get(17)?,
-        todos_json: row.get(18)?,
-        total_usage_json: row.get(19)?,
-        total_cost_micro_usd: row.get(20)?,
-        last_context_tokens: row.get(21)?,
-        created_at_ms: row.get(22)?,
-        updated_at_ms: row.get(23)?,
-        spanbay_workspace_id: row.get(24)?,
-        spanbay_environment_id: row.get(25)?,
-        spanbay_workspace_name: row.get(26)?,
-        notice: row.get(27)?,
-        instructions: row.get(28)?,
+        pinned_at_ms: row.get(10)?,
+        archived_at_ms: row.get(11)?,
+        deleted_at_ms: row.get(12)?,
+        parent_session_id: row.get(13)?,
+        parent_run_id: row.get(14)?,
+        todos_json: row.get(15)?,
+        total_usage_json: row.get(16)?,
+        total_cost_micro_usd: row.get(17)?,
+        last_context_tokens: row.get(18)?,
+        created_at_ms: row.get(19)?,
+        updated_at_ms: row.get(20)?,
+        spanbay_workspace_id: row.get(21)?,
+        spanbay_environment_id: row.get(22)?,
+        spanbay_workspace_name: row.get(23)?,
+        notice: row.get(24)?,
+        instructions: row.get(25)?,
+        last_message_id: row.get(26)?,
     })
 }
 
@@ -115,12 +112,9 @@ impl RawSession {
             workspace_dir: self.workspace_dir,
             web_enabled: self.web_enabled,
             title_locked: self.title_locked,
-            head_message_id: self.head_message_id,
             pinned_at_ms: self.pinned_at_ms,
             archived_at_ms: self.archived_at_ms,
             deleted_at_ms: self.deleted_at_ms,
-            forked_from: self.forked_from,
-            forked_from_message_id: self.forked_from_message_id,
             parent_session_id: self.parent_session_id,
             parent_run_id: self.parent_run_id,
             total_cost_micro_usd: self.total_cost_micro_usd,
@@ -131,27 +125,28 @@ impl RawSession {
             spanbay_workspace_name: self.spanbay_workspace_name,
             notice: self.notice,
             instructions: self.instructions,
+            last_message_id: self.last_message_id,
         })
     }
 }
 
 /// Inserts a session, or updates the settings of an existing one. On insert every field is
 /// written; on update only the settings are (title, model, folder, mode, effort, tool and skill
-/// switches, web, title lock, pin, archive, own instructions, change time): the head, the
-/// tombstone, the lineage, the task list, the usage rollups and the SpanBay binding are
+/// switches, web, title lock, pin, archive, own instructions, change time): the tombstone, the
+/// sub-agent links, the task list, the usage rollups and the SpanBay binding are
 /// maintained by their own queries, so a settings save from a stale copy cannot undo them.
-pub(super) fn upsert_session(tx: &Tx<'_>, session: &AgentSession) -> Result<(), StorageError> {
+fn upsert_session(tx: &Tx<'_>, session: &AgentSession) -> Result<(), StorageError> {
     tx.execute(
         "
         INSERT INTO agent_sessions (
             id, title, target_json, workspace_dir, permission_mode, reasoning_effort,
             disabled_tools_json, disabled_skills_json, web_enabled, title_locked,
-            head_message_id, pinned_at_ms, archived_at_ms, deleted_at_ms,
-            forked_from, forked_from_message_id, parent_session_id, parent_run_id, todos_json,
-            total_usage_json, total_cost_micro_usd, last_context_tokens, created_at_ms,
-            updated_at_ms, spanbay_workspace_id, spanbay_environment_id, instructions
+            pinned_at_ms, archived_at_ms, deleted_at_ms, parent_session_id, parent_run_id,
+            todos_json, total_usage_json, total_cost_micro_usd, last_context_tokens,
+            created_at_ms, updated_at_ms, spanbay_workspace_id, spanbay_environment_id,
+            instructions
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
         ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             target_json = excluded.target_json,
@@ -186,12 +181,9 @@ pub(super) fn upsert_session(tx: &Tx<'_>, session: &AgentSession) -> Result<(), 
             serde_json::to_string(&session.disabled_skills)?,
             session.web_enabled,
             session.title_locked,
-            session.head_message_id,
             session.pinned_at_ms,
             session.archived_at_ms,
             session.deleted_at_ms,
-            session.forked_from,
-            session.forked_from_message_id,
             session.parent_session_id,
             session.parent_run_id,
             serde_json::to_string(&session.todos)?,
@@ -263,7 +255,7 @@ pub fn clear_session_notice(tx: &Tx<'_>, session_id: &str) -> Result<bool, Stora
 }
 
 /// Puts the chat in or out of Plan mode (`agent_sessions.plan_mode`); returns whether the
-/// chat exists. A fork or a sub-agent chat is a new row and starts outside Plan.
+/// chat exists. A sub-agent chat is a new row and starts outside Plan.
 pub fn set_session_plan_mode(
     tx: &Tx<'_>,
     session_id: &str,
@@ -284,40 +276,17 @@ pub fn plan_mode_sessions(connection: &Connection) -> Result<Vec<String>, Storag
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Replaces the task list of the branch the session's head is on; returns whether the session
-/// exists. The plan is kept per branch head: it is stored at the head message, a
-/// later message of the branch inherits it, and moving the head to another branch restores
-/// that branch's plan. The change time is left alone: the task list is progress, not a
-/// conversation change.
+/// Replaces the session's task list; returns whether the session exists. The change time is
+/// left alone: the task list is progress, not a conversation change.
 pub fn save_session_todos(
     tx: &Tx<'_>,
     session_id: &str,
     todos: &[AgentTodoItem],
 ) -> Result<bool, StorageError> {
-    let json = serde_json::to_string(todos)?;
-    let head: Option<Option<String>> = tx
-        .query_row(
-            "SELECT head_message_id FROM agent_sessions WHERE id = ?1",
-            params![session_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(head) = head else {
-        return Ok(false);
-    };
-    tx.execute(
-        "UPDATE agent_sessions SET todos_json = ?2 WHERE id = ?1",
-        params![session_id, json],
-    )?;
-    if let Some(head) = head {
-        tx.execute(
-            "INSERT INTO agent_branch_plans (message_id, todos_json)
-                 VALUES (?1, ?2)
-                 ON CONFLICT(message_id) DO UPDATE SET todos_json = excluded.todos_json",
-            params![head, json],
-        )?;
-    }
-    Ok(true)
+    Ok(tx
+        .prepare_cached("UPDATE agent_sessions SET todos_json = ?2 WHERE id = ?1")?
+        .execute(params![session_id, serde_json::to_string(todos)?])?
+        > 0)
 }
 
 /// Adds one model call's `usage` and `cost_micro_usd` to the session's totals and records

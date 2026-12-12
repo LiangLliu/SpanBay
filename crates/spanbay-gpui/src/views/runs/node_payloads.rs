@@ -1,105 +1,60 @@
-//! Archetype-specialized Tier 2 payload renderers for the 7 node types inside `Node Inspector`:
-//! 1. Main Start / Planning (collapsible trigger prompt, reasoning, TaskGraph progress)
-//! 2. Parallel Group (mini duration comparison Gantt bars + clickable members with per-member stop)
-//! 3. Subagent (collapsible task brief + interactive per-tool accordion + Markdown final report)
-//! 4. Tool Step (class-specialized Shell/Exec, File Edit Diff shortcut, Read/Search/HTTP/MCP)
-//! 5. Planned Task (objective + checkpoint summary)
-//! 6. Human Gate (handled prominently in `node_inspector.rs`)
-//! 7. Main Summary (file changes shortcut + Markdown final answer + Copy)
+//! The selected node's sub-agent run inside the inspector: its tool-call chain (each call opens to
+//! arguments, output, audit and file change), thinking, file changes, the command and request
+//! side effects an undo does not revert, and its answer.
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::dto::{AgentRunTopology, TopologySubagent, TopologyToolStep};
-use spanbay_desktop::services::clipboard;
+use spanbay_desktop::core::agent::dto::{AgentRunTopology, ExecutionWave, TopologyToolStep};
+use spanbay_desktop::state::{GraphNodeStatus, map_tool_status};
 
 use crate::ui::{
-    Tone, UiIcon, badge, btn_ghost, exit_code_badge, h_row, icon_xs, markdown_view, palette,
-    progress_bar, section_heading, status_indicator, status_label, status_word_color, to_hsla,
-    v_col,
+    UiIcon, exit_code_badge, h_row, icon_xs, markdown_view, palette, section_heading,
+    status_indicator, status_label, status_visual, status_word_color, to_hsla, v_col,
 };
 
 use super::modal::WorkflowMonitorModal;
-pub(super) use super::node_payloads_tools::{
-    collapsible_text_block, render_group_payload, render_planned_task_payload, render_tool_payload,
-};
-use super::status::{
-    format_elapsed_short, format_model_short, format_tokens_compact, subagent_kind_label,
-    subagent_role_label,
-};
-use super::types::WorkflowTab;
-use crate::ui::status_visual;
-use spanbay_desktop::state::{GraphNodeStatus, map_tool_status};
+use super::node_payloads_tools::{collapsible_text_block, render_tool_payload};
+use super::status::format_elapsed_short;
 
-pub(super) fn render_main_payload(
+/// Tool classes whose effects stay after an undo (commands, network calls, SpanBay writes).
+const UNREVERTED_CLASSES: [&str; 3] = ["exec", "network", "span_bay_write"];
+
+/// Every tool call of `topo` in order (a node does not delegate, so sub-agent waves are skipped).
+fn tool_steps(topo: &AgentRunTopology) -> impl Iterator<Item = &TopologyToolStep> {
+    topo.waves.iter().flat_map(|wave| match wave {
+        ExecutionWave::SerialTool { tool, .. } => std::slice::from_ref(tool.as_ref()),
+        ExecutionWave::ParallelTools { tools, .. } => tools.as_slice(),
+        ExecutionWave::ParallelSubagents { .. } | ExecutionWave::SingleSubagent { .. } => &[],
+    })
+}
+
+pub(super) fn render_run_detail(
     mut col: gpui_kit::Div,
     view: &WorkflowMonitorModal,
     topo: &AgentRunTopology,
-    is_summary: bool,
     cx: &mut Context<WorkflowMonitorModal>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let total_tok =
-        topo.run.usage.input_tokens.unwrap_or(0) + topo.run.usage.output_tokens.unwrap_or(0);
 
-    col =
-        col.child(
-            h_row()
-                .w_full()
-                .gap(px(6.0))
-                .flex_wrap()
-                .text_xs()
-                .text_color(to_hsla(p.muted))
-                .child(SharedString::from(format_model_short(
-                    &topo.run.model_label,
-                )))
-                .child(SharedString::from(
-                    ch.monitor_steps_short(topo.run.iterations),
-                ))
-                .children((total_tok > 0).then(|| {
-                    SharedString::from(format!("{} tok", format_tokens_compact(total_tok)))
-                })),
-        );
-
-    if !is_summary && topo.plan_total > 0 {
-        let pct = (topo.plan_done as f32 / topo.plan_total as f32) * 100.0;
-        col = col.child(
-            v_col()
-                .w_full()
-                .gap(px(4.0))
-                .child(
-                    h_row()
-                        .justify_between()
-                        .child(section_heading(ch.gates_plan_view_graph(), cx))
-                        .child(badge(
-                            ch.sidebar_board_plan(topo.plan_done, topo.plan_total),
-                            Tone::Accent,
-                            cx,
-                        )),
-                )
-                .child(progress_bar("wf-insp-plan-bar", pct)),
-        );
+    let steps: Vec<&TopologyToolStep> = tool_steps(topo).collect();
+    if !steps.is_empty() {
+        let mut list = v_col().w_full().gap(px(5.0));
+        for step in &steps {
+            list = list.child(render_tool_accordion(view, step, cx));
+        }
+        col = col
+            .child(section_heading(ch.board_node_calls(), cx))
+            .child(list);
     }
 
-    if !is_summary && let Some(prompt) = &topo.user_prompt {
-        col = col.child(collapsible_text_block(
-            view,
-            format!("prompt-{}", topo.run.run_id),
-            ch.graph_inspector_prompt(),
-            prompt,
-            true,
-            false,
-            cx,
-        ));
-    }
-
-    if !is_summary && let Some(reasoning) = &topo.reasoning_preview {
+    if let Some(reasoning) = &topo.reasoning_preview {
         col = col.child(collapsible_text_block(
             view,
             format!("reason-{}", topo.run.run_id),
-            ch.graph_inspector_reasoning(),
+            ch.board_node_thinking(),
             reasoning,
             false,
             false,
@@ -107,142 +62,83 @@ pub(super) fn render_main_payload(
         ));
     }
 
-    if is_summary && topo.pending_changes.files > 0 {
-        let rid = topo.run.run_id.clone();
-        col = col.child(
-            h_row()
-                .w_full()
-                .justify_between()
-                .p(px(9.0))
-                .rounded(px(7.0))
-                .bg(to_hsla(p.surface))
-                .border_1()
-                .border_color(to_hsla(p.line.composite_over(p.surface)))
-                .child(
-                    h_row()
-                        .gap(px(6.0))
-                        .text_xs()
-                        .child(icon_xs(UiIcon::FileDiff))
-                        .child(SharedString::from(
-                            ch.monitor_files_changed(topo.pending_changes.files),
-                        ))
-                        .child(
-                            div()
-                                .text_color(to_hsla(p.ok))
-                                .child(format!("+{}", topo.pending_changes.added)),
-                        )
-                        .child(
-                            div()
-                                .text_color(to_hsla(p.bad))
-                                .child(format!("-{}", topo.pending_changes.removed)),
-                        ),
-                )
-                .child(
-                    btn_ghost("wf-sum-changes", ch.graph_inspector_open_changes()).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_tab(rid.clone(), WorkflowTab::Changes, cx);
-                        }),
-                    ),
-                ),
-        );
-    }
-
-    let answer_md = topo.full_answer.as_deref().or(topo.last_answer.as_deref());
-    if is_summary && let Some(ans) = answer_md {
-        let copy_txt = ans.to_owned();
-        col = col
-            .child(
+    // The run's own changes, from its tool calls (every status; the undo count is node-wide).
+    let changes: Vec<(&str, &str, u32, u32)> = steps
+        .iter()
+        .filter_map(|step| {
+            let id = step.file_change_id.as_deref()?;
+            let path = step.file_path.as_deref().unwrap_or(step.summary.as_str());
+            Some((id, path, step.file_added, step.file_removed))
+        })
+        .collect();
+    if !changes.is_empty() {
+        let mut list = v_col().w_full().gap(px(4.0));
+        for (id, path, added, removed) in changes {
+            let (cid, open_path) = (id.to_owned(), path.to_owned());
+            list = list.child(
                 h_row()
+                    .id(SharedString::from(format!("wf-node-fc-{id}")))
                     .w_full()
-                    .justify_between()
-                    .child(section_heading(ch.monitor_answer_summary(), cx))
+                    .gap(px(6.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .bg(to_hsla(p.surface))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(to_hsla(p.hover.composite_over(p.surface))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_change_diff(cid.clone(), open_path.clone(), cx);
+                    }))
+                    .child(icon_xs(UiIcon::FileDiff))
                     .child(
-                        btn_ghost("wf-sum-copy", ch.thread_copy_2())
-                            .icon(icon_xs(UiIcon::Copy))
-                            .on_click(cx.listener(move |_, _, _, _| {
-                                let _ = clipboard::set_text(&copy_txt);
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(to_hsla(p.ink))
+                            .truncate()
+                            .child(SharedString::from(path.to_owned())),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(to_hsla(p.ok))
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(to_hsla(p.bad))
+                            .child(format!("−{removed}")),
                     ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .p(px(10.0))
-                    .rounded(px(7.0))
-                    .bg(to_hsla(p.sunken))
-                    .child(markdown_view(
-                        SharedString::from(format!("wf-insp-sum-{}", topo.run.run_id)),
-                        ans.to_owned(),
-                    )),
             );
-    }
-    col
-}
-
-pub(super) fn render_subagent_payload(
-    mut col: gpui_kit::Div,
-    view: &WorkflowMonitorModal,
-    topo: &AgentRunTopology,
-    sub: &TopologySubagent,
-    cx: &mut Context<WorkflowMonitorModal>,
-) -> gpui_kit::Div {
-    let p = palette(cx);
-    let ch = crate::ui::tr(cx).chat();
-    let tok = sub.run.usage.input_tokens.unwrap_or(0) + sub.run.usage.output_tokens.unwrap_or(0);
-
-    let mut meta = h_row().w_full().gap(px(5.0)).flex_wrap().child(badge(
-        subagent_kind_label(&sub.subagent_kind, cx),
-        Tone::Neutral,
-        cx,
-    ));
-    if let Some(role) = sub.run.role {
-        meta = meta.child(badge(subagent_role_label(role, cx), Tone::Accent, cx));
-    }
-    meta = meta.child(
-        div()
-            .text_xs()
-            .text_color(to_hsla(p.muted))
-            .child(SharedString::from(format_model_short(&sub.run.model_label))),
-    );
-    if tok > 0 {
-        meta = meta.child(
-            div()
-                .text_xs()
-                .text_color(to_hsla(p.faint))
-                .child(SharedString::from(format!(
-                    "{} tok",
-                    format_tokens_compact(tok)
-                ))),
-        );
-    }
-    col = col.child(meta);
-
-    if let Some(brief) = &sub.brief {
-        col = col.child(collapsible_text_block(
-            view,
-            format!("brief-{}", sub.run.run_id),
-            ch.graph_inspector_brief(),
-            brief,
-            false,
-            false,
-            cx,
-        ));
-    }
-
-    if !sub.tool_calls.is_empty() {
-        col = col.child(section_heading(
-            ch.monitor_child_tools_heading(sub.tool_calls.len()),
-            cx,
-        ));
-        let mut accordion = v_col().w_full().gap(px(5.0));
-        for step in &sub.tool_calls {
-            accordion = accordion.child(render_subagent_tool_accordion(view, topo, step, cx));
         }
-        col = col.child(accordion);
+        col = col
+            .child(section_heading(ch.board_node_files(), cx))
+            .child(list);
     }
 
-    let report_md = sub.full_report.as_deref().or(sub.last_answer.as_deref());
-    if let Some(rep) = report_md {
+    let side_effects: Vec<&&TopologyToolStep> = steps
+        .iter()
+        .filter(|s| UNREVERTED_CLASSES.contains(&s.class.as_str()))
+        .collect();
+    if !side_effects.is_empty() {
+        let mut list = v_col().w_full().gap(px(2.0));
+        for step in side_effects {
+            list = list.child(
+                div()
+                    .text_xs()
+                    .text_color(to_hsla(p.muted))
+                    .truncate()
+                    .child(format!("· {} {}", step.name, step.summary)),
+            );
+        }
+        col = col
+            .child(section_heading(ch.board_node_side_effects(), cx))
+            .child(list);
+    }
+
+    if let Some(answer) = topo.full_answer.as_deref().or(topo.last_answer.as_deref()) {
         col = col
             .child(section_heading(ch.monitor_child_report_heading(), cx))
             .child(
@@ -252,22 +148,21 @@ pub(super) fn render_subagent_payload(
                     .rounded(px(7.0))
                     .bg(to_hsla(p.sunken))
                     .child(markdown_view(
-                        SharedString::from(format!("wf-sub-rep-{}", sub.run.run_id)),
-                        rep.to_owned(),
+                        SharedString::from(format!("wf-node-ans-{}", topo.run.run_id)),
+                        answer.to_owned(),
                     )),
             );
     }
     col
 }
 
-fn render_subagent_tool_accordion(
+fn render_tool_accordion(
     view: &WorkflowMonitorModal,
-    topo: &AgentRunTopology,
     step: &TopologyToolStep,
     cx: &mut Context<WorkflowMonitorModal>,
 ) -> AnyElement {
     let p = palette(cx);
-    let key = format!("subtool-{}", step.call_id);
+    let key = format!("tool-{}", step.call_id);
     let open = view.expanded_sections.contains(&key);
     let status = map_tool_status(&step.status);
     let (shape, tone) = status_visual(status);
@@ -277,7 +172,7 @@ fn render_subagent_tool_accordion(
     );
     let k_toggle = key.clone();
 
-    let mut card_col = v_col()
+    let mut card = v_col()
         .w_full()
         .rounded(px(7.0))
         .bg(to_hsla(p.surface))
@@ -351,14 +246,13 @@ fn render_subagent_tool_accordion(
         );
 
     if open {
-        let mut inner = v_col()
+        let inner = v_col()
             .w_full()
             .gap(px(6.0))
             .p(px(8.0))
             .border_t_1()
             .border_color(to_hsla(p.line.composite_over(p.surface)));
-        inner = render_tool_payload(inner, view, topo, step, &key, cx);
-        card_col = card_col.child(inner);
+        card = card.child(render_tool_payload(inner, view, step, &key, cx));
     }
-    card_col.into_any_element()
+    card.into_any_element()
 }

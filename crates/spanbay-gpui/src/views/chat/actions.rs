@@ -12,6 +12,7 @@ use spanbay_desktop::core::app::{
     agent_session_get_impl, agent_session_update_impl, agent_workspace_info_impl,
     environment_list_impl, llm_model_list_impl, llm_provider_list_impl,
 };
+use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::agent::{
     AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, AgentTarget, ApprovalDecision,
     ApprovalScope,
@@ -272,6 +273,8 @@ impl ChatView {
         let check_first_turn = !self.title_generated_sessions.contains(&sid);
         let sid_for_cb = sid.clone();
         let rt_bind = runtime(cx);
+        // The board switch applies to the next turn only (PRD §5): it resets once the run started.
+        let board_mode = self.board_mode;
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
@@ -335,6 +338,7 @@ impl ChatView {
                     environment_id: run_env_id,
                     contexts,
                     context_use: ContextUse::Mention,
+                    board_mode,
                 };
                 let res = agent_run_start_impl(&state, input).await;
                 let mut provisional_title = None;
@@ -383,6 +387,9 @@ impl ChatView {
                 this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
                 match res {
                     Ok(started) => {
+                        if this.thread.session_id == sid_for_cb && this.board_mode == board_mode {
+                            this.board_mode = BoardMode::Auto;
+                        }
                         if let Some(provisional) = provisional_title
                             && this.title_generated_sessions.insert(sid_for_cb.clone())
                         {
@@ -550,12 +557,12 @@ impl ChatView {
         );
     }
 
-    /// Banner "Retry": reruns the session's head turn (never an earlier search slice end).
+    /// Banner "Retry": reruns the session's last turn (never an earlier search slice end).
     pub(super) fn retry_last_turn(&mut self, cx: &mut Context<Self>) {
         let target_id = if self.has_later_messages {
             self.session
                 .as_ref()
-                .and_then(|s| s.head_message_id.clone())
+                .and_then(|s| s.last_message_id.clone())
         } else {
             self.thread
                 .messages
@@ -564,7 +571,7 @@ impl ChatView {
                 .or_else(|| {
                     self.session
                         .as_ref()
-                        .and_then(|s| s.head_message_id.clone())
+                        .and_then(|s| s.last_message_id.clone())
                 })
         };
         if let Some(id) = target_id {

@@ -2,6 +2,7 @@
 
 use spanbay_llm::llm::hub::HubImage;
 use spanbay_model::agent::QueuedTurn;
+use spanbay_model::agent::board::BoardMode;
 use spanbay_store::agent;
 
 use super::*;
@@ -31,6 +32,7 @@ fn add(
             parts,
             Vec::new(),
             &[],
+            BoardMode::Auto,
         ))
 }
 
@@ -235,6 +237,7 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
             Vec::new(),
             Vec::new(),
             &initial_ctx,
+            BoardMode::Auto,
         ))
         .expect("add context-only turn");
     assert_eq!(added.len(), 1);
@@ -263,6 +266,7 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
         parts: listed[0].parts.clone(),
         skills: listed[0].skills.clone(),
         contexts: listed[0].contexts.clone(),
+        board_mode: listed[0].board_mode,
     };
     let resolved = queued_parts(&state, &chat.id, &content).expect("resolve queued parts");
     assert!(resolved.iter().any(|part| matches!(
@@ -284,6 +288,7 @@ fn corrupt_queued_context_ref_errors_and_requeues_without_silent_drop() {
         parts: parts("please inspect"),
         skills: Vec::new(),
         contexts: vec![serde_json::json!({"kind": "not_a_real_context_kind"})],
+        board_mode: BoardMode::Auto,
     };
 
     let err = queued_parts(&state, &chat.id, &bad_content).unwrap_err();

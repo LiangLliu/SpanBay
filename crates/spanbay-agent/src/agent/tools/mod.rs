@@ -20,6 +20,7 @@ use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::settings::Settings;
 
 pub mod ask_user;
+pub mod board;
 pub mod fs;
 pub mod fs_safe;
 pub mod process;

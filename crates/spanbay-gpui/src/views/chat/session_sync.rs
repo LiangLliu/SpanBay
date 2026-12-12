@@ -278,6 +278,9 @@ impl ChatView {
         };
         self.session = None;
         self.latest_session_run_id = None;
+        self.has_board = false;
+        self.board_mode = spanbay_desktop::core::model::agent::board::BoardMode::Auto;
+        self.load_has_board(cx);
         self.plan_mode = false;
         self.plan_mode_seq = self.plan_mode_seq.wrapping_add(1);
         self.session_patch_seq = self.session_patch_seq.wrapping_add(1);
@@ -302,7 +305,6 @@ impl ChatView {
         self.reset_trigger_state(cx);
         self.question_draft_choices.clear();
         self.question_other_inputs.clear();
-        self.plan_gate_show_markdown.clear();
         self.active_modal = None;
         self.tool_output_loading_more = false;
         self.clear_review_diff_cache();

@@ -12,7 +12,7 @@ use spanbay_core::model::hub::{HubCitation, HubPart};
 use super::super::chat_reducer::{
     ApprovalResolution, ChatThreadState, LiveToolCall, LiveToolMeta, is_pending_placeholder_parts,
 };
-use super::super::run_graph::{
+use super::super::run_status::{
     GraphNodeStatus, map_audit_tool_state, map_run_status, map_tool_call_status,
 };
 use super::super::tool_trace::format_tool_trace;

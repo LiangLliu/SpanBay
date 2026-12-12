@@ -35,7 +35,7 @@ pub const FLOW_JOIN_W: f32 = 196.0;
 pub const FLOW_JOIN_H: f32 = 64.0;
 pub const FLOW_COND_W: f32 = 252.0;
 
-/// Orthogonal presentation modes for `FlowsView`, mirroring Agent's `RunViewMode`.
+/// Orthogonal presentation modes for `FlowsView`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FlowViewMode {
     Steps,

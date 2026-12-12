@@ -246,6 +246,8 @@ pub enum CallPurpose {
     Title,
     /// A step of a sub-agent of the run.
     Subagent,
+    /// A role model describing an attachment the run's model cannot read.
+    Transcribe,
 }
 
 impl CallPurpose {
@@ -257,6 +259,7 @@ impl CallPurpose {
             Self::Compaction => "compaction",
             Self::Title => "title",
             Self::Subagent => "subagent",
+            Self::Transcribe => "transcribe",
         }
     }
 }

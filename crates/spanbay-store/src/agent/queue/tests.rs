@@ -104,7 +104,7 @@ fn queue_caps_at_max_queued_turns_and_supports_edit_remove_pop_and_clear() {
 }
 
 #[test]
-fn queued_content_round_trips_skills_and_contexts() {
+fn queued_content_round_trips_skills_contexts_and_board_mode() {
     let store = store_with(&["a"]);
     let content = QueuedContent {
         parts: vec![HubPart::text("new")],
@@ -112,6 +112,7 @@ fn queued_content_round_trips_skills_and_contexts() {
         contexts: vec![
             serde_json::json!({"kind": "request", "workspace_id": "w", "request_id": "r"}),
         ],
+        board_mode: spanbay_model::agent::board::BoardMode::Build,
     };
     write(&store, |tx| agent::add_queued_turn(tx, "a", &content))
         .unwrap()
@@ -121,9 +122,15 @@ fn queued_content_round_trips_skills_and_contexts() {
         (
             queue[0].parts.clone(),
             queue[0].skills.clone(),
-            queue[0].contexts.clone()
+            queue[0].contexts.clone(),
+            queue[0].board_mode
         ),
-        (content.parts, content.skills, content.contexts)
+        (
+            content.parts,
+            content.skills,
+            content.contexts,
+            content.board_mode
+        )
     );
 }
 

@@ -12,6 +12,7 @@ use spanbay_desktop::core::app::{
     agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
     agent_session_restore_impl, environment_list_impl, workspace_list_impl,
 };
+use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::agent::{
     AgentAttachment, AgentQuestionAnswer, AgentSessionFilter, AgentSessionInput, AgentSessionPatch,
     AgentTarget,
@@ -290,10 +291,12 @@ impl ChatView {
         }
         let sid_check = sid.clone();
         let parts = attachment_parts(&backup.attachments, &text);
+        // The queued turn carries the board switch; like a direct send it resets once accepted.
+        let board_mode = self.board_mode;
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_queue_add_impl(&state, &sid, parts, skills, &contexts).await
+                agent_queue_add_impl(&state, &sid, parts, skills, &contexts, board_mode).await
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -304,6 +307,9 @@ impl ChatView {
                 }
                 match res {
                     Ok(q) => {
+                        if this.board_mode == board_mode {
+                            this.board_mode = BoardMode::Auto;
+                        }
                         this.thread.queued_turns = q;
                         this.reconcile_editing_queue_id(cx);
                         this.status_msg =

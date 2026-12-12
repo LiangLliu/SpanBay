@@ -861,7 +861,7 @@ window.PD = window.PD || {};
     general: "General", appearance: "Appearance", editor: "Code & Editor", shortcuts: "Shortcuts",
     requests: "Request defaults", network: "Network", mock: "Mock servers", data: "Data & sync",
     "ai/agent": "Defaults", "ai/personalization": "Personalization", "ai/memory": "Project & trust",
-    "ai/subagents": "Subagents", "ai/tools": "Tools", "ai/permissions": "Permissions",
+    "ai/subagents": "Subagents & roles", "ai/tools": "Tools", "ai/permissions": "Permissions",
     "ai/mcp": "MCP servers", "ai/skills": "Skills",
     "ai/catalog": "Models & pricing", "ai/routing": "Retry & failover",
     advanced: "Advanced", about: "About",

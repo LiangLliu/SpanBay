@@ -502,3 +502,26 @@ async fn revert_hunk_reverts_one_hunk_of_multi_hunk_change_and_rejects_conflict_
         .unwrap();
     assert_eq!(del_stored.status, FileChangeStatus::Pending);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_a_message_that_opens_no_turn_keeps_the_turns_files() {
+    let workspace = TempDir::new("ws");
+    let (world, session, _seen) = play(vec![write("new.txt", "fresh\n")], &workspace).await;
+    let answer = super::run::messages_of(&world, &session)
+        .into_iter()
+        .rfind(|message| message.role == AgentRole::Assistant)
+        .unwrap();
+    let refused = super::super::agent_message_edit_impl(
+        &world.state,
+        &session.id,
+        &answer.id,
+        "edit".to_owned(),
+        Vec::new(),
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.message().contains("opens a turn"), "{refused}");
+    // The undo did not run: the file the turn wrote is still there.
+    assert!(workspace.path().join("new.txt").exists());
+}

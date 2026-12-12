@@ -628,13 +628,10 @@ fn stored(role: AgentRole) -> Box<AgentMessage> {
         model: None,
         error: None,
         run_id: Some("r".into()),
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: None,
         meta: AgentMessageMeta::default(),
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: 0,
     })

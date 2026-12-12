@@ -16,14 +16,16 @@ use crate::ui::{
 
 use super::ChatView;
 use super::approval_card::{approval_tone, render_approval_gate, render_approval_result};
-use super::composer_popovers::{render_model_popover, render_perm_popover};
+use super::composer_popovers::{
+    render_board_mode_popover, render_model_popover, render_perm_popover,
+};
 use super::composer_triggers_tokens::{ComposerSubmitBackup, hub_part_attachment_id};
 use super::composer_triggers_ui::{
     render_composer_textarea_with_triggers, render_slash_trigger_button,
     wrap_composer_card_for_triggers,
 };
 use super::context_meter::render_context_meter;
-use super::gates::render_human_gate;
+use super::gates_board::render_gate;
 use super::gates_extra::render_cost_pause;
 use super::todos::render_todo_panel;
 
@@ -179,7 +181,7 @@ pub fn render_dock(
 
     let mut stack: Vec<(Option<Tone>, AnyElement)> = Vec::new();
     for (ix, (run_id, gate)) in view.thread.open_gates.iter().enumerate() {
-        let row = render_human_gate(view, run_id, gate, ix == 0, cx).into_any_element();
+        let row = render_gate(view, run_id, gate, ix == 0, cx);
         stack.push((Some(Tone::Accent), row));
     }
     for (ix, appr) in view.thread.pending_approvals.iter().enumerate() {
@@ -387,7 +389,8 @@ pub fn render_dock(
                                 .on_click(cx.listener(|this, _, _, cx| this.pick_attachments(cx))),
                         )
                         .child(render_slash_trigger_button(view, cx))
-                        .child(render_perm_popover(view, perm_mode, cx)),
+                        .child(render_perm_popover(view, perm_mode, cx))
+                        .child(render_board_mode_popover(view, cx)),
                 )
                 .child(
                     h_row()

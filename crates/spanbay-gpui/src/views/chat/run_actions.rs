@@ -1,9 +1,11 @@
 //! Lightweight workflow handoff, plan-gate toggle, board badge refresh, and single-run stop
 //! controller actions for [`ChatView`].
 
+use spanbay_desktop::core::agent::dto::BoardEvent;
 use spanbay_desktop::core::app::{
-    agent_board_impl, agent_message_edit_impl, agent_message_retry_impl, agent_run_stop_impl,
-    agent_session_delete_impl, agent_session_export_redacted_impl, environment_list_impl,
+    agent_board_get_impl, agent_board_impl, agent_message_edit_impl, agent_message_retry_impl,
+    agent_run_stop_impl, agent_session_delete_impl, agent_session_export_redacted_impl,
+    environment_list_impl,
 };
 use spanbay_desktop::core::model::agent::{
     AgentExportFormat, AgentRole, AgentRunStatus, AgentStopReason, ApprovalDecision, ApprovalScope,
@@ -15,7 +17,6 @@ use crate::bridge::spawn_blocking_into;
 use crate::ui::{
     Tone, btn_ghost, h_row, palette, status_indicator, status_label, status_visual, to_hsla,
 };
-use crate::views::runs::WorkflowTab;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, px,
@@ -91,42 +92,53 @@ impl ChatView {
         );
     }
 
-    /// Emits a shell handoff opening the shared 90% viewport Workflow Monitor modal scoped to
-    /// the current chat session.
-    pub fn open_workflow_modal(
-        &mut self,
-        focus_run_id: Option<String>,
-        initial_tab: Option<WorkflowTab>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.thread.session_id.is_empty() {
+    /// Emits a shell handoff opening this chat's board modal (only when it has a board).
+    pub fn open_board_modal(&mut self, cx: &mut Context<Self>) {
+        if self.thread.session_id.is_empty() || !self.has_board {
             return;
         }
-        let run_id = focus_run_id
-            .or_else(|| self.thread.active_run.as_ref().map(|r| r.run_id.clone()))
-            .or_else(|| self.latest_session_run_id.clone());
-        self.pending_handoff
-            .set(Some(ChatHandoff::OpenWorkflowModal {
-                session_id: self.thread.session_id.clone(),
-                run_id,
-                initial_tab,
-            }));
+        self.pending_handoff.set(Some(ChatHandoff::OpenBoardModal {
+            session_id: self.thread.session_id.clone(),
+            title: self.thread.title.clone(),
+        }));
         cx.notify();
     }
 
-    /// Toggles between Task Graph preview and Markdown view on a Plan approval gate card.
-    pub fn set_plan_gate_markdown(
-        &mut self,
-        gate_id: String,
-        show_md: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if show_md {
-            self.plan_gate_show_markdown.insert(gate_id);
-        } else {
-            self.plan_gate_show_markdown.remove(&gate_id);
+    /// A board change of the open chat enables the header button.
+    pub fn on_board_events(&mut self, events: &[BoardEvent], cx: &mut Context<Self>) {
+        if events
+            .iter()
+            .any(|e| e.session_id == self.thread.session_id)
+        {
+            // An event is newer than any read still in flight; that read must not undo it.
+            self.has_board_gen = self.has_board_gen.wrapping_add(1);
+            if !self.has_board {
+                self.has_board = true;
+                cx.notify();
+            }
         }
-        cx.notify();
+    }
+
+    /// Reads whether the open chat has a board.
+    pub(crate) fn load_has_board(&mut self, cx: &mut Context<Self>) {
+        // Every call starts a new generation, also the empty chat's, so no earlier read lands.
+        self.has_board_gen = self.has_board_gen.wrapping_add(1);
+        let sid = self.thread.session_id.clone();
+        if sid.is_empty() {
+            self.has_board = false;
+            return;
+        }
+        let generation = self.has_board_gen;
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_board_get_impl(state, &sid).is_ok_and(|b| b.is_some()),
+            move |this, has_board, cx| {
+                if this.has_board_gen == generation {
+                    this.has_board = has_board;
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Stops any single active run — top-level or individual sub-agent — by its `run_id`.

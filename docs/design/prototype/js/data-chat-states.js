@@ -49,8 +49,8 @@ window.PD = window.PD || {};
 
       // Hover actions & Metrics popover
       "act.copy": "复制", "act.copied": "✓ 已复制", "act.retry": "重试此轮",
-      "act.edit_resend": "编辑并重发", "act.fork": "从此处分支",
-      "act.workflow": "查看执行图", "act.delete": "删除",
+      "act.edit_resend": "编辑并重发",
+      "act.workflow": "打开看板", "act.delete": "删除",
       "met.title": "本轮调用与消耗明细", "met.route": "实际服务模型",
       "met.steps": "模型步数与工具", "met.steps_val": "3 步 · 7 次工具调用（已隐藏 1 次 todo_write）",
       "met.in_out": "输入 / 输出", "met.reason_cache": "推理 / 缓存命中",
@@ -187,8 +187,8 @@ window.PD = window.PD || {};
       "common.retry": "Retry", "common.close": "Close", "common.details": "Details", "common.cancel": "Cancel",
 
       "act.copy": "Copy", "act.copied": "✓ Copied", "act.retry": "Retry turn",
-      "act.edit_resend": "Edit & resend", "act.fork": "Fork from here",
-      "act.workflow": "Execution graph", "act.delete": "Delete",
+      "act.edit_resend": "Edit & resend",
+      "act.workflow": "Open board", "act.delete": "Delete",
       "met.title": "Turn Execution & Usage Breakdown", "met.route": "Routed target",
       "met.steps": "Steps & tool calls", "met.steps_val": "3 steps · 7 tool calls (1 todo_write hidden)",
       "met.in_out": "Input / Output", "met.reason_cache": "Reasoning / Cache hit",
@@ -409,7 +409,6 @@ window.PD = window.PD || {};
         <div class="turn-hover-actions" role="toolbar" aria-label="用户消息操作">
           <button class="turn-act-btn" data-cs="copy-text" data-cs-text="${esc(display.userText)}">${t("act.copy")}</button>
           <button class="turn-act-btn" data-cs="edit-user-msg" data-cs-text="${esc(display.userText)}">${t("act.edit_resend")}</button>
-          <button class="turn-act-btn" data-toast="已从此处创建分支对话（继承此前上下文与文件状态）">${t("act.fork")}</button>
           <button class="turn-act-btn" data-toast="已删除此轮对话">${t("act.delete")}</button>
         </div>
         <div class="user-bubble">${mentionsHtml}${proseHtml}</div>
@@ -629,8 +628,7 @@ window.PD = window.PD || {};
           <div class="turn-hover-actions" role="toolbar" aria-label="智能体轮操作" style="width:100%">
             <button class="turn-act-btn" data-cs="copy-turn">${t("act.copy")}</button>
             <button class="turn-act-btn" data-cs="retry">${t("act.retry")}</button>
-            <button class="turn-act-btn" data-toast="已从本轮创建分支对话">${t("act.fork")}</button>
-            <button class="turn-act-btn" data-modal="run-monitor" data-rm-run-idx="0">${t("act.workflow")}</button>
+            <button class="turn-act-btn" data-modal="run-monitor" data-bd-board="0">${t("act.workflow")}</button>
             <button class="turn-act-btn" data-toast="已删除此轮回复">${t("act.delete")}</button>
             <span class="row-center ml-auto" style="gap:6px;position:relative">
               <button class="turn-metrics-pill" data-cs="toggle-turn-metrics" title="点击查看本轮 token、速度与费用明细">${costTxt} ⓘ</button>

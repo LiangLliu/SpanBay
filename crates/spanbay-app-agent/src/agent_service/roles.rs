@@ -1,24 +1,28 @@
-//! The model roles of `task` sub-agents (`ai.agent.role_models`).
+//! The model roles (`ai.agent.role_models`, the registry of D-399).
 //!
-//! Single responsibility: what Settings shows for each role (its model, whether that model or
-//! its fallback chain can be called now, what is untested or unknown about it), the model the
-//! capabilities and prices suggest for an empty role, the checks a save makes (also of the agent
-//! fallback chains, `ai.agent.fallbacks`), and the model a sub-agent of a role calls. A role is
-//! callable when its model or any entry of its chain plans; the run itself brings the chain to
-//! the router (see `run::chat_target`).
+//! Single responsibility: what Settings shows for each role (its model or the base role it
+//! follows, whether that model or its fallback chain can be called now, what is untested or
+//! unknown about it), the model the capabilities and prices suggest for an empty base role, and
+//! the model a sub-agent, a title, a compaction or a transcription of a role calls. A purpose
+//! role without a model of its own runs on its base role's; a role is callable when its model or
+//! any entry of its base role's chain plans; the run itself brings the chain to the router (see
+//! `run::chat_target`).
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_agent::agent::runner::Summarizer;
 use spanbay_app_state::AppState;
 use spanbay_app_state::settings_service::{load_routing_facts, role_kind_of};
 use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_llm::llm::capabilities::{Capability, ModelCapabilities};
+use spanbay_llm::llm::client::ChatTarget;
 use spanbay_llm::llm::key_book::KeyBook;
 use spanbay_llm::llm::presets::ModelRole;
 use spanbay_llm::llm::price_book::PriceBook;
 use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::router::{CallKind, PlanError, RequestNeeds, RoutingSnapshot};
-use spanbay_model::agent::{AgentTarget, SubagentRole};
+use spanbay_model::agent::{AgentModelRole, AgentTarget, SubagentRole};
 use spanbay_model::settings::RoleModels;
 
 use crate::agent_tools::subagent::role_purpose;
@@ -27,9 +31,11 @@ use crate::agent_tools::subagent::role_purpose;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoleWarning {
-    /// The vision role's model was never tested for image input.
+    /// A role that reads images has a model never tested for image input.
     VisionUntested,
-    /// The fast role's model was never tested for tool calls.
+    /// The PDF role's model was never tested for PDF input.
+    PdfUntested,
+    /// A role that calls tools has a model never tested for tool calls.
     ToolsUntested,
     /// The model has no price: the cost caps cannot see what it spends.
     NoPrice,
@@ -41,9 +47,14 @@ pub enum RoleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRoleStatus {
     /// The role.
-    pub role: SubagentRole,
+    pub role: AgentModelRole,
     /// The configured model reference (id form), if any.
     pub model: Option<String>,
+    /// The base role whose model this purpose role runs on while it has none of its own; `None`
+    /// when it has its own, is a base role, or its base role has none either (the chat's model).
+    pub follows: Option<SubagentRole>,
+    /// The followed base role's model in name form.
+    pub follows_label: Option<String>,
     /// The configured model in name form (`<provider name>/<model>`).
     pub model_label: Option<String>,
     /// The model the capabilities and prices suggest (id form); `None` when nothing fits.
@@ -195,7 +206,7 @@ fn unavailable(
     }
 }
 
-/// Every role, in order fast, deep, vision, as Settings shows it.
+/// Every role, in registry order, as Settings shows it.
 ///
 /// # Errors
 /// [`AppError::Database`] when the routing facts cannot be read.
@@ -211,13 +222,28 @@ pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, Ap
             prices.push((reference.to_owned(), price.is_some()));
         }
     }
-    Ok(SubagentRole::ALL
+    let label_of = |reference: &str| match snapshot.resolve_ref(reference) {
+        Some(model) => snapshot.display_ref(&model.provider_id, &model.model),
+        None => reference.to_owned(),
+    };
+    Ok(AgentModelRole::ALL
         .into_iter()
         .map(|role| {
-            let suggestion = suggest(role, &pool).map(|c| &c.model);
+            let suggestion = role
+                .as_base()
+                .and_then(|base| suggest(base, &pool))
+                .map(|c| &c.model);
+            let follows = match roles.resolve(role) {
+                Some((supplier, _)) if supplier != role => Some(role.base()),
+                _ => None,
+            };
             let mut status = AgentRoleStatus {
                 role,
                 model: None,
+                follows,
+                follows_label: follows
+                    .and_then(|base| roles.get(base.into()))
+                    .map(&label_of),
                 model_label: None,
                 suggestion: suggestion.map(ModelRef::id_form),
                 suggestion_label: suggestion
@@ -229,7 +255,7 @@ pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, Ap
                 return status;
             };
             status.model = Some(reference.to_owned());
-            let chain = settings.ai.agent.fallbacks.for_role(Some(role));
+            let chain = settings.ai.agent.fallbacks.for_role(Some(role.base()));
             // A model that is gone still leaves its fallback chain to answer.
             let Some(model) = snapshot.resolve_ref(reference) else {
                 status.model_label = Some(reference.to_owned());
@@ -245,13 +271,18 @@ pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, Ap
                 .find(|m| m.provider_id == model.provider_id && m.model_id == model.model)
                 .map(|m| m.capabilities)
                 .unwrap_or_default();
-            if role == SubagentRole::Vision && capabilities.known(Capability::Vision).is_none() {
+            if role.needs_vision() && capabilities.known(Capability::Vision).is_none() {
                 status.warnings.push(RoleWarning::VisionUntested);
             }
-            if role == SubagentRole::Fast && capabilities.known(Capability::Tools).is_none() {
+            if role.needs_documents() && capabilities.known(Capability::Document).is_none() {
+                status.warnings.push(RoleWarning::PdfUntested);
+            }
+            if role.needs_tools() && capabilities.known(Capability::Tools).is_none() {
                 status.warnings.push(RoleWarning::ToolsUntested);
             }
-            if capabilities.known_absent(Capability::Tools) {
+            // Only roles that run sub-agents use tools.
+            let runs_agents = role.as_base().is_some() || role == AgentModelRole::Task;
+            if runs_agents && capabilities.known_absent(Capability::Tools) {
                 status.warnings.push(RoleWarning::NoTools);
             }
             if prices
@@ -265,10 +296,14 @@ pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, Ap
         .collect())
 }
 
-/// The part of the main agent's system prompt that names each role's model and says how to split
-/// work between them; empty when no role has a model.
+/// The part of the main agent's system prompt that names each base role's model and says how to
+/// split work between them; empty when no base role has a model.
 pub(super) async fn roles_prompt_section(state: &AppState, roles: &RoleModels) -> String {
-    let configured = roles.configured();
+    let configured: Vec<(SubagentRole, &str)> = roles
+        .configured_base()
+        .into_iter()
+        .filter_map(|role| roles.get(role.into()).map(|model| (role, model)))
+        .collect();
     if configured.is_empty() {
         return String::new();
     }
@@ -305,39 +340,112 @@ pub(super) async fn roles_prompt_section(state: &AppState, roles: &RoleModels) -
         "Put jobs that do not depend on each other in one turn so they run at the same time; chain dependent ones over turns.",
         "Check every report yourself before you use it.",
     ];
-    if roles.get(SubagentRole::Deep).is_some() {
+    if roles.get(AgentModelRole::Deep).is_some() {
         rules.push("Give a conclusion you doubt to deep for review.");
     }
     rules.push("Do one- or two-step things yourself instead of delegating them.");
-    let default = if roles.get(SubagentRole::Fast).is_some() {
-        "Without `role` a sub-agent uses your model, except an explore job, which uses fast."
-    } else {
-        "Without `role` a sub-agent uses your model."
+    let default = match roles.resolve(AgentModelRole::Task) {
+        Some((AgentModelRole::Task, _)) => {
+            "Without `role` a sub-agent uses the task model, except an explore job, which uses fast when it has a model."
+        }
+        Some(_) => "Without `role` a sub-agent uses fast.",
+        None => "Without `role` a sub-agent uses your model.",
     };
     rules.push(default);
     lines.push(rules.join(" "));
     lines.join("\n")
 }
 
-/// The model a sub-agent of `role` calls, as a session target, or why it cannot be called now
-/// (the text the parent model reads).
+/// The model a call of `role` runs on, ready for the router.
+pub(crate) struct RoleCall {
+    /// The role's model with its base role's fallback chain.
+    pub(crate) target: ChatTarget,
+    /// The model in name form.
+    pub(crate) label: String,
+    /// The model, when it still exists.
+    pub(crate) model: Option<ModelRef>,
+}
+
+/// The model a title, compaction or transcription of `role` calls: `None` when neither the role
+/// nor its base role has a model (the caller keeps the chat's model), and also when that model
+/// cannot be called now, logged under `site`.
+pub(crate) async fn role_call(
+    state: &AppState,
+    role: AgentModelRole,
+    site: &str,
+) -> Option<RoleCall> {
+    state.settings().ai.agent.role_models.resolve(role)?;
+    match role_target(state, role).await {
+        Ok((AgentTarget::Named { name }, label)) => {
+            let snapshot = state.llm().snapshot().await.ok();
+            let model = snapshot.and_then(|snapshot| snapshot.resolve_ref(&name));
+            Some(RoleCall {
+                target: ChatTarget::Named {
+                    name,
+                    fallbacks: state
+                        .settings()
+                        .ai
+                        .agent
+                        .fallbacks
+                        .for_role(Some(role.base()))
+                        .to_vec(),
+                },
+                label,
+                model,
+            })
+        }
+        Ok((AgentTarget::Pinned { .. }, _)) => None,
+        Err(error) => {
+            log_line(
+                LogLevel::Warn,
+                site,
+                &format!("the {} role is skipped: {}", role.as_str(), error.message()),
+            );
+            None
+        }
+    }
+}
+
+/// The model that writes a run's compaction summaries: the small role's (or fast's), `None` for
+/// the run's own model.
+pub(super) async fn summarizer(state: &AppState) -> Option<Summarizer> {
+    let call = role_call(state, AgentModelRole::Small, "agent.compaction").await?;
+    let context_limit = match &call.model {
+        Some(model) => {
+            super::model_info::model_facts(state, model.provider_id.clone(), model.model.clone())
+                .await
+                .context_limit
+        }
+        None => None,
+    };
+    Some(Summarizer {
+        target: call.target,
+        label: call.label,
+        model: call.model,
+        context_limit,
+    })
+}
+
+/// The model a call of `role` runs on (its own, else its base role's), as a session target, or
+/// why it cannot be called now (the text the parent model reads).
 ///
 /// # Errors
-/// [`AppError::Validation`] when the role has no model or its model cannot be called.
+/// [`AppError::Validation`] when neither the role nor its base role has a model, or that model
+/// cannot be called.
 pub(crate) async fn role_target(
     state: &AppState,
-    role: SubagentRole,
+    role: AgentModelRole,
 ) -> Result<(AgentTarget, String), AppError> {
     let name = role.as_str();
     let settings = state.settings();
     let agent = &settings.ai.agent;
     let reference = agent
         .role_models
-        .get(role)
-        .map(str::to_owned)
+        .resolve(role)
+        .map(|(_, model)| model.to_owned())
         .ok_or_else(|| AppError::validation(format!("the {name} role has no model")))?;
     let snapshot = state.llm().snapshot().await?;
-    let chain = agent.fallbacks.for_role(Some(role));
+    let chain = agent.fallbacks.for_role(Some(role.base()));
     let model = snapshot.resolve_ref(&reference);
     let (name_form, label) = match &model {
         Some(model) => (

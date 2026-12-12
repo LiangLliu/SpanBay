@@ -876,11 +876,8 @@ CREATE TABLE agent_sessions (
     web_enabled             INTEGER NOT NULL DEFAULT 0 CHECK (web_enabled IN (0, 1)),
     disabled_tools_json     TEXT NOT NULL DEFAULT '[]',
     disabled_skills_json    TEXT NOT NULL DEFAULT '[]',
-    forked_from             TEXT,
-    forked_from_message_id  TEXT,
     parent_session_id       TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL,
     parent_run_id           TEXT,
-    head_message_id         TEXT,
     todos_json              TEXT NOT NULL DEFAULT '[]',
     total_usage_json        TEXT NOT NULL DEFAULT '{}',
     total_cost_micro_usd    INTEGER NOT NULL DEFAULT 0,
@@ -923,8 +920,6 @@ CREATE TABLE agent_messages (
     run_id                TEXT,
     cost_micro_usd        INTEGER NOT NULL DEFAULT 0,
     compacted_through_seq INTEGER,
-    parent_id             TEXT,
-    branch_index          INTEGER NOT NULL DEFAULT 0,
     partial               INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
     meta_json             TEXT NOT NULL DEFAULT '{}',
     cost_currency         TEXT,
@@ -933,10 +928,7 @@ CREATE TABLE agent_messages (
 );
 
 CREATE UNIQUE INDEX uq_agent_messages_fts_id ON agent_messages(fts_id);
-CREATE INDEX idx_agent_messages_parent ON agent_messages(session_id, parent_id);
 CREATE INDEX idx_agent_messages_run ON agent_messages(run_id, seq);
-CREATE UNIQUE INDEX uq_agent_messages_sibling
-    ON agent_messages(session_id, COALESCE(parent_id, ''), branch_index);
 
 CREATE VIRTUAL TABLE agent_messages_fts USING fts5(
     search_text,
@@ -977,10 +969,61 @@ CREATE TABLE agent_message_attachments (
 
 CREATE INDEX idx_agent_message_attachments_attachment ON agent_message_attachments(attachment_id);
 
-CREATE TABLE agent_branch_plans (
-    message_id TEXT PRIMARY KEY REFERENCES agent_messages(id) ON DELETE CASCADE,
-    todos_json TEXT NOT NULL
+CREATE TABLE agent_boards (
+    session_id    TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    id            TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    goal          TEXT NOT NULL DEFAULT '',
+    origin        TEXT NOT NULL CHECK (origin IN ('auto', 'plan')),
+    status        TEXT NOT NULL CHECK (status IN ('running', 'paused', 'attention', 'error', 'done', 'interrupted')),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
 );
+
+CREATE INDEX idx_agent_boards_status ON agent_boards(status);
+
+CREATE TABLE agent_board_stages (
+    id       TEXT PRIMARY KEY,
+    board_id TEXT NOT NULL REFERENCES agent_boards(id) ON DELETE CASCADE,
+    ord      INTEGER NOT NULL,
+    title    TEXT NOT NULL,
+    UNIQUE (board_id, ord)
+);
+
+CREATE TABLE agent_board_tasks (
+    id             TEXT PRIMARY KEY,
+    board_id       TEXT NOT NULL REFERENCES agent_boards(id) ON DELETE CASCADE,
+    stage_id       TEXT NOT NULL REFERENCES agent_board_stages(id) ON DELETE CASCADE,
+    task_key       TEXT NOT NULL,
+    ord            INTEGER NOT NULL,
+    title          TEXT NOT NULL,
+    brief          TEXT NOT NULL DEFAULT '',
+    node_function  TEXT NOT NULL,
+    model_role     TEXT,
+    kind           TEXT,
+    status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'done', 'paused', 'blocked', 'failed', 'skipped', 'cancelled')),
+    attempt        INTEGER NOT NULL DEFAULT 0,
+    progress       INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
+    output_summary TEXT,
+    output_json    TEXT CHECK (output_json IS NULL OR json_valid(output_json)),
+    error          TEXT,
+    guidance       TEXT,
+    writes_json    TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(writes_json)),
+    started_at_ms  INTEGER,
+    finished_at_ms INTEGER,
+    UNIQUE (board_id, task_key)
+);
+
+CREATE INDEX idx_agent_board_tasks_stage ON agent_board_tasks(stage_id, ord);
+CREATE INDEX idx_agent_board_tasks_status ON agent_board_tasks(board_id, status);
+
+CREATE TABLE agent_board_task_deps (
+    task_id    TEXT NOT NULL REFERENCES agent_board_tasks(id) ON DELETE CASCADE,
+    depends_on TEXT NOT NULL REFERENCES agent_board_tasks(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, depends_on)
+) WITHOUT ROWID;
+
+CREATE INDEX idx_agent_board_task_deps_upstream ON agent_board_task_deps(depends_on);
 
 CREATE TABLE agent_runs (
     id                 TEXT PRIMARY KEY,
@@ -1006,10 +1049,12 @@ CREATE TABLE agent_runs (
     started_at_ms      INTEGER NOT NULL,
     last_event_ms      INTEGER,
     finished_at_ms     INTEGER,
-    seen_at_ms         INTEGER
+    seen_at_ms         INTEGER,
+    board_task_id      TEXT REFERENCES agent_board_tasks(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_agent_runs_parent ON agent_runs(parent_run_id);
+CREATE INDEX idx_agent_runs_task ON agent_runs(board_task_id);
 CREATE INDEX idx_agent_runs_session ON agent_runs(session_id, started_at_ms DESC);
 CREATE INDEX idx_agent_runs_status ON agent_runs(status);
 
@@ -1035,6 +1080,8 @@ CREATE TABLE agent_tool_calls (
     requested_ms INTEGER,
     PRIMARY KEY (session_id, call_id)
 );
+
+CREATE INDEX idx_agent_tool_calls_run ON agent_tool_calls(run_id, started_ms);
 
 CREATE TABLE agent_tool_policy (
     tool_key TEXT PRIMARY KEY,

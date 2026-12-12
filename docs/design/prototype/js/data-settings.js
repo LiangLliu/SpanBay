@@ -163,18 +163,32 @@ window.PD = window.PD || {};
       ].join(""),
     },
     "ai/subagents": {
-      group: "智能体", title: "子智能体", changed: 0,
+      group: "智能体", title: "子智能体与角色", changed: 0,
       html: () => [
         sec("并发与内置类型", [
-          row("单次运行最大子智能体数", "限制主智能体一次可派生的并发子任务数量（1–8个），所有角色共用。", num("3", "个"), "仅这台电脑"),
+          row("单次运行最大子智能体数", "没有看板的对话里，主智能体一次运行可派生的子智能体数量（1–8个），所有角色共用。", num("3", "个"), "仅这台电脑"),
+          row("每张看板并发节点数", "一张看板同时运行的节点上限（1–8个）。看板节点不计上一项；整张看板只占一个顶层并发槽位。", num("3", "个"), "仅这台电脑"),
           row("Explore（只读探索）", "只能读文件、搜索和列目录。设置了“快速”角色时，用它的模型。", `<span class="tag">跟随主模型</span>`, "内置"),
           row("General（通用执行）", "和主智能体用同样的工具（task 除外）。", `<span class="tag">跟随主模型或指定角色</span>`, "内置"),
         ].join("")),
         sec("模型角色", [
-          row("快速", "查找、摘要、批量小改", `<button type="button" class="select-pill" data-model-picker="role-fast">跟随主模型（未设置） ▾</button>`),
+          row("快速", "查找、摘要、批量小改", `<button type="button" class="select-pill" data-model-picker="role-fast">DeepSeek/deepseek-v4-flash ▾</button>`),
           row("深度思考", "难题推理、方案、复核", `<button type="button" class="select-pill" data-model-picker="role-think">跟随主模型（未设置） ▾</button>`),
           row("看图", "截图、界面图、图表", `<button type="button" class="select-pill" data-model-picker="role-vision">跟随主模型（未设置） ▾</button>`),
+          `<div class="set-row-desc" style="padding:6px 0 2px">用途角色：未单独指定时跟随右侧的基础角色，基础角色也未设置时用对话模型。</div>`,
+          row("任务", "看板节点与 task 子智能体的默认模型", `<button type="button" class="select-pill" data-model-picker="role-task">跟随「快速」（DeepSeek/deepseek-v4-flash） ▾</button>`, "用途"),
+          row("图像", "对话模型读不了图片附件时转述图片", `<button type="button" class="select-pill" data-model-picker="role-image">跟随主模型（「看图」未设置） ▾</button>`, "用途"),
+          row("PDF", "扫描件与图表多的 PDF 按页转述", `<button type="button" class="select-pill" data-model-picker="role-pdf">Anthropic/claude-sonnet-5 ▾</button>`, "用途"),
+          row("轻量", "自动标题、上下文压缩摘要与节点产出摘要", `<button type="button" class="select-pill" data-model-picker="role-small">跟随「快速」（DeepSeek/deepseek-v4-flash） ▾</button>`, "用途"),
         ].join(""), false, false, `<div class="row-center" style="gap:6px"><button class="btn btn-sm" data-toast="已按能力推荐填入角色模型">按能力推荐</button><button class="btn btn-sm btn-ghost" data-modal="restore-page">↺ 恢复默认</button></div>`),
+        sec("看板节点职能", [
+          row("规划", "主智能体建看板、拆阶段、提出变更；不作为节点派发", `<span class="tag">深度 · 只读工具</span>`, "内置"),
+          row("调研", "只读检索与阅读，产出事实清单", `<span class="tag">快速 · 只读工具</span>`, "内置"),
+          row("实现", "按节点说明改文件或请求", `<span class="tag">任务 · 对话权限内的全部工具</span>`, "内置"),
+          row("审查", "复核上游改动与差异，列出问题", `<span class="tag">深度 · 只读工具</span>`, "内置"),
+          row("测试", "运行检查命令与请求断言，报告通过与失败", `<span class="tag">任务 · 不含文件写入</span>`, "内置"),
+          row("文档", "写说明与变更摘要", `<span class="tag">快速 · 文件读写</span>`, "内置"),
+        ].join("") + `<p class="set-row-desc" style="padding:6px 4px 0">职能只换提示词、默认模型角色与可用工具的子集，不放宽权限；审批仍按对话的权限模式。</p>`, false),
       ].join(""),
     },
     "ai/tools": {

@@ -525,15 +525,18 @@ pub struct ModelInfo {
 impl ModelInfo {
     /// What one answered model call costs: known and free calls have an amount and a
     /// currency; a call without a price or without token counts has neither, never 0.
-    pub(crate) fn call_cost(&self, usage: &HubUsage) -> CallCost {
+    #[must_use]
+    pub fn call_cost(&self, usage: &HubUsage) -> CallCost {
         match book_cost(&self.price, CostUsage::from_hub(usage).as_ref(), true) {
             BookedCost::Known(cost) => CallCost {
                 micro: Some(cost.micro),
                 currency: Some(cost.currency),
+                model: None,
             },
             BookedCost::Free => CallCost {
                 micro: Some(0),
                 currency: Some(FREE_CURRENCY.to_owned()),
+                model: None,
             },
             BookedCost::Unknown(_) | BookedCost::NoUsage => CallCost::default(),
         }
@@ -551,6 +554,9 @@ pub struct CallCost {
     pub micro: Option<i64>,
     /// ISO 4217 code.
     pub currency: Option<String>,
+    /// The model that answered, when it is not the run's own (a fallback, a role call): an
+    /// unpriced call is listed under it.
+    pub model: Option<String>,
 }
 
 impl CallCost {
@@ -593,6 +599,17 @@ pub struct CostPause<'a> {
     pub currency: Option<&'a str>,
 }
 
+/// The model that writes compaction summaries instead of the run's own (the `small` role).
+#[derive(Debug, Clone)]
+pub struct Summarizer {
+    pub target: ChatTarget,
+    pub label: String,
+    /// The summarizer's model, priced when the backend does not say which model answered.
+    pub model: Option<ModelRef>,
+    /// Its context window; the transcript is cut to the smaller of it and the run's.
+    pub context_limit: Option<u64>,
+}
+
 /// What a run needs to know besides its host.
 pub struct RunInput {
     pub target: ChatTarget,
@@ -614,6 +631,8 @@ pub struct RunInput {
     pub prompt_cache: Option<String>,
     /// Pause when the run tree has used this many tokens (`ai.agent.max_run_tokens`).
     pub max_run_tokens: Option<u64>,
+    /// Writes the compaction summaries; `None` for the run's own model.
+    pub summarizer: Option<Summarizer>,
 }
 
 /// What the next model call is built from and may change between two steps: the system prompt
@@ -1173,7 +1192,13 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
         // A fallback that answered is priced with its own price, in its own currency.
         let fallback = fallback_info(self.host, self.input, turn.served.as_ref()).await;
         let priced = fallback.as_ref().unwrap_or(&self.input.model);
-        let call_cost = priced.call_cost(&turn.usage);
+        let call_cost = CallCost {
+            model: fallback
+                .is_some()
+                .then(|| turn.served.as_ref().map(ModelRef::id_form))
+                .flatten(),
+            ..priced.call_cost(&turn.usage)
+        };
         let totals = self
             .host
             .record_usage(

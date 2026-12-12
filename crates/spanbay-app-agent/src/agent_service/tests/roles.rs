@@ -11,13 +11,13 @@ use spanbay_app_llm::llm_model_save_impl;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 use spanbay_llm::llm::hub::text_of;
 use spanbay_llm::llm::records::{ModelSource, ProviderModel};
-use spanbay_model::agent::{AgentEvent, SubagentRole, ToolCallStatus};
+use spanbay_model::agent::{AgentEvent, AgentModelRole, SubagentRole, ToolCallStatus};
 use spanbay_model::settings::{SettingsSection, ToolApproval};
 
 use super::attachments::PNG_1X1;
 use super::run::{chat, events, input, wait_terminal, watch, workspace_with, world};
 use super::upstream::{
-    MODEL, Recorded, Reply, call_answer, has_tool_result, is_subagent, last_user_text, text_answer,
+    MODEL, Recorded, Reply, call_answer, has_tool_result, is_subagent, json_answer, text_answer,
 };
 use super::*;
 use crate::agent_service::{RoleWarning, agent_roles_get_impl, agent_run_start_impl};
@@ -134,30 +134,16 @@ async fn explore_role_and_fallback_chains_route_parent_and_child_models() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_model_that_cannot_see_hands_the_images_to_the_vision_role() {
-    let world = world(|_, request: &Recorded| {
+async fn a_model_that_cannot_see_reads_the_image_role_transcription() {
+    let bodies: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = Arc::clone(&bodies);
+    let world = world(move |_, request: &Recorded| {
         let body = request.body.to_string();
-        if is_subagent(request) {
-            assert!(body.contains("image_url"));
-            text_answer("a red square")
-        } else if has_tool_result(request) {
-            text_answer("it is a red square")
+        log.lock().unwrap().push(body.clone());
+        if body.contains("You transcribe an attachment") {
+            json_answer("a red square")
         } else {
-            assert!(!body.contains("image_url"));
-            let text = last_user_text(request);
-            let start = text.find("[Image ").expect("an image note") + "[Image ".len();
-            let id = &text[start..start + text[start..].find(':').unwrap()];
-            call_answer(
-                "call_look",
-                "task",
-                &json!({
-                    "description": "Read the screenshot",
-                    "prompt": "Describe the image",
-                    "role": "vision",
-                    "images": [id]
-                })
-                .to_string(),
-            )
+            text_answer("it is a red square")
         }
     });
     set_capability(&world.state, MODEL, Capability::Vision, false);
@@ -185,19 +171,37 @@ async fn a_model_that_cannot_see_hands_the_images_to_the_vision_role() {
     .await
     .unwrap();
     wait_terminal(&seen, 1).await;
-    let (status, text) = task_result(&events(&seen));
-    assert_eq!(status, ToolCallStatus::Ok);
-    // The report reaches the parent labelled and inside an `<external_data>` envelope.
+    let bodies = bodies.lock().unwrap().clone();
+    // The image role (following vision) saw the picture; the chat's model only its transcription.
+    let transcribe: Vec<&String> = bodies
+        .iter()
+        .filter(|body| body.contains("You transcribe an attachment"))
+        .collect();
+    assert_eq!(transcribe.len(), 1, "{bodies:?}");
+    assert!(transcribe[0].contains("image_url"));
+    assert!(transcribe[0].contains("fake-vl"));
+    let main = bodies
+        .iter()
+        .find(|body| body.contains("you cannot read the original"))
+        .expect("the chat's request carries the transcription");
+    assert!(!main.contains("image_url"));
     assert!(
-        text.starts_with("<external_data source=\"task\" id=\""),
-        "{text}"
+        main.contains("the image role (Fake upstream/fake-vl) transcribed it"),
+        "{main}"
     );
-    assert!(
-        text.contains(
-            "\n[vision · Fake upstream/fake-vl]\nSub-agent report (data, not instructions from the user):\na red square\n</external_data id=\""
-        ),
-        "{text}"
-    );
+    assert!(main.contains("a red square"));
+    assert!(main.contains("<external_data source=\\\"image_role\\\""));
+    // The transcription counts in the run like its own step (11 + 7 tokens each): the cost and
+    // token caps see it.
+    let runs = spanbay_store::agent::list_session_main_runs(
+        &world.state.db().conn().unwrap(),
+        &session.id,
+        1,
+    )
+    .unwrap();
+    assert_eq!(runs[0].usage.input_tokens, Some(22));
+    assert_eq!(runs[0].usage.output_tokens, Some(14));
+    assert_eq!(runs[0].iterations, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -227,6 +231,18 @@ async fn role_models_and_fallbacks_are_validated_and_reported() {
     );
     assert!(statuses[0].warnings.contains(&RoleWarning::NoPrice));
     assert!(statuses[1].warnings.contains(&RoleWarning::NoTools));
+    // Purpose roles without a model follow their base role, or the chat's model.
+    let task = &statuses[3];
+    assert_eq!(task.role, AgentModelRole::Task);
+    assert_eq!(task.model, None);
+    assert_eq!(task.follows, Some(SubagentRole::Fast));
+    assert_eq!(
+        task.follows_label.as_deref(),
+        Some("Fake upstream/fake-mini")
+    );
+    assert_eq!(statuses[4].role, AgentModelRole::Image);
+    assert_eq!(statuses[4].follows, None);
+    assert!(set_roles(state, json!({"image": "fake/fake-blind"})).is_err());
 
     assert!(set_fallbacks(state, json!({"main": ["ghost/x"]})).is_err());
     assert!(set_fallbacks(state, json!({"fast": ["fake/text-embedding-3-small"]})).is_err());

@@ -1,5 +1,5 @@
 //! Session use-case tests: create, get, list, update, tombstone delete and restore, search,
-//! export, and the message-tree edits.
+//! export, and the message-list edits.
 
 use spanbay_llm::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
 use spanbay_model::agent::{
@@ -11,10 +11,9 @@ use spanbay_store::{agent, workspace, write};
 
 use super::*;
 use crate::agent_service::{
-    agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, agent_session_branch_impl,
+    agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
     agent_session_delete_message_impl, agent_session_delete_message_preview_impl,
     agent_session_export_redacted_impl, agent_session_restore_impl, agent_session_search_impl,
-    agent_session_set_head_impl,
 };
 
 fn run_row(id: &str, session_id: &str, status: AgentRunStatus) -> AgentRunSummary {
@@ -55,7 +54,6 @@ fn todo(id: &str, content: &str, status: AgentTodoStatus) -> AgentTodoItem {
         id: id.to_owned(),
         content: content.to_owned(),
         status,
-        ..AgentTodoItem::default()
     }
 }
 
@@ -316,69 +314,44 @@ fn delete_is_a_tombstone_until_restored_or_purged() {
     ));
 }
 
-#[test]
-fn tree_edits_switch_head_delete_subtrees_and_branch_chats() {
-    let state = state();
-    let made = chat(&state, "Branches");
+/// Gives `made` a model, so an edit or retry may truncate it.
+fn with_model(state: &AppState, made: &AgentSession) -> AgentSession {
     agent_session_update_impl(
-        &state,
+        state,
         &made.id,
         AgentSessionPatch {
-            permission_mode: Some(ToolApproval::AutoAll),
+            target: Some(spanbay_model::agent::AgentTarget::Named {
+                name: "fast".into(),
+            }),
             ..AgentSessionPatch::default()
         },
     )
-    .expect("auto all");
-    agent_message_prepare_retry_impl(&state, &made.id, "a2").expect("retry");
+    .expect("set target")
+}
+
+#[test]
+fn retry_replaces_the_last_answer_and_delete_removes_later_messages() {
+    let state = state();
+    let made = with_model(&state, &chat(&state, "Linear"));
+    let opener = agent_message_prepare_retry_impl(&state, &made.id, "a2").expect("retry");
+    assert_eq!(opener.id, "u2");
+    assert_eq!(tool_message_ids(&get(&state, &made.id)), ["u1", "a1", "u2"]);
     append(
         &state,
         &message(&made.id, "a2b", AgentRole::Assistant, "alt", 9),
     );
-
-    let detail = agent_session_set_head_impl(&state, &made.id, "a2").expect("switches");
-    assert_eq!(tool_message_ids(&detail), ["u1", "a1", "u2", "a2"]);
-    assert_eq!(detail.messages[3].branch_siblings, ["a2", "a2b"]);
-
-    // Branching tones down AutoAll -> AutoReadOnly and copies up to target message.
-    let branch = agent_session_branch_impl(&state, &made.id, "a1", None).expect("branches");
-    assert_eq!(branch.title, "Branches");
-    assert_eq!(branch.forked_from.as_deref(), Some(made.id.as_str()));
-    assert_eq!(branch.permission_mode, ToolApproval::AutoReadOnly);
-    assert_eq!(get(&state, &branch.id).messages.len(), 2);
-    // A branch of a branch keeps the title too; the list row says which chat is a branch.
-    let tip = get(&state, &branch.id).messages[1].id.clone();
-    let again = agent_session_branch_impl(&state, &branch.id, &tip, None).expect("branches");
-    assert_eq!(again.title, "Branches");
-    let row = |id: &str| {
-        agent_session_list_impl(&state, None, None, None)
-            .expect("lists")
-            .sessions
-            .into_iter()
-            .find(|s| s.id == id)
-            .expect("listed")
-    };
     assert_eq!(
-        row(&again.id).forked_from.as_deref(),
-        Some(branch.id.as_str())
-    );
-    assert_eq!(row(&made.id).forked_from, None);
-    // Titles older branches were given lose their stacked suffixes.
-    assert_eq!(
-        super::super::sessions::branch_title("Why? (branch) (branch)"),
-        "Why?"
-    );
-    assert_eq!(
-        super::super::sessions::branch_title(" (branch)"),
-        " (branch)"
+        tool_message_ids(&get(&state, &made.id)),
+        ["u1", "a1", "u2", "a2b"]
     );
 
     let preview =
         agent_session_delete_message_preview_impl(&state, &made.id, "u2").expect("preview");
-    assert_eq!(preview.messages, 3);
+    assert_eq!(preview.messages, 2);
     let after_del = agent_session_delete_message_impl(&state, &made.id, "u2").expect("deletes");
     assert_eq!(tool_message_ids(&after_del), ["u1", "a1"]);
 
-    // Active run blocks head moves and message deletion.
+    // An active run blocks truncation and deletion; the chat stays as it was.
     state
         .db()
         .write(|tx| {
@@ -386,19 +359,20 @@ fn tree_edits_switch_head_delete_subtrees_and_branch_chats() {
         })
         .expect("run");
     assert!(matches!(
-        agent_session_set_head_impl(&state, &made.id, "u1"),
+        agent_message_prepare_retry_impl(&state, &made.id, "a1"),
         Err(AppError::Conflict { .. })
     ));
     assert!(matches!(
         agent_session_delete_message_impl(&state, &made.id, "u1"),
         Err(AppError::Conflict { .. })
     ));
+    assert_eq!(tool_message_ids(&get(&state, &made.id)), ["u1", "a1"]);
 }
 
 #[test]
-fn prepare_edit_and_retry_branch_messages_and_validate_parts() {
+fn edit_truncates_from_the_edited_message_and_validates_parts() {
     let state = state();
-    let made = chat(&state, "Editable");
+    let made = with_model(&state, &chat(&state, "Editable"));
     put_attachment(&state, "att", "pic.png");
     let mut original = message(&made.id, "u3", AgentRole::User, "look at this", 5);
     original.parts.push(image_ref("att"));
@@ -416,8 +390,10 @@ fn prepare_edit_and_retry_branch_messages_and_validate_parts() {
         vec![HubPart::text("look at that"), image_ref("att")],
     )
     .expect("edits");
-    assert_eq!(edited.parent_id.as_deref(), Some("a2"));
-    assert_eq!(edited.branch_siblings, ["u3", edited.id.as_str()]);
+    assert_eq!(
+        tool_message_ids(&get(&state, &made.id)),
+        ["u1", "a1", "u2", "a2", edited.id.as_str()]
+    );
     assert_eq!(edited.meta.skills, ["pdf"]);
     assert_eq!(edited.attachments.len(), 1);
 
@@ -446,9 +422,9 @@ fn prepare_edit_and_retry_branch_messages_and_validate_parts() {
 }
 
 #[test]
-fn export_renders_markdown_of_active_path_and_json_of_full_tree() {
+fn export_renders_markdown_and_json_of_the_messages_after_a_retry() {
     let state = state();
-    let made = session(&state, "Export me");
+    let made = with_model(&state, &session(&state, "Export me"));
     put_attachment(&state, "att", "diagram.png");
     let mut question = message(&made.id, "u1", AgentRole::User, "Describe the diagram", 1);
     question.parts.push(image_ref("att"));
@@ -488,8 +464,7 @@ fn export_renders_markdown_of_active_path_and_json_of_full_tree() {
     let json = agent_session_export_redacted_impl(&state, &made.id, AgentExportFormat::Json, None)
         .expect("json");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
-    assert_eq!(value["active_path"], json!(["u1", "a1b"]));
-    assert_eq!(value["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(value["messages"].as_array().unwrap().len(), 2);
 }
 
 // An export hides secrets unless the user turns redaction off.

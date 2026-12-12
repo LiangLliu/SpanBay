@@ -29,8 +29,8 @@ fn attachment(id: &str, sha: &str, name: &str) -> AgentAttachment {
 fn message(store: &Connection, session: &str, id: &str) {
     store
         .execute(
-            "INSERT INTO agent_messages (id, session_id, seq, branch_index, role, parts_json, created_at_ms)
-             VALUES (?1, ?2, (SELECT COUNT(*) FROM agent_messages), (SELECT COUNT(*) FROM agent_messages), 'user', '[]', 1)",
+            "INSERT INTO agent_messages (id, session_id, seq, role, parts_json, created_at_ms)
+             VALUES (?1, ?2, (SELECT COUNT(*) FROM agent_messages), 'user', '[]', 1)",
             params![id, session],
         )
         .expect("message appends");

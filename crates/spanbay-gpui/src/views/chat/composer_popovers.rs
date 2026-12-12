@@ -4,6 +4,7 @@
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::model::agent::ReasoningEffort;
+use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::SettingsSection;
 
@@ -184,6 +185,69 @@ pub fn render_perm_popover(
                         }),
                     ),
             )
+        })
+}
+
+/// The composer's board switch (D-394): auto, build a board, or no board for the next turn.
+pub fn render_board_mode_popover(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {
+    let ch = crate::ui::tr(cx).chat();
+    let mode = view.board_mode;
+    let label_of = |m: BoardMode| match m {
+        BoardMode::Auto => ch.board_mode_auto(),
+        BoardMode::Build => ch.board_mode_build(),
+        BoardMode::None => ch.board_mode_none(),
+    };
+    let label = label_of(mode);
+    let options = [BoardMode::Auto, BoardMode::Build, BoardMode::None].map(|m| (m, label_of(m)));
+    let tip = ch.board_mode_tip();
+    let chat_ref = cx.entity().clone();
+    popover("chat-board-mode-popover")
+        .anchor(Anchor::BottomLeft)
+        .trigger(
+            pill_btn(
+                "chat-board-mode-trigger",
+                label,
+                Some(UiIcon::Activity),
+                mode == BoardMode::Build,
+            )
+            .tooltip(tip),
+        )
+        .content(move |_st, _window, pop_cx| {
+            let pop_p = palette(pop_cx);
+            let mut box_el = v_col().w(px(260.0)).gap(px(4.0)).child(
+                div()
+                    .px(px(6.0))
+                    .pb(px(2.0))
+                    .text_xs()
+                    .text_color(to_hsla(pop_p.muted))
+                    .child(tip),
+            );
+            for (opt, title) in options {
+                let entity = chat_ref.clone();
+                let pop_handle = pop_cx.entity().clone();
+                box_el = box_el.child(
+                    menu_option(
+                        SharedString::from(format!("board-mode-{opt:?}")),
+                        opt == mode,
+                        pop_cx,
+                        move |_, window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.board_mode = opt;
+                                cx.notify();
+                            });
+                            pop_handle.update(cx, |st, cx| st.dismiss(window, cx));
+                        },
+                    )
+                    .justify_between()
+                    .child(div().text_xs().text_color(to_hsla(pop_p.ink)).child(title))
+                    .children((opt == mode).then(|| {
+                        div()
+                            .text_color(to_hsla(pop_p.accent_ink))
+                            .child(icon_xs(UiIcon::Check))
+                    })),
+                );
+            }
+            box_el
         })
 }
 

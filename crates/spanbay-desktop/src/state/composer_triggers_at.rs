@@ -1083,6 +1083,7 @@ mod tests {
                 .map(|c| serde_json::to_value(c).expect("serialize ContextRef"))
                 .collect(),
             created_at_ms: 1,
+            board_mode: Default::default(),
         };
 
         let draft = reconstruct_queued_turn_draft(&item, &[], &HashMap::new(), &[], &[]);
@@ -1358,8 +1359,6 @@ mod tests {
             model: None,
             error: None,
             run_id: None,
-            parent_id: None,
-            branch_index: 0,
             partial: false,
             cost_micro_usd: 0,
             cost_currency: None,
@@ -1371,7 +1370,6 @@ mod tests {
                 }],
                 ..Default::default()
             },
-            branch_siblings: Vec::new(),
             attachments: Vec::new(),
             created_at_ms: 1,
         };

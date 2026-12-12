@@ -1,29 +1,100 @@
-//! Shared lifecycle status encoding, elapsed/token formatting, relative age formatting,
-//! and horizontal waterfall timing bar helpers reused by `RunsView`, `WorkflowMonitorModal`,
-//! and `ChatView`.
+//! Shared status words and formatting for the run board (`RunsView`, `WorkflowMonitorModal`) and
+//! the chat's run rows: node and board states, node functions and model roles, elapsed time,
+//! token counts and relative ages.
 
-use gpui_kit::{
-    AnyElement, App, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+use gpui_kit::App;
+use spanbay_desktop::core::model::agent::board::{BoardCardGroup, BoardStatus, BoardTaskStatus};
+use spanbay_desktop::core::model::agent::{
+    AgentModelRole, FileChangeStatus, NodeFunction, SubagentRole,
 };
-use spanbay_desktop::core::agent::dto::{AgentBoard, TopologyToolStep};
-use spanbay_desktop::core::agent::tools::process::ProcessState;
-use spanbay_desktop::core::model::agent::{AgentRunStatus, FileChangeStatus, SubagentRole};
-use spanbay_desktop::state::{GraphNodeKind, map_tool_status};
 
-use crate::ui::{StatusShape, exit_code_badge, palette, status_row, to_hsla, v_col};
+use crate::ui::{StatusShape, Tone};
 
-/// Localized label for a [`GraphNodeKind`].
+/// Shape and word tone of a node state; each of the eight has its own shape except skipped and
+/// cancelled, which share the stopped square (D-395).
 #[must_use]
-pub fn graph_kind_label(kind: GraphNodeKind, cx: &App) -> &'static str {
+pub const fn board_task_visual(status: BoardTaskStatus) -> (StatusShape, Tone) {
+    match status {
+        BoardTaskStatus::Pending => (StatusShape::Idle, Tone::Neutral),
+        BoardTaskStatus::Running => (StatusShape::Run, Tone::Neutral),
+        BoardTaskStatus::Done => (StatusShape::Ok, Tone::Neutral),
+        BoardTaskStatus::Paused => (StatusShape::Paused, Tone::Neutral),
+        BoardTaskStatus::Blocked => (StatusShape::Warn, Tone::Warning),
+        BoardTaskStatus::Failed => (StatusShape::Bad, Tone::Danger),
+        BoardTaskStatus::Skipped | BoardTaskStatus::Cancelled => {
+            (StatusShape::Stopped, Tone::Neutral)
+        }
+    }
+}
+
+/// Localized word of a node state.
+#[must_use]
+pub fn board_task_label(status: BoardTaskStatus, cx: &App) -> &'static str {
     let ch = crate::ui::tr(cx).chat();
-    match kind {
-        GraphNodeKind::Main => ch.monitor_main_agent(),
-        GraphNodeKind::Explore => ch.graph_kind_explore(),
-        GraphNodeKind::Implement => ch.graph_kind_implement(),
-        GraphNodeKind::Verify => ch.graph_kind_verify(),
-        GraphNodeKind::Gate => ch.graph_kind_gate(),
-        GraphNodeKind::Tool => ch.graph_kind_tool(),
-        GraphNodeKind::Group => ch.graph_parallel_group(),
+    match status {
+        BoardTaskStatus::Pending => ch.board_node_pending(),
+        BoardTaskStatus::Running => ch.board_node_running(),
+        BoardTaskStatus::Done => ch.board_node_done(),
+        BoardTaskStatus::Paused => ch.board_node_paused(),
+        BoardTaskStatus::Blocked => ch.board_node_blocked(),
+        BoardTaskStatus::Failed => ch.board_node_failed(),
+        BoardTaskStatus::Skipped => ch.board_node_skipped(),
+        BoardTaskStatus::Cancelled => ch.board_node_cancelled(),
+    }
+}
+
+/// Localized word and tag tone of a board state.
+#[must_use]
+pub fn board_status_meta(status: BoardStatus, cx: &App) -> (&'static str, Tone) {
+    let ch = crate::ui::tr(cx).chat();
+    match status {
+        BoardStatus::Running => (ch.board_st_running(), Tone::Neutral),
+        BoardStatus::Paused => (ch.board_st_paused(), Tone::Neutral),
+        BoardStatus::Attention => (ch.board_st_attention(), Tone::Warning),
+        BoardStatus::Error => (ch.board_st_error(), Tone::Danger),
+        BoardStatus::Done => (ch.board_st_done(), Tone::Success),
+        BoardStatus::Interrupted => (ch.board_st_interrupted(), Tone::Warning),
+    }
+}
+
+/// Localized heading of a Runs module group.
+#[must_use]
+pub fn card_group_label(group: BoardCardGroup, cx: &App) -> &'static str {
+    let ch = crate::ui::tr(cx).chat();
+    match group {
+        BoardCardGroup::Running => ch.board_group_running(),
+        BoardCardGroup::Attention => ch.board_group_attention(),
+        BoardCardGroup::Paused => ch.board_group_paused(),
+        BoardCardGroup::Done => ch.board_group_done(),
+    }
+}
+
+/// Localized name of a node function (the settings page's words).
+#[must_use]
+pub fn node_function_label(function: NodeFunction, cx: &App) -> &'static str {
+    let s = crate::ui::tr(cx).settings();
+    match function {
+        NodeFunction::Planner => s.sub_fn_planner(),
+        NodeFunction::Researcher => s.sub_fn_researcher(),
+        NodeFunction::Implementer => s.sub_fn_implementer(),
+        NodeFunction::Reviewer => s.sub_fn_reviewer(),
+        NodeFunction::Tester => s.sub_fn_tester(),
+        NodeFunction::Docs => s.sub_fn_docs(),
+    }
+}
+
+/// Localized name of a model role (the settings page's words).
+#[must_use]
+pub fn model_role_label(role: AgentModelRole, cx: &App) -> &'static str {
+    let s = crate::ui::tr(cx).settings();
+    match role {
+        AgentModelRole::Fast => s.agent_roles_fast(),
+        AgentModelRole::Deep => s.agent_roles_deep(),
+        AgentModelRole::Vision => s.agent_roles_vision(),
+        AgentModelRole::Task => s.agent_roles_task(),
+        AgentModelRole::Image => s.agent_roles_image(),
+        AgentModelRole::Pdf => s.agent_roles_pdf(),
+        AgentModelRole::Small => s.agent_roles_small(),
     }
 }
 
@@ -59,18 +130,6 @@ pub fn file_change_status_label(status: FileChangeStatus, cx: &App) -> &'static 
         FileChangeStatus::Undone => cm.change_undone(),
         FileChangeStatus::Conflict => cm.change_conflict(),
         FileChangeStatus::Applying => cm.change_applying(),
-    }
-}
-
-/// Localized label for a [`ProcessState`].
-#[must_use]
-pub fn process_state_label(state: ProcessState, cx: &App) -> &'static str {
-    let tr = crate::ui::tr(cx);
-    match state {
-        ProcessState::Running => tr.chat().run_status_running(),
-        ProcessState::Exited => tr.common().process_exited(),
-        ProcessState::Killed => tr.common().process_killed(),
-        ProcessState::Expired => tr.chat().run_status_expired(),
     }
 }
 
@@ -118,159 +177,9 @@ pub fn format_relative_age(ts_ms: i64, now_ms: i64, cx: &App) -> String {
     }
 }
 
-/// Computes normalized `(left_fraction, width_fraction)` inside `[0.0, 1.0]` for a waterfall bar
-/// aligned to the parent run's time span `[run_start .. run_start + run_total_ms]`.
-#[must_use]
-pub fn compute_bar_span(
-    run_start_ms: i64,
-    run_total_ms: i64,
-    item_start_ms: Option<i64>,
-    item_end_ms: Option<i64>,
-    snapshot_ms: i64,
-) -> (f32, f32) {
-    let total = run_total_ms.max(1) as f64;
-    let start = item_start_ms.unwrap_or(run_start_ms);
-    let end = item_end_ms.unwrap_or(snapshot_ms).max(start);
-    let left = ((start - run_start_ms).max(0) as f64 / total).clamp(0.0, 0.96);
-    let raw_width = ((end - start).max(0) as f64 / total).clamp(0.04, 1.0 - left);
-    (left as f32, raw_width as f32)
-}
-
-/// Renders a precision horizontal waterfall timing bar on a subtle grid track.
-#[must_use]
-pub fn waterfall_bar(
-    left_frac: f32,
-    width_frac: f32,
-    track_w: f32,
-    shape: StatusShape,
-    cx: &App,
-) -> Div {
-    let p = palette(cx);
-    let fill = match shape {
-        StatusShape::Run => to_hsla(p.accent),
-        StatusShape::Ok | StatusShape::Live => to_hsla(p.ok),
-        StatusShape::Warn => to_hsla(p.warn),
-        StatusShape::Bad => to_hsla(p.bad),
-        StatusShape::Idle | StatusShape::Stopped => to_hsla(p.faint),
-    };
-    let track_bg = to_hsla(p.sunken);
-    let tick_col = to_hsla(p.line.composite_over(p.sunken));
-    let left_px = (left_frac * track_w).clamp(0.0, (track_w - 4.0).max(0.0));
-    let width_px = (width_frac * track_w).clamp(4.0, (track_w - left_px).max(4.0));
-
-    div()
-        .relative()
-        .flex_shrink_0()
-        .w(px(track_w))
-        .h(px(12.0))
-        .rounded(px(3.0))
-        .bg(track_bg)
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .left(px(track_w * 0.5))
-                .top(px(0.0))
-                .w(px(1.0))
-                .h(px(12.0))
-                .bg(tick_col),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(left_px))
-                .top(px(2.0))
-                .w(px(width_px))
-                .h(px(8.0))
-                .rounded(px(2.5))
-                .bg(fill),
-        )
-}
-
-/// Extracts short folder basename from a full workspace directory path.
-#[must_use]
-pub fn folder_basename(path: &str) -> &str {
-    std::path::Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(path)
-}
-
 /// Formats a raw `provider_id/model_id` string concisely when no display map is needed.
 #[must_use]
 pub fn format_model_short(raw: &str) -> String {
     raw.split_once('/')
         .map_or_else(|| raw.to_owned(), |(_, m)| m.to_owned())
-}
-
-/// Counts 24h ok / failed outcomes across the global board snapshot.
-#[must_use]
-pub fn count_24h_outcomes(board: &AgentBoard) -> (usize, usize) {
-    let mut ok = 0usize;
-    let mut failed = 0usize;
-    for r in board
-        .done
-        .iter()
-        .chain(board.needs_you.iter().filter(|r| !r.run.status.is_active()))
-    {
-        match r.run.status {
-            AgentRunStatus::Completed => ok += 1,
-            AgentRunStatus::Failed => failed += 1,
-            _ => {}
-        }
-    }
-    (ok, failed)
-}
-
-/// Formats today's per-currency cost summary for the telemetry bar.
-#[must_use]
-pub fn format_cost_today(board: &AgentBoard) -> String {
-    if board.cost_today.is_empty() {
-        "—".to_owned()
-    } else {
-        board
-            .cost_today
-            .iter()
-            .map(|c| format!("{} {:.3}", c.currency, c.cost_micro as f64 / 1_000_000.0))
-            .collect::<Vec<_>>()
-            .join(" + ")
-    }
-}
-
-/// Compact read-only tool step card reused by `Node Inspector`.
-pub fn compact_tool_row(step: &TopologyToolStep, cx: &App) -> AnyElement {
-    let p = palette(cx);
-    let meta = step
-        .duration_ms
-        .map(|ms| SharedString::from(format_elapsed_short(ms)));
-    let exit = step
-        .exit_code
-        .filter(|c| *c != 0)
-        .map(|c| exit_code_badge(c, cx).into_any_element());
-    v_col()
-        .w_full()
-        .gap(px(2.0))
-        .py(px(2.0))
-        .rounded(px(6.0))
-        .bg(to_hsla(p.surface))
-        .border_1()
-        .border_color(to_hsla(p.line.composite_over(p.surface)))
-        .child(status_row(
-            SharedString::from(format!("tool-row-{}", step.call_id)),
-            map_tool_status(&step.status),
-            step.name.clone(),
-            meta,
-            exit,
-            cx,
-        ))
-        .children((!step.summary.is_empty()).then(|| {
-            div()
-                .px(px(8.0))
-                .pb(px(4.0))
-                .text_size(px(11.0))
-                .text_color(to_hsla(p.muted))
-                .truncate()
-                .child(SharedString::from(step.summary.clone()))
-        }))
-        .into_any_element()
 }

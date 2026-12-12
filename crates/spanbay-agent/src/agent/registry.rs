@@ -204,6 +204,8 @@ pub struct ActiveRun {
     ended: Notify,
     /// The next run of the chat is started by whoever approved the plan, not by the queue.
     handed_over: AtomicBool,
+    /// The run is a run board's root: the parent of its node runs.
+    board_root: AtomicBool,
     /// When the run was created; an `Instant` does not run while the machine sleeps, so this
     /// measures awake time.
     started: Instant,
@@ -247,6 +249,7 @@ impl ActiveRun {
             finished_at: Mutex::new(None),
             ended: Notify::new(),
             handed_over: AtomicBool::new(false),
+            board_root: AtomicBool::new(false),
             started: Instant::now(),
             approval_timed_out: AtomicBool::new(false),
             superseded: Mutex::new(HashSet::new()),
@@ -374,6 +377,17 @@ impl ActiveRun {
     /// does not start the queue.
     pub fn hand_over(&self) {
         self.handed_over.store(true, Ordering::SeqCst);
+    }
+
+    /// Marks the run as a run board's root (before its node runs start).
+    pub fn mark_board_root(&self) {
+        self.board_root.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the run is a run board's root.
+    #[must_use]
+    pub fn is_board_root(&self) -> bool {
+        self.board_root.load(Ordering::SeqCst)
     }
 
     /// Whether [`ActiveRun::hand_over`] was called.
@@ -836,6 +850,14 @@ impl RunRegistry {
         Ok(())
     }
 
+    /// Adds `run` without making it its chat's active run: a board's root run (the parent of its
+    /// node runs) lets the chat's own runs start beside it.
+    pub fn register_detached(&self, run: &Arc<ActiveRun>) {
+        let mut state = self.state();
+        Self::prune(&mut state, Instant::now());
+        state.runs.insert(run.run_id.clone(), Arc::clone(run));
+    }
+
     /// Takes a run that never started out of the registry (its start failed).
     pub fn discard(&self, run_id: &str) {
         let mut state = self.state();
@@ -910,6 +932,25 @@ impl RunRegistry {
         let run = state.runs.get(run_id)?;
         let expired = lock(&run.finished_at).is_some_and(|at| at.elapsed() >= RETAIN_FINISHED);
         (!expired).then(|| Arc::clone(run))
+    }
+
+    /// Whether `run` is a run board's node or runs under one: one of its ancestors is a board
+    /// root ([`ActiveRun::mark_board_root`]).
+    #[must_use]
+    pub fn under_board_root(&self, run: &ActiveRun) -> bool {
+        let state = self.state();
+        let mut next = run.parent_run_id.as_deref();
+        // Bounded: a run tree is at most a root, its nodes and their sub-agents.
+        for _ in 0..8 {
+            let Some(parent) = next.and_then(|id| state.runs.get(id)) else {
+                return false;
+            };
+            if parent.is_board_root() {
+                return true;
+            }
+            next = parent.parent_run_id.as_deref();
+        }
+        false
     }
 
     /// The active run of `session_id`.

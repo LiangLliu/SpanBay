@@ -355,9 +355,9 @@ impl AppShell {
             return;
         }
         if self.state.active_module == NavModule::Chat
-            && let Some((sid, rid)) = self.modules.active_chat_workflow_target(cx)
+            && let Some((sid, title)) = self.modules.active_chat_board_session(cx)
         {
-            self.open_workflow_modal(sid, rid, None, cx);
+            self.open_board_modal(sid, title, cx);
             return;
         }
         cx.propagate();

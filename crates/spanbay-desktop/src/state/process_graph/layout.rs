@@ -301,28 +301,39 @@ fn assign_stages(
     edges: &[ProcessEdgeSpec],
     id_to_idx: &HashMap<String, usize>,
 ) -> Vec<usize> {
-    let n = nodes.len();
+    let base: Vec<usize> = nodes
+        .iter()
+        .map(|node| node.stage_hint.unwrap_or(0))
+        .collect();
+    let links: Vec<(usize, usize)> = edges
+        .iter()
+        .filter(|edge| edge.layer == ProcessEdgeLayer::Control)
+        .filter_map(|edge| {
+            Some((
+                *id_to_idx.get(&edge.from_node)?,
+                *id_to_idx.get(&edge.to_node)?,
+            ))
+        })
+        .collect();
+    longest_path_layers(base, &links)
+}
+
+/// Kahn longest-path layering: each node's layer is at least its `base` entry and one more than
+/// every upstream node's layer along `links` (`from -> to` indices). Self links are ignored; nodes
+/// on a cycle keep the layer they had reached (graceful fallback).
+#[must_use]
+pub fn longest_path_layers(base: Vec<usize>, links: &[(usize, usize)]) -> Vec<usize> {
+    let n = base.len();
     let mut indeg = vec![0usize; n];
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for edge in edges {
-        if edge.layer != ProcessEdgeLayer::Control {
-            continue;
-        }
-        if let (Some(&u), Some(&v)) = (id_to_idx.get(&edge.from_node), id_to_idx.get(&edge.to_node))
-            && u != v
-        {
+    for &(u, v) in links {
+        if u != v && u < n && v < n {
             adj[u].push(v);
             indeg[v] += 1;
         }
     }
 
-    let mut stage = vec![0usize; n];
-    for (idx, node) in nodes.iter().enumerate() {
-        if let Some(hint) = node.stage_hint {
-            stage[idx] = hint;
-        }
-    }
-
+    let mut stage = base;
     let mut q: VecDeque<usize> = indeg
         .iter()
         .enumerate()

@@ -22,7 +22,6 @@ use spanbay_desktop::state::{
 };
 
 use crate::bridge::spawn_blocking_into;
-use crate::views::runs::WorkflowTab;
 
 use super::ChatView;
 
@@ -78,10 +77,10 @@ pub enum ChatHandoff {
         workspace_id: Option<String>,
         request_id: String,
     },
-    OpenWorkflowModal {
+    /// Open the board modal of this chat.
+    OpenBoardModal {
         session_id: String,
-        run_id: Option<String>,
-        initial_tab: Option<WorkflowTab>,
+        title: String,
     },
 }
 

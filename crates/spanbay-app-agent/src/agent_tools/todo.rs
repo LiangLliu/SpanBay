@@ -1,8 +1,9 @@
-//! The `todo_write` tool: the model's task list or structured Task Graph (`任务图`) for one chat.
+//! The `todo_write` tool: the model's flat task list for one chat (a complex task gets a run board
+//! instead, D-394).
 //!
-//! Single responsibility: validate a whole replacement list (including optional DAG `depends_on`,
-//! `kind`, `role`, `group`, Kahn cycle detection, and parallel-branch progress rules), store it on
-//! the session (`save_session_todos`) and publish it as `TodosUpdated` on the run's event stream.
+//! Single responsibility: validate a whole replacement list (unique ids, at most one item in
+//! progress), store it on the session (`save_session_todos`) and publish it as `TodosUpdated` on
+//! the run's event stream.
 //! The tool has no side effect outside the session row, so it is `Internal` (never asks) and runs
 //! alone (parallel calls would race on one list).
 
@@ -19,10 +20,7 @@ use spanbay_agent::agent::tools::{
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
-use spanbay_model::agent::{
-    AgentEvent, AgentTodoItem, AgentTodoStatus, SubagentRole, TaskNodeKind, downstream_dependents,
-    validate_task_graph_dependencies,
-};
+use spanbay_model::agent::{AgentEvent, AgentTodoItem, AgentTodoStatus};
 use spanbay_store::agent;
 
 /// The tool's function name.
@@ -33,10 +31,6 @@ pub const MAX_TODOS: usize = 50;
 pub const MAX_CONTENT_CHARS: usize = 500;
 /// Longest task id the model may name, in characters.
 const MAX_ID_CHARS: usize = 64;
-/// Longest parallel group label in characters.
-const MAX_GROUP_CHARS: usize = 64;
-/// Longest summary or error text attached to a task node.
-const MAX_META_CHARS: usize = 500;
 
 /// One task as the model writes it.
 #[derive(Debug, Deserialize)]
@@ -45,22 +39,6 @@ struct Item {
     id: Option<String>,
     content: String,
     status: AgentTodoStatus,
-    #[serde(default)]
-    depends_on: Vec<String>,
-    #[serde(default)]
-    kind: Option<TaskNodeKind>,
-    #[serde(default)]
-    role: Option<SubagentRole>,
-    #[serde(default)]
-    group: Option<String>,
-    #[serde(default)]
-    run_id: Option<String>,
-    #[serde(default)]
-    attempt: u32,
-    #[serde(default)]
-    summary: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
 }
 
 /// The arguments of `todo_write`.
@@ -69,7 +47,7 @@ struct Args {
     todos: Vec<Item>,
 }
 
-/// Checks the list (or structured Task Graph) and fills in any omitted IDs.
+/// Checks the list and fills in any omitted IDs.
 fn validate(arguments: &Value) -> Result<Vec<AgentTodoItem>, AppError> {
     let args: Args = serde_json::from_value(arguments.clone())
         .map_err(|error| AppError::validation(format!("Invalid arguments: {error}")))?;
@@ -107,101 +85,33 @@ fn validate(arguments: &Value) -> Result<Vec<AgentTodoItem>, AppError> {
                 "todos[{index}].id {id} is used twice"
             )));
         }
-        let group = item
-            .group
-            .map(|g| g.trim().to_owned())
-            .filter(|g| !g.is_empty());
-        if group
-            .as_ref()
-            .is_some_and(|g| g.chars().count() > MAX_GROUP_CHARS)
-        {
-            return Err(AppError::validation(format!(
-                "todos[{index}].group is longer than {MAX_GROUP_CHARS} characters"
-            )));
-        }
-        let summary = item
-            .summary
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .map(|s| truncate_chars(&s, MAX_META_CHARS));
-        let error = item
-            .error
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .map(|s| truncate_chars(&s, MAX_META_CHARS));
-        let depends_on: Vec<String> = item
-            .depends_on
-            .into_iter()
-            .map(|d| d.trim().to_owned())
-            .filter(|d| !d.is_empty())
-            .collect();
         items.push(AgentTodoItem {
             id,
             content: content.to_owned(),
             status: item.status,
-            depends_on,
-            kind: item.kind,
-            role: item.role,
-            group,
-            run_id: item.run_id.filter(|s| !s.trim().is_empty()),
-            attempt: item.attempt,
-            summary,
-            error,
         });
     }
-
-    validate_task_graph_dependencies(&items).map_err(AppError::validation)?;
-
-    let uses_graph = items
-        .iter()
-        .any(|item| !item.depends_on.is_empty() || item.group.is_some());
-    let in_progress_ids: Vec<&str> = items
+    let in_progress = items
         .iter()
         .filter(|item| item.status == AgentTodoStatus::InProgress)
-        .map(|item| item.id.as_str())
-        .collect();
-
-    if !uses_graph {
-        if in_progress_ids.len() > 1 {
-            return Err(AppError::validation(format!(
-                "{} tasks are in_progress; at most one may be",
-                in_progress_ids.len()
-            )));
-        }
-    } else {
-        // In a structured Task Graph, independent parallel branches may run concurrently,
-        // but a downstream node cannot be `in_progress` while an upstream dependency is still
-        // `in_progress`.
-        let active_set: HashSet<&str> = in_progress_ids.iter().copied().collect();
-        for &active_id in &in_progress_ids {
-            for down in downstream_dependents(&items, active_id) {
-                if active_set.contains(down.as_str()) {
-                    return Err(AppError::validation(format!(
-                        "task '{down}' cannot be in_progress while upstream dependency '{active_id}' is still in_progress"
-                    )));
-                }
-            }
-        }
+        .count();
+    if in_progress > 1 {
+        return Err(AppError::validation(format!(
+            "{in_progress} tasks are in_progress; at most one may be"
+        )));
     }
-
     Ok(items)
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    text.chars().take(max).collect()
-}
-
-/// `Task list updated: 3 items (1 completed, 1 in progress, 1 pending, 0 failed, 0 blocked, 0 cancelled).`
+/// `Task list updated: 3 items (1 completed, 1 in progress, 1 pending, 0 cancelled).`
 fn summary(items: &[AgentTodoItem]) -> String {
     let count = |status| items.iter().filter(|item| item.status == status).count();
     format!(
-        "Task list updated: {} items ({} completed, {} in progress, {} pending, {} failed, {} blocked, {} cancelled).",
+        "Task list updated: {} items ({} completed, {} in progress, {} pending, {} cancelled).",
         items.len(),
         count(AgentTodoStatus::Completed),
         count(AgentTodoStatus::InProgress),
         count(AgentTodoStatus::Pending),
-        count(AgentTodoStatus::Failed),
-        count(AgentTodoStatus::Blocked),
         count(AgentTodoStatus::Cancelled),
     )
 }
@@ -216,26 +126,20 @@ impl TodoWriteTool {
         Self {
             spec: ToolSpec {
                 name: TODO_WRITE.to_owned(),
-                description: "Replace the chat's task list or structured Task Graph (`todos`; send the whole list every time). Use it for work of three or more steps: write the plan first, declare `depends_on`, `kind`, and optional `group` for multi-stage or parallel branches, and mark items completed, failed, or blocked as work progresses.".to_owned(),
+                description: "Replace the chat's task list (`todos`; send the whole list every time). Use it for work of three or more steps that needs no run board: write the list first and mark items completed as work progresses.".to_owned(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "todos": {
                             "type": "array",
                             "maxItems": MAX_TODOS,
-                            "description": "The complete task list or acyclic Task Graph.",
+                            "description": "The complete task list.",
                             "items": {
                                 "type": "object",
                                 "properties": {
                                     "id": {"type": "string", "description": "Stable id of the task; leave it out for a new task."},
                                     "content": {"type": "string", "maxLength": MAX_CONTENT_CHARS, "description": "What to do, in one short sentence."},
-                                    "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled", "failed", "blocked"]},
-                                    "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Optional upstream task IDs that must finish before this task starts."},
-                                    "kind": {"type": "string", "enum": ["explore", "implement", "verify", "gate"]},
-                                    "role": {"type": "string", "enum": ["fast", "deep", "vision"]},
-                                    "group": {"type": "string", "maxLength": MAX_GROUP_CHARS, "description": "Optional parallel group label shared by concurrent sibling tasks."},
-                                    "summary": {"type": "string", "maxLength": MAX_META_CHARS, "description": "Short completion summary for downstream handoff."},
-                                    "error": {"type": "string", "maxLength": MAX_META_CHARS, "description": "Failure reason when status is failed."}
+                                    "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"]}
                                 },
                                 "required": ["content", "status"]
                             }
@@ -387,33 +291,6 @@ mod tests {
             .contains("used twice")
         );
         assert!(rejected(json!([item("a", "started")])).contains("Invalid arguments"));
-    }
-
-    #[test]
-    fn structured_task_graph_allows_parallel_branches_and_rejects_cycles_or_dependent_overlap() {
-        let ok = validate(&json!({"todos": [
-            {"id": "root", "content": "Locate files", "status": "completed", "kind": "explore"},
-            {"id": "b1", "content": "Audit auth", "status": "in_progress", "depends_on": ["root"], "group": "Audit"},
-            {"id": "b2", "content": "Audit store", "status": "in_progress", "depends_on": ["root"], "group": "Audit"},
-            {"id": "join", "content": "Implement fix", "status": "pending", "depends_on": ["b1", "b2"], "kind": "implement"}
-        ]}))
-        .expect("independent parallel branches may run simultaneously");
-        assert_eq!(ok.len(), 4);
-        assert_eq!(ok[1].group.as_deref(), Some("Audit"));
-
-        // Dependent nodes cannot both be in_progress simultaneously.
-        let dep_overlap = rejected(json!([
-            {"id": "a", "content": "First", "status": "in_progress"},
-            {"id": "b", "content": "Second", "status": "in_progress", "depends_on": ["a"]}
-        ]));
-        assert!(dep_overlap.contains("upstream dependency"), "{dep_overlap}");
-
-        // Cycles are rejected.
-        let cycle = rejected(json!([
-            {"id": "a", "content": "First", "status": "pending", "depends_on": ["b"]},
-            {"id": "b", "content": "Second", "status": "pending", "depends_on": ["a"]}
-        ]));
-        assert!(cycle.contains("cycle"), "{cycle}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

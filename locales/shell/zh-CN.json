@@ -148,7 +148,7 @@
   "shell.settings_section.routing": "调用与容错",
   "shell.settings_section.shortcuts": "快捷键",
   "shell.settings_section.skills": "技能",
-  "shell.settings_section.subagents": "子智能体",
+  "shell.settings_section.subagents": "子智能体与角色",
   "shell.settings_section.tools": "工具",
   "shell.sidebar.ai_shared": "AI · 所有工作区共用",
   "shell.sidebar.badge_waiting": "{count} 待批",

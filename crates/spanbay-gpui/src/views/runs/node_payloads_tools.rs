@@ -1,29 +1,23 @@
-//! Specialized Tier 2 payload renderers for Tool Step, Parallel Group, Planned Task nodes, and
-//! shared collapsible text blocks inside `Node Inspector`.
+//! One tool call's detail inside the node inspector (audit badges, linked file change, arguments,
+//! output and the full-output link) and the shared collapsible text block.
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::agent::dto::{AgentRunTopology, TopologySubagent, TopologyToolStep};
-use spanbay_desktop::state::{GraphNodeMember, GraphNodeStatus, SelectedGraphTarget};
+use spanbay_desktop::core::agent::dto::TopologyToolStep;
+use spanbay_desktop::state::map_tool_status;
 
 use crate::ui::{
-    PayloadBlockOptions, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_secondary,
-    exit_code_badge, h_row, icon_xs, palette, payload_block, section_heading, status_indicator,
-    status_label, status_word_color, to_hsla, v_col,
+    PayloadBlockOptions, Tone, UiIcon, badge, btn_ghost, btn_secondary, exit_code_badge, h_row,
+    icon_xs, palette, payload_block, section_heading, to_hsla, v_col,
 };
 
 use super::modal::WorkflowMonitorModal;
-use super::status::{compact_tool_row, format_elapsed_short, waterfall_bar};
-use super::types::WorkflowTab;
-use crate::ui::status_visual;
-use spanbay_desktop::state::map_tool_status;
 
 pub(super) fn render_tool_payload(
     mut col: gpui_kit::Div,
     view: &WorkflowMonitorModal,
-    topo: &AgentRunTopology,
     step: &TopologyToolStep,
     key_prefix: &str,
     cx: &mut Context<WorkflowMonitorModal>,
@@ -73,7 +67,6 @@ pub(super) fn render_tool_payload(
     // Linked file change shortcut (Edit / Write tools).
     if let Some(fc_id) = &step.file_change_id {
         let cid = fc_id.clone();
-        let rid = topo.run.run_id.clone();
         let fpath = step
             .file_path
             .clone()
@@ -105,7 +98,7 @@ pub(super) fn render_tool_payload(
                                         .text_xs()
                                         .text_color(to_hsla(p.ink))
                                         .truncate()
-                                        .child(SharedString::from(fpath)),
+                                        .child(SharedString::from(fpath.clone())),
                                 ),
                         )
                         .child(
@@ -129,10 +122,12 @@ pub(super) fn render_tool_payload(
                         SharedString::from(format!("wf-t-diff-{}", step.call_id)),
                         ch.graph_inspector_open_changes(),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_change(cid.clone(), cx);
-                        this.set_tab(rid.clone(), WorkflowTab::Changes, cx);
-                    })),
+                    .on_click({
+                        let path = fpath.clone();
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_change_diff(cid.clone(), path.clone(), cx);
+                        })
+                    }),
                 ),
         );
     }
@@ -210,203 +205,6 @@ pub(super) fn render_tool_payload(
         );
     }
     col
-}
-
-pub(super) fn render_group_payload(
-    mut col: gpui_kit::Div,
-    target: Option<SelectedGraphTarget<'_>>,
-    subagents: &[TopologySubagent],
-    tools: &[TopologyToolStep],
-    cx: &mut Context<WorkflowMonitorModal>,
-) -> gpui_kit::Div {
-    let p = palette(cx);
-    let ch = crate::ui::tr(cx).chat();
-
-    if let Some(SelectedGraphTarget::Node(pnode)) = target {
-        let count = pnode.node.members.len();
-        let max_ms = pnode
-            .node
-            .members
-            .iter()
-            .filter_map(|m| m.elapsed_ms)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        // Parallel branch timing comparison (mini Gantt bars).
-        if count >= 2 {
-            let mut gantt = v_col().w_full().gap(px(5.0));
-            for m in &pnode.node.members {
-                let (shape, _) = status_visual(m.status);
-                let frac = (m.elapsed_ms.unwrap_or(0) as f32 / max_ms as f32).clamp(0.06, 1.0);
-                gantt = gantt.child(
-                    h_row()
-                        .w_full()
-                        .justify_between()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(11.0))
-                                .text_color(to_hsla(p.ink_2))
-                                .truncate()
-                                .child(SharedString::from(m.title.clone())),
-                        )
-                        .child(waterfall_bar(0.0, frac, 92.0, shape, cx))
-                        .child(
-                            div()
-                                .w(px(44.0))
-                                .text_right()
-                                .text_size(px(10.5))
-                                .text_color(to_hsla(p.faint))
-                                .child(SharedString::from(
-                                    m.elapsed_ms
-                                        .map_or_else(|| "—".to_owned(), format_elapsed_short),
-                                )),
-                        ),
-                );
-            }
-            col = col
-                .child(section_heading(ch.graph_inspector_group_timing(), cx))
-                .child(
-                    div()
-                        .w_full()
-                        .p(px(9.0))
-                        .rounded(px(7.0))
-                        .bg(to_hsla(p.surface))
-                        .border_1()
-                        .border_color(to_hsla(p.line.composite_over(p.surface)))
-                        .child(gantt),
-                );
-        }
-
-        col = col.child(section_heading(ch.graph_inspector_members(count), cx));
-        let mut list = v_col().w_full().gap(px(4.0));
-        for member in &pnode.node.members {
-            list = list.child(clickable_member_row(member, cx));
-        }
-        return col.child(list);
-    }
-
-    let count = subagents.len() + tools.len();
-    col = col.child(section_heading(ch.graph_inspector_members(count), cx));
-    let mut fallback = v_col().w_full().gap(px(4.0));
-    for step in tools {
-        fallback = fallback.child(compact_tool_row(step, cx));
-    }
-    col.child(fallback)
-}
-
-pub(super) fn render_planned_task_payload(
-    mut col: gpui_kit::Div,
-    objective: &str,
-    summary: Option<&str>,
-    cx: &Context<WorkflowMonitorModal>,
-) -> gpui_kit::Div {
-    let p = palette(cx);
-    let ch = crate::ui::tr(cx).chat();
-    col = col.child(
-        div()
-            .w_full()
-            .p(px(9.0))
-            .rounded(px(7.0))
-            .bg(to_hsla(p.sunken))
-            .text_xs()
-            .text_color(to_hsla(p.ink_2))
-            .child(SharedString::from(objective.to_owned())),
-    );
-    if let Some(sum) = summary {
-        col = col
-            .child(section_heading(ch.graph_node_summary_heading(), cx))
-            .child(
-                div()
-                    .w_full()
-                    .p(px(9.0))
-                    .rounded(px(7.0))
-                    .bg(to_hsla(p.sunken))
-                    .text_xs()
-                    .text_color(to_hsla(p.ink_2))
-                    .child(SharedString::from(sum.to_owned())),
-            );
-    }
-    col
-}
-
-fn clickable_member_row(
-    member: &GraphNodeMember,
-    cx: &mut Context<WorkflowMonitorModal>,
-) -> AnyElement {
-    let p = palette(cx);
-    let ch = crate::ui::tr(cx).chat();
-    let (shape, tone) = status_visual(member.status);
-    let show_word = !matches!(
-        member.status,
-        GraphNodeStatus::Running | GraphNodeStatus::Completed
-    );
-    let mid = member.id.clone();
-    let stop_id = member.stop_run_id.clone();
-
-    h_row()
-        .id(SharedString::from(format!("wf-imem-{}", member.id)))
-        .w_full()
-        .justify_between()
-        .gap(px(6.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(to_hsla(p.surface))
-        .border_1()
-        .border_color(to_hsla(p.line.composite_over(p.surface)))
-        .cursor_pointer()
-        .hover(|s| s.bg(to_hsla(p.hover.composite_over(p.surface))))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_node(Some(mid.clone()), cx);
-        }))
-        .child(
-            h_row()
-                .flex_1()
-                .min_w_0()
-                .gap(px(6.0))
-                .child(status_indicator(shape, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(to_hsla(p.ink))
-                        .truncate()
-                        .child(SharedString::from(member.title.clone())),
-                )
-                .children(show_word.then(|| {
-                    div()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(status_word_color(tone, cx))
-                        .child(status_label(member.status, None, cx))
-                })),
-        )
-        .child(
-            h_row()
-                .flex_shrink_0()
-                .gap(px(5.0))
-                .children(member.elapsed_ms.map(|ms| {
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(to_hsla(p.faint))
-                        .child(SharedString::from(format_elapsed_short(ms)))
-                }))
-                .children(stop_id.map(|rid| {
-                    btn_danger(
-                        SharedString::from(format!("wf-imem-stop-{}", member.id)),
-                        ch.monitor_stop_subagent(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.stop_run_by_id(rid.clone(), cx);
-                    }))
-                })),
-        )
-        .into_any_element()
 }
 
 pub(super) fn collapsible_text_block(

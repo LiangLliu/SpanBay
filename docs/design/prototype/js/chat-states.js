@@ -641,7 +641,7 @@
       group: "5 外框操作与输入框",
       title: "14. 悬停消息操作栏与轮次 7 项指标明细浮层（Hover Chrome & Metrics）",
       ref: "spec §6",
-      note: "平时隐藏操作按钮与冗长指标；悬停时显示用户操作（编辑并重发/分支）与智能体轮操作（复制/重试/分支/执行图），点击右侧胶囊弹出 7 项指标卡",
+      note: "平时隐藏操作按钮与冗长指标；悬停时显示用户操作（编辑并重发/删除）与智能体轮操作（复制/重试/执行图/删除），编辑与重试会删除其后的全部消息；点击右侧胶囊弹出 7 项指标卡",
       thread: () => `
         <div class="turn-block">
           ${frag.userWithAtts({ forceHover: true })}
@@ -861,6 +861,23 @@
       },
     },
 
+    // Run board gates (D-394, D-396): change confirm, overwrite confirm, chat without a board
+    {
+      id: "board",
+      group: "4 智能体、待办与长对话",
+      title: "看板：变更确认卡、替换确认卡与无看板对话",
+      ref: "decisions §154 · product §7",
+      note: "变更卡只改未完成、新增与返工节点；替换卡写出已完成 N/M；没有看板时头部「看板」按钮不可用，输入框「看板」开关可强制建或不建",
+      variants: [["change", "执行中：智能体提议修改看板"], ["overwrite", "全新任务：替换现有看板"], ["none", "简单任务：无看板，只用待办清单"]],
+      running: true,
+      board: (v) => v !== "none",
+      thread: (v) => `
+        <div class="turn-block">
+          ${frag.userTurn(v === "overwrite" ? "换个任务：给 Mock 服务加 SSE 回放。" : v === "none" ? "把 README 里的端口号改成 4010。" : "退避上限要读网关配置，别写死。")}
+        </div>`,
+      dock: (v) => (v === "change" ? window.PD.Board?.changeGate() : v === "overwrite" ? window.PD.Board?.overwriteGate() : "") || "",
+    },
+
     // 16. Unified Status & Tool Label Legend
     {
       id: "legend",
@@ -1004,6 +1021,7 @@
     rvState.open = Boolean(s.openReview);
     el.head.innerHTML = s.head?.(variant) || defaultHeadHtml;
     syncHeaderI18n();
+    window.PD.Board?.syncHeader(el.head, s.board ? s.board(variant) : true);
     el.list.innerHTML = s.sidebar?.(variant) || defaultListHtml;
     el.search.value = s.query ? s.query(variant) : "";
     el.col.innerHTML = s.thread ? s.thread(variant) : "";
@@ -1349,7 +1367,7 @@
         el.composer.value = tgt.dataset.csText ?? CS.USER_429 ?? "";
         el.editBanner.hidden = false;
         el.editBanner.innerHTML = `
-          <span><b>正在编辑历史指令</b> · 此轮包含 2 个文件改动</span>
+          <span><b>正在编辑历史指令</b> · 重发后删除此条及其后的全部消息 · 此轮包含 2 个文件改动</span>
           <div class="row-center" style="gap:6px">
             <button class="btn btn-sm" data-cs="cancel-edit-queue">${t("common.cancel")}</button>
             <button class="btn btn-sm" data-cs="submit-user-edit" data-cs-undo="0">仅重发指令</button>
@@ -1362,7 +1380,7 @@
         const undoFirst = tgt.dataset.csUndo === "1";
         el.editBanner.hidden = true;
         el.composer.value = "";
-        ov()?.toast(undoFirst ? "已回滚本轮 2 个文件改动并重新发起对话" : "已保留当前磁盘文件并重新发起对话");
+        ov()?.toast(undoFirst ? "已回滚本轮 2 个文件改动，删除其后消息并重新发起对话" : "已保留当前磁盘文件，删除其后消息并重新发起对话");
         go("running", "streaming");
         break;
       }
@@ -1546,7 +1564,7 @@
       case "retry":
         $("#cs-err")?.remove();
         el.col.insertAdjacentHTML("beforeend", `<div class="cs-thinking">${CS.dot("run")}<span>${t("thread.thinking")}</span></div>`);
-        ov()?.toast("已重新发起本轮对话（agent_message_retry）");
+        ov()?.toast("已删除本轮回复并重新发起（agent_message_retry）");
         break;
       case "dismiss-error": $("#cs-err")?.remove(); break;
       case "dismiss-parent": tgt.closest(".inline-banner")?.remove(); break;

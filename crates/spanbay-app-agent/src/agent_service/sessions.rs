@@ -1,6 +1,5 @@
-//! Session use-cases: create, read (paged along the active path), list, update, tombstone delete
-//! and restore, search, export, and the message-tree edits (set head, delete message, branch,
-//! prepare edit, prepare retry).
+//! Session use-cases: create, read (paged), list, update, tombstone delete and restore, search,
+//! export, and the message-list edits (delete message, prepare edit, prepare retry).
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -20,10 +19,10 @@ use spanbay_llm::llm::hub::{
 #[cfg(test)]
 use spanbay_model::agent::MessageDeletion;
 use spanbay_model::agent::{
-    AgentExportFormat, AgentMessage, AgentMessageMeta, AgentPathWindow, AgentRole, AgentRunSummary,
-    AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput, AgentSessionPage,
-    AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot, ReasoningEffort,
-    SessionSearchHit,
+    AgentExportFormat, AgentMessage, AgentMessageMeta, AgentMessageWindow, AgentRole,
+    AgentRunSummary, AgentSession, AgentSessionDetail, AgentSessionFilter, AgentSessionInput,
+    AgentSessionPage, AgentSessionPatch, AgentTodoItem, AgentTodoStatus, LiveRunSnapshot,
+    ReasoningEffort, SessionSearchHit,
 };
 use spanbay_model::settings::{ReasoningEffortOrAuto, ToolApproval};
 use spanbay_model::{EnvironmentId, WorkspaceId};
@@ -87,7 +86,6 @@ fn validate_todos(todos: &[AgentTodoItem]) -> Result<(), AppError> {
              1 to {MAX_TODO_CHARS} characters of text"
         )));
     }
-    spanbay_model::agent::validate_task_graph_dependencies(todos).map_err(AppError::validation)?;
     Ok(())
 }
 
@@ -275,12 +273,10 @@ pub fn agent_session_create_impl(
         disabled_skills,
         web_enabled: input.web_enabled.unwrap_or(false),
         title_locked: input.title.as_deref().is_some_and(|t| !t.trim().is_empty()),
-        head_message_id: None,
         pinned_at_ms: None,
         archived_at_ms: None,
         deleted_at_ms: None,
-        forked_from: None,
-        forked_from_message_id: None,
+        last_message_id: None,
         parent_session_id: None,
         parent_run_id: None,
         todos: Vec::new(),
@@ -339,7 +335,7 @@ fn fill_attachments(
     Ok(())
 }
 
-/// How much of the active path one call returns: the newest turns, the turns before a
+/// How much of the chat one call returns: the newest turns, the turns before a
 /// position, the turns after one, or the page around a given message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -348,8 +344,7 @@ pub struct AgentPageRequest {
     pub before_seq: Option<i64>,
     /// Turns after the message with this `seq` (scrolling down from a page opened around a hit).
     pub after_seq: Option<i64>,
-    /// The page around the turn that holds this message (opening a search hit); when the message
-    /// is on another branch the chat switches to that branch first, as clicking the branch does.
+    /// The page around the turn that holds this message (opening a search hit).
     pub around_message_id: Option<String>,
     /// Turns per page; default 50, at most 500.
     pub limit: Option<u32>,
@@ -359,7 +354,7 @@ fn detail(
     state: &AppState,
     connection: &spanbay_store::DbConnection,
     session: AgentSession,
-    window: AgentPathWindow,
+    window: AgentMessageWindow,
     live: Option<LiveRunSnapshot>,
 ) -> Result<AgentSessionDetail, AppError> {
     let mut messages = window.messages;
@@ -391,19 +386,19 @@ fn detail(
     })
 }
 
-/// The newest page of the active path.
+/// The newest page of the chat.
 fn newest_page(
     state: &AppState,
     connection: &spanbay_store::DbConnection,
     session: AgentSession,
 ) -> Result<AgentSessionDetail, AppError> {
     let (messages, has_before) =
-        agent::list_active_path_page(connection, &session.id, None, DEFAULT_PAGE_TURNS)?;
+        agent::list_messages_page(connection, &session.id, None, DEFAULT_PAGE_TURNS)?;
     detail(
         state,
         connection,
         session,
-        AgentPathWindow {
+        AgentMessageWindow {
             messages,
             has_before,
             has_after: false,
@@ -419,9 +414,8 @@ fn live_run(state: &AppState, session_id: &str) -> Option<LiveRunSnapshot> {
     run.parent_run_id.is_none().then(|| run.live_snapshot())
 }
 
-/// A session with one page of its active path, positional: by default the newest
-/// `limit` turns (default 50, at most 500), oldest first, each message with its attachments and
-/// branch siblings; `before_seq` pages back, `after_seq` forward, and `around_message_id` opens
+/// A session with one page of its messages, positional: by default the newest `limit` turns
+/// (default 50, at most 500), oldest first, each message with its attachments; `before_seq` pages back, `after_seq` forward, and `around_message_id` opens
 /// the page around the turn of a search hit in one call. `has_more` tells whether earlier turns
 /// exist and `has_more_after` whether later ones do. `runs` lists the session's active runs.
 pub fn agent_session_get_impl(
@@ -432,39 +426,27 @@ pub fn agent_session_get_impl(
     // Before any store read: a message stored after this point is announced by a later event.
     let live = live_run(state, session_id);
     let store = state.db().conn()?;
-    let mut session = live_session(&store, session_id)?;
+    let session = live_session(&store, session_id)?;
     let limit = request
         .limit
         .unwrap_or(DEFAULT_PAGE_TURNS)
         .clamp(1, MAX_PAGE_TURNS);
     if let Some(message_id) = &request.around_message_id {
-        let mut window = agent::list_active_path_around(&store, session_id, message_id, limit)?;
-        if window.is_none() {
-            // A hit on another branch: switch to it, like the branch switcher does.
-            // The idle check and the write are one transaction: a run cannot start in between.
-            write(&store, |tx| -> Result<_, AppError> {
-                ensure_idle(state, tx, session_id)?;
-                Ok(agent::set_head(tx, session_id, message_id)?)
-            })?
+        let window = agent::list_messages_around(&store, session_id, message_id, limit)?
             .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
-            session = live_session(&store, session_id)?;
-            window = agent::list_active_path_around(&store, session_id, message_id, limit)?;
-        }
-        let window =
-            window.ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
         return detail(state, &store, session, window, live);
     }
     if let Some(after_seq) = request.after_seq {
-        let window = agent::list_active_path_after(&store, session_id, after_seq, limit)?;
+        let window = agent::list_messages_after(&store, session_id, after_seq, limit)?;
         return detail(state, &store, session, window, live);
     }
     let (messages, has_before) =
-        agent::list_active_path_page(&store, session_id, request.before_seq, limit)?;
+        agent::list_messages_page(&store, session_id, request.before_seq, limit)?;
     detail(
         state,
         &store,
         session,
-        AgentPathWindow {
+        AgentMessageWindow {
             messages,
             has_before,
             has_after: false,
@@ -590,10 +572,22 @@ pub fn agent_session_update_impl(
 /// outside the database.
 pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(), AppError> {
     if state.db().write(|tx| {
-        state
-            .agent
-            .cancel_and_soft_delete(tx, session_id, time::now_ms())
+        let now = time::now_ms();
+        // A restored chat finds its board paused, not running with nothing behind it.
+        agent::switch_board_status(
+            tx,
+            session_id,
+            &[
+                spanbay_model::agent::board::BoardStatus::Running,
+                spanbay_model::agent::board::BoardStatus::Attention,
+            ],
+            spanbay_model::agent::board::BoardStatus::Paused,
+            now,
+        )?;
+        state.agent.cancel_and_soft_delete(tx, session_id, now)
     })? {
+        // The board's nodes stop with the chat; its rows go when the chat is purged.
+        super::board_scheduler::stop_live(state, session_id);
         Ok(())
     } else {
         Err(AppError::not_found(format!(
@@ -709,25 +703,24 @@ fn ensure_idle(
     }
 }
 
-#[cfg(test)]
-/// Switches the active branch to the one containing `message_id` (the head becomes the last
-/// message of that branch) and returns the session's newest page. Refused while a run is
-/// active; `NotFound` for a message of another chat.
-pub(crate) fn agent_session_set_head_impl(
+/// Refuses a truncation the run after it could not follow: an answering chat or one without a
+/// model.
+pub(super) fn ensure_ready(
     state: &AppState,
+    connection: &spanbay_store::DbConnection,
     session_id: &str,
-    message_id: &str,
-) -> Result<AgentSessionDetail, AppError> {
-    let store = state.db().conn()?;
-    live_session(&store, session_id)?;
-    // The idle check and the write are one transaction: a run cannot start in between.
-    write(&store, |tx| -> Result<_, AppError> {
-        ensure_idle(state, tx, session_id)?;
-        Ok(agent::set_head(tx, session_id, message_id)?)
-    })?
-    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
-    let session = live_session(&store, session_id)?;
-    newest_page(state, &store, session)
+) -> Result<(), AppError> {
+    ensure_idle(state, connection, session_id)?;
+    if live_session(connection, session_id)?.target.is_none() {
+        return Err(no_model());
+    }
+    Ok(())
+}
+
+/// The file tools' read-before-write record covered reads the truncated turns made; the model no
+/// longer sees them, so `edit_file` must read the file again.
+fn forget_truncated_reads(state: &AppState, session_id: &str) {
+    state.agent.read_hashes.forget_reads(session_id);
 }
 
 #[cfg(test)]
@@ -743,7 +736,7 @@ pub(crate) fn agent_session_delete_message_preview_impl(
         .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
 }
 
-/// Deletes a message and everything below it (see [`spanbay_store::agent::delete_message`]) and
+/// Deletes a message and every later one (see [`spanbay_store::agent::delete_message`]) and
 /// returns the session's newest page. Refused while a run is active.
 pub fn agent_session_delete_message_impl(
     state: &AppState,
@@ -762,63 +755,10 @@ pub fn agent_session_delete_message_impl(
     newest_page(state, &store, session)
 }
 
-/// Branch into a new chat: copies the active path from the root through `message_id` into a
-/// new session titled `title`, or the source's title (without the " (branch)" suffixes older
-/// branches were given: the list marks a branch by `forked_from`, not by its title). The copy keeps the model, folder, tool,
-/// skill and web switches, reasoning effort, plan and SpanBay workspace and records where it
-/// came from; it starts unpinned and unarchived with no usage, runs or queue, and in
-/// `AutoReadOnly` when the original ran with full access. A steer or a message the
-/// app wrote is not a branch point.
-pub fn agent_session_branch_impl(
-    state: &AppState,
-    session_id: &str,
-    message_id: &str,
-    title: Option<String>,
-) -> Result<AgentSession, AppError> {
-    let store = state.db().conn()?;
-    let source = live_session(&store, session_id)?;
-    if let Some(target) = agent::get_agent_message(&store, session_id, message_id)?
-        && target.role == AgentRole::User
-        && !target.is_turn_boundary()
-    {
-        return Err(AppError::validation(
-            "a steer or a system message is not a turn: branch from the message that opened it",
-        ));
-    }
-    let now = time::now_ms();
-    let branch = AgentSession {
-        id: prefixed_uuid("as"),
-        title: clean_title(&title.unwrap_or_else(|| branch_title(&source.title).to_owned())),
-        title_locked: true,
-        permission_mode: match source.permission_mode {
-            ToolApproval::AutoAll => ToolApproval::AutoReadOnly,
-            other => other,
-        },
-        pinned_at_ms: None,
-        archived_at_ms: None,
-        created_at_ms: now,
-        updated_at_ms: now,
-        ..source
-    };
-    write(&store, |tx| {
-        agent::branch_session(tx, session_id, message_id, &branch)
-    })?
-    .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))
-}
-
-/// The default title of a branch of a chat titled `source`: the same title, with the
-/// " (branch)" suffixes that branches made before this rule carry taken off.
-pub(super) fn branch_title(source: &str) -> &str {
-    let mut title = source.trim_end();
-    while let Some(rest) = title.strip_suffix(" (branch)") {
-        title = rest.trim_end();
-    }
-    if title.is_empty() { source } else { title }
-}
-
-/// Edit: stores `parts` as a new user message beside `message_id` (same parent, next branch
-/// index, skills carried over), makes it the head and returns it; the caller then starts the
-/// run that answers it. Refused while a run is active.
+/// Edit: deletes `message_id` and every later message and appends `parts` as a new user message
+/// (skills carried over) in one transaction, and returns it; the caller then starts the run that
+/// answers it. Refused while a run is active or the chat has no model, so a truncation is never
+/// left without the run that follows it.
 pub fn agent_message_prepare_edit_impl(
     state: &AppState,
     session_id: &str,
@@ -829,7 +769,7 @@ pub fn agent_message_prepare_edit_impl(
     let store = state.db().conn()?;
     live_session(&store, session_id)?;
     let mut message = write(&store, |tx| -> Result<_, AppError> {
-        ensure_idle(state, tx, session_id)?;
+        ensure_ready(state, tx, session_id)?;
         let old = agent::get_agent_message(tx, session_id, message_id)?
             .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
         if !old.is_turn_boundary() {
@@ -841,18 +781,19 @@ pub fn agent_message_prepare_edit_impl(
             skills: old.meta.skills,
             ..AgentMessageMeta::default()
         };
-        Ok(agent::create_sibling_user_message(
+        Ok(agent::edit_user_message(
             tx, session_id, message_id, parts, meta,
         )?)
     })?
     .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    forget_truncated_reads(state, session_id);
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
 }
 
-/// Retry: makes the user message that opened the turn of `message_id` the head and returns it;
-/// the caller then starts the run, whose first assistant message becomes a sibling of the
-/// retried answer. Refused while a run is active.
+/// Retry: deletes every message after the user message that opened the turn of `message_id` and
+/// returns that user message; the caller then starts the run that answers it again. Refused like
+/// [`agent_message_prepare_edit_impl`].
 pub fn agent_message_prepare_retry_impl(
     state: &AppState,
     session_id: &str,
@@ -861,10 +802,11 @@ pub fn agent_message_prepare_retry_impl(
     let store = state.db().conn()?;
     live_session(&store, session_id)?;
     let mut message = write(&store, |tx| -> Result<_, AppError> {
-        ensure_idle(state, tx, session_id)?;
+        ensure_ready(state, tx, session_id)?;
         Ok(agent::prepare_retry(tx, session_id, message_id)?)
     })?
     .ok_or_else(|| AppError::not_found(format!("message {message_id} not found")))?;
+    forget_truncated_reads(state, session_id);
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
 }
@@ -891,8 +833,6 @@ fn push_todos(out: &mut String, todos: &[AgentTodoItem]) {
             AgentTodoStatus::Pending => (" ", ""),
             AgentTodoStatus::InProgress => (" ", " (in progress)"),
             AgentTodoStatus::Cancelled => (" ", " (cancelled)"),
-            AgentTodoStatus::Failed => ("!", " (failed)"),
-            AgentTodoStatus::Blocked => (" ", " (blocked)"),
         };
         let _ = writeln!(out, "- [{mark}] {}{note}", todo.content);
     }
@@ -994,13 +934,11 @@ fn markdown(session: &AgentSession, messages: &[AgentMessage]) -> String {
     out
 }
 
-/// The JSON export: every message of every branch (`parent_id` and `branch_index` give the
-/// tree) and `active_path`, the ids from the root to the head.
+/// The JSON export: the session, every message in order and the runs.
 #[derive(Serialize)]
 struct SessionExport<'a> {
     session: &'a AgentSession,
     messages: &'a [AgentMessage],
-    active_path: Vec<&'a str>,
     runs: &'a [AgentRunSummary],
 }
 
@@ -1031,9 +969,8 @@ fn redacted_export(
     Ok(spanbay_llm::llm::capture::redact_text(&raw, &needles))
 }
 
-/// The session as a Markdown transcript of the active path (messages, attachments, documents,
-/// citations and task list), or as JSON holding the whole message tree with the active path
-/// marked, the session and its runs. Redacted unless `redact` is `Some(false)`.
+/// The session as a Markdown transcript (messages, attachments, documents, citations and task
+/// list), or as JSON holding the session, its messages and its runs. Redacted unless `redact` is `Some(false)`.
 pub fn agent_session_export_redacted_impl(
     state: &AppState,
     session_id: &str,
@@ -1055,24 +992,19 @@ fn raw_export(
     let session = live_session(&store, session_id)?;
     match format {
         AgentExportFormat::Markdown => {
-            let mut path = agent::list_active_path(&store, session_id)?;
-            fill_attachments(state, &store, &mut path)?;
+            let mut messages = agent::list_agent_messages(&store, session_id)?;
+            fill_attachments(state, &store, &mut messages)?;
             drop(store);
-            Ok(markdown(&session, &path))
+            Ok(markdown(&session, &messages))
         }
         AgentExportFormat::Json => {
             let mut messages = agent::list_agent_messages(&store, session_id)?;
             fill_attachments(state, &store, &mut messages)?;
-            let active: Vec<String> = agent::list_active_path(&store, session_id)?
-                .into_iter()
-                .map(|message| message.id)
-                .collect();
             let runs = agent::list_agent_runs(&store, Some(session_id), false, MAX_RUNS)?;
             drop(store);
             serde_json::to_string_pretty(&SessionExport {
                 session: &session,
                 messages: &messages,
-                active_path: active.iter().map(String::as_str).collect(),
                 runs: &runs,
             })
             .map_err(|error| AppError::internal(error.to_string()))

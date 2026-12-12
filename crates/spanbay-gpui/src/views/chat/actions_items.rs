@@ -1,4 +1,4 @@
-//! Extended Chat item actions: Message Edit/Retry/Branch/Delete, Tool Output paging,
+//! Extended Chat item actions: Message Edit/Retry/Delete, Tool Output paging,
 //! File Changes Diff/Keep/Undo, Background Process kill, and Context Compact.
 
 use std::path::Path;
@@ -6,9 +6,8 @@ use std::path::Path;
 use spanbay_desktop::core::app::{
     AgentPageRequest, agent_change_keep_impl, agent_change_undo_impl, agent_changes_list_impl,
     agent_context_compact_impl, agent_process_kill_impl, agent_process_list_impl,
-    agent_queue_clear_impl, agent_queue_remove_impl, agent_session_branch_impl,
-    agent_session_delete_message_impl, agent_session_get_impl, agent_session_list_impl,
-    agent_tool_output_read_impl, open_path_impl,
+    agent_queue_clear_impl, agent_queue_remove_impl, agent_session_delete_message_impl,
+    agent_session_get_impl, agent_session_list_impl, agent_tool_output_read_impl, open_path_impl,
 };
 use spanbay_desktop::core::model::agent::AgentSessionFilter;
 use spanbay_desktop::services::resolve_workspace_open_target;
@@ -21,31 +20,6 @@ use super::ChatView;
 use super::types::ReviewToolOutput;
 
 impl ChatView {
-    pub fn branch_from_message(&mut self, message_id: String, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        if sid.is_empty() {
-            return;
-        }
-        self.pending_tasks.spawn_blocking(
-            cx,
-            move |state| agent_session_branch_impl(state, &sid, &message_id, None),
-            |this, res, cx| {
-                match res {
-                    Ok(forked) => {
-                        this.refresh_catalog(cx);
-                        this.open_session(forked.id, cx);
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).chat().act_branched().into(),
-                        ));
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
     pub fn delete_message(&mut self, message_id: String, cx: &mut Context<Self>) {
         let sid = self.thread.session_id.clone();
         if sid.is_empty() || self.is_run_active() {

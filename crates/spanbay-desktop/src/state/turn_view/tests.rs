@@ -24,13 +24,10 @@ fn mk_msg(id: &str, seq: i64, role: AgentRole, parts: Vec<HubPart>) -> AgentMess
         model: Some("deepseek/deepseek-v4-pro".to_owned()),
         error: None,
         run_id: Some("r-1".to_owned()),
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: Some("USD".to_owned()),
         meta: AgentMessageMeta::default(),
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: seq * 1000,
     }
@@ -442,7 +439,7 @@ fn older_turns_auto_collapse_unless_failed_and_failed_todo_is_not_hidden() {
 fn shell_non_zero_exit_code_marks_failure_and_audit_upsert_with_same_len_updates_status() {
     use spanbay_core::model::agent::AgentToolCallRecord;
 
-    use super::super::run_graph::GraphNodeStatus;
+    use super::super::run_status::GraphNodeStatus;
 
     let mut thread = ChatThreadState::new("s-3", "Shell");
     let u1 = mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("Build")]);

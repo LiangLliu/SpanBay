@@ -34,7 +34,7 @@ use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
 use spanbay_agent::agent::tools::shell::SHELL;
 use spanbay_agent::agent::tools::submit_plan::PlanOutcomeKind;
 use spanbay_agent::agent::tools::{CallInspection, ToolContext, ToolEvent, ToolOutput};
-use spanbay_agent::agent::tools::{ask_user, submit_plan};
+use spanbay_agent::agent::tools::{ask_user, board, submit_plan};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
@@ -42,13 +42,15 @@ use spanbay_base::secrets::redact_secrets;
 use spanbay_base::time;
 use spanbay_llm::llm::hub::{HubDocumentSource, HubImage, HubMessage, HubPart, HubUsage};
 use spanbay_model::agent::approvals::RuleContext;
+use spanbay_model::agent::board::BoardMode;
+use spanbay_model::agent::board::{BoardGate, BoardOrigin, check_board_change};
 use spanbay_model::agent::failure::AgentFailure;
 use spanbay_model::agent::permissions::PermissionAction;
 use spanbay_model::agent::tools::{OutputStream, ToolApprovalPreview, ToolSource};
 use spanbay_model::agent::{
     AgentEvent, AgentMessage, AgentMessageMeta, AgentRole, AgentRunStatus, AgentRunSummary,
     AgentSession, AgentToolCallRecord, ApprovalDecision, ApprovalScope, CostShare, GateOutcomeDto,
-    ToolErrorCode, coded_error_text,
+    QuestionOption, ToolErrorCode, coded_error_text,
 };
 use spanbay_model::settings::{Settings, ToolApproval};
 use spanbay_store::{agent, write};
@@ -89,20 +91,6 @@ fn live_output_share(before: usize, text: String) -> Option<String> {
 fn changes_files_unjournaled(spec: &spanbay_agent::agent::tools::ToolSpec) -> bool {
     spec.class == spanbay_model::agent::tools::ToolClass::Exec
         || matches!(spec.source, ToolSource::Mcp { .. })
-}
-
-/// An attached image the chat's model cannot read, as a note telling it to hand the image to the
-/// vision role; any other part as it is.
-fn image_note(part: &HubPart) -> HubPart {
-    match part {
-        HubPart::Image {
-            image: spanbay_llm::llm::hub::HubImage::AttachmentRef { attachment_id, .. },
-            ..
-        } => HubPart::text(format!(
-            "[Image {attachment_id}: you cannot see it. To read it, call task with role \"vision\" and images [\"{attachment_id}\"].]"
-        )),
-        other => other.clone(),
-    }
 }
 
 /// How strict a mode is: the smaller, the more the user is asked.
@@ -174,19 +162,16 @@ pub(super) fn new_message(
         model: None,
         error: None,
         run_id: run_id.map(str::to_owned),
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: None,
         meta: AgentMessageMeta::default(),
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms: time::now_ms(),
     }
 }
 
-/// Appends a user message to the chat's active path and returns it with its attachments.
+/// Appends a user message to the chat and returns it with its attachments.
 pub(super) fn store_user_message(
     state: &AppState,
     message: &AgentMessage,
@@ -206,6 +191,20 @@ pub(super) async fn persist_run(state: &AppState, summary: AgentRunSummary) {
         state.db().write(|tx| agent::update_agent_run(tx, &summary))
     })
     .await;
+}
+
+/// Whether the user picked option `choice` (numbered from 1) of a board question.
+fn picked(outcome: &GateOutcome, choice: u8) -> bool {
+    matches!(
+        outcome,
+        GateOutcome::Answered(GateAnswer::Question(answer))
+            if !answer.skipped && answer.choices.as_slice() == [choice]
+    )
+}
+
+/// Whether the user picked the first option (the confirming one) of a board question.
+fn confirmed(outcome: &GateOutcome) -> bool {
+    picked(outcome, 1)
 }
 
 /// What the model reads after `submit_plan`, how the gate resolved and whether the run ends after
@@ -491,12 +490,17 @@ impl ServiceHost {
             Err(error) => return ToolOutput::error(error.message()),
         };
         let runtime = &self.state.agent;
+        if parsed.board.is_some() && runtime.board_mode(&self.session.id) == BoardMode::None {
+            return ToolOutput::error(
+                "The user turned the run board off this turn: submit the plan without `board`.",
+            );
+        }
         let card = submit_plan::plan_card(
             &self.run.run_id,
             &call.id,
             parsed.plan,
             parsed.title,
-            parsed.tasks,
+            parsed.board,
             time::now_ms(),
         );
         let Some(ticket) = runtime.gates.open(GateRequest {
@@ -553,8 +557,133 @@ impl ServiceHost {
             Ok(parsed) => parsed,
             Err(error) => return ToolOutput::error(error.message()),
         };
+        let options = parsed.1.clone();
+        let outcome = match self
+            .question_gate(call, parsed, None, ask_user::ASK_USER)
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(output) => return output,
+        };
+        let end = match &outcome {
+            GateOutcome::Answered(GateAnswer::Question(answer)) => {
+                ask_user::QuestionEnd::Answered(answer)
+            }
+            GateOutcome::TimedOut => ask_user::QuestionEnd::TimedOut,
+            _ => ask_user::QuestionEnd::Wrote,
+        };
+        ToolOutput::text(ask_user::result_text(&options, end))
+    }
+
+    /// `board_create` / `board_propose_change` (D-394, D-396): replacing an existing board and
+    /// every change wait for the user's answer to a `Question` card first; the scheduler then
+    /// runs the board. A rejection keeps the board as it is.
+    async fn board_call(&self, call: &ToolCall, arguments: &Value) -> ToolOutput {
+        let change = call.name == board::BOARD_PROPOSE_CHANGE;
+        let sid = self.session.id.clone();
+        let current = match blocking(&self.state, move |state| {
+            agent::load_board(&*state.db().conn()?, &sid).map_err(AppError::from)
+        })
+        .await
+        {
+            Ok(Ok(current)) => current,
+            Ok(Err(error)) | Err(error) => {
+                return ToolOutput::error(format!("The board could not be read: {error}"));
+            }
+        };
+        let tool = if change {
+            board::BOARD_PROPOSE_CHANGE
+        } else {
+            board::BOARD_CREATE
+        };
+        if change {
+            let Some(current) = current else {
+                return ToolOutput::error(
+                    "This chat has no run board; build one with board_create.",
+                );
+            };
+            let patch = match board::parse_change(arguments) {
+                Ok(patch) => patch,
+                Err(error) => return ToolOutput::error(error.message()),
+            };
+            // A change the board refuses goes back to the model before the user sees a card.
+            if let Err(why) = check_board_change(&current, &patch, board::CAPS) {
+                return ToolOutput::error(format!("The change does not fit the board: {why}"));
+            }
+            let (question, gate) = board::change_question(&current, &patch);
+            match self.question_gate(call, question, Some(gate), tool).await {
+                Ok(outcome) if confirmed(&outcome) => {}
+                Ok(_) => {
+                    return ToolOutput::text(
+                        "The user kept the board as it is; do not change it unless they ask again.",
+                    );
+                }
+                Err(output) => return output,
+            }
+            return match super::board_scheduler::apply_change(&self.state, &self.session.id, patch)
+                .await
+            {
+                Ok(_) => ToolOutput::text(
+                    "The user approved the change; the board goes on with it. Finished nodes kept their results.",
+                ),
+                Err(error) => ToolOutput::error(format!("The change was not applied: {error}")),
+            };
+        }
+        let draft = match board::parse_draft(arguments, BoardOrigin::Auto) {
+            Ok(draft) => draft,
+            Err(error) => return ToolOutput::error(error.message()),
+        };
+        if let Some(current) = current {
+            let (question, gate) = board::replace_question(&current, &draft.title);
+            match self.question_gate(call, question, Some(gate), tool).await {
+                Ok(outcome) if confirmed(&outcome) => {}
+                Ok(outcome) if picked(&outcome, 3) => {
+                    return ToolOutput::text(
+                        "The user kept the current board and wants this request as a change to it: call board_propose_change with the whole board as it should be (finished nodes stay as they are; list in `rework` any to redo).",
+                    );
+                }
+                Ok(_) => {
+                    return ToolOutput::text(
+                        "The user kept the current board as it is; do not replace or change it unless they ask again.",
+                    );
+                }
+                Err(output) => return output,
+            }
+        }
+        let (stages, nodes) = (
+            draft.stages.len(),
+            draft
+                .stages
+                .iter()
+                .map(|stage| stage.tasks.len())
+                .sum::<usize>(),
+        );
+        match super::board_scheduler::replace_and_start(&self.state, &self.session.id, draft).await
+        {
+            Ok(board) => ToolOutput::text(format!(
+                "The run board \"{}\" is running: {nodes} nodes in {stages} stages run as separate sub-agents and their results appear on the board. Do not do the nodes yourself; reply in one or two sentences that the board is running.",
+                board.title
+            )),
+            Err(error) => ToolOutput::error(format!("The board was not built: {error}")),
+        }
+    }
+
+    /// Opens a `Question` card with `question` (and what a board confirmation is about) for
+    /// `call` (a tool named `tool`) and waits for the user under the gate's timeout rule; `Err`
+    /// is the tool result when the wait was cancelled.
+    async fn question_gate(
+        &self,
+        call: &ToolCall,
+        question: (String, Vec<QuestionOption>, bool),
+        board: Option<BoardGate>,
+        tool: &'static str,
+    ) -> Result<GateOutcome, ToolOutput> {
         let runtime = &self.state.agent;
-        let card = ask_user::question_card(&self.run.run_id, &call.id, parsed, time::now_ms());
+        let mut card =
+            ask_user::question_card(&self.run.run_id, &call.id, question, time::now_ms());
+        if let spanbay_model::agent::HumanGateBody::Question { board: slot, .. } = &mut card.body {
+            *slot = board;
+        }
         let Some(ticket) = runtime.gates.open(GateRequest {
             gate_id: call.id.clone(),
             run_id: self.run.run_id.clone(),
@@ -563,15 +692,12 @@ impl ServiceHost {
             opened_ms: card.created_at_ms,
             payload: GatePayload::Question(card.clone()),
         }) else {
-            return ToolOutput::error("This question already waits for the user.");
-        };
-        let options = match &card.body {
-            spanbay_model::agent::HumanGateBody::Question { options, .. } => options.clone(),
-            spanbay_model::agent::HumanGateBody::Plan { .. } => Vec::new(),
+            return Err(ToolOutput::error(
+                "This question already waits for the user.",
+            ));
         };
         let wait = self.begin_wait();
-        self.set_waiting(GateKind::Question, ask_user::ASK_USER)
-            .await;
+        self.set_waiting(GateKind::Question, tool).await;
         self.run.emit(AgentEvent::GateOpened {
             run_id: self.run.run_id.clone(),
             gate: card,
@@ -580,42 +706,31 @@ impl ServiceHost {
         let outcome = ticket
             .wait(&runtime.gate(&self.run), &self.run.cancel, timeout)
             .await;
-        let (end, resolved) = match &outcome {
-            GateOutcome::Answered(GateAnswer::Question(answer)) => (
-                Some(ask_user::QuestionEnd::Answered(answer)),
-                if answer.skipped {
-                    GateOutcomeDto::Skipped
-                } else {
-                    GateOutcomeDto::Answered
-                },
-            ),
-            GateOutcome::Answered(_) | GateOutcome::Superseded => {
-                (Some(ask_user::QuestionEnd::Wrote), GateOutcomeDto::Answered)
+        let resolved = match &outcome {
+            GateOutcome::Answered(GateAnswer::Question(answer)) if answer.skipped => {
+                GateOutcomeDto::Skipped
             }
-            GateOutcome::TimedOut => (
-                Some(ask_user::QuestionEnd::TimedOut),
-                GateOutcomeDto::TimedOut,
-            ),
-            GateOutcome::Cancelled => (None, GateOutcomeDto::Moot),
+            GateOutcome::Answered(_) | GateOutcome::Superseded => GateOutcomeDto::Answered,
+            GateOutcome::TimedOut => GateOutcomeDto::TimedOut,
+            GateOutcome::Cancelled => GateOutcomeDto::Moot,
         };
         self.run.emit(AgentEvent::GateResolved {
             run_id: self.run.run_id.clone(),
             gate_id: call.id.clone(),
             outcome: resolved,
         });
-        let cancelled = "Cancelled while the question waited for the user.";
-        let Some(end) = end else {
+        let cancelled = || ToolOutput::error("Cancelled while the question waited for the user.");
+        if resolved == GateOutcomeDto::Moot {
             drop(wait);
             runtime.publish_attention();
-            return ToolOutput::error(cancelled);
-        };
+            return Err(cancelled());
+        }
         if !self.reacquire_slot(wait).await {
             runtime.publish_attention();
-            return ToolOutput::error(cancelled);
+            return Err(cancelled());
         }
-        self.set_status(AgentRunStatus::Running, Some(ask_user::ASK_USER))
-            .await;
-        ToolOutput::text(ask_user::result_text(&options, end))
+        self.set_status(AgentRunStatus::Running, Some(tool)).await;
+        Ok(outcome)
     }
 
     /// Loads expanded redaction needles (`>= 8` chars) on the blocking pool using the per-host
@@ -1021,26 +1136,42 @@ impl RunHost for ServiceHost {
             pdf: document.supported
                 || document.source == spanbay_llm::llm::capabilities::CapabilitySource::Unknown,
         };
-        // The chat's own model is known not to read images, but the vision role can: the model
-        // gets a note per image instead, saying how to hand it over.
-        let delegate_images = self.role == Role::Main
-            && self
-                .model
-                .capabilities
-                .known_absent(spanbay_llm::llm::capabilities::Capability::Vision)
-            && self
-                .state
-                .settings()
-                .ai
-                .agent
-                .role_models
-                .get(spanbay_model::agent::SubagentRole::Vision)
-                .is_some();
+        // The chat's own model is known not to read images or PDFs: the image and pdf roles
+        // transcribe them first (D-399).
         let mut messages = messages;
-        if delegate_images {
-            for message in &mut messages {
-                for part in &mut message.content {
-                    *part = image_note(part);
+        if self.role == Role::Main {
+            let spent = super::transcribe::transcribe_unreadable(
+                &self.state,
+                &self.run.run_id,
+                &self.session.id,
+                &self.model,
+                &self.run.cancel,
+                &mut messages,
+            )
+            .await;
+            // A transcription costs like any call of the run: the cost and token caps see it.
+            for (usage, served) in spent {
+                let cost = CallCost {
+                    model: Some(served.id_form()),
+                    ..self.model_info(&served).await.call_cost(&usage)
+                };
+                if let Err(error) = self
+                    .record_usage(
+                        &usage,
+                        &cost,
+                        0,
+                        spanbay_llm::llm::client::CallPurpose::Transcribe,
+                    )
+                    .await
+                {
+                    spanbay_base::logging::log_line(
+                        spanbay_base::logging::LogLevel::Warn,
+                        "agent.transcribe",
+                        &format!(
+                            "could not record a transcription's usage: {}",
+                            error.message()
+                        ),
+                    );
                 }
             }
         }
@@ -1332,9 +1463,11 @@ impl RunHost for ServiceHost {
         let cost_micro = cost.micro_or_zero();
         let currency = cost.micro.and(cost.currency.as_deref());
         let mut next = self.run.summary();
-        if purpose != CallPurpose::Compaction {
+        if !matches!(purpose, CallPurpose::Compaction | CallPurpose::Transcribe) {
             next.iterations += 1;
         }
+        // A transcription is no prompt of the chat: the context gauge stays.
+        let gauge = purpose != CallPurpose::Transcribe;
         add_usage(&mut next.usage, usage);
         next.cost_micro_usd = next.cost_micro_usd.saturating_add(cost_micro);
         next.model_label.clone_from(&self.model_label);
@@ -1353,7 +1486,17 @@ impl RunHost for ServiceHost {
         );
         blocking(&self.state, move |state| {
             state.db().write(|tx| -> Result<(), AppError> {
-                agent::add_session_usage(tx, &session, &call_usage, cost_micro, context_tokens)?;
+                if gauge {
+                    agent::add_session_usage(
+                        tx,
+                        &session,
+                        &call_usage,
+                        cost_micro,
+                        context_tokens,
+                    )?;
+                } else {
+                    agent::add_session_usage_rollup(tx, &session, &call_usage, cost_micro)?;
+                }
                 if let Some(parent) = &parent_session {
                     agent::add_session_usage_rollup(tx, parent, &call_usage, cost_micro)?;
                 }
@@ -1391,7 +1534,7 @@ impl RunHost for ServiceHost {
         let part = match purpose {
             CallPurpose::Compaction => "compaction",
             CallPurpose::Subagent => "subagent",
-            CallPurpose::Step | CallPurpose::Title => "main",
+            CallPurpose::Step | CallPurpose::Title | CallPurpose::Transcribe => "main",
         };
         let tokens = usage
             .input_tokens
@@ -1400,7 +1543,7 @@ impl RunHost for ServiceHost {
         let reported = usage.input_tokens.is_some() || usage.output_tokens.is_some();
         let priced = currency.map(|currency| (currency, cost_micro));
         let model = if priced.is_none() && reported {
-            self.model_label.as_str()
+            cost.model.as_deref().unwrap_or(&self.model_label)
         } else {
             ""
         };
@@ -1836,6 +1979,9 @@ impl RunHost for ServiceHost {
         if call.name == ask_user::ASK_USER {
             return self.ask_user(call, &arguments).await;
         }
+        if call.name == board::BOARD_CREATE || call.name == board::BOARD_PROPOSE_CHANGE {
+            return self.board_call(call, &arguments).await;
+        }
         let call_id = call.id.clone();
         // The live view streams the first `LIVE_OUTPUT_BYTES` of a call's output, then one note;
         // the whole output stays in the call's result and spill file. A runaway command cannot
@@ -2090,19 +2236,8 @@ impl RunHost for ServiceHost {
                     spanbay_model::agent::AgentTodoStatus::Pending => "pending",
                     spanbay_model::agent::AgentTodoStatus::Completed => "completed",
                     spanbay_model::agent::AgentTodoStatus::Cancelled => "cancelled",
-                    spanbay_model::agent::AgentTodoStatus::Failed => "failed",
-                    spanbay_model::agent::AgentTodoStatus::Blocked => "blocked",
                 };
-                if t.depends_on.is_empty() {
-                    format!("- [{tag}] ({}) {}", t.id, t.content)
-                } else {
-                    format!(
-                        "- [{tag}] ({}; depends_on: {}) {}",
-                        t.id,
-                        t.depends_on.join(", "),
-                        t.content
-                    )
-                }
+                format!("- [{tag}] ({}) {}", t.id, t.content)
             })
             .collect();
         if !active_todos.is_empty() {

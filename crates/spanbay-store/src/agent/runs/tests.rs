@@ -131,3 +131,17 @@ fn restart_recovery_and_activity_queries_agree_for_all_run_statuses() {
         0
     );
 }
+
+#[test]
+fn a_background_run_alone_does_not_make_the_chat_busy() {
+    let store = store_with(&["a"]);
+    let mut root = run("root", "a", AgentRunStatus::Running, 1);
+    root.kind = AgentRunKind::Background;
+    write(&store, |tx| agent::insert_agent_run(tx, &root)).unwrap();
+    assert!(!agent::has_active_agent_run(&store, "a").unwrap());
+    write(&store, |tx| {
+        agent::insert_agent_run(tx, &run("main", "a", AgentRunStatus::Running, 2))
+    })
+    .unwrap();
+    assert!(agent::has_active_agent_run(&store, "a").unwrap());
+}

@@ -77,7 +77,7 @@ pub struct SessionBoardMeta {
     pub workspace_dir: Option<String>,
     pub plan_done: u32,
     pub plan_total: u32,
-    pub has_task_graph: bool,
+    pub has_board: bool,
 }
 
 /// First non-empty line of the text parts in `parts_json`, cut to `max_chars`.
@@ -300,8 +300,10 @@ pub fn agent_session_board_meta(
         return Ok(HashMap::new());
     }
     let mut statement = connection.prepare_cached(
-        "SELECT id, title, workspace_dir, todos_json FROM agent_sessions
-         WHERE id IN (SELECT value FROM json_each(?1))",
+        "SELECT s.id, s.title, s.workspace_dir, s.todos_json,
+                EXISTS (SELECT 1 FROM agent_boards b WHERE b.session_id = s.id)
+         FROM agent_sessions s
+         WHERE s.id IN (SELECT value FROM json_each(?1))",
     )?;
     let rows = statement.query_map(params![serde_json::to_string(session_ids)?], |row| {
         Ok((
@@ -309,19 +311,18 @@ pub fn agent_session_board_meta(
             row.get::<_, String>(1)?,
             row.get::<_, Option<String>>(2)?,
             row.get::<_, String>(3)?,
+            row.get::<_, bool>(4)?,
         ))
     })?;
     let mut map = HashMap::with_capacity(session_ids.len());
     for row in rows {
-        let (id, title, workspace_dir, todos_json) = row?;
-        let (plan_done, plan_total, has_task_graph) = if todos_json == "[]" {
-            (0, 0, false)
+        let (id, title, workspace_dir, todos_json, has_board) = row?;
+        let (plan_done, plan_total) = if todos_json == "[]" {
+            (0, 0)
         } else if let Ok(todos) = serde_json::from_str::<Vec<AgentTodoItem>>(&todos_json) {
             let mut done: u32 = 0;
             let mut total: u32 = 0;
-            let mut graph = false;
             for todo in &todos {
-                graph |= todo.has_graph_metadata();
                 if todo.status != AgentTodoStatus::Cancelled {
                     total = total.saturating_add(1);
                     if todo.status == AgentTodoStatus::Completed {
@@ -329,9 +330,9 @@ pub fn agent_session_board_meta(
                     }
                 }
             }
-            (done, total, graph)
+            (done, total)
         } else {
-            (0, 0, false)
+            (0, 0)
         };
         map.insert(
             id,
@@ -340,7 +341,7 @@ pub fn agent_session_board_meta(
                 workspace_dir,
                 plan_done,
                 plan_total,
-                has_task_graph,
+                has_board,
             },
         );
     }

@@ -326,6 +326,7 @@ const TABLE: &[Row] = &[
     int("ai.agent.max_tool_iterations", 1, 100),
     int("ai.agent.max_concurrent_runs", 1, 8),
     int("ai.agent.max_subagents", 1, 8),
+    int("ai.agent.board_concurrency", 1, 8),
     int("ai.agent.max_image_mb", 1, 20),
     int("ai.agent.max_file_mb", 1, 100),
     flag("ai.agent.auto_compact"),

@@ -1,6 +1,7 @@
-//! Message rows: append, partial streaming rows, the crash-safe tool turn, the active path (read
-//! and paged), model history and compaction summaries. Tree edits live in `tree.rs`; what a row
-//! puts into the search index lives in `messages/indexing.rs`.
+//! Message rows: append, partial streaming rows, the crash-safe tool turn, the message list (read
+//! and paged), model history and compaction summaries. A session's messages are one list ordered
+//! by `seq`; edit, retry and delete live in `edits.rs`; what a row puts into the search index
+//! lives in `messages/indexing.rs`.
 
 mod indexing;
 mod query;
@@ -8,9 +9,9 @@ mod query;
 mod tests;
 
 pub use query::{
-    get_agent_message, list_active_path, list_active_path_after, list_active_path_around,
-    list_active_path_page, list_agent_messages, list_model_history, list_run_messages_with_prompt,
-    list_runs_messages, list_sessions_user_messages,
+    get_agent_message, list_agent_messages, list_messages_after, list_messages_around,
+    list_messages_page, list_model_history, list_run_messages_with_prompt, list_runs_messages,
+    list_sessions_user_messages,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -20,24 +21,12 @@ use spanbay_base::time::now_ms;
 use spanbay_model::agent::{AgentMessage, AgentMessageMeta, AgentRole, AgentStopReason};
 use spanbay_model::hub::HubPart;
 
-use super::invalid_data;
-use super::sessions::load_session;
-use super::tree::advance_head;
+use super::{invalid_data, require_session};
 use crate::agent::attachments::link_attachments_on;
 use crate::{StorageError, Tx};
 use indexing::{PENDING_RESULT_TEXT, attachment_ids, indexed_text, search_text};
 
 pub(super) use query::load_message;
-
-/// Active path from the session's head to the root: `?1` is the session id.
-pub(super) const PATH_CTE: &str = "WITH RECURSIVE path(id, parent_id) AS (
-        SELECT m.id, m.parent_id FROM agent_messages m
-        WHERE m.session_id = ?1
-          AND m.id = (SELECT head_message_id FROM agent_sessions WHERE id = ?1)
-        UNION ALL
-        SELECT m.id, m.parent_id FROM agent_messages m JOIN path ON m.id = path.parent_id
-        WHERE m.session_id = ?1
-    )";
 
 /// The predicate of a turn boundary on an `agent_messages` row aliased `m`: a user message that
 /// is a new instruction, not a summary, a steer or a message the app wrote.
@@ -45,8 +34,8 @@ pub(super) const BOUNDARY_SQL: &str = "(m.role = 'user'
     AND COALESCE(json_extract(m.meta_json, '$.steered'), 0) = 0
     AND COALESCE(json_extract(m.meta_json, '$.system'), 0) = 0)";
 
-/// A new finished message with no usage, model, error, cost, siblings or attachments. `seq`,
-/// `parent_id` and `branch_index` are placeholders: the insert assigns the stored values.
+/// A new finished message with no usage, model, error, cost or attachments. `seq` is a
+/// placeholder: the insert assigns the stored value.
 pub(super) fn new_message(
     session_id: &str,
     id: String,
@@ -66,13 +55,10 @@ pub(super) fn new_message(
         model: None,
         error: None,
         run_id,
-        parent_id: None,
-        branch_index: 0,
         partial: false,
         cost_micro_usd: 0,
         cost_currency: None,
         meta,
-        branch_siblings: Vec::new(),
         attachments: Vec::new(),
         created_at_ms,
     }
@@ -85,20 +71,6 @@ pub(super) fn next_seq(connection: &Connection, session_id: &str) -> Result<i64,
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_messages WHERE session_id = ?1",
         )?
         .query_row(params![session_id], |row| row.get(0))?)
-}
-
-/// The branch index a new child of `parent_id` takes: one past its last sibling's.
-pub(super) fn next_branch_index(
-    connection: &Connection,
-    session_id: &str,
-    parent_id: Option<&str>,
-) -> Result<i64, StorageError> {
-    Ok(connection
-        .prepare_cached(
-            "SELECT COALESCE(MAX(branch_index) + 1, 0) FROM agent_messages
-             WHERE session_id = ?1 AND parent_id IS ?2",
-        )?
-        .query_row(params![session_id, parent_id], |row| row.get(0))?)
 }
 
 /// Bumps a session's change time to `at_ms` (never backwards).
@@ -129,21 +101,15 @@ pub(super) fn link_part_attachments(
     link_attachments_on(tx, message_id, &attachment_ids(parts))
 }
 
-/// Inserts `message` as a new row at `seq` under `parent_id` with `branch_index`.
-pub(super) fn insert_row(
-    tx: &Tx<'_>,
-    message: &AgentMessage,
-    seq: i64,
-    parent_id: Option<&str>,
-    branch_index: i64,
-) -> Result<(), StorageError> {
+/// Inserts `message` as the last message of its session (`seq` one past the largest).
+pub(super) fn insert_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), StorageError> {
+    let seq = next_seq(tx, &message.session_id)?;
     tx.prepare_cached(
         "
         INSERT INTO agent_messages (
             id, session_id, seq, role, parts_json, usage_json, model, error, search_text,
-            created_at_ms, run_id, cost_micro_usd, cost_currency, parent_id, branch_index,
-            partial, meta_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            created_at_ms, run_id, cost_micro_usd, cost_currency, partial, meta_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
         ",
     )?
     .execute(params![
@@ -164,16 +130,14 @@ pub(super) fn insert_row(
         message.run_id,
         message.cost_micro_usd,
         message.cost_currency,
-        parent_id,
-        branch_index,
         message.partial,
         serde_json::to_string(&message.meta)?,
     ])?;
     link_part_attachments(tx, &message.id, &message.parts)
 }
 
-/// Finishes the unfinished row of `message.id` in place: it keeps its `seq` and parent and takes
-/// everything else from `message`.
+/// Finishes the unfinished row of `message.id` in place: it keeps its `seq` and takes everything
+/// else from `message`.
 fn finish_partial_in_place(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), StorageError> {
     tx.prepare_cached(
         "
@@ -205,27 +169,11 @@ fn finish_partial_in_place(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), St
     link_part_attachments(tx, &message.id, &message.parts)
 }
 
-/// Inserts `message` as the newest child of the session's head (the head itself does not move).
-fn insert_under_head(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), StorageError> {
-    let session_id = &message.session_id;
-    let head = load_session(tx, session_id)?
-        .ok_or_else(|| invalid_data(format!("chat session {session_id} not found")))?
-        .head_message_id;
-    let branch_index = next_branch_index(tx, session_id, head.as_deref())?;
-    insert_row(
-        tx,
-        message,
-        next_seq(tx, session_id)?,
-        head.as_deref(),
-        branch_index,
-    )
-}
-
-/// Stores `message` under the session's current head and moves the head to it; returns the
-/// stored row. When `message.id` is an unfinished (`partial`) row of the session, that row is
-/// finished in place instead: it keeps its `seq` and parent, takes the new content and loses the
-/// `partial` flag unless `message.partial` still says so.
-fn store_at_head(tx: &Tx<'_>, message: &AgentMessage) -> Result<AgentMessage, StorageError> {
+/// Stores `message` as the last message of its session; returns the stored row. When
+/// `message.id` is an unfinished (`partial`) row of the session, that row is finished in place
+/// instead: it keeps its `seq`, takes the new content and loses the `partial` flag unless
+/// `message.partial` still says so.
+fn store_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<AgentMessage, StorageError> {
     let session_id = &message.session_id;
     match row_state(tx, &message.id)? {
         Some((true, owner)) if owner == *session_id => {
@@ -237,9 +185,11 @@ fn store_at_head(tx: &Tx<'_>, message: &AgentMessage) -> Result<AgentMessage, St
                 message.id
             )));
         }
-        None => insert_under_head(tx, message)?,
+        None => {
+            require_session(tx, session_id)?;
+            insert_last(tx, message)?;
+        }
     }
-    advance_head(tx, session_id, &message.id)?;
     touch_session(tx, session_id, message.created_at_ms)?;
     load_message(tx, session_id, &message.id)?
         .ok_or_else(|| invalid_data(format!("message {} vanished", message.id)))
@@ -277,24 +227,23 @@ fn upsert_partial_assistant_on(
                     now_ms(),
                 )
             };
-            insert_under_head(tx, &message)?;
-            advance_head(tx, session_id, &message.id)?;
+            require_session(tx, session_id)?;
+            insert_last(tx, &message)?;
             touch_session(tx, session_id, message.created_at_ms)?;
             Ok(())
         }
     }
 }
 
-/// Appends `message` to the session's active path: its parent is the current head, its
-/// `seq` and `branch_index` are assigned here (any values in `message` are ignored), the head
-/// moves to it and the session's change time to the message time. A message whose id is an
+/// Appends `message` to the session: its `seq` is assigned here (any value in `message` is
+/// ignored) and the session's change time moves to the message time. A message whose id is an
 /// unfinished row (see [`upsert_partial_assistant`]) finishes that row in
 /// place. Attachments the parts reference are linked in the same transaction.
 pub fn append_agent_message(
     tx: &Tx<'_>,
     message: &AgentMessage,
 ) -> Result<AgentMessage, StorageError> {
-    store_at_head(tx, message)
+    store_last(tx, message)
 }
 
 /// Whether `session_id` already holds any user message (a resumed chat has one; a fresh
@@ -329,8 +278,7 @@ pub fn set_message_stop_reason(
 }
 
 /// Saves the in-flight assistant message `message_id` of `run_id` with the content so far:
-/// the first call inserts a `partial` row under the current head and moves the head to it,
-/// later calls replace its parts in place (nothing else changes, and the search index is not
+/// the first call appends a `partial` row, later calls replace its parts in place (nothing else changes, and the search index is not
 /// touched). Finish it with [`append_agent_message`] or
 /// [`append_assistant_with_pending_results`] using the same id. After a
 /// crash the row stays, marked `partial`. Fails when `message_id` is a finished message.
@@ -347,8 +295,8 @@ pub(crate) fn upsert_partial_assistant(
         .ok_or_else(|| invalid_data(format!("message {message_id} vanished")))
 }
 
-/// Like [`upsert_partial_assistant`], but avoids re-reading the stored row
-/// (and its `branch_siblings`) when the caller discards the returned [`AgentMessage`].
+/// Like [`upsert_partial_assistant`], but avoids re-reading the stored row when the caller
+/// discards the returned [`AgentMessage`].
 pub fn upsert_partial_assistant_fast(
     tx: &Tx<'_>,
     session_id: &str,
@@ -361,8 +309,8 @@ pub fn upsert_partial_assistant_fast(
 
 /// Stores an assistant message that calls tools together with the tool message that will
 /// carry their results, in one transaction, so a crash can never leave a call without an
-/// answer. The assistant message follows the head (or finishes the unfinished row of its
-/// id), the tool message is its child, and the head ends on the tool message. `tool`'s own
+/// answer. The assistant message is appended (or finishes the unfinished row of its id) and the
+/// tool message follows it. `tool`'s own
 /// parts are ignored: it is stored with one placeholder `ToolResult` per `ToolCall` of
 /// `assistant`, in call order, each an error reading `[interrupted before tool finished]`.
 /// Replace them one by one with [`update_tool_result_part`]. Both rows are
@@ -405,8 +353,8 @@ pub fn append_assistant_with_pending_results(
         partial: false,
         ..tool.clone()
     };
-    let assistant = store_at_head(tx, &assistant)?;
-    let tool = store_at_head(tx, &tool)?;
+    let assistant = store_last(tx, &assistant)?;
+    let tool = store_last(tx, &tool)?;
     Ok((assistant, tool))
 }
 
@@ -471,7 +419,7 @@ pub fn update_tool_result_parts(
 }
 
 /// Appends the summary that replaces history up to and including `compacted_through` (a
-/// message of the session's active path) to the active path and returns it. The summary row
+/// message of the session) to the session and returns it. The summary row
 /// records the cut as its `compacted_through_seq`; the replaced rows stay stored for display
 /// and [`list_model_history`] skips them.
 pub fn append_compaction_summary(
@@ -494,7 +442,7 @@ pub fn append_compaction_summary(
             "message {compacted_through} is not a message of chat {session_id}"
         )));
     };
-    let summary = store_at_head(
+    let summary = store_last(
         tx,
         &new_message(
             session_id,

@@ -5,24 +5,29 @@
 //! `submit_plan` are offered (the rest are absent from the tool list and `blocked` when called
 //! anyway: `app::agent_service::resolve`, `host::plan_call`). The model hands its plan over with
 //! `submit_plan`, which waits on a `Plan` gate. Approving answers that gate (the run ends
-//! `Completed`), leaves Plan, sets the chosen mode and starts the run that carries the plan out
-//! with the user's localised text. Plan is stored on the chat (`agent_sessions.plan_mode`) and
-//! survives a relaunch; a branch or a sub-agent never inherits it.
+//! `Completed`), leaves Plan, sets the chosen mode, replaces the chat's run board with the plan's
+//! draft when it has one (D-396; any other answer keeps the old board) and starts the run that
+//! carries the plan out with the user's localised text. Plan is stored on the chat
+//! (`agent_sessions.plan_mode`) and survives a relaunch; a sub-agent never inherits it.
 
 use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
 use spanbay_agent::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
-use spanbay_model::agent::{AgentSessionPatch, AgentTodoItem, HumanGateBody};
+use spanbay_model::agent::board::BoardDraft;
+use spanbay_model::agent::{AgentSessionPatch, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
+use super::board_scheduler::replace_and_start;
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
 use super::sessions::{agent_session_update_impl, load_session};
 
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
+/// What the run after an approved plan with a board reads: the board does the work.
+const BOARD_STARTED_TEXT: &str = "[Run board] The approved plan's run board is running: its nodes run as separate sub-agents and their results appear on the board. Do not do the nodes yourself; reply in one or two sentences that the board is running.";
 
 /// Puts the chat in or out of Plan mode, stores it, and returns the mode now. Takes effect at
 /// the next step boundary of a run in progress.
@@ -73,15 +78,15 @@ pub async fn agent_plan_approve_impl(
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| PLAN_APPROVED_TEXT.to_owned());
-    let mut approved_tasks: Vec<AgentTodoItem> = Vec::new();
+    let mut approved_board: Option<BoardDraft> = None;
     match waiting {
         Some((_, None)) => return Err(AppError::conflict("wait for the plan to be written first")),
         Some((run, Some(gate_id))) => {
             if let Some(GatePayload::Plan(dto)) =
                 state.agent.gates.open_payload(&run.run_id, &gate_id)
-                && let HumanGateBody::Plan { tasks, .. } = dto.body
+                && let HumanGateBody::Plan { board, .. } = dto.body
             {
-                approved_tasks = tasks;
+                approved_board = board;
             }
             run.hand_over();
             let answer = GateAnswer::Plan {
@@ -100,25 +105,20 @@ pub async fn agent_plan_approve_impl(
         set_mode(state, session_id, next).await?;
     }
     store_plan(state, session_id, false).await?;
-    let launch_text = if approved_tasks.is_empty() {
-        text
-    } else {
-        let sid = session_id.to_owned();
-        let to_store = approved_tasks.clone();
-        blocking(state, move |state| {
-            state
-                .db()
-                .write(|tx| agent::save_session_todos(tx, &sid, &to_store))
-                .map_err(AppError::from)
-        })
-        .await??;
-        format!("{text}\n\n{}", format_task_graph_directive(&approved_tasks))
+    let launch_text = match approved_board {
+        None => text,
+        Some(draft) => {
+            replace_and_start(state, session_id, draft).await?;
+            format!("{text}\n\n{BOARD_STARTED_TEXT}")
+        }
     };
     let started = agent_run_start_impl(
         state,
         AgentRunInput {
             session_id: session_id.to_owned(),
             text: launch_text,
+            // The run that carries the plan out keeps the composer's board switch.
+            board_mode: state.agent.board_mode(session_id),
             ..AgentRunInput::default()
         },
     )
@@ -132,29 +132,6 @@ pub async fn agent_plan_approve_impl(
         dispatch_next(state, session_id).await;
     }
     started
-}
-
-fn format_task_graph_directive(tasks: &[AgentTodoItem]) -> String {
-    let mut lines = vec![
-        "[Approved Task Graph] Follow the dependencies below (independent branches may run in parallel via `task`), and update `todo_write` as each node transitions to in_progress / completed / failed:".to_owned(),
-    ];
-    for t in tasks {
-        let deps = if t.depends_on.is_empty() {
-            "none".to_owned()
-        } else {
-            t.depends_on.join(", ")
-        };
-        let group = t
-            .group
-            .as_deref()
-            .map(|g| format!(" · group={g}"))
-            .unwrap_or_default();
-        lines.push(format!(
-            "- `{}` (depends_on: {deps}{group}): {}",
-            t.id, t.content
-        ));
-    }
-    lines.join("\n")
 }
 
 async fn store_plan(state: &AppState, session_id: &str, on: bool) -> Result<(), AppError> {

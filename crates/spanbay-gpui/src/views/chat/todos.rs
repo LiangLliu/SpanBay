@@ -14,8 +14,8 @@ use spanbay_desktop::core::model::agent::AgentTodoStatus;
 use spanbay_desktop::state::{GraphNodeStatus, map_todo_status};
 
 use crate::ui::{
-    Tone, UiIcon, badge, h_row, icon_xs, mono_font_family, palette, status_indicator, status_row,
-    status_visual, to_hsla, v_col,
+    UiIcon, h_row, icon_xs, mono_font_family, palette, status_indicator, status_row, status_visual,
+    to_hsla, v_col,
 };
 
 use super::ChatView;
@@ -36,10 +36,6 @@ pub fn render_todo_panel(view: &ChatView, cx: &mut Context<ChatView>) -> Option<
         .iter()
         .filter(|t| t.status != AgentTodoStatus::Cancelled)
         .count();
-    let failed_count = todos
-        .iter()
-        .filter(|t| t.status == AgentTodoStatus::Failed)
-        .count();
 
     let mut summary = ch.todos_summary(done, total);
     if run_active
@@ -59,10 +55,6 @@ pub fn render_todo_panel(view: &ChatView, cx: &mut Context<ChatView>) -> Option<
         } else {
             GraphNodeStatus::Interrupted
         }
-    } else if failed_count > 0 {
-        GraphNodeStatus::Failed
-    } else if todos.iter().any(|t| t.status == AgentTodoStatus::Blocked) {
-        GraphNodeStatus::Blocked
     } else if total == 0 {
         GraphNodeStatus::Cancelled
     } else if done == total {
@@ -114,10 +106,6 @@ pub fn render_todo_panel(view: &ChatView, cx: &mut Context<ChatView>) -> Option<
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(to_hsla(p.ink_2))
                             .child(SharedString::from(summary)),
-                    )
-                    .children(
-                        (failed_count > 0)
-                            .then(|| badge(ch.trace_failed_count(failed_count), Tone::Danger, cx)),
                     ),
             )
             .child(
@@ -159,20 +147,6 @@ pub fn render_todo_panel(view: &ChatView, cx: &mut Context<ChatView>) -> Option<
                 None,
                 cx,
             ));
-            if let Some(err) = todo
-                .error
-                .as_ref()
-                .filter(|_| todo.status == AgentTodoStatus::Failed)
-            {
-                rows = rows.child(
-                    div()
-                        .pl(px(30.0))
-                        .pb(px(2.0))
-                        .text_xs()
-                        .text_color(to_hsla(p.bad))
-                        .child(SharedString::from(err.clone())),
-                );
-            }
         }
         panel = panel.child(rows);
     }

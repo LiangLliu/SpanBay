@@ -1,4 +1,4 @@
-//! Agent harness persistence: sessions and their SpanBay binding, the message tree, search, the
+//! Agent harness persistence: sessions and their SpanBay binding, the message list, search, the
 //! queue, runs and the run board, the tool-call audit, the file-change journal, tool policies,
 //! permission rules, folder trust, MCP servers and their tool pins, skills, attachment rows.
 //!
@@ -11,7 +11,9 @@
 mod attachments;
 mod binding;
 mod board;
+mod board_graph;
 mod calls;
+mod edits;
 mod mcp;
 mod messages;
 mod pins;
@@ -23,7 +25,6 @@ mod sessions;
 mod skills;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod tree;
 mod trust;
 
 use rusqlite::{Connection, params};
@@ -48,13 +49,19 @@ pub use board::{
     agent_session_cost_by_currency, agent_subagent_status_counts, list_board_run_ids,
     list_unseen_agent_runs, mark_agent_run_seen, mark_agent_runs_seen, set_agent_run_extras,
 };
+pub use board_graph::{
+    apply_change_patch, board_task_status, list_board_cards, load_board,
+    mark_interrupted_boards_on_startup, record_board_task_output, replace_board, set_board_status,
+    set_board_task_guidance, set_board_task_progress, set_board_task_status, switch_board_status,
+};
 pub use calls::{
     delete_file_change, delete_mcp_tool_policies, delete_tool_policy, finish_file_change,
     get_file_changes, get_tool_call, insert_file_change, list_applying_file_changes,
-    list_chat_file_changes, list_runs_tool_calls, list_tool_calls, list_tool_policy,
-    set_file_change_status, set_tool_call_spill_ref, set_tool_policy, turn_file_changes,
-    update_file_change_after_revert, upsert_tool_call,
+    list_chat_file_changes, list_runs_file_changes, list_runs_tool_calls, list_tool_calls,
+    list_tool_policy, set_file_change_status, set_tool_call_spill_ref, set_tool_policy,
+    turn_file_changes, update_file_change_after_revert, upsert_tool_call,
 };
+pub use edits::{delete_message, edit_user_message, prepare_retry, preview_message_deletion};
 pub use mcp::{
     MCP_REVIEW_PENDING, delete_agent_mcp_server, list_agent_mcp_servers, mcp_review_baseline,
     save_agent_mcp_server, save_agent_mcp_server_with_review, set_mcp_review_baseline,
@@ -63,11 +70,10 @@ pub use mcp::{
 pub(crate) use messages::upsert_partial_assistant;
 pub use messages::{
     agent_session_has_user_messages, append_agent_message, append_assistant_with_pending_results,
-    append_compaction_summary, get_agent_message, list_active_path, list_active_path_after,
-    list_active_path_around, list_active_path_page, list_agent_messages, list_model_history,
-    list_run_messages_with_prompt, list_runs_messages, list_sessions_user_messages,
-    set_message_stop_reason, update_tool_result_part, update_tool_result_parts,
-    upsert_partial_assistant_fast,
+    append_compaction_summary, get_agent_message, list_agent_messages, list_messages_after,
+    list_messages_around, list_messages_page, list_model_history, list_run_messages_with_prompt,
+    list_runs_messages, list_sessions_user_messages, set_message_stop_reason,
+    update_tool_result_part, update_tool_result_parts, upsert_partial_assistant_fast,
 };
 pub use pins::{clear_mcp_tool_pins, mcp_tool_pins, pin_mcp_tools};
 pub use queue::{
@@ -78,9 +84,9 @@ pub use rules::{
     delete_permission_rule, list_all_permission_rules, list_permission_rules, save_permission_rule,
 };
 pub use runs::{
-    agent_runs_by_ids, get_agent_run, has_active_agent_run, insert_agent_run,
-    interrupt_unfinished_agent_runs, list_agent_runs, list_child_agent_runs,
-    list_session_main_runs, update_agent_run,
+    agent_runs_by_ids, board_task_run_ids, get_agent_run, has_active_agent_run, insert_agent_run,
+    interrupt_unfinished_agent_runs, latest_board_task_runs, list_agent_runs,
+    list_child_agent_runs, list_session_main_runs, set_run_board_task, update_agent_run,
 };
 pub use search::search_agent_messages;
 pub use sessions::{
@@ -90,10 +96,6 @@ pub use sessions::{
     soft_delete_session,
 };
 pub use skills::{delete_agent_skill_flag, list_agent_skill_flags, set_agent_skill_enabled};
-pub use tree::{
-    branch_session, create_sibling_user_message, delete_message, prepare_retry,
-    preview_message_deletion, set_head,
-};
 pub use trust::{
     folder_trust_get, folder_trust_list, folder_trust_revoke, folder_trust_set, is_folder_trusted,
 };

@@ -19,7 +19,6 @@ use crate::ui::{
     InputEvent, InputState, WindowExt as _, apply_language, palette as active_palette, tr,
 };
 use crate::views::gateway::GatewayTab;
-use crate::views::runs::WorkflowTab;
 use crate::views::settings::catalog::CatalogTab;
 
 impl ModuleHost {
@@ -334,17 +333,13 @@ impl AppShell {
         );
     }
 
-    /// Opens the shared 90% viewport Workflow Monitor modal on top of the active window.
-    pub fn open_workflow_modal(
-        &mut self,
-        session_id: String,
-        run_id: Option<String>,
-        initial_tab: Option<WorkflowTab>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Opens the 90% board modal of chat `session_id` on top of the active window.
+    pub fn open_board_modal(&mut self, session_id: String, title: String, cx: &mut Context<Self>) {
         self.close_module_popovers(cx);
+        let approvals = self.state.attention.approvals.clone();
         self.workflow_modal.update(cx, |m, cx| {
-            m.open_for_session(session_id, run_id, initial_tab, cx);
+            m.approvals = approvals;
+            m.open_for_session(session_id, title, cx);
         });
         cx.notify();
     }

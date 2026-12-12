@@ -5,6 +5,7 @@ use gpui_kit::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
+use spanbay_desktop::core::model::agent::board::BoardDraft;
 use spanbay_desktop::core::model::agent::{ApprovalDecision, ApprovalScope};
 use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{GraphNodeStatus, LiveApproval, LiveCostPause};
@@ -405,4 +406,34 @@ impl ChatView {
         self.composer
             .update(cx, |c, cx| c.set_placeholder(ph, window, cx));
     }
+}
+
+/// The run board a plan builds when approved: its stages and nodes (D-396).
+pub fn board_draft_preview(draft: &BoardDraft, cx: &App) -> Div {
+    let p = palette(cx);
+    let ch = crate::ui::tr(cx).chat();
+    let nodes: usize = draft.stages.iter().map(|stage| stage.tasks.len()).sum();
+    let mut col = v_col()
+        .w_full()
+        .gap(px(4.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .bg(to_hsla(p.sunken))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(to_hsla(p.ink))
+                .child(ch.board_plan_preview(draft.stages.len(), nodes)),
+        );
+    for (index, stage) in draft.stages.iter().enumerate() {
+        let titles: Vec<&str> = stage.tasks.iter().map(|task| task.title.as_str()).collect();
+        col = col.child(div().text_xs().text_color(to_hsla(p.ink_2)).child(format!(
+            "{} · {}: {}",
+            ch.board_stage(index + 1),
+            stage.title,
+            titles.join(", ")
+        )));
+    }
+    col
 }

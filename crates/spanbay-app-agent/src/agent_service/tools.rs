@@ -19,7 +19,7 @@ use spanbay_app_state::AppState;
 use spanbay_llm::llm::capabilities::Capability;
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
 use spanbay_model::agent::{
-    AgentMcpServer, AgentSession, SubagentRole, ToolErrorCode, coded_error_text,
+    AgentMcpServer, AgentSession, NodeFunction, SubagentRole, ToolErrorCode, coded_error_text,
 };
 use spanbay_store::agent;
 
@@ -94,6 +94,8 @@ pub(super) enum Role {
     Main,
     /// A sub-agent of this kind. Depth is 1: it never gets `task`.
     Subagent(SubagentKind),
+    /// A board node's run (D-397): a general sub-agent narrowed to its function's tools.
+    Node(NodeFunction),
 }
 
 impl Role {
@@ -102,7 +104,7 @@ impl Role {
         match self {
             Self::Main => PromptKind::Main,
             Self::Subagent(SubagentKind::Explore) => PromptKind::Explore,
-            Self::Subagent(SubagentKind::General) => PromptKind::General,
+            Self::Subagent(SubagentKind::General) | Self::Node(_) => PromptKind::General,
         }
     }
 }
@@ -145,7 +147,9 @@ pub(super) async fn register_session_tools(
     bound: bool,
 ) -> SessionTools {
     let mut registry = ToolRegistry::new();
-    if matches!(role, Role::Subagent(_)) && model.capabilities.known_absent(Capability::Tools) {
+    if matches!(role, Role::Subagent(_) | Role::Node(_))
+        && model.capabilities.known_absent(Capability::Tools)
+    {
         return SessionTools {
             registry,
             native_web_search: false,
@@ -168,15 +172,7 @@ pub(super) async fn register_session_tools(
     crate::agent_tools::read_output::register(&mut registry);
     todo::register(&mut registry);
     spanbay::register(&mut registry);
-    let roles: Vec<SubagentRole> = state
-        .settings()
-        .ai
-        .agent
-        .role_models
-        .configured()
-        .into_iter()
-        .map(|(role, _)| role)
-        .collect();
+    let roles: Vec<SubagentRole> = state.settings().ai.agent.role_models.configured_base();
     if role == Role::Main
         && (session.workspace_dir.is_some() || session.web_enabled || !roles.is_empty())
     {

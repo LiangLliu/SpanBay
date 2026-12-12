@@ -355,32 +355,11 @@ impl ChatThreadState {
             self.messages_version = self.messages_version.wrapping_add(1);
             return;
         };
-        // Keep earlier loaded pages only when they still belong to the same branch as `latest`.
-        // When the first message was edited/branched (new root or orphaned parent), drop the
-        // abandoned branch instead of retaining rows by session-global `seq`.
-        let keep_len = if let Some(pos) = self.messages.iter().position(|m| m.id == first_latest.id)
-        {
-            pos
-        } else if let Some(parent_id) = first_latest.parent_id.as_deref() {
-            self.messages
-                .iter()
-                .position(|m| m.id == parent_id)
-                .map_or(0, |pos| pos + 1)
-        } else {
-            // Fallback for snapshots whose messages omit `parent_id` (e.g. unit-test fixtures)
-            // only when all existing messages lack `parent_id` and precede `first_latest.seq`
-            // without an abandoned root replacement.
-            let has_tree_links = self.messages.iter().any(|m| m.parent_id.is_some());
-            if has_tree_links {
-                0
-            } else {
-                self.messages
-                    .iter()
-                    .take_while(|m| m.seq < first_latest.seq)
-                    .count()
-            }
-        };
-        self.messages.truncate(keep_len);
+        // An edit or retry deleted everything from its cut on, so only messages before the newest
+        // page's first `seq` still hold. `retain`, not a binary search: a later page loaded while
+        // live events arrived can leave the list out of `seq` order.
+        let cut = first_latest.seq;
+        self.messages.retain(|m| m.seq < cut);
         self.messages.extend(latest);
         self.version = self.version.wrapping_add(1);
         self.messages_version = self.messages_version.wrapping_add(1);
@@ -1278,24 +1257,15 @@ impl ChatThreadState {
     fn apply_user_message(&mut self, msg: AgentMessage) {
         self.messages_version = self.messages_version.wrapping_add(1);
         if let Some(pos) = self.messages.iter().position(|m| m.id == msg.id) {
-            // Retrying an existing turn discards everything that came after it on the old branch.
+            // A retry truncated the chat after this message.
             self.messages[pos] = msg;
             self.messages.truncate(pos + 1);
             return;
         }
-        if let Some(parent_id) = msg.parent_id.as_deref() {
-            if let Some(pos) = self.messages.iter().position(|m| m.id == parent_id) {
-                // Editing a mid-thread turn branches after `parent_id`: drop the old suffix.
-                self.messages.truncate(pos + 1);
-            }
-            self.messages.push(msg);
-        } else if msg.branch_index > 0 || !msg.branch_siblings.is_empty() {
-            // Edited root message (sibling of the first message): drop the abandoned branch.
-            self.messages.clear();
-            self.messages.push(msg);
-        } else {
-            self.messages.push(msg);
-        }
+        // An edit truncated the chat from the edited message, whose `seq` the new one took (the list
+        // may be out of `seq` order, see `merge_latest_snapshot`).
+        self.messages.retain(|m| m.seq < msg.seq);
+        self.messages.push(msg);
     }
 
     fn push_or_replace_message(&mut self, msg: AgentMessage) {

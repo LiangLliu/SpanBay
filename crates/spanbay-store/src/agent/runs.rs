@@ -284,14 +284,17 @@ pub fn list_child_agent_runs(
     .collect()
 }
 
-/// Whether `session_id` has a queued, running or approval-waiting run.
+/// Whether `session_id` has a queued, running or approval-waiting run of its own conversation.
+/// A `background` run is not counted: a board's root run runs beside the chat, and a compaction
+/// is the chat's active run in the registry.
 pub fn has_active_agent_run(
     connection: &Connection,
     session_id: &str,
 ) -> Result<bool, StorageError> {
     let mut stmt = connection.prepare_cached(&format!(
         "SELECT EXISTS (SELECT 1 FROM agent_runs
-                        WHERE session_id = ?1 AND status IN {ACTIVE_RUN_STATUSES})"
+                        WHERE session_id = ?1 AND kind <> 'background'
+                          AND status IN {ACTIVE_RUN_STATUSES})"
     ))?;
     Ok(stmt.query_row(params![session_id], |row| row.get(0))?)
 }
@@ -309,4 +312,43 @@ pub fn interrupt_unfinished_agent_runs(tx: &Tx<'_>, now_ms: i64) -> Result<usize
         ),
         params![now_ms],
     )?)
+}
+
+/// Links run `run_id` to the board node `task_id` it carries out (`agent_runs.board_task_id`);
+/// returns whether the run exists.
+pub fn set_run_board_task(tx: &Tx<'_>, run_id: &str, task_id: &str) -> Result<bool, StorageError> {
+    Ok(tx
+        .prepare_cached("UPDATE agent_runs SET board_task_id = ?2 WHERE id = ?1")?
+        .execute(params![run_id, task_id])?
+        > 0)
+}
+
+/// Every run of board node `task_id`, oldest first.
+pub fn board_task_run_ids(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Vec<String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM agent_runs WHERE board_task_id = ?1 ORDER BY started_at_ms, id",
+    )?;
+    let rows = statement.query_map(params![task_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The latest run of each node of board `board_id` that has run, by board task id.
+pub fn latest_board_task_runs(
+    connection: &Connection,
+    board_id: &str,
+) -> Result<HashMap<String, String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT r.board_task_id, r.id FROM agent_runs r
+         JOIN agent_board_tasks t ON t.id = r.board_task_id
+         WHERE t.board_id = ?1
+         ORDER BY r.started_at_ms, r.id",
+    )?;
+    let rows = statement.query_map(params![board_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    // Oldest first, so the latest run of a node overwrites the earlier ones.
+    Ok(rows.collect::<Result<_, _>>()?)
 }

@@ -6,7 +6,7 @@ use spanbay_desktop::core::app::{
     AppState, settings_get_impl, settings_reset_section_impl, settings_update_impl,
 };
 use spanbay_desktop::core::error::AppError;
-use spanbay_desktop::core::model::agent::SubagentRole;
+use spanbay_desktop::core::model::agent::AgentModelRole;
 use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
 
 use crate::bridge::runtime;
@@ -219,6 +219,11 @@ impl AgentSettingsView {
 
     pub(super) fn commit_max_subagents(&mut self, cx: &mut Context<Self>) {
         self.commit_u64_field(&self.max_subagents_input.clone(), "max_subagents", 1, 8, cx);
+    }
+
+    pub(super) fn commit_board_concurrency(&mut self, cx: &mut Context<Self>) {
+        let input = self.board_concurrency_input.clone();
+        self.commit_u64_field(&input, "board_concurrency", 1, 8, cx);
     }
 
     pub(super) fn commit_approval_timeout(&mut self, cx: &mut Context<Self>) {
@@ -473,7 +478,7 @@ impl AgentSettingsView {
 
     pub(super) fn set_role_model(
         &mut self,
-        role: SubagentRole,
+        role: AgentModelRole,
         id_ref: Option<String>,
         cx: &mut Context<Self>,
     ) {

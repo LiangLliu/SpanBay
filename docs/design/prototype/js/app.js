@@ -2092,6 +2092,7 @@
     window.PD.syncGwHeader?.();
     if (!opts.skipSync) {
       window.PD.ModelsUi?.setLang?.(eff);
+      window.PD.Board?.syncLang();
       window.PD?.Shortcuts?.syncAllHints?.();
       const openDlg = document.querySelector("#dialog-root .dialog-box[data-dialog-id]");
       if (openDlg?.dataset?.dialogId) ov()?.openDialog?.(openDlg.dataset.dialogId);

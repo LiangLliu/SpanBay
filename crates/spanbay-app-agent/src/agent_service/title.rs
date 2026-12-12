@@ -18,10 +18,11 @@ use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_base::time;
 use spanbay_llm::llm::client::{CallMeta, CallPurpose, ChatTarget};
 use spanbay_llm::llm::hub::HubRequest;
-use spanbay_model::agent::{AgentEvent, AgentRole, AgentTarget};
+use spanbay_model::agent::{AgentEvent, AgentModelRole, AgentRole, AgentTarget};
 use spanbay_store::agent;
 
 use super::host::blocking;
+use super::roles::role_call;
 use super::sessions::load_session;
 
 /// Hard character cap for AI-summarized session titles.
@@ -64,6 +65,10 @@ pub async fn agent_session_generate_title_impl(
     let sid = session_id.to_owned();
     let expected = expected_current_title.map(str::to_owned);
     let automatic = expected.is_some();
+    // The small role names the chat when it (or fast) has a model; else the chat's own model.
+    let small = role_call(state, AgentModelRole::Small, "agent.title")
+        .await
+        .map(|call| (call.target, call.label));
 
     let prep = blocking(state, move |state| {
         let settings = state.settings();
@@ -76,7 +81,8 @@ pub async fn agent_session_generate_title_impl(
                 return Ok(None);
             }
         }
-        let Some(target) = session.target.clone() else {
+        let target = session.target.clone();
+        if target.is_none() && small.is_none() {
             if automatic {
                 session.title_locked = true;
                 state
@@ -84,7 +90,7 @@ pub async fn agent_session_generate_title_impl(
                     .write(|tx| agent::save_agent_session(tx, &session))?;
             }
             return Ok(None);
-        };
+        }
         let messages = agent::list_agent_messages(&*state.db().conn()?, &sid)?;
         let prompt = extract_prompt_for_title(&messages);
         if prompt.is_empty() {
@@ -96,22 +102,28 @@ pub async fn agent_session_generate_title_impl(
             }
             return Ok(None);
         }
-        let chat_target = match &target {
-            AgentTarget::Named { name } => ChatTarget::Named {
-                name: name.clone(),
-                fallbacks: settings.ai.agent.fallbacks.main.clone(),
-            },
-            AgentTarget::Pinned {
-                provider_id,
-                key_id,
-                model,
-            } => ChatTarget::Pinned {
-                provider_id: provider_id.clone(),
-                key_id: key_id.clone(),
-                model: model.clone(),
-            },
+        let (chat_target, model_label) = match (small, target) {
+            (Some(small), _) => small,
+            (None, Some(target)) => {
+                let chat_target = match &target {
+                    AgentTarget::Named { name } => ChatTarget::Named {
+                        name: name.clone(),
+                        fallbacks: settings.ai.agent.fallbacks.main.clone(),
+                    },
+                    AgentTarget::Pinned {
+                        provider_id,
+                        key_id,
+                        model,
+                    } => ChatTarget::Pinned {
+                        provider_id: provider_id.clone(),
+                        key_id: key_id.clone(),
+                        model: model.clone(),
+                    },
+                };
+                (chat_target, target.label())
+            }
+            (None, None) => return Ok(None),
         };
-        let model_label = target.label();
         Ok(Some((chat_target, model_label, prompt)))
     })
     .await??;

@@ -23,7 +23,7 @@ use spanbay_core::model::agent::{
 use spanbay_core::model::hub::{HubCitation, HubPart};
 
 use super::chat_reducer::{ApprovalResolution, ChatThreadState, LiveToolCall};
-use super::run_graph::GraphNodeStatus;
+use super::run_status::GraphNodeStatus;
 use super::tool_trace::ToolTracePresentation;
 
 pub use explore::{is_readonly_explore_tool, is_search_explore_tool};
@@ -78,7 +78,7 @@ pub struct AssistantTurnView {
     pub user_message_id: Option<String>,
     /// First assistant message id in this turn (used for Retry).
     pub first_assistant_id: Option<String>,
-    /// Last assistant message id in this turn (used for Fork / Delete).
+    /// Last assistant message id in this turn (used for Delete).
     pub last_assistant_id: Option<String>,
     /// Run id associated with this turn.
     pub run_id: Option<String>,

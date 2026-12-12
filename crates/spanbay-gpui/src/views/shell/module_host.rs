@@ -209,28 +209,30 @@ impl ModuleHost {
         )
     }
 
-    /// Returns `(session_id, active_or_latest_run_id)` for the currently open chat when available.
-    pub fn active_chat_workflow_target<V: 'static>(
+    /// The open chat's session id and title when it has a run board.
+    pub fn active_chat_board_session<V: 'static>(
         &self,
         cx: &Context<V>,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(String, String)> {
         let chat = self.chat.as_ref()?.read(cx);
-        if chat.thread.session_id.is_empty() {
-            return None;
-        }
-        let run_id = chat
-            .thread
-            .active_run
-            .as_ref()
-            .map(|r| r.run_id.clone())
-            .or_else(|| chat.latest_session_run_id.clone());
-        Some((chat.thread.session_id.clone(), run_id))
+        (!chat.thread.session_id.is_empty() && chat.has_board)
+            .then(|| (chat.thread.session_id.clone(), chat.thread.title.clone()))
     }
 
-    /// Refreshes the mounted global `RunsView` if present.
-    pub fn refresh_runs_if_mounted<V: 'static>(&self, cx: &mut Context<V>) {
+    /// Passes a batch of board changes to the mounted Runs module (one reload) and the open chat.
+    pub fn on_board_events<V: 'static>(
+        &self,
+        events: &[spanbay_desktop::core::agent::dto::BoardEvent],
+        cx: &mut Context<V>,
+    ) {
+        if events.is_empty() {
+            return;
+        }
         if let Some(v) = &self.runs {
             v.update(cx, |r, cx| r.reload_all(cx));
+        }
+        if let Some(v) = &self.chat {
+            v.update(cx, |c, cx| c.on_board_events(events, cx));
         }
     }
 
@@ -475,10 +477,7 @@ impl ModuleHost {
                 .chat
                 .as_ref()
                 .is_some_and(|v| v.update(cx, |c, cx| c.dismiss_modal_if_open(cx))),
-            NavModule::Runs => self
-                .runs
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |r, cx| r.dismiss_modal_if_open(cx))),
+            NavModule::Runs => false,
             NavModule::Providers => self
                 .providers
                 .as_ref()

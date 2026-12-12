@@ -283,7 +283,7 @@ pub fn delete_attachment_rows(tx: &Tx<'_>, ids: &[String]) -> Result<usize, Stor
     Ok(deleted)
 }
 
-/// Every attachment of the chat's messages on every branch (and the text derived from a PDF
+/// Every attachment of the chat's messages (and the text derived from a PDF
 /// of the chat), oldest first: what `read_attachment` may read.
 pub fn list_session_attachments(
     connection: &Connection,

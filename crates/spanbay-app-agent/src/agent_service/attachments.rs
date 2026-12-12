@@ -299,7 +299,6 @@ pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
 /// (`agent_attachments.extracted_of`) and returned again afterwards. `None` for an unknown id, a
 /// non-PDF, a lost blob or a PDF without a text layer (scanned, encrypted). CPU-bound for a big
 /// PDF: call it in `blocking`.
-#[cfg(test)]
 #[must_use]
 pub(super) fn ensure_extracted_text(
     state: &AppState,

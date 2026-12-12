@@ -58,7 +58,6 @@ pub(super) fn render_user_message(
     let txt_cp = text.clone();
     let txt_ed = text.clone();
     let mid_ed = msg.id.clone();
-    let mid_br = msg.id.clone();
     let mid_del = msg.id.clone();
     let idle = !view.is_run_active();
     let turn_start = msg.is_turn_boundary();
@@ -92,16 +91,6 @@ pub(super) fn render_user_message(
                     message_id: mid_ed.clone(),
                 });
                 cx.notify();
-            }))
-        }))
-        .children(turn_start.then(|| {
-            btn_icon(
-                SharedString::from(format!("u-br-{}", msg.id)),
-                UiIcon::Branch,
-            )
-            .tooltip(crate::ui::tr(cx).chat().thread_branch_here())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.branch_from_message(mid_br.clone(), cx);
             }))
         }))
         .children(idle.then(|| {

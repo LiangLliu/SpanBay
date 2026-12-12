@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use spanbay_agent::agent::attention::PendingApprovalSummary;
 use spanbay_agent::agent::dto::{
     AgentRunTopology, BoardChanges, BoardSubagentCounts, BoardWait, ExecutionWave,
-    SessionRunHistoryItem, TopologySubagent, TopologyToolStep,
+    TopologySubagent, TopologyToolStep,
 };
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
@@ -287,11 +287,6 @@ pub fn agent_run_topology_impl(
         None
     };
 
-    let task_graph = session
-        .as_ref()
-        .map(|sess| overlay_task_graph_runtime(&sess.todos, &waves))
-        .unwrap_or_default();
-
     let (plan_done, plan_total) = session.as_ref().map_or((0, 0), |sess| {
         let counted = sess
             .todos
@@ -327,7 +322,6 @@ pub fn agent_run_topology_impl(
         queue_paused,
         waves,
         subagent_counts,
-        task_graph,
         user_prompt,
         reasoning_preview,
         full_answer,
@@ -467,293 +461,6 @@ fn assemble_subagents(
         orphan_subagents,
         child_approval_fallback,
     }
-}
-
-/// Binds matching runtime sub-agents onto structured Task Graph nodes (`run_id` or normalized
-/// description match) so nodes without an explicit `run_id` still reflect live runtime progress.
-fn overlay_task_graph_runtime(
-    todos: &[spanbay_model::agent::AgentTodoItem],
-    waves: &[ExecutionWave],
-) -> Vec<spanbay_model::agent::AgentTodoItem> {
-    if todos.is_empty() {
-        return Vec::new();
-    }
-    let mut sub_by_id: HashMap<&str, &TopologySubagent> = HashMap::new();
-    let mut sub_by_desc: HashMap<String, &TopologySubagent> = HashMap::new();
-    for wave in waves {
-        match wave {
-            ExecutionWave::ParallelSubagents { subagents, .. } => {
-                for sub in subagents {
-                    sub_by_id.insert(sub.run.run_id.as_str(), sub);
-                    sub_by_desc.insert(sub.description.trim().to_lowercase(), sub);
-                }
-            }
-            ExecutionWave::SingleSubagent { subagent, .. } => {
-                sub_by_id.insert(subagent.run.run_id.as_str(), subagent);
-                sub_by_desc.insert(subagent.description.trim().to_lowercase(), subagent);
-            }
-            _ => {}
-        }
-    }
-
-    todos
-        .iter()
-        .cloned()
-        .map(|mut item| {
-            let matched = item
-                .run_id
-                .as_deref()
-                .and_then(|rid| sub_by_id.get(rid).copied())
-                .or_else(|| {
-                    sub_by_desc
-                        .get(&item.content.trim().to_lowercase())
-                        .copied()
-                });
-            if let Some(sub) = matched {
-                if item.run_id.is_none() {
-                    item.run_id = Some(sub.run.run_id.clone());
-                }
-                if item.error.is_none() && sub.run.error.is_some() {
-                    item.error = sub.run.error.clone();
-                }
-                if item.summary.is_none() && sub.last_answer.is_some() {
-                    item.summary = sub.last_answer.clone();
-                }
-                if matches!(
-                    item.status,
-                    AgentTodoStatus::Pending | AgentTodoStatus::InProgress
-                ) {
-                    item.status = match sub.run.status {
-                        AgentRunStatus::Running | AgentRunStatus::WaitingApproval => {
-                            AgentTodoStatus::InProgress
-                        }
-                        AgentRunStatus::Completed => AgentTodoStatus::Completed,
-                        AgentRunStatus::Failed => AgentTodoStatus::Failed,
-                        AgentRunStatus::Cancelled => AgentTodoStatus::Cancelled,
-                        AgentRunStatus::Interrupted | AgentRunStatus::Queued => item.status,
-                    };
-                }
-            }
-            item
-        })
-        .collect()
-}
-
-/// Returns the execution topology of `session_id`'s active top-level run, or its most recent
-/// persisted `main` run when idle.
-///
-/// # Errors
-/// [`AppError::Database`] on store error.
-pub fn agent_session_latest_topology_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<Option<AgentRunTopology>, AppError> {
-    if let Some(active) = state.agent.runs.active_for_session(session_id)
-        && active.kind == AgentRunKind::Main
-    {
-        return agent_run_topology_impl(state, &active.run_id).map(Some);
-    }
-    let latest_id = agent::list_session_main_runs(&*state.db().conn()?, session_id, 1)?
-        .into_iter()
-        .next()
-        .map(|r| r.run_id);
-    match latest_id {
-        Some(run_id) => agent_run_topology_impl(state, &run_id).map(Some),
-        None => Ok(None),
-    }
-}
-
-/// Lists a chat session's top-level (`main`) runs, newest first, overlaying live summaries.
-///
-/// # Errors
-/// [`AppError::Database`] on store error.
-pub fn agent_session_runs_impl(
-    state: &AppState,
-    session_id: &str,
-    limit: Option<u32>,
-) -> Result<Vec<AgentRunSummary>, AppError> {
-    let lim = limit.unwrap_or(20).clamp(1, 100);
-    let mut runs = agent::list_session_main_runs(&*state.db().conn()?, session_id, lim)?;
-    if let Some(active) = state.agent.runs.active_for_session(session_id)
-        && active.kind == AgentRunKind::Main
-    {
-        let live_summary = active.summary();
-        if let Some(slot) = runs.iter_mut().find(|r| r.run_id == live_summary.run_id) {
-            *slot = live_summary;
-        } else {
-            runs.insert(0, live_summary);
-            runs.truncate(lim as usize);
-        }
-    }
-    Ok(runs)
-}
-
-/// Lists a chat session's top-level (`main`) runs enriched with prompt snippet, node counts,
-/// parallel/TaskGraph flags, and pending file-change totals for the Run History switcher.
-///
-/// # Errors
-/// [`AppError::Database`] on store error.
-pub fn agent_session_run_history_impl(
-    state: &AppState,
-    session_id: &str,
-    limit: Option<u32>,
-) -> Result<Vec<SessionRunHistoryItem>, AppError> {
-    let runs = agent_session_runs_impl(state, session_id, limit)?;
-    build_run_history_items(state, runs)
-}
-
-/// Lists top-level (`main`) runs across all chat sessions, newest first, for the global Run
-/// Monitor's full-history tab beyond the 24-hour board window.
-///
-/// # Errors
-/// [`AppError::Database`] on store error.
-pub fn agent_all_runs_history_impl(
-    state: &AppState,
-    limit: Option<u32>,
-) -> Result<Vec<SessionRunHistoryItem>, AppError> {
-    let lim = limit.unwrap_or(60).clamp(1, 200);
-    let mut runs: Vec<AgentRunSummary> =
-        agent::list_agent_runs(&*state.db().conn()?, None, false, lim.saturating_mul(2))?
-            .into_iter()
-            .filter(|r| r.kind == AgentRunKind::Main)
-            .collect();
-    for active in state.agent.runs.active_runs() {
-        if active.kind != AgentRunKind::Main {
-            continue;
-        }
-        let live_summary = active.summary();
-        if let Some(slot) = runs.iter_mut().find(|r| r.run_id == live_summary.run_id) {
-            *slot = live_summary;
-        } else {
-            runs.push(live_summary);
-        }
-    }
-    runs.sort_by(|a, b| {
-        b.started_at_ms
-            .cmp(&a.started_at_ms)
-            .then_with(|| b.run_id.cmp(&a.run_id))
-    });
-    runs.truncate(lim as usize);
-    build_run_history_items(state, runs)
-}
-
-fn build_run_history_items(
-    state: &AppState,
-    runs: Vec<AgentRunSummary>,
-) -> Result<Vec<SessionRunHistoryItem>, AppError> {
-    if runs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let snapshot_ms = time::now_ms();
-    let run_ids: Vec<String> = runs.iter().map(|r| r.run_id.clone()).collect();
-    let session_ids: Vec<String> = runs
-        .iter()
-        .map(|r| r.session_id.clone())
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .collect();
-    let (mut extras, all_calls, sessions, pending_changes, user_msgs) = {
-        let store = state.db().conn()?;
-        let extras = agent::agent_run_extras(&store, &run_ids)?;
-        let all_calls = agent::list_runs_tool_calls(&store, &run_ids)?;
-        let sessions = agent::agent_session_board_meta(&store, &session_ids)?;
-        let pending_changes = agent::agent_pending_changes_batch(&store, &run_ids)?;
-        let user_msgs =
-            agent::list_sessions_user_messages(&store, &session_ids).unwrap_or_default();
-        (extras, all_calls, sessions, pending_changes, user_msgs)
-    };
-    let mut calls_by_run: HashMap<String, Vec<AgentToolCallRecord>> = HashMap::new();
-    for rec in all_calls {
-        calls_by_run
-            .entry(rec.run_id.clone())
-            .or_default()
-            .push(rec);
-    }
-
-    let mut out = Vec::with_capacity(runs.len());
-    for run in runs {
-        let meta = sessions.get(&run.session_id);
-        let title = meta.map_or_else(String::new, |m| m.title.clone());
-        let has_task_graph = meta.is_some_and(|m| m.has_task_graph);
-        let msgs = user_msgs
-            .get(&run.session_id)
-            .map_or(&[][..], Vec::as_slice);
-
-        let extra = extras.remove(&run.run_id).unwrap_or_default();
-        let live = state.agent.runs.get(&run.run_id);
-        let awake_ms = live.as_ref().map_or_else(
-            || {
-                if extra.awake_ms > 0 {
-                    extra.awake_ms
-                } else {
-                    run.finished_at_ms
-                        .unwrap_or(snapshot_ms)
-                        .saturating_sub(run.started_at_ms)
-                        .max(0) as u64
-                }
-            },
-            |r| r.awake_ms(),
-        );
-        let records = calls_by_run.remove(&run.run_id).unwrap_or_default();
-        let tool_count = u32::try_from(records.len()).unwrap_or(u32::MAX);
-        let subagent_count =
-            u32::try_from(records.iter().filter(|r| r.name == TASK).count()).unwrap_or(u32::MAX);
-        let has_parallel = detect_parallel_records(&records);
-        let changes = pending_changes
-            .get(&run.run_id)
-            .copied()
-            .unwrap_or_default();
-        let prompt_preview = extract_user_prompt_first_line(msgs, run.started_at_ms);
-        let cost_currency = extra.cost_currency.or_else(|| run.cost_currency.clone());
-
-        out.push(SessionRunHistoryItem {
-            title,
-            prompt_preview,
-            awake_ms,
-            tool_count,
-            subagent_count,
-            has_parallel,
-            has_task_graph,
-            pending_changes: BoardChanges {
-                files: changes.files,
-                added: changes.added,
-                removed: changes.removed,
-            },
-            cost_currency,
-            run,
-        });
-    }
-    Ok(out)
-}
-
-fn detect_parallel_records(records: &[AgentToolCallRecord]) -> bool {
-    let mut i = 0;
-    while i < records.len() {
-        let msg = &records[i].message_id;
-        let is_task = records[i].name == TASK;
-        let is_par = is_parallel_safe_tool(&records[i].name, &records[i].class);
-        if is_task || is_par {
-            let mut j = i + 1;
-            while j < records.len()
-                && &records[j].message_id == msg
-                && (if is_task {
-                    records[j].name == TASK
-                } else {
-                    records[j].name != TASK
-                        && is_parallel_safe_tool(&records[j].name, &records[j].class)
-                })
-            {
-                j += 1;
-            }
-            if j - i >= 2 {
-                return true;
-            }
-            i = j;
-        } else {
-            i += 1;
-        }
-    }
-    false
 }
 
 #[derive(Default)]
@@ -902,23 +609,6 @@ fn extract_run_narrative(
         .map(|s| truncate_chars(s, REPORT_PREVIEW_MAX_CHARS));
 
     (user_prompt, reasoning_preview, full_answer)
-}
-
-fn extract_user_prompt_first_line(
-    messages: &[AgentMessage],
-    run_started_ms: i64,
-) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|m| m.role == AgentRole::User && m.created_at_ms <= run_started_ms + 5_000)
-        .and_then(extract_message_text)
-        .and_then(|text| {
-            text.lines()
-                .map(str::trim)
-                .find(|l| !l.is_empty())
-                .map(|l| truncate_chars(l, SUMMARY_MAX_CHARS))
-        })
 }
 
 fn extract_message_text(msg: &AgentMessage) -> Option<String> {
@@ -1755,17 +1445,6 @@ mod tests {
             }
             other => panic!("expected SingleSubagent, got {other:?}"),
         }
-
-        let hist = agent_session_run_history_impl(&state, &parent_sess.id, Some(10)).unwrap();
-        assert_eq!(hist.len(), 1);
-        assert_eq!(hist[0].run.run_id, "run_main");
-        assert!(hist[0].has_parallel);
-        assert_eq!(hist[0].subagent_count, 3);
-        assert!(hist[0].tool_count >= 5);
-
-        let all_hist = agent_all_runs_history_impl(&state, Some(10)).unwrap();
-        assert_eq!(all_hist.len(), 1);
-        assert_eq!(all_hist[0].title, "Refactor auth");
     }
 
     #[test]

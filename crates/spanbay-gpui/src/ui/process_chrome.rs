@@ -1,9 +1,9 @@
 //! Reusable Process Graph UI chrome primitives inside the `src/ui/` boundary.
 //!
-//! Shared across Agent Workflow Monitor (`views/runs/`) and HTTP Request Flows (`views/flows/`):
+//! Used by HTTP Request Flows (`views/flows/`):
 //! - Swimlane band header labels & palette tint resolution
 //! - Edge semantic label pills (conditional branches & `{{var}}` data-flow tags)
-//! - Segmented waterfall timing bars (supports single-span Agent steps and multi-phase HTTP
+//! - Segmented waterfall timing bars (single spans and multi-phase HTTP
 //!   `DNS / TLS / TTFB / Body` bars)
 
 use gpui_kit::component::Disableable as _;

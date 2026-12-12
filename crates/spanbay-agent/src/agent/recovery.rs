@@ -9,7 +9,7 @@ use spanbay_store::{Db, agent, write};
 use super::runtime::AgentRuntime;
 
 /// Runs the cheap, synchronous agent recovery steps on app startup: interrupts runs left active
-/// by a previous process, revokes full-access mode, pauses persisted queues, seeds unseen runs
+/// by a previous process and their boards, revokes full-access mode, pauses persisted queues, seeds unseen runs
 /// and plans, and reconciles half-written file-change journal rows.
 ///
 /// # Errors
@@ -19,6 +19,8 @@ pub fn recover_on_start(db: &Db, agent_rt: &AgentRuntime, now_ms: i64) -> Result
     // Full access lasts until the app restarts.
     write(&store, |tx| {
         agent::interrupt_unfinished_agent_runs(tx, now_ms)?;
+        // A board that was running waits for the user's Resume (D-397).
+        agent::mark_interrupted_boards_on_startup(tx, now_ms)?;
         agent::end_full_access(tx)
     })?;
     // A queue left from the last launch waits for the user instead of sending on its own;

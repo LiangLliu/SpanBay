@@ -90,8 +90,16 @@ pub async fn compact_with_config<B: ChatBackend, H: RunHost>(
     let messages: Vec<HubMessage> = entries.iter().map(|entry| entry.message.clone()).collect();
     let before = estimate_context_tokens(system, &messages, tools);
     let working_state = host.working_state_summary().await;
+    // The small role writes the summary when it has a model; its window bounds the transcript too.
+    let (target, label, window_tokens) = match &input.summarizer {
+        Some(summarizer) => (
+            &summarizer.target,
+            summarizer.label.clone(),
+            window_tokens.min(summarizer.context_limit.unwrap_or(UNKNOWN_WINDOW_TOKENS)),
+        ),
+        None => (&input.target, input.model_label.clone(), window_tokens),
+    };
     let transcript_cap = transcript_cap_for_window(window_tokens);
-    let label = input.model_label.clone();
     let metered = std::sync::Mutex::new(None);
     let meta = super::runner::call_meta(host, None, true);
     let (label_ref, metered_ref, meta_ref) = (&label, &metered, &meta);
@@ -104,7 +112,7 @@ pub async fn compact_with_config<B: ChatBackend, H: RunHost>(
             let mut req = compaction_request(label_ref, &transcript);
             req.max_tokens = Some(4_096);
             backend
-                .complete(meta_ref, &input.target, req, Some(cancel))
+                .complete(meta_ref, target, req, Some(cancel))
                 .await
                 .map(|(response, served)| {
                     *metered_ref
@@ -132,9 +140,29 @@ pub async fn compact_with_config<B: ChatBackend, H: RunHost>(
     // The context reading carries on: the prompt as it stands after this call (AI-chatux-10).
     let context_now = after.min(before);
     if let Some((usage, served)) = usage {
-        let fallback = super::runner::fallback_info(host, input, served.as_ref()).await;
-        let priced = fallback.as_ref().unwrap_or(&input.model);
-        let cost = priced.call_cost(&usage);
+        let served = served.or_else(|| input.summarizer.as_ref().and_then(|s| s.model.clone()));
+        let cost = match (&served, &input.summarizer) {
+            // A summarizer whose model nobody can name is unpriced, not priced as the chat's.
+            (None, Some(summarizer)) => super::runner::CallCost {
+                model: Some(summarizer.label.clone()),
+                ..super::runner::CallCost::default()
+            },
+            _ => {
+                let fallback = super::runner::fallback_info(host, input, served.as_ref()).await;
+                let priced = fallback.as_ref().unwrap_or(&input.model);
+                super::runner::CallCost {
+                    model: fallback
+                        .is_some()
+                        .then(|| {
+                            served
+                                .as_ref()
+                                .map(spanbay_llm::llm::records::ModelRef::id_form)
+                        })
+                        .flatten(),
+                    ..priced.call_cost(&usage)
+                }
+            }
+        };
         let totals = host
             .record_usage(
                 &usage,

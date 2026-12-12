@@ -26,15 +26,12 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
     saved.title_locked = true;
     saved.pinned_at_ms = Some(11);
     saved.archived_at_ms = Some(12);
-    saved.forked_from = Some("origin".to_owned());
-    saved.forked_from_message_id = Some("m7".to_owned());
     saved.parent_session_id = Some("parent".to_owned());
     saved.parent_run_id = Some("r1".to_owned());
     saved.todos = vec![AgentTodoItem {
         id: "t1".to_owned(),
         content: "write".to_owned(),
         status: AgentTodoStatus::InProgress,
-        ..AgentTodoItem::default()
     }];
     saved.total_usage = HubUsage {
         input_tokens: Some(5),
@@ -55,7 +52,6 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
         id: "t2".to_owned(),
         content: "done".to_owned(),
         status: AgentTodoStatus::Completed,
-        ..AgentTodoItem::default()
     }];
     assert!(write(&store, |tx| agent::save_session_todos(tx, "s1", &todos)).unwrap());
     assert!(!write(&store, |tx| agent::save_session_todos(tx, "ghost", &todos)).unwrap());
@@ -89,7 +85,7 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
     .unwrap();
     assert!(write(&store, |tx| agent::soft_delete_session(tx, "s1", 77)).unwrap());
 
-    // Settings save preserves todos, usage, head, lineage, creation time, and tombstone
+    // Settings save preserves todos, usage, sub-agent links, creation time, and tombstone
     let mut renamed = saved;
     renamed.title = "Renamed".to_owned();
     renamed.target = None;
@@ -101,8 +97,7 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
     renamed.pinned_at_ms = None;
     renamed.archived_at_ms = None;
     renamed.instructions = None;
-    renamed.forked_from = Some("elsewhere".to_owned());
-    renamed.head_message_id = Some("ghost".to_owned());
+    renamed.parent_session_id = Some("elsewhere".to_owned());
     renamed.deleted_at_ms = None;
     renamed.created_at_ms = 999;
     renamed.updated_at_ms = 20;
@@ -129,8 +124,7 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
         (loaded.total_cost_micro_usd, loaded.last_context_tokens),
         (i64::MAX, 50)
     );
-    assert_eq!(loaded.forked_from.as_deref(), Some("origin"));
-    assert_eq!(loaded.head_message_id.as_deref(), Some("m1"));
+    assert_eq!(loaded.parent_session_id.as_deref(), Some("parent"));
     assert_eq!(loaded.deleted_at_ms, Some(77));
 
     store
@@ -149,7 +143,7 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
 }
 
 #[test]
-fn plan_mode_survives_a_session_save_and_a_fork_starts_outside_it() {
+fn plan_mode_survives_a_session_save_and_a_new_chat_starts_outside_it() {
     let store = Db::open_in_memory().unwrap().conn().unwrap();
     write(&store, |tx| {
         agent::save_agent_session(tx, &session("s1", 1))
@@ -167,9 +161,10 @@ fn plan_mode_survives_a_session_save_and_a_fork_starts_outside_it() {
         agent::save_agent_session(tx, &session("s1", 2))
     })
     .unwrap();
-    let mut fork = session("s2", 3);
-    fork.forked_from = Some("s1".to_owned());
-    write(&store, |tx| agent::save_agent_session(tx, &fork)).unwrap();
+    write(&store, |tx| {
+        agent::save_agent_session(tx, &session("s2", 3))
+    })
+    .unwrap();
     assert_eq!(agent::plan_mode_sessions(&store).unwrap(), ["s1"]);
     write(&store, |tx| agent::soft_delete_session(tx, "s1", 4)).unwrap();
     assert!(agent::plan_mode_sessions(&store).unwrap().is_empty());
@@ -583,10 +578,10 @@ fn session_list_ordering_and_pagination_preserve_pins_and_counts() {
             ('u-2b', 'Unpinned 2b', 'ask', NULL, 2000, 2000),
             ('u-2a', 'Unpinned 2a', 'ask', NULL, 2000, 2000),
             ('u-1', 'Unpinned 1', 'ask', NULL, 1000, 1000);
-         INSERT INTO agent_messages (id, session_id, seq, role, parts_json, search_text, parent_id, created_at_ms) VALUES
-            ('m1', 'p-new', 1, 'user', '[{\"type\":\"text\",\"text\":\"hi\"}]', 'hi', NULL, 500),
-            ('m2', 'p-new', 2, 'assistant', '[{\"type\":\"text\",\"text\":\"hello\"}]', 'hello', 'm1', 501),
-            ('m3', 'p-new', 3, 'tool', '[]', '', 'm2', 502);",
+         INSERT INTO agent_messages (id, session_id, seq, role, parts_json, search_text, created_at_ms) VALUES
+            ('m1', 'p-new', 1, 'user', '[{\"type\":\"text\",\"text\":\"hi\"}]', 'hi', 500),
+            ('m2', 'p-new', 2, 'assistant', '[{\"type\":\"text\",\"text\":\"hello\"}]', 'hello', 501),
+            ('m3', 'p-new', 3, 'tool', '[]', '', 502);",
     )
     .unwrap();
     let filter = AgentSessionFilter::default();

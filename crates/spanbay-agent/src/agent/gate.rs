@@ -298,6 +298,12 @@ impl HumanGate {
 }
 
 impl GateTicket {
+    /// The answer, if one was delivered already, without waiting (for checks of what a card
+    /// answered).
+    pub fn try_answer(&mut self) -> Option<GateAnswer> {
+        self.receiver.try_recv().ok()
+    }
+
     /// Waits for the answer under the timeout rule: while [`watched`] is false a timer of
     /// `timeout` runs; watching again cancels it, and the next unwatched spell starts from zero.
     pub async fn wait(

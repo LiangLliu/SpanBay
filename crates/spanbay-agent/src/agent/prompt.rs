@@ -42,10 +42,8 @@ summary of older messages, not a new request.";
 
 /// Part 4: when `todo_write` exists.
 const PLAN_PARAGRAPH: &str = "\
-Use todo_write for tasks of three or more steps: write the plan first, mark items completed or \
-failed as you finish them, and for multi-stage or parallelizable work declare `id`, `depends_on`, \
-`kind` (`explore`/`implement`/`verify`/`gate`), and optional `group` so independent branches can \
-run in parallel. Do not use it for one-step requests.";
+Use todo_write for tasks of three or more steps that need no run board: write the list first and \
+mark items completed as you finish them. Do not use it for one-step requests.";
 
 /// Part 4: when web search or fetch exists.
 const CITATION_RULE: &str = "\
@@ -59,9 +57,9 @@ not an approval of any action.";
 
 /// When `submit_plan` exists.
 const SUBMIT_PLAN_RULE: &str = "\
-When the plan is ready, call submit_plan with it (include structured `tasks` with `id`, \
-`depends_on`, `kind`, and optional `role`/`group` for multi-stage or parallel work); nothing \
-changes until the user approves it.";
+When the plan is ready, call submit_plan with it; for a complex task (two or more stages, three \
+or more dependent steps, or parallel work) include `board`, the run board approval builds. \
+Nothing changes until the user approves it.";
 
 /// Which agent the prompt is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +279,9 @@ pub fn build_system_prompt(input: &PromptInput<'_>) -> String {
     }
     if has("submit_plan") {
         extras.push(SUBMIT_PLAN_RULE);
+    }
+    if has(super::tools::board::BOARD_CREATE) {
+        extras.push(super::tools::board::BOARD_RULE);
     }
     if !extras.is_empty() {
         parts.push(extras.join("\n"));

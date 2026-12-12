@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::super::run_graph::GraphNodeStatus;
+use super::super::run_status::GraphNodeStatus;
 use super::super::tool_trace::{ToolCategory, ToolInlineMetric, classify_tool};
 use super::{ExploreGroupView, TurnActivityItem, TurnToolCallItem};
 

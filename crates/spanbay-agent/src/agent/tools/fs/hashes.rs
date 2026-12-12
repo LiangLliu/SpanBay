@@ -80,7 +80,8 @@ impl ReadHashes {
         moved
     }
 
-    /// Forgets what a session read and keeps its branch (the head moved).
+    /// Forgets what a session read and keeps its branch (a git branch switch, or an edit or retry
+    /// that truncated the chat).
     pub fn forget_reads(&self, session_id: &str) {
         if let Some(session) = self
             .seen
@@ -135,5 +136,14 @@ mod tests {
         );
         hashes.forget_session("s");
         assert_eq!(hashes.get("s", Path::new("/w/1")), None);
+    }
+
+    #[test]
+    fn only_a_branch_change_after_a_read_counts_as_moved() {
+        let hashes = ReadHashes::new();
+        assert!(!hashes.note_branch("s", Some("main")));
+        hashes.record("s", Path::new("/w/lib.rs"), "h1".to_owned());
+        assert!(!hashes.note_branch("s", Some("main")));
+        assert!(hashes.note_branch("s", Some("feature")));
     }
 }

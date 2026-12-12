@@ -57,6 +57,10 @@ impl AgentSettingsView {
             || changed(&self.max_file_input, &ag.max_file_mb.to_string())
             || changed(&self.max_subagents_input, &ag.max_subagents.to_string())
             || changed(
+                &self.board_concurrency_input,
+                &ag.board_concurrency.to_string(),
+            )
+            || changed(
                 &self.approval_timeout_input,
                 &ag.approval_timeout_s.to_string(),
             )
@@ -256,6 +260,12 @@ impl AgentSettingsView {
         set_i(
             &self.max_subagents_input,
             ag.max_subagents.to_string(),
+            window,
+            cx,
+        );
+        set_i(
+            &self.board_concurrency_input,
+            ag.board_concurrency.to_string(),
             window,
             cx,
         );

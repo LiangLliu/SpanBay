@@ -1777,14 +1777,24 @@ mod gpui_integration {
                 assert!(view.read(cx).active_modal.is_none());
             }
 
-            // Exercise streamlined header Workflow handoff (replaces legacy right-hand details drawer).
+            // The header board button works only once the chat has a board.
             view.update(cx, |v, cx| {
                 v.thread.session_id = "s-wf-1".into();
-                v.open_workflow_modal(Some("r-wf-1".into()), None, cx);
+                v.has_board = false;
+                v.open_board_modal(cx);
             });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(view.read(cx).take_pending_handoff().is_none());
+            view.update(cx, |v, cx| {
+                v.has_board = true;
+                v.open_board_modal(cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
             assert!(matches!(
                 view.read(cx).take_pending_handoff(),
-                Some(ChatHandoff::OpenWorkflowModal { .. })
+                Some(ChatHandoff::OpenBoardModal { session_id, .. }) if session_id == "s-wf-1"
             ));
 
             // Exercise 2-row header, simplified 6-item metrics footer, and stick-to-bottom toggle.
@@ -1810,13 +1820,10 @@ mod gpui_integration {
                         reasoning_tokens: Some(420),
                         ..HubUsage::default()
                     }),
-                    parent_id: None,
-                    branch_index: 0,
                     partial: false,
                     cost_micro_usd: 18_500,
                     cost_currency: Some("USD".into()),
                     meta: Default::default(),
-                    branch_siblings: Vec::new(),
                     error: None,
                     created_at_ms: 1000,
                 };
@@ -1962,13 +1969,10 @@ mod gpui_integration {
                     attachments: Vec::new(),
                     model: None,
                     usage: None,
-                    parent_id: None,
-                    branch_index: 0,
                     partial: false,
                     cost_micro_usd: 0,
                     cost_currency: None,
                     meta: Default::default(),
-                    branch_siblings: Vec::new(),
                     error: None,
                     created_at_ms: 1_000,
                 }];
@@ -1985,14 +1989,11 @@ mod gpui_integration {
                         id: "t1".to_owned(),
                         content: "Find build outputs".to_owned(),
                         status: AgentTodoStatus::Completed,
-                        ..AgentTodoItem::default()
                     },
                     AgentTodoItem {
                         id: "t2".to_owned(),
                         content: "Delete them".to_owned(),
-                        status: AgentTodoStatus::Failed,
-                        error: Some("permission denied".to_owned()),
-                        ..AgentTodoItem::default()
+                        status: AgentTodoStatus::Cancelled,
                     },
                 ];
                 v.todos_open = true;
@@ -2251,7 +2252,7 @@ mod gpui_integration {
                             markdown: "## Plan\n1. Fix router".to_owned(),
                             title: Some("Fix 429 backoff".to_owned()),
                             steps: 1,
-                            tasks: Vec::new(),
+                            board: None,
                         },
                     },
                 )];
@@ -2293,6 +2294,7 @@ mod gpui_integration {
                                 },
                             ],
                             multi: false,
+                            board: None,
                         },
                     },
                 )];
@@ -2384,13 +2386,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: None,
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: 1,
                     },
@@ -2410,13 +2409,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: None,
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: 2,
                     },
@@ -2435,13 +2431,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: None,
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: 3,
                     },
@@ -2459,13 +2452,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: None,
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: seq,
                     });
@@ -3531,271 +3521,17 @@ mod gpui_integration {
     }
 
     #[gpui_kit::test]
-    fn run_monitor_adaptive_three_views_and_execution_graph_inspector(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::agent::dto::{
-            AgentBoard, AgentBoardRow, AgentRunTopology, BoardChanges, BoardLimits,
-            BoardSubagentCounts, ExecutionWave, SessionRunHistoryItem, TokensToday,
-            TopologySubagent, TopologyToolStep,
+    fn runs_module_cards_and_board_modal_node_controls(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton};
+        use spanbay_desktop::core::app::{agent_board_get_impl, agent_session_create_impl};
+        use spanbay_desktop::core::model::agent::board::{
+            BoardCaps, BoardCardGroup, BoardDraft, BoardOrigin, BoardSessionCard, BoardStageDraft,
+            BoardStatus, BoardTaskDraft, BoardTaskStatus,
         };
-        use spanbay_desktop::core::llm::hub::HubUsage;
-        use spanbay_desktop::core::model::agent::{
-            AgentRunKind, AgentRunStatus, AgentRunSummary, FileChange, FileChangeKind,
-            FileChangeStatus, SubagentRole,
-        };
-        use spanbay_desktop::state::is_graph_available;
+        use spanbay_desktop::core::model::agent::{AgentSessionInput, NodeFunction};
+        use spanbay_desktop::core::store;
 
-        use crate::views::chat::{ChatSidebarMode, ChatView};
-        use crate::views::runs::{
-            RunsFilter, RunsHandoff, RunsScope, RunsView, WorkflowMonitorModal, WorkflowTab,
-        };
-
-        let make_run = |id: &str, kind: AgentRunKind, status: AgentRunStatus| AgentRunSummary {
-            run_id: id.to_owned(),
-            session_id: "as_test".to_owned(),
-            kind,
-            parent_run_id: None,
-            parent_call_id: None,
-            status,
-            model_label: "deepseek/reasoner".to_owned(),
-            target: None,
-            iterations: 3,
-            usage: HubUsage {
-                input_tokens: Some(1200),
-                output_tokens: Some(450),
-                ..HubUsage::default()
-            },
-            cost_micro_usd: 1500,
-            started_at_ms: 1_000,
-            finished_at_ms: Some(9_000),
-            last_event_ms: Some(9_000),
-            last_step: None,
-            stop_reason: None,
-            error_kind: None,
-            error: None,
-            last_seq: 0,
-            role: Some(SubagentRole::Fast),
-            status_detail: None,
-            cost_currency: Some("USD".to_owned()),
-            failure: None,
-            cap_inapplicable: None,
-        };
-
-        let direct_topo = AgentRunTopology {
-            title: "Explain SQL error".to_owned(),
-            folder: None,
-            run: make_run("run_direct", AgentRunKind::Main, AgentRunStatus::Completed),
-            awake_ms: 1_200,
-            snapshot_ms: 2_200,
-            waiting_for_slot: false,
-            wait: None,
-            pending_approval: None,
-            pending_changes: BoardChanges::default(),
-            plan_done: 0,
-            plan_total: 0,
-            cost_currency: Some("USD".to_owned()),
-            last_answer: Some("Missing GROUP BY column.".to_owned()),
-            queued_turns: 0,
-            queue_paused: false,
-            waves: Vec::new(),
-            subagent_counts: BoardSubagentCounts::default(),
-            task_graph: Vec::new(),
-            user_prompt: Some("Why does this SQL query fail?".to_owned()),
-            reasoning_preview: None,
-            full_answer: Some("Missing `GROUP BY` column.".to_owned()),
-        };
-
-        let parallel_topo = AgentRunTopology {
-            title: "Refactor gateway auth".to_owned(),
-            folder: Some("/tmp/SpanBay".to_owned()),
-            run: make_run("run_dag", AgentRunKind::Main, AgentRunStatus::Completed),
-            awake_ms: 8_000,
-            snapshot_ms: 9_000,
-            waiting_for_slot: false,
-            wait: None,
-            pending_approval: None,
-            pending_changes: BoardChanges {
-                files: 2,
-                added: 42,
-                removed: 8,
-            },
-            plan_done: 0,
-            plan_total: 0,
-            cost_currency: Some("USD".to_owned()),
-            last_answer: Some("Refactored auth and tests pass.".to_owned()),
-            queued_turns: 0,
-            queue_paused: false,
-            waves: vec![
-                ExecutionWave::ParallelSubagents {
-                    wave_index: 1,
-                    started_ms: Some(2_000),
-                    ended_ms: Some(5_000),
-                    subagents: vec![
-                        TopologySubagent {
-                            run: make_run(
-                                "sub_1",
-                                AgentRunKind::Subagent,
-                                AgentRunStatus::Completed,
-                            ),
-                            parent_call_id: "c_sub_1".to_owned(),
-                            child_session_id: "cs_1".to_owned(),
-                            description: "Audit router.rs".to_owned(),
-                            subagent_kind: "explore".to_owned(),
-                            resumed: false,
-                            awake_ms: 2_800,
-                            pending_approval: None,
-                            last_answer: Some("Checked 429 retry paths.".to_owned()),
-                            brief: Some("Inspect retry_after handling in router.rs".to_owned()),
-                            full_report: Some("## Audit\nChecked 429 retry paths.".to_owned()),
-                            tool_calls: vec![TopologyToolStep {
-                                call_id: "tc_1".to_owned(),
-                                name: "grep".to_owned(),
-                                class: "read".to_owned(),
-                                summary: "retry_after".to_owned(),
-                                status: "ok".to_owned(),
-                                started_ms: Some(2_100),
-                                ended_ms: Some(2_300),
-                                duration_ms: Some(200),
-                                exit_code: None,
-                                parallel_safe: true,
-                                args_preview: Some("{\"pattern\":\"retry_after\"}".to_owned()),
-                                output_preview: Some("router.rs:42: retry_after".to_owned()),
-                                ..TopologyToolStep::default()
-                            }],
-                        },
-                        TopologySubagent {
-                            run: make_run(
-                                "sub_2",
-                                AgentRunKind::Subagent,
-                                AgentRunStatus::Completed,
-                            ),
-                            parent_call_id: "c_sub_2".to_owned(),
-                            child_session_id: "cs_2".to_owned(),
-                            description: "Verify unit tests".to_owned(),
-                            subagent_kind: "explore".to_owned(),
-                            resumed: false,
-                            awake_ms: 2_500,
-                            pending_approval: None,
-                            last_answer: Some("Tests baseline clean.".to_owned()),
-                            brief: None,
-                            full_report: None,
-                            tool_calls: Vec::new(),
-                        },
-                    ],
-                },
-                ExecutionWave::ParallelTools {
-                    wave_index: 2,
-                    started_ms: Some(5_200),
-                    ended_ms: Some(6_100),
-                    tools: vec![
-                        TopologyToolStep {
-                            call_id: "tc_2".to_owned(),
-                            name: "edit_file".to_owned(),
-                            class: "write".to_owned(),
-                            summary: "auth.rs".to_owned(),
-                            status: "ok".to_owned(),
-                            started_ms: Some(5_200),
-                            ended_ms: Some(5_600),
-                            duration_ms: Some(400),
-                            exit_code: None,
-                            parallel_safe: true,
-                            risk: Some("medium".to_owned()),
-                            decision: Some("allow".to_owned()),
-                            file_change_id: Some("fc_1".to_owned()),
-                            file_path: Some("src/auth.rs".to_owned()),
-                            file_added: 12,
-                            file_removed: 3,
-                            ..TopologyToolStep::default()
-                        },
-                        TopologyToolStep {
-                            call_id: "tc_3".to_owned(),
-                            name: "read_file".to_owned(),
-                            class: "read".to_owned(),
-                            summary: "auth_tests.rs".to_owned(),
-                            status: "ok".to_owned(),
-                            started_ms: Some(5_200),
-                            ended_ms: Some(6_100),
-                            duration_ms: Some(900),
-                            exit_code: None,
-                            parallel_safe: true,
-                            ..TopologyToolStep::default()
-                        },
-                    ],
-                },
-            ],
-            subagent_counts: BoardSubagentCounts {
-                total: 2,
-                completed: 2,
-                ..BoardSubagentCounts::default()
-            },
-            task_graph: Vec::new(),
-            user_prompt: Some("Refactor gateway auth middleware".to_owned()),
-            reasoning_preview: Some("Plan parallel audit then edit.".to_owned()),
-            full_answer: Some("## Summary\nRefactored auth and tests pass.".to_owned()),
-        };
-
-        let sample_board = AgentBoard {
-            running: vec![AgentBoardRow {
-                run: parallel_topo.run.clone(),
-                title: "Refactor gateway auth".to_owned(),
-                folder: Some("/tmp/SpanBay".to_owned()),
-                awake_ms: 8_000,
-                waiting_for_slot: false,
-                wait: None,
-                pending_approval: None,
-                plan_done: 1,
-                plan_total: 3,
-                cost_currency: Some("USD".to_owned()),
-                subagents: 2,
-                subagent_counts: parallel_topo.subagent_counts,
-                pending_changes: parallel_topo.pending_changes,
-                last_answer: parallel_topo.last_answer.clone(),
-                approval_timed_out: false,
-                seen: true,
-                review: false,
-            }],
-            needs_you: Vec::new(),
-            done: Vec::new(),
-            limits: BoardLimits {
-                max_concurrent_runs: 3,
-                max_subagents: 3,
-                max_steps: 20,
-                approval_timeout_s: 600,
-            },
-            cost_today: Vec::new(),
-            tokens_today: TokensToday {
-                input: 4_000,
-                output: 1_200,
-            },
-            running_processes: 0,
-            active_subagents: 1,
-        };
-
-        let sample_history = vec![
-            SessionRunHistoryItem {
-                run: parallel_topo.run.clone(),
-                title: parallel_topo.title.clone(),
-                awake_ms: 8_000,
-                cost_currency: Some("USD".to_owned()),
-                prompt_preview: Some("Refactor gateway auth middleware".to_owned()),
-                tool_count: 3,
-                subagent_count: 2,
-                has_parallel: true,
-                has_task_graph: false,
-                pending_changes: parallel_topo.pending_changes,
-            },
-            SessionRunHistoryItem {
-                run: direct_topo.run.clone(),
-                title: direct_topo.title.clone(),
-                awake_ms: 1_200,
-                cost_currency: Some("USD".to_owned()),
-                prompt_preview: Some("Why does this SQL query fail?".to_owned()),
-                tool_count: 0,
-                subagent_count: 0,
-                has_parallel: false,
-                has_task_graph: false,
-                pending_changes: BoardChanges::default(),
-            },
-        ];
+        use crate::views::runs::{RunsHandoff, RunsView, WorkflowMonitorModal};
 
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
@@ -3806,269 +3542,442 @@ mod gpui_integration {
             apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
-        // 0. Standalone full-width RunsView (NavModule::Runs): filters, scopes, Stop All confirm, handoff.
-        let (runs_view, runs_visual) = cx.add_window_view(RunsView::new);
-        runs_visual.run_until_parked();
+        // 1. Runs module: one card per chat in four groups; a click asks for the board modal.
+        let card = |sid: &str, status: BoardStatus, updated: i64| BoardSessionCard {
+            session_id: sid.to_owned(),
+            session_title: format!("Chat {sid}"),
+            board_id: format!("b-{sid}"),
+            board_title: "Fix".to_owned(),
+            status,
+            group: status.card_group(),
+            done: 1,
+            total: 3,
+            stage_count: 2,
+            current_stage_ord: Some(0),
+            current_stage_title: Some("Investigate".to_owned()),
+            updated_at_ms: updated,
+            stages: vec![
+                vec![BoardTaskStatus::Done],
+                vec![BoardTaskStatus::Running, BoardTaskStatus::Pending],
+            ],
+            workspace_dir: Some("~/me/SpanBay".to_owned()),
+            running: 1,
+            concurrency: 3,
+            waiting: 1,
+        };
+        let (runs, runs_visual) = cx.add_window_view(RunsView::new);
+        // Let the initial (empty) card load land first so it cannot replace the sample cards.
+        for _ in 0..300 {
+            runs_visual.run_until_parked();
+            if runs_visual.read(|cx| runs.read(cx).cards_task.is_none()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         runs_visual.update(|window, cx| {
-            runs_view.update(cx, |v, cx| {
-                v.board = Some(sample_board.clone());
-                v.all_history = sample_history.clone();
+            runs.update(cx, |v, cx| {
+                v.boards.set_cards(vec![
+                    card("run", BoardStatus::Running, 3),
+                    card("err", BoardStatus::Error, 2),
+                    card("int", BoardStatus::Interrupted, 1),
+                ]);
                 cx.notify();
             });
-            for filter in [
-                RunsFilter::All,
-                RunsFilter::Waiting,
-                RunsFilter::Running,
-                RunsFilter::Failed,
-                RunsFilter::Done,
-            ] {
-                runs_view.update(cx, |v, cx| v.set_filter(filter, cx));
-                window.refresh();
-            }
-            runs_view.update(cx, |v, cx| {
-                v.set_filter(RunsFilter::All, cx);
-                v.set_scope(RunsScope::AllHistory, cx);
-            });
             window.refresh();
-            runs_view.update(cx, |v, cx| {
-                v.open_workflow_modal("as_test".into(), Some("run_dag".into()), None, cx);
-            });
+            window.draw(cx).clear(cx);
+            let groups: Vec<(BoardCardGroup, usize)> = runs
+                .read(cx)
+                .boards
+                .card_groups()
+                .iter()
+                .map(|g| (g.group, g.cards.len()))
+                .collect();
+            assert_eq!(
+                groups,
+                [
+                    (BoardCardGroup::Running, 1),
+                    (BoardCardGroup::Attention, 1),
+                    (BoardCardGroup::Paused, 1),
+                    (BoardCardGroup::Done, 0),
+                ]
+            );
+        });
+        for sid in ["run", "err", "int"] {
+            assert!(
+                test_bounds(runs_visual, &format!("runs-card-{sid}")).is_some(),
+                "card {sid} is drawn"
+            );
+        }
+        let center = test_bounds(runs_visual, "runs-card-err")
+            .expect("err card")
+            .center();
+        runs_visual.simulate_click(center, Modifiers::none());
+        runs_visual.update(|_, cx| {
             assert!(matches!(
-                runs_view.read(cx).take_pending_handoff(),
-                Some(RunsHandoff::OpenWorkflowModal { .. })
+                runs.read(cx).take_pending_handoff(),
+                Some(RunsHandoff::OpenBoardModal { session_id, title })
+                    if session_id == "err" && title == "Chat err"
             ));
         });
 
-        // 1. Shared 90% viewport WorkflowMonitorModal: direct answer -> auto Steps, Graph unavailable.
-        let (modal, visual) = cx.add_window_view(WorkflowMonitorModal::new);
-        visual.run_until_parked();
+        // 2. Board modal over a stored board: stages, a node card, and the skip control.
+        let session =
+            agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+        let node = |key: &str, deps: &[&str]| BoardTaskDraft {
+            key: key.to_owned(),
+            title: format!("Do {key}"),
+            brief: String::new(),
+            function: NodeFunction::Implementer,
+            model_role: None,
+            kind: None,
+            depends_on: deps.iter().map(|d| (*d).to_owned()).collect(),
+            writes: Vec::new(),
+        };
+        let draft = BoardDraft {
+            title: "Fix the gateway".to_owned(),
+            goal: String::new(),
+            origin: BoardOrigin::Auto,
+            stages: vec![BoardStageDraft {
+                title: "Implement".to_owned(),
+                tasks: vec![node("a", &[]), node("b", &["a"])],
+            }],
+        };
+        let caps = BoardCaps {
+            stages: 10,
+            nodes: 50,
+        };
+        let sid = session.id.clone();
+        let board = rt
+            .state()
+            .db()
+            .write(|tx| {
+                let board = store::agent::replace_board(tx, &sid, &draft, caps, 1)?;
+                store::agent::set_board_status(tx, &sid, BoardStatus::Paused, 2)?;
+                Ok::<_, store::StorageError>(board)
+            })
+            .expect("board");
+        let task_a = board.stages[0].tasks[0].id.clone();
 
-        visual.update(|window, cx| {
+        let (modal, visual) = cx.add_window_view(WorkflowMonitorModal::new);
+        visual.update(|_, cx| {
             modal.update(cx, |m, cx| {
-                m.open = true;
-                m.session_id = "as_test".to_owned();
-                m.run_id = Some("run_direct".to_owned());
-                m.topology = Some(direct_topo.clone());
-                m.session_history = sample_history.clone();
-                assert!(!is_graph_available(&direct_topo));
-                assert_eq!(m.effective_tab(&direct_topo), (WorkflowTab::Steps, true));
-                cx.notify();
+                m.open_for_session(session.id.clone(), "Gateway chat".to_owned(), cx)
             });
+        });
+        for _ in 0..300 {
+            visual.run_until_parked();
+            if visual.read(|cx| modal.read(cx).boards.open_board().is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        visual.update(|window, cx| {
+            let stage_id = modal
+                .read(cx)
+                .boards
+                .open_board()
+                .expect("board loaded")
+                .board
+                .stages[0]
+                .id
+                .clone();
+            modal.update(cx, |m, cx| m.toggle_stage(&stage_id, cx));
             window.refresh();
             window.draw(cx).clear(cx);
         });
-
-        // 2. Parallel fan-out run -> auto Graph, expand Parallel Group, inspect all key archetypes,
-        //    switch to Timeline & Changes tabs, verify layered Esc dismissal.
+        let node_center = test_bounds(visual, &format!("wf-node-{task_a}"))
+            .expect("node card")
+            .center();
+        visual.simulate_click(node_center, Modifiers::none());
         visual.update(|window, cx| {
-            modal.update(cx, |m, cx| {
-                m.run_id = Some("run_dag".to_owned());
-                m.topology = Some(parallel_topo.clone());
-                m.changes = vec![FileChange {
-                    id: "fc_1".to_owned(),
-                    session_id: "as_test".to_owned(),
-                    run_id: "run_dag".to_owned(),
-                    call_id: "tc_2".to_owned(),
-                    folder: Some("/tmp/SpanBay".to_owned()),
-                    path: "src/auth.rs".to_owned(),
-                    kind: FileChangeKind::Edit,
-                    before_sha256: None,
-                    after_sha256: None,
-                    added: 12,
-                    removed: 3,
-                    status: FileChangeStatus::Pending,
-                    created_at_ms: 5_600,
-                }];
-                m.selected_change_id = Some("fc_1".to_owned());
-                m.selected_change_diff = Some((
-                    "fc_1".to_owned(),
-                    "@@ -1,2 +1,3 @@\n fn auth() {}\n+fn verify() {}\n".to_owned(),
-                    false,
-                ));
-                assert!(is_graph_available(&parallel_topo));
-                assert_eq!(m.effective_tab(&parallel_topo), (WorkflowTab::Graph, true));
-                m.toggle_group("grp-tools-run_dag-2".to_owned(), cx);
-                m.select_node(Some("sub:sub_1".to_owned()), cx);
-                m.set_zoom(0.75, cx);
-                cx.notify();
-            });
+            assert_eq!(
+                modal
+                    .read(cx)
+                    .boards
+                    .open_board()
+                    .and_then(|o| o.selected_task_id.as_deref()),
+                Some(task_a.as_str())
+            );
             window.refresh();
             window.draw(cx).clear(cx);
-
-            // Inspect Tool Step, Parallel Group, Main Start, and Main Summary archetypes cleanly.
-            for nid in [
-                "tool:tc_2",
-                "grp-tools-run_dag-2",
-                "main-start-run_dag",
-                "main-end-run_dag",
-            ] {
-                modal.update(cx, |m, cx| m.select_node(Some(nid.to_owned()), cx));
-                window.refresh();
-                window.draw(cx).clear(cx);
+        });
+        let skip = test_bounds(visual, "wf-node-skip")
+            .expect("skip control")
+            .center();
+        visual.simulate_mouse_down(skip, MouseButton::Left, Modifiers::none());
+        visual.simulate_mouse_up(skip, MouseButton::Left, Modifiers::none());
+        let skipped = |rt: &DesktopRuntime| {
+            agent_board_get_impl(rt.state(), &session.id)
+                .expect("read")
+                .expect("board")
+        };
+        for _ in 0..300 {
+            visual.run_until_parked();
+            if skipped(&rt).board.stages[0].tasks[0].status == BoardTaskStatus::Skipped {
+                break;
             }
-
-            modal.update(cx, |m, cx| {
-                m.select_node(Some("sub:sub_1".to_owned()), cx);
-                m.set_tab("run_dag".to_owned(), WorkflowTab::Timeline, cx);
-                assert_eq!(
-                    m.effective_tab(&parallel_topo),
-                    (WorkflowTab::Timeline, false)
-                );
-                assert_eq!(m.selected_node_id.as_deref(), Some("sub:sub_1"));
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
-
-            // Switch to full-width 2-pane Changes Diff tab & verify layered Esc dismissal.
-            modal.update(cx, |m, cx| {
-                m.set_tab("run_dag".to_owned(), WorkflowTab::Changes, cx);
-                m.open_text_dialog("grep".to_owned(), "full tool output".to_owned(), cx);
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
-            assert!(modal.update(cx, |m, cx| m.dismiss_inner_or_close(cx)));
-            assert!(modal.read(cx).full_output_dialog.is_none());
-            assert!(modal.read(cx).is_open());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let stored = skipped(&rt);
+        assert_eq!(
+            stored.board.stages[0].tasks[0].status,
+            BoardTaskStatus::Skipped,
+            "the skip control skips that node"
+        );
+        assert_eq!(
+            stored.board.stages[0].tasks[1].status,
+            BoardTaskStatus::Pending
+        );
+        visual.update(|_, cx| {
             assert!(modal.update(cx, |m, cx| m.dismiss_inner_or_close(cx)));
             assert!(!modal.read(cx).is_open());
         });
 
-        // 3. Phase 2: Structured Task Graph renders node recovery UI inside WorkflowMonitorModal
-        //    and Plan approval gate with embedded Task Graph preview inside ChatView.
-        let planned_tasks = vec![
-            spanbay_desktop::core::model::agent::AgentTodoItem {
-                id: "n1".to_owned(),
-                content: "Audit router".to_owned(),
-                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Completed,
-                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Explore),
-                role: Some(SubagentRole::Fast),
-                group: Some("Audit".to_owned()),
-                summary: Some("Router inspected".to_owned()),
-                ..Default::default()
-            },
-            spanbay_desktop::core::model::agent::AgentTodoItem {
-                id: "n2".to_owned(),
-                content: "Audit store".to_owned(),
-                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Completed,
-                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Explore),
-                role: Some(SubagentRole::Fast),
-                group: Some("Audit".to_owned()),
-                ..Default::default()
-            },
-            spanbay_desktop::core::model::agent::AgentTodoItem {
-                id: "n3".to_owned(),
-                content: "Implement fix".to_owned(),
-                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Failed,
-                depends_on: vec!["n1".to_owned(), "n2".to_owned()],
-                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Implement),
-                attempt: 1,
-                error: Some("borrow check failed".to_owned()),
-                ..Default::default()
-            },
-            spanbay_desktop::core::model::agent::AgentTodoItem {
-                id: "n4".to_owned(),
-                content: "Run tests".to_owned(),
-                status: spanbay_desktop::core::model::agent::AgentTodoStatus::Blocked,
-                depends_on: vec!["n3".to_owned()],
-                kind: Some(spanbay_desktop::core::model::agent::TaskNodeKind::Verify),
-                ..Default::default()
-            },
-        ];
+        rt.shutdown_blocking();
+    }
 
-        let mut task_graph_topo = direct_topo.clone();
-        task_graph_topo.run.run_id = "run_tg".to_owned();
-        task_graph_topo.pending_changes = BoardChanges {
-            files: 1,
-            added: 12,
-            removed: 2,
+    /// A `has_board` read that started before a board event and returns late (with the old
+    /// "no board") must not disable the header button the event enabled.
+    #[gpui_kit::test]
+    fn a_late_has_board_read_cannot_undo_a_board_event(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::agent::dto::{BoardEvent, BoardEventKind};
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::board::{
+            BoardCaps, BoardDraft, BoardOrigin, BoardStageDraft, BoardTaskDraft,
         };
-        task_graph_topo.task_graph = planned_tasks.clone();
+        use spanbay_desktop::core::model::agent::{AgentSessionInput, NodeFunction};
+        use spanbay_desktop::core::store;
 
-        visual.update(|window, cx| {
-            modal.update(cx, |m, cx| {
-                m.open = true;
-                m.run_id = Some("run_tg".to_owned());
-                m.topology = Some(task_graph_topo.clone());
-                assert!(is_graph_available(&task_graph_topo));
-                assert_eq!(
-                    m.effective_tab(&task_graph_topo),
-                    (WorkflowTab::Graph, true)
-                );
-                m.select_node(Some("task:n3".to_owned()), cx);
-                cx.notify();
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
+        use crate::views::chat::ChatView;
 
-            // Exercise unified Process Graph layout switching (TB, Serpentine wrap, Swimlanes,
-            // hybrid manual pinning & reset).
-            modal.update(cx, |m, cx| {
-                m.set_layout_direction(spanbay_desktop::state::LayoutDirection::TopToBottom, cx);
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
-
-            modal.update(cx, |m, cx| {
-                m.set_layout_direction(
-                    spanbay_desktop::state::LayoutDirection::Serpentine { max_per_row: 3 },
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.session_id = "s-late".into();
+                v.load_has_board(cx);
+                v.on_board_events(
+                    &[BoardEvent {
+                        session_id: "s-late".into(),
+                        board_id: "b-1".into(),
+                        kind: BoardEventKind::Replaced,
+                    }],
                     cx,
                 );
             });
-            window.refresh();
-            window.draw(cx).clear(cx);
-
-            modal.update(cx, |m, cx| {
-                m.toggle_swimlanes(cx);
-                assert!(m.layout_policy.swimlanes);
-                m.pinned_positions
-                    .insert("task:n3".to_owned(), (420.0, 160.0));
-                cx.notify();
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
-
-            modal.update(cx, |m, cx| {
-                m.toggle_alignment(cx);
-                m.reset_pinned_layout(cx);
-                assert!(m.pinned_positions.is_empty());
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
         });
+        for _ in 0..30 {
+            visual.run_until_parked();
+            assert!(visual.read(|cx| view.read(cx).has_board));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
 
-        let (chat, chat_visual) = cx.add_window_view(ChatView::new);
-        chat_visual.run_until_parked();
-        chat_visual.update(|window, cx| {
-            // Render Plan approval gate with embedded Task Graph preview & switch to Markdown.
-            chat.update(cx, |v, cx| {
-                v.sidebar_mode = ChatSidebarMode::Time;
-                v.thread.open_gates.push((
-                    "run_plan".to_owned(),
-                    spanbay_desktop::core::model::agent::HumanGateDto {
-                        id: "gate_plan_1".to_owned(),
-                        run_id: "run_plan".to_owned(),
-                        call_id: "tc_plan_1".to_owned(),
-                        kind: spanbay_desktop::core::model::agent::HumanGateKind::Plan,
-                        created_at_ms: 5_000,
-                        body: spanbay_desktop::core::model::agent::HumanGateBody::Plan {
-                            markdown: "1. Audit\n2. Fix\n3. Verify".to_owned(),
-                            title: Some("Auth Task Graph".to_owned()),
-                            steps: 4,
-                            tasks: planned_tasks.clone(),
-                        },
+        // A read for a chat that has a board, overtaken by switching to a new (empty) chat, must
+        // not light the new chat's button.
+        let session =
+            agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+        let draft = BoardDraft {
+            title: "Fix".to_owned(),
+            goal: String::new(),
+            origin: BoardOrigin::Auto,
+            stages: vec![BoardStageDraft {
+                title: "Do".to_owned(),
+                tasks: vec![BoardTaskDraft {
+                    key: "a".to_owned(),
+                    title: "Do a".to_owned(),
+                    brief: String::new(),
+                    function: NodeFunction::Implementer,
+                    model_role: None,
+                    kind: None,
+                    depends_on: Vec::new(),
+                    writes: Vec::new(),
+                }],
+            }],
+        };
+        let sid = session.id.clone();
+        rt.state()
+            .db()
+            .write(|tx| {
+                store::agent::replace_board(
+                    tx,
+                    &sid,
+                    &draft,
+                    BoardCaps {
+                        stages: 10,
+                        nodes: 50,
                     },
-                ));
+                    1,
+                )
+            })
+            .expect("board");
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.session_id = session.id.clone();
+                v.load_has_board(cx);
+                v.thread.session_id = String::new();
+                v.load_has_board(cx);
+            });
+        });
+        for _ in 0..30 {
+            visual.run_until_parked();
+            assert!(!visual.read(|cx| view.read(cx).has_board));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        rt.shutdown_blocking();
+    }
+
+    /// The run board's replace and change confirm cards answer their question gate in the core:
+    /// confirm and treat-as-change on replace cards, keep on the change card.
+    #[gpui_kit::test]
+    fn board_confirm_cards_answer_their_gates(cx: &mut TestAppContext) {
+        use gpui_kit::Modifiers;
+        use spanbay_desktop::core::agent::gate::{GateAnswer, GateKind, GatePayload, GateRequest};
+        use spanbay_desktop::core::model::agent::board::{BoardGate, BoardGateNode};
+        use spanbay_desktop::core::model::agent::{
+            AgentQuestionAnswer, HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
+        };
+
+        use crate::views::chat::ChatView;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        // No stored session on purpose: with none, the chat never auto-opens one and resets the
+        // gates under the test; answering a gate does not look the session up.
+        let session_id = "s-board-gate".to_owned();
+        let gate = |id: &str, board: BoardGate| HumanGateDto {
+            id: id.to_owned(),
+            run_id: "r-board".to_owned(),
+            call_id: id.to_owned(),
+            kind: HumanGateKind::Question,
+            created_at_ms: 1_000,
+            body: HumanGateBody::Question {
+                question: "Replace the board?".to_owned(),
+                options: ["Confirm", "Keep", "As a change"]
+                    .into_iter()
+                    .map(|label| QuestionOption {
+                        label: label.to_owned(),
+                        detail: None,
+                    })
+                    .collect(),
+                multi: false,
+                board: Some(board),
+            },
+        };
+        let replace = gate("c-replace", BoardGate::Replace { done: 2, total: 5 });
+        let replace_as_change = gate("c-replace-2", BoardGate::Replace { done: 2, total: 5 });
+        let change = gate(
+            "c-change",
+            BoardGate::Change {
+                kept_done_stages: 1,
+                added: vec![BoardGateNode {
+                    stage: 3,
+                    title: "Regress the 429 mock".to_owned(),
+                }],
+                edited: vec!["Cap the backoff".to_owned()],
+                rework: vec![],
+                dropped: vec!["Summarise changes".to_owned()],
+            },
+        );
+        let mut tickets: Vec<_> = [&replace, &replace_as_change, &change]
+            .into_iter()
+            .map(|dto| {
+                rt.state()
+                    .agent
+                    .gates
+                    .open(GateRequest {
+                        gate_id: dto.id.clone(),
+                        run_id: dto.run_id.clone(),
+                        session_id: session_id.clone(),
+                        kind: GateKind::Question,
+                        payload: GatePayload::Question(dto.clone()),
+                        opened_ms: 1_000,
+                    })
+                    .expect("gate opens")
+            })
+            .collect();
+
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.thread.session_id = session_id.clone();
+                v.thread.open_gates = vec![
+                    ("r-board".to_owned(), replace.clone()),
+                    ("r-board".to_owned(), replace_as_change.clone()),
+                    ("r-board".to_owned(), change.clone()),
+                ];
                 cx.notify();
             });
             window.refresh();
             window.draw(cx).clear(cx);
-
-            chat.update(cx, |v, cx| {
-                v.set_plan_gate_markdown("gate_plan_1".to_owned(), true, cx);
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
         });
+
+        assert!(
+            test_bounds(visual, "board-gate-change-c-change").is_none(),
+            "only the replace card offers treat-as-change"
+        );
+        let mut answer = |key: &str, call_id: &str| {
+            let at = test_bounds(visual, key).expect("gate button").center();
+            visual.simulate_click(at, Modifiers::none());
+            // Generous: under a full parallel test run the blocking answer can take seconds.
+            for _ in 0..1_000 {
+                visual.run_until_parked();
+                let gone = visual.read(|cx| {
+                    !view
+                        .read(cx)
+                        .thread
+                        .open_gates
+                        .iter()
+                        .any(|(_, g)| g.call_id == call_id)
+                });
+                if gone {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(
+                rt.state()
+                    .agent
+                    .gates
+                    .begin_answer("r-board", call_id)
+                    .is_none(),
+                "{call_id} was answered in the core"
+            );
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        };
+        answer("board-gate-confirm-c-replace", "c-replace");
+        answer("board-gate-change-c-replace-2", "c-replace-2");
+        answer("board-gate-keep-c-change", "c-change");
+        assert!(visual.read(|cx| view.read(cx).thread.open_gates.is_empty()));
+        // Replace = option 1, treat as a change = option 3, keep = option 2; never "Other" or skip.
+        for (ticket, choice) in tickets.iter_mut().zip([1u8, 3, 2]) {
+            assert_eq!(
+                ticket.try_answer(),
+                Some(GateAnswer::Question(AgentQuestionAnswer {
+                    choices: vec![choice],
+                    other: None,
+                    skipped: false,
+                }))
+            );
+        }
 
         rt.shutdown_blocking();
     }
@@ -4687,13 +4596,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: Some("test-model".to_owned()),
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: 1,
                     },
@@ -4720,13 +4626,10 @@ mod gpui_integration {
                         attachments: Vec::new(),
                         model: None,
                         usage: None,
-                        parent_id: None,
-                        branch_index: 0,
                         partial: false,
                         cost_micro_usd: 0,
                         cost_currency: None,
                         meta: Default::default(),
-                        branch_siblings: Vec::new(),
                         error: None,
                         created_at_ms: 2,
                     },
@@ -4880,6 +4783,7 @@ mod gpui_integration {
                         parts: vec![HubPart::text("initial queued prompt")],
                         skills: Vec::new(),
                         contexts: Vec::new(),
+                        board_mode: Default::default(),
                     },
                 )
             })
@@ -5112,13 +5016,10 @@ mod gpui_integration {
             attachments: Vec::new(),
             model: Some("deepseek/deepseek-v4-pro".to_owned()),
             usage: None,
-            parent_id: None,
-            branch_index: 0,
             partial: false,
             cost_micro_usd: 0,
             cost_currency: Some("USD".to_owned()),
             meta: Default::default(),
-            branch_siblings: Vec::new(),
             error: None,
             created_at_ms: seq * 1_000,
         };
@@ -5409,252 +5310,6 @@ mod gpui_integration {
                 notice.reason.as_deref(),
                 Some("Only run router unit tests first")
             );
-        });
-
-        rt.shutdown_blocking();
-    }
-
-    #[gpui_kit::test]
-    fn execution_graph_node_click_and_drag_discrimination(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::agent::dto::{
-            AgentRunTopology, BoardChanges, BoardSubagentCounts, ExecutionWave, TopologySubagent,
-        };
-        use spanbay_desktop::core::llm::hub::HubUsage;
-        use spanbay_desktop::core::model::agent::{
-            AgentRunKind, AgentRunStatus, AgentRunSummary, SubagentRole,
-        };
-
-        use crate::views::runs::graph::build_modal_graph_layout;
-        use crate::views::runs::{WorkflowMonitorModal, WorkflowTab};
-        use gpui_kit::{Modifiers, MouseButton, point, px};
-
-        cx.background_executor.allow_parking();
-        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-        let settings = settings_get_impl(rt.state());
-
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-        });
-
-        let make_run = |id: &str, kind: AgentRunKind, status: AgentRunStatus| AgentRunSummary {
-            run_id: id.to_owned(),
-            session_id: "as_drag".to_owned(),
-            kind,
-            parent_run_id: None,
-            parent_call_id: None,
-            status,
-            model_label: "deepseek/reasoner".to_owned(),
-            target: None,
-            iterations: 2,
-            usage: HubUsage::default(),
-            cost_micro_usd: 0,
-            started_at_ms: 1_000,
-            finished_at_ms: Some(5_000),
-            last_event_ms: Some(5_000),
-            last_step: None,
-            stop_reason: None,
-            error_kind: None,
-            error: None,
-            last_seq: 0,
-            role: Some(SubagentRole::Fast),
-            status_detail: None,
-            cost_currency: Some("USD".to_owned()),
-            failure: None,
-            cap_inapplicable: None,
-        };
-
-        let topo = AgentRunTopology {
-            title: "Drag test run".to_owned(),
-            folder: None,
-            run: make_run("run_drag", AgentRunKind::Main, AgentRunStatus::Completed),
-            awake_ms: 4_000,
-            snapshot_ms: 5_000,
-            waiting_for_slot: false,
-            wait: None,
-            pending_approval: None,
-            pending_changes: BoardChanges::default(),
-            plan_done: 0,
-            plan_total: 0,
-            cost_currency: Some("USD".to_owned()),
-            last_answer: Some("Done.".to_owned()),
-            queued_turns: 0,
-            queue_paused: false,
-            waves: vec![ExecutionWave::ParallelSubagents {
-                wave_index: 1,
-                started_ms: Some(1_500),
-                ended_ms: Some(4_500),
-                subagents: vec![
-                    TopologySubagent {
-                        run: make_run("sub_a", AgentRunKind::Subagent, AgentRunStatus::Completed),
-                        parent_call_id: "c_a".to_owned(),
-                        child_session_id: "cs_a".to_owned(),
-                        description: "Explore A".to_owned(),
-                        subagent_kind: "explore".to_owned(),
-                        resumed: false,
-                        awake_ms: 2_000,
-                        pending_approval: None,
-                        last_answer: Some("A done".to_owned()),
-                        brief: None,
-                        full_report: None,
-                        tool_calls: Vec::new(),
-                    },
-                    TopologySubagent {
-                        run: make_run("sub_b", AgentRunKind::Subagent, AgentRunStatus::Completed),
-                        parent_call_id: "c_b".to_owned(),
-                        child_session_id: "cs_b".to_owned(),
-                        description: "Explore B".to_owned(),
-                        subagent_kind: "explore".to_owned(),
-                        resumed: false,
-                        awake_ms: 2_000,
-                        pending_approval: None,
-                        last_answer: Some("B done".to_owned()),
-                        brief: None,
-                        full_report: None,
-                        tool_calls: Vec::new(),
-                    },
-                ],
-            }],
-            subagent_counts: BoardSubagentCounts {
-                total: 2,
-                completed: 2,
-                ..BoardSubagentCounts::default()
-            },
-            task_graph: Vec::new(),
-            user_prompt: Some("Test drag".to_owned()),
-            reasoning_preview: None,
-            full_answer: Some("Done.".to_owned()),
-        };
-
-        let (modal, visual) = cx.add_window_view(WorkflowMonitorModal::new);
-        visual.run_until_parked();
-
-        let initial_sub_a_pos = visual.update(|window, cx| {
-            modal.update(cx, |m, cx| {
-                m.open = true;
-                m.session_id = "as_drag".to_owned();
-                m.run_id = Some("run_drag".to_owned());
-                m.topology = Some(topo.clone());
-                m.selected_node_id = None;
-                m.user_cleared_selection = true;
-                assert_eq!(m.effective_tab(&topo), (WorkflowTab::Graph, true));
-                cx.notify();
-            });
-            window.refresh();
-            window.draw(cx).clear(cx);
-
-            let layout = build_modal_graph_layout(modal.read(cx), &topo, cx);
-            let node_a = layout
-                .nodes
-                .iter()
-                .find(|n| n.node.id == "sub:sub_a")
-                .expect("sub:sub_a node in graph");
-            (node_a.x, node_a.y)
-        });
-
-        // 1. Plain click (mouse down + up without moving) on `sub:sub_a`:
-        //    selects node & opens inspector, then moving mouse with no button pressed
-        //    must NOT move or pin the node.
-        let sub_a_center = test_bounds(visual, "wf-gnode-sub:sub_a")
-            .expect("wf-gnode-sub:sub_a bounds")
-            .center();
-        visual.simulate_mouse_down(sub_a_center, MouseButton::Left, Modifiers::none());
-        visual.simulate_mouse_up(sub_a_center, MouseButton::Left, Modifiers::none());
-
-        visual.update(|window, cx| {
-            let m = modal.read(cx);
-            assert_eq!(m.selected_node_id.as_deref(), Some("sub:sub_a"));
-            assert!(
-                m.drag_state.is_none(),
-                "drag_state must be cleared on mouse_up"
-            );
-            assert!(m.pinned_positions.is_empty());
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-
-        visual.simulate_mouse_move(
-            sub_a_center + point(px(72.0), px(48.0)),
-            None,
-            Modifiers::none(),
-        );
-        visual.update(|window, cx| {
-            let m = modal.read(cx);
-            assert!(
-                m.pinned_positions.is_empty(),
-                "unpressed mouse move after click must not reposition the node"
-            );
-            assert!(m.drag_state.is_none());
-            let layout = build_modal_graph_layout(m, &topo, cx);
-            let node_a = layout
-                .nodes
-                .iter()
-                .find(|n| n.node.id == "sub:sub_a")
-                .expect("sub:sub_a node in graph");
-            assert_eq!((node_a.x, node_a.y), initial_sub_a_pos);
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-
-        // 2. Active drag (mouse down + move > 4px threshold + mouse up) on `sub:sub_b`:
-        //    moves `sub:sub_b` and keeps selection on `sub:sub_a` unchanged.
-        let initial_sub_b_pos = visual.update(|_window, cx| {
-            let layout = build_modal_graph_layout(modal.read(cx), &topo, cx);
-            let node_b = layout
-                .nodes
-                .iter()
-                .find(|n| n.node.id == "sub:sub_b")
-                .expect("sub:sub_b node in graph");
-            (node_b.x, node_b.y)
-        });
-        let sub_b_center = test_bounds(visual, "wf-gnode-sub:sub_b")
-            .expect("wf-gnode-sub:sub_b bounds")
-            .center();
-        let drag_target = sub_b_center + point(px(56.0), px(36.0));
-
-        visual.simulate_mouse_down(sub_b_center, MouseButton::Left, Modifiers::none());
-        visual.simulate_mouse_move(drag_target, MouseButton::Left, Modifiers::none());
-        visual.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        visual.simulate_mouse_up(drag_target, MouseButton::Left, Modifiers::none());
-
-        let pinned_sub_b = visual.update(|window, cx| {
-            let m = modal.read(cx);
-            assert!(
-                m.drag_state.is_none(),
-                "drag_state must be cleared after drag mouse_up"
-            );
-            assert_eq!(
-                m.selected_node_id.as_deref(),
-                Some("sub:sub_a"),
-                "dragging sub:sub_b must not change node selection"
-            );
-            let pinned = *m
-                .pinned_positions
-                .get("sub:sub_b")
-                .expect("sub:sub_b must be pinned at dragged position");
-            assert_ne!(pinned, initial_sub_b_pos);
-            window.refresh();
-            window.draw(cx).clear(cx);
-            pinned
-        });
-
-        // Moving the mouse with no button after drag release must not move `sub:sub_b` further.
-        visual.simulate_mouse_move(
-            drag_target + point(px(64.0), px(40.0)),
-            None,
-            Modifiers::none(),
-        );
-        visual.read(|cx| {
-            let m = modal.read(cx);
-            assert_eq!(
-                m.pinned_positions.get("sub:sub_b").copied(),
-                Some(pinned_sub_b)
-            );
-            assert_eq!(m.selected_node_id.as_deref(), Some("sub:sub_a"));
         });
 
         rt.shutdown_blocking();
@@ -7272,8 +6927,6 @@ mod gpui_integration {
             model: None,
             error: None,
             run_id: None,
-            parent_id: None,
-            branch_index: 0,
             partial: false,
             cost_micro_usd: 0,
             cost_currency: None,
@@ -7285,7 +6938,6 @@ mod gpui_integration {
                 }],
                 ..Default::default()
             },
-            branch_siblings: Vec::new(),
             attachments: Vec::new(),
             created_at_ms: 1,
         };
@@ -7461,6 +7113,7 @@ mod gpui_integration {
             seed_parts,
             Vec::new(),
             &seed_contexts,
+            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
         ));
         // Fill the remaining queue slots so enqueueing another turn fails with queue-full.
         for i in 1..MAX_QUEUED_TURNS {
@@ -7470,6 +7123,7 @@ mod gpui_integration {
                 vec![HubPart::text(format!("filler {i}"))],
                 Vec::new(),
                 &[],
+                spanbay_desktop::core::model::agent::board::BoardMode::Auto,
             ));
         }
         cx.update(|cx| {
@@ -7601,6 +7255,7 @@ mod gpui_integration {
             vec![HubPart::text("refill")],
             Vec::new(),
             &[],
+            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
         ));
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
@@ -7667,7 +7322,7 @@ mod gpui_integration {
                             title: Some("Plan".into()),
                             markdown: "step 1".into(),
                             steps: 1,
-                            tasks: Vec::new(),
+                            board: None,
                         },
                     },
                 )];
@@ -8343,6 +7998,7 @@ mod gpui_integration {
             vec![HubPart::text("queued turn 1")],
             Vec::new(),
             &[],
+            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
         ));
         let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
             rt.state(),
@@ -8350,6 +8006,7 @@ mod gpui_integration {
             vec![HubPart::text("queued turn 2")],
             Vec::new(),
             &[],
+            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
         ));
 
         cx.update(|cx| {
@@ -8552,6 +8209,7 @@ mod gpui_integration {
                 vec![HubPart::text("queued turn 3")],
                 Vec::new(),
                 &[],
+                spanbay_desktop::core::model::agent::board::BoardMode::Auto,
             ))
             .expect("seed q3");
         visual.update(|window, cx| {
@@ -8620,6 +8278,7 @@ mod gpui_integration {
                 vec![HubPart::text("queued one")],
                 Vec::new(),
                 &[],
+                spanbay_desktop::core::model::agent::board::BoardMode::Auto,
             )
             .await
             .expect("seed q1");
@@ -8629,6 +8288,7 @@ mod gpui_integration {
                 vec![HubPart::text("queued two")],
                 Vec::new(),
                 &[],
+                spanbay_desktop::core::model::agent::board::BoardMode::Auto,
             )
             .await
             .expect("seed q2")
@@ -8802,6 +8462,7 @@ mod gpui_integration {
                 vec![HubPart::text("@POST /refunds recheck 429")],
                 Vec::new(),
                 std::slice::from_ref(&expected_ref),
+                spanbay_desktop::core::model::agent::board::BoardMode::Auto,
             ))
             .expect("seed queued turn");
         let q_id = seeded_q[0].id.clone();
@@ -10338,6 +9999,7 @@ mod gpui_integration {
                                 },
                             ],
                             multi: false,
+                            board: None,
                         },
                     },
                 )];
@@ -10392,7 +10054,7 @@ mod gpui_integration {
                             markdown: "1. Do step".into(),
                             title: Some("Plan".into()),
                             steps: 1,
-                            tasks: Vec::new(),
+                            board: None,
                         },
                     },
                 )];
@@ -10528,7 +10190,9 @@ mod gpui_integration {
         draw(visual);
         assert!(visual.read(|cx| chat.read(cx).active_modal.is_none()));
 
-        // ⇧⌘A opens workflow modal in Chat; Esc closes it; in Requests ⇧⌘A does not open it.
+        // ⇧⌘A opens the board modal in Chat once the chat has a board; Esc closes it; in Requests
+        // ⇧⌘A does not open it.
+        visual.update(|_, cx| chat.update(cx, |c, _| c.has_board = true));
         focus_shell(visual);
         visual.simulate_keystrokes(&sec("shift-a"));
         draw(visual);

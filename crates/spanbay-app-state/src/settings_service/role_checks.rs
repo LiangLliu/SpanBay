@@ -11,7 +11,7 @@ use spanbay_llm::llm::price_book::PriceBook;
 use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::router::{CallKind, RoutingSnapshot};
 use spanbay_llm::llm::runtime::build_snapshot;
-use spanbay_model::agent::SubagentRole;
+use spanbay_model::agent::AgentModelRole;
 use spanbay_model::settings::{AgentFallbacks, RoleModels};
 
 use crate::AppState;
@@ -46,7 +46,7 @@ pub(super) fn check_role_models(
     current: &RoleModels,
     next: &RoleModels,
 ) -> Result<(), AppError> {
-    let changed: Vec<(SubagentRole, &str)> = next
+    let changed: Vec<(AgentModelRole, &str)> = next
         .configured()
         .into_iter()
         .filter(|(role, model)| current.get(*role) != Some(*model))
@@ -73,12 +73,17 @@ pub(super) fn check_role_models(
             .find(|m| m.provider_id == model.provider_id && m.model_id == model.model)
             .map(|m| m.capabilities)
             .unwrap_or_default();
-        if role == SubagentRole::Vision && capabilities.known_absent(Capability::Vision) {
+        if role.needs_vision() && capabilities.known_absent(Capability::Vision) {
             return Err(AppError::validation(format!(
                 "{field}: {shown} cannot read images (its vision test failed)"
             )));
         }
-        if role == SubagentRole::Fast && capabilities.known_absent(Capability::Tools) {
+        if role.needs_documents() && capabilities.known_absent(Capability::Document) {
+            return Err(AppError::validation(format!(
+                "{field}: {shown} cannot read PDFs (its PDF test failed)"
+            )));
+        }
+        if role.needs_tools() && capabilities.known_absent(Capability::Tools) {
             return Err(AppError::validation(format!(
                 "{field}: {shown} cannot call tools"
             )));

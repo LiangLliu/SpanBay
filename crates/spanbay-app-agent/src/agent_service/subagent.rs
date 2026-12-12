@@ -20,8 +20,8 @@ use spanbay_base::id::prefixed_uuid;
 use spanbay_base::time;
 use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage, text_of};
 use spanbay_model::agent::{
-    AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus,
-    AgentSession, AgentStopReason, AgentTarget, AttachmentKind, SubagentRole,
+    AgentEvent, AgentMessage, AgentModelRole, AgentRole, AgentRunKind, AgentRunResult,
+    AgentRunStatus, AgentSession, AgentStopReason, AgentTarget, AttachmentKind,
 };
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::agent;
@@ -37,7 +37,7 @@ use crate::agent_tools::subagent::{ChildEnd, ChildReport, ChildRequest, Subagent
 /// The model a child with a role runs on: the role, the session target and the model's name
 /// form for the report's first line.
 struct RoleModel {
-    role: SubagentRole,
+    role: AgentModelRole,
     target: AgentTarget,
     label: String,
 }
@@ -102,10 +102,51 @@ fn origin_line(role: &RoleModel, run: &ActiveRun) -> String {
 }
 
 /// A child that is registered and stored but has not started.
-struct Begun {
-    run: Arc<ActiveRun>,
-    session: AgentSession,
-    user: AgentMessage,
+pub(super) struct Begun {
+    pub(super) run: Arc<ActiveRun>,
+    pub(super) session: AgentSession,
+    pub(super) user: AgentMessage,
+}
+
+/// A new child chat of `source` for a job titled `title`, run by `parent_run_id`: it copies the
+/// folder, permission mode, tool, skill and web switches and the SpanBay binding, but not the
+/// chat's own instructions (a child sees only its job).
+pub(super) fn child_session(
+    source: &AgentSession,
+    title: &str,
+    target: &AgentTarget,
+    parent_run_id: &str,
+    now: i64,
+) -> AgentSession {
+    AgentSession {
+        id: prefixed_uuid("as"),
+        title: title.to_owned(),
+        target: Some(target.clone()),
+        workspace_dir: source.workspace_dir.clone(),
+        permission_mode: source.permission_mode,
+        reasoning_effort: source.reasoning_effort,
+        disabled_tools: source.disabled_tools.clone(),
+        disabled_skills: source.disabled_skills.clone(),
+        web_enabled: source.web_enabled,
+        title_locked: true,
+        pinned_at_ms: None,
+        archived_at_ms: None,
+        deleted_at_ms: None,
+        last_message_id: None,
+        parent_session_id: Some(source.id.clone()),
+        parent_run_id: Some(parent_run_id.to_owned()),
+        todos: Vec::new(),
+        total_usage: HubUsage::default(),
+        total_cost_micro_usd: 0,
+        last_context_tokens: 0,
+        spanbay_workspace_id: source.spanbay_workspace_id.clone(),
+        spanbay_environment_id: source.spanbay_environment_id.clone(),
+        spanbay_workspace_name: None,
+        notice: None,
+        instructions: None,
+        created_at_ms: now,
+        updated_at_ms: now,
+    }
 }
 
 /// The events of a child the parent's subscribers see: tool steps, approvals, file changes, notes,
@@ -212,39 +253,9 @@ fn begin(
             .write(|tx| agent::save_agent_session(tx, &existing))?;
         (existing, false)
     } else {
-        let session = AgentSession {
-            id: prefixed_uuid("as"),
-            title: brief.description.clone(),
-            target: Some(target.clone()),
-            workspace_dir: source.workspace_dir.clone(),
-            permission_mode: source.permission_mode,
-            reasoning_effort: source.reasoning_effort,
-            disabled_tools: source.disabled_tools.clone(),
-            disabled_skills: source.disabled_skills.clone(),
-            web_enabled: source.web_enabled,
-            title_locked: true,
-            head_message_id: None,
-            pinned_at_ms: None,
-            archived_at_ms: None,
-            deleted_at_ms: None,
-            forked_from: None,
-            forked_from_message_id: None,
-            parent_session_id: Some(source.id.clone()),
-            parent_run_id: Some(parent.run_id.clone()),
-            todos: Vec::new(),
-            total_usage: HubUsage::default(),
-            total_cost_micro_usd: 0,
-            last_context_tokens: 0,
-            spanbay_workspace_id: source.spanbay_workspace_id.clone(),
-            spanbay_environment_id: source.spanbay_environment_id.clone(),
-            spanbay_workspace_name: None,
-            notice: None,
-            // A sub-agent sees only its task, not the chat; it gets the user's global instructions
-            // from the settings but not the chat's own.
-            instructions: None,
-            created_at_ms: now,
-            updated_at_ms: now,
-        };
+        // A sub-agent sees only its task, not the chat; it gets the user's global instructions
+        // from the settings but not the chat's own.
+        let session = child_session(&source, &brief.description, &target, &parent.run_id, now);
         state
             .db()
             .write(|tx| agent::save_agent_session(tx, &session))?;
@@ -254,10 +265,11 @@ fn begin(
         let mut summary = initial_summary(&session.id, AgentRunKind::Subagent, &target);
         summary.parent_run_id = Some(parent.run_id.clone());
         summary.parent_call_id = Some(call_id.to_owned());
-        summary.role = role.map(|role| role.role);
+        // The run row keeps the base role: a `task` child counts as `fast`.
+        summary.role = role.map(|role| role.role.base());
         let run = ActiveRun::new(summary, parent.cancel.child());
         state.agent.runs.register(&run)?;
-        let mut user = new_message(
+        let user = new_message(
             &session.id,
             Some(&run.run_id),
             AgentRole::User,
@@ -265,7 +277,6 @@ fn begin(
                 .chain(images)
                 .collect(),
         );
-        user.parent_id = session.head_message_id.clone();
         // The run row first, with the connection released before the message takes it again.
         let inserted = state
             .db()
@@ -296,10 +307,10 @@ fn begin(
 }
 
 /// The child's loop without a top-level slot.
-async fn execute(
+pub(super) async fn execute(
     state: &AppState,
     begun: &Begun,
-    kind: SubagentKind,
+    role: Role,
 ) -> Result<AgentRunResult, AppError> {
     let run = &begun.run;
     let summary = run.update(|summary| summary.status = AgentRunStatus::Running);
@@ -326,7 +337,7 @@ async fn execute(
         run,
         &begun.session,
         None,
-        Role::Subagent(kind),
+        role,
         model,
         &begun.user.meta.skills,
     )
@@ -347,7 +358,7 @@ async fn execute(
     outcome
 }
 
-fn end_of(outcome: &Result<AgentRunResult, AppError>) -> ChildEnd {
+pub(super) fn end_of(outcome: &Result<AgentRunResult, AppError>) -> ChildEnd {
     match outcome {
         Ok(result) => match result.stop_reason {
             // A report cut short by the output cap is still the child's answer.
@@ -365,7 +376,7 @@ fn end_of(outcome: &Result<AgentRunResult, AppError>) -> ChildEnd {
 }
 
 /// The child's last assistant message that has text; empty when it wrote none.
-async fn last_text(state: &AppState, session_id: &str) -> String {
+pub(super) async fn last_text(state: &AppState, session_id: &str) -> String {
     let id = session_id.to_owned();
     let history = match blocking(state, move |state| {
         let store = state.db().conn()?;
@@ -400,7 +411,8 @@ async fn last_text(state: &AppState, session_id: &str) -> String {
         .unwrap_or_default()
 }
 
-struct ActiveChild(Arc<ActiveRun>);
+/// Counts one active child of its parent run until dropped.
+pub(super) struct ActiveChild(pub(super) Arc<ActiveRun>);
 
 impl Drop for ActiveChild {
     fn drop(&mut self) {
@@ -435,7 +447,8 @@ async fn drive(
     let session_id = begun.session.id.clone();
     // A panic inside the loop (a dependency's) must still end the child's run and report.
     let loop_state = state.clone();
-    let looped = tokio::spawn(async move { execute(&loop_state, &begun, kind).await }).await;
+    let looped =
+        tokio::spawn(async move { execute(&loop_state, &begun, Role::Subagent(kind)).await }).await;
     let outcome =
         looped.unwrap_or_else(|_| Err(AppError::internal("the sub-agent stopped unexpectedly")));
     let end = end_of(&outcome);

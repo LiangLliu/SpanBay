@@ -57,6 +57,7 @@ fn input() -> RunInput {
         wrap_up_last_step: true,
         prompt_cache: None,
         max_run_tokens: None,
+        summarizer: None,
     }
 }
 
@@ -548,6 +549,40 @@ async fn stalls_errors_and_context_compaction() {
             .target,
         "A/m"
     );
+}
+
+#[tokio::test]
+async fn a_summarizer_writes_the_compaction_summary() {
+    let clock = ManualClock::new();
+    let backend = FakeBackend::new(&clock).summary(Ok("the summary"));
+    let mut host = FakeHost::new(&clock);
+    for turn in 0..4 {
+        host = host
+            .say(AgentRole::User, &format!("q {turn} {}", "x".repeat(200)))
+            .say(AgentRole::Assistant, &format!("a {turn}"));
+    }
+    let mut inp = input();
+    inp.compaction.keep_turns = 1;
+    let small = ChatTarget::Named {
+        name: "p/small".to_owned(),
+        fallbacks: Vec::new(),
+    };
+    inp.summarizer = Some(super::Summarizer {
+        target: small.clone(),
+        label: "P/small".to_owned(),
+        model: None,
+        context_limit: Some(8_000),
+    });
+    let entries = super::RunHost::load_history(&host).await.unwrap();
+    let compacted =
+        crate::agent::compaction::compact(&backend, &host, &inp, &entries, &CancelToken::new())
+            .await
+            .unwrap();
+    assert!(compacted.is_some());
+    assert_eq!(*backend.summary_targets.lock().unwrap(), [small]);
+    assert_eq!(backend.summaries.lock().unwrap()[0].model, "P/small");
+    // Nobody named the summarizer's model: the call is unpriced, not priced as the chat's.
+    assert_eq!(*host.state.usage_currencies.lock().unwrap(), [None]);
 }
 
 #[tokio::test]

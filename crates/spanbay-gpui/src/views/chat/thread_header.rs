@@ -52,10 +52,7 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
     let can_rename = !view.thread.session_id.is_empty();
     let rename_sid = view.thread.session_id.clone();
     let rename_title = title.clone();
-    let has_workflow = !view.thread.session_id.is_empty()
-        && (view.is_run_active()
-            || view.thread.active_run.is_some()
-            || view.latest_session_run_id.is_some());
+    let has_workflow = !view.thread.session_id.is_empty() && view.has_board;
     let pending_files: Vec<_> = view
         .persisted_changes
         .iter()
@@ -90,6 +87,7 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
             .filter(|s| s.is_warning_or_error())
             .map(|s| status_visual(s).0)
     };
+    let wf_shape = wf_shape.filter(|_| has_workflow);
     let parent_link = view
         .session
         .as_ref()
@@ -250,25 +248,25 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
                 }))
                 .tooltip(text_tooltip(if has_workflow {
                     crate::app::actions::label_with_shortcut(
-                        ch.monitor_workflow_tooltip(),
+                        ch.board_head(),
                         "chat.workflow_modal",
                         cx,
                     )
                 } else {
-                    ch.monitor_workflow_empty_tooltip().to_owned()
+                    ch.board_head_off().to_owned()
                 }))
                 .when(has_workflow, |el| {
                     el.cursor_pointer()
                         .hover(|s| s.border_color(to_hsla(p.accent)))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_workflow_modal(None, None, cx);
+                            this.open_board_modal(cx);
                         }))
                 })
                 .child(match wf_shape {
                     Some(shape) => status_indicator(shape, cx).into_any_element(),
                     None => icon_xs(UiIcon::Activity).into_any_element(),
                 })
-                .child(SharedString::from(ch.monitor_workflow_btn().to_owned())),
+                .child(SharedString::from(ch.board_head().to_owned())),
         )
         .child(render_more_menu(
             view,

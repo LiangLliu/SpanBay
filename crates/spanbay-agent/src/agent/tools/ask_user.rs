@@ -112,6 +112,7 @@ pub fn question_card(
             question,
             options,
             multi,
+            board: None,
         },
     }
 }
@@ -291,6 +292,7 @@ mod tests {
             options,
             multi,
             question,
+            ..
         } = &card.body
         else {
             panic!("not a question");

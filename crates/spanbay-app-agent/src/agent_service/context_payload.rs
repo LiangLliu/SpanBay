@@ -1543,7 +1543,7 @@ fn render_context(
                 require_bound_workspace(bound_workspace_id, ref_ws)?;
             }
             let (messages, has_older) =
-                agent::list_active_path_page(store, trimmed, None, CHAT_SESSION_RECENT_TURNS)?;
+                agent::list_messages_page(store, trimmed, None, CHAT_SESSION_RECENT_TURNS)?;
             let secrets = batch.all_secrets(store)?;
             let label = format!("Chat: {}", session.title);
             let body = chat_session_text(&session, &messages, has_older);

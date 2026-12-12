@@ -1,6 +1,7 @@
 //! Headless, UI-framework-agnostic application ViewModels, routing, command palette engine,
 //! and stream reducers.
 
+pub mod board_view;
 pub mod chat_reducer;
 pub mod composer_triggers;
 pub mod composer_triggers_at;
@@ -10,11 +11,12 @@ pub mod mcp_settings;
 pub mod models_settings;
 pub mod palette;
 pub mod process_graph;
-pub mod run_graph;
+pub mod run_status;
 pub mod shell;
 pub mod tool_trace;
 pub mod turn_view;
 
+pub use board_view::{BoardStageView, BoardViewState, NodeCardView, OpenBoard, StageDisplay};
 pub use chat_reducer::{
     ApprovalResolution, BatchEffects, ChatNotice, ChatThreadState, LiveApproval, LiveCostPause,
     LiveFileChange, LiveSubagent, LiveSubagentTool, LiveToolCall, LiveToolMeta, RunError, RunMeter,
@@ -78,15 +80,9 @@ pub use process_graph::{
     ProcessPortSpec, ProcessTimingPhase, RoutedProcessEdge, hit_test_lane, layout_process_graph,
     snap_drag_position,
 };
-pub use run_graph::{
-    ExecutionGraphLayout, FallbackGraphSelection, GRAPH_GROUP_TAB_H, GRAPH_MAX_INLINE_MEMBERS,
-    GRAPH_MEMBER_ROW_H, GRAPH_NODE_W, GRAPH_OVERFLOW_ROW_H, GraphBuildLabels, GraphEdge,
-    GraphEdgeTone, GraphNode, GraphNodeKind, GraphNodeMember, GraphNodePayload, GraphNodeStatus,
-    GraphStageHeader, PositionedNode, RunViewMode, SelectedGraphTarget, aggregate_statuses,
-    build_graph_from_topology_with_policy, build_plan_preview_graph, has_structured_task_graph,
-    is_blocked_decider, is_graph_available, layout_dag_nodes_with_policy, map_audit_tool_state,
-    map_run_status, map_todo_status, map_tool_call_status, map_tool_status,
-    select_default_view_mode, synthesize_fallback_node,
+pub use run_status::{
+    GraphNodeStatus, is_blocked_decider, map_audit_tool_state, map_run_status, map_todo_status,
+    map_tool_call_status, map_tool_status,
 };
 pub use shell::{
     EnvironmentResourceTarget, NavGroup, NavModule, SettingsGroup, SettingsSection, ShellState,

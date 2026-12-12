@@ -32,7 +32,7 @@ pub struct Impact {
     pub gateway_rules: Vec<ModelRef>,
     /// Agent fallback chains (`main`, `fast`, `deep`, `vision`) that name it.
     pub agent_chains: Vec<String>,
-    /// Sub-agent roles (`fast`, `deep`, `vision`) whose model it is.
+    /// Model roles (`fast`, `deep`, `vision`, `task`, `image`, `pdf`, `small`) whose own model it is.
     pub role_models: Vec<String>,
     /// Defaults that point at it (`agent`).
     pub default_targets: Vec<String>,
@@ -115,13 +115,9 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
             impact.agent_chains.push(name.to_owned());
         }
     }
-    for (name, role) in [
-        ("fast", &agent.role_models.fast),
-        ("deep", &agent.role_models.deep),
-        ("vision", &agent.role_models.vision),
-    ] {
-        if role.as_deref().is_some_and(hits) {
-            impact.role_models.push(name.to_owned());
+    for (role, model) in agent.role_models.configured() {
+        if hits(model) {
+            impact.role_models.push(role.as_str().to_owned());
         }
     }
     match serde_json::to_value(&agent.default_target) {

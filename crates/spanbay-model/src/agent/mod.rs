@@ -1,11 +1,13 @@
 //! The agent harness's wire and storage models: sessions, messages, MCP servers, skills.
 
 pub mod approvals;
+pub mod board;
 pub mod context;
 pub mod failure;
 pub mod ledger;
 pub mod mcp;
 pub mod permissions;
+pub mod roles;
 pub mod tools;
 
 pub use approvals::RuleContext;
@@ -18,6 +20,7 @@ pub use mcp::{
     parse_mcp_servers_json, validate_mcp_call_timeout_s,
 };
 pub use permissions::{ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag};
+pub use roles::{AgentModelRole, NODE_FUNCTIONS, NodeFunction, NodeFunctionTemplate, ToolSubset};
 pub use tools::{
     OutputStream, ToolApprovalPreview, ToolClass, ToolErrorCode, ToolSource, coded_error_text,
 };
@@ -62,7 +65,7 @@ impl From<ReasoningEffort> for HubEffort {
 /// A chat session.
 ///
 /// `todos`, the totals and `last_context_tokens` are maintained by tools and runs through their
-/// own store calls, never by a settings save; so are `head_message_id` and the lineage fields.
+/// own store calls, never by a settings save; so are the sub-agent links.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSession {
     /// Session id.
@@ -74,7 +77,7 @@ pub struct AgentSession {
     /// Bound local folder (absolute, canonical) for the file and shell tools; `None` disables
     /// the local workspace tools.
     pub workspace_dir: Option<String>,
-    /// Which tool calls run without asking. Per chat; branches never change it.
+    /// Which tool calls run without asking. Per chat.
     pub permission_mode: ToolApproval,
     /// Reasoning effort; `None` leaves the model's default.
     pub reasoning_effort: Option<ReasoningEffort>,
@@ -86,8 +89,9 @@ pub struct AgentSession {
     pub web_enabled: bool,
     /// The user named the chat: automatic titling leaves it alone.
     pub title_locked: bool,
-    /// Last message of the active path; `None` for an empty chat.
-    pub head_message_id: Option<String>,
+    /// The chat's last message; `None` for an empty chat. Read from the messages, never saved.
+    #[serde(default)]
+    pub last_message_id: Option<String>,
     /// When the chat was pinned (pinned chats are listed first); `None` if not pinned.
     pub pinned_at_ms: Option<i64>,
     /// When the chat was archived (hidden from the default list); `None` if not archived.
@@ -95,10 +99,6 @@ pub struct AgentSession {
     /// When the chat was deleted. A tombstone: the rows stay until they are purged, and
     /// `agent_session_restore` clears it.
     pub deleted_at_ms: Option<i64>,
-    /// The session this one was branched from.
-    pub forked_from: Option<String>,
-    /// The message of `forked_from` the copy ends at.
-    pub forked_from_message_id: Option<String>,
     /// The session whose `task` call created this one.
     pub parent_session_id: Option<String>,
     /// The run that spawned this session.
@@ -128,7 +128,7 @@ pub struct AgentSession {
     pub notice: Option<String>,
     /// The chat's own instructions (a per-chat system prompt): inserted into the prompt after the
     /// base instructions and before the folder's project instructions. `None` is the core's
-    /// prompt alone. A branch into a new chat copies none of it.
+    /// prompt alone.
     #[serde(default)]
     pub instructions: Option<String>,
     /// Creation time, Unix milliseconds.
@@ -137,7 +137,7 @@ pub struct AgentSession {
     pub updated_at_ms: i64,
 }
 
-/// Progress of one task of a session's task list or structured Task Graph (`任务图`).
+/// Progress of one task of a session's flat task list (a board's nodes have their own states).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentTodoStatus {
@@ -148,15 +148,11 @@ pub enum AgentTodoStatus {
     InProgress,
     /// Done.
     Completed,
-    /// Dropped or manually skipped.
+    /// Dropped.
     Cancelled,
-    /// Execution failed (eligible for selective node recovery).
-    Failed,
-    /// Blocked by a failed upstream dependency.
-    Blocked,
 }
 
-/// Semantic category of a node in a structured Task Graph (`任务图`).
+/// Semantic category of a board node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskNodeKind {
@@ -170,26 +166,7 @@ pub enum TaskNodeKind {
     Gate,
 }
 
-/// Node-level recovery action triggered from the Run Monitor `Node Inspector`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NodeRecoveryAction {
-    /// Re-run the target node (with optional user guidance) and reset dependent downstream nodes.
-    Retry,
-    /// Safely undo pending file changes from the failed run first, then perform [`Self::Retry`].
-    UndoAndRetry,
-    /// Mark the target node skipped (`Cancelled`) and continue unblocked downstream nodes.
-    Skip,
-}
-
-const fn is_zero_u32(v: &u32) -> bool {
-    *v == 0
-}
-
-/// One task of a session's task list or structured Task Graph (`任务图`).
-///
-/// All graph metadata fields default cleanly so legacy `todos_json` rows deserialize without
-/// requiring any SQLite schema migration.
+/// One task of a session's flat task list (`todo_write`, for chats without a board).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentTodoItem {
     /// Task id, unique within the list.
@@ -198,69 +175,30 @@ pub struct AgentTodoItem {
     pub content: String,
     /// Progress.
     pub status: AgentTodoStatus,
-    /// Upstream prerequisite task IDs (`from -> self`). Empty for root / flat checklist items.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub depends_on: Vec<String>,
-    /// Semantic role of this node (`explore` / `implement` / `verify` / `gate`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<TaskNodeKind>,
-    /// Optional preferred sub-agent model role (`fast` / `deep` / `vision`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<SubagentRole>,
-    /// Optional parallel group key for folding sibling nodes into a `Parallel Group` card.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    /// Optional runtime `agent_runs.id` associated with executing this node.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    /// Number of retry attempts made on this node.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
-    pub attempt: u32,
-    /// Concise completion summary / checkpoint deliverable for downstream handoff.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// Human-readable error message when `status == Failed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
 }
 
-impl AgentTodoItem {
-    /// Whether this item carries structured Task Graph metadata (`depends_on`, `group`, `kind`,
-    /// or `role`).
-    #[must_use]
-    pub fn has_graph_metadata(&self) -> bool {
-        !self.depends_on.is_empty()
-            || self.group.is_some()
-            || self.kind.is_some()
-            || self.role.is_some()
-    }
-}
-
-/// Validates dependency integrity and acyclicity (Kahn's topological sort) of a Task Graph.
+/// Validates a dependency graph of `(id, upstream ids)` nodes with Kahn's topological sort.
 ///
 /// # Errors
 /// Returns a descriptive validation message when any dependency references an unknown id,
 /// points to itself, or forms a cycle.
-pub fn validate_task_graph_dependencies(items: &[AgentTodoItem]) -> Result<(), String> {
+pub fn validate_dependency_graph(nodes: &[(&str, &[String])]) -> Result<(), String> {
     let mut index_by_id: std::collections::HashMap<&str, usize> =
-        std::collections::HashMap::with_capacity(items.len());
-    for (idx, item) in items.iter().enumerate() {
-        index_by_id.insert(item.id.as_str(), idx);
+        std::collections::HashMap::with_capacity(nodes.len());
+    for (idx, (id, _)) in nodes.iter().enumerate() {
+        index_by_id.insert(id, idx);
     }
 
-    let mut indeg = vec![0usize; items.len()];
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
-    for (idx, item) in items.iter().enumerate() {
+    let mut indeg = vec![0usize; nodes.len()];
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (idx, &(id, depends_on)) in nodes.iter().enumerate() {
         let mut seen_deps = std::collections::HashSet::new();
-        for dep in &item.depends_on {
-            if dep == &item.id {
-                return Err(format!("task '{}' cannot depend on itself", item.id));
+        for dep in depends_on {
+            if dep == id {
+                return Err(format!("task '{id}' cannot depend on itself"));
             }
             let Some(&u) = index_by_id.get(dep.as_str()) else {
-                return Err(format!(
-                    "task '{}' depends on unknown task '{dep}'",
-                    item.id
-                ));
+                return Err(format!("task '{id}' depends on unknown task '{dep}'"));
             };
             if seen_deps.insert(u) {
                 adj[u].push(idx);
@@ -284,11 +222,11 @@ pub fn validate_task_graph_dependencies(items: &[AgentTodoItem]) -> Result<(), S
             }
         }
     }
-    if visited != items.len() {
-        let cycle_ids: Vec<&str> = items
+    if visited != nodes.len() {
+        let cycle_ids: Vec<&str> = nodes
             .iter()
             .enumerate()
-            .filter_map(|(i, item)| (indeg[i] > 0).then_some(item.id.as_str()))
+            .filter_map(|(i, &(id, _))| (indeg[i] > 0).then_some(id))
             .collect();
         return Err(format!(
             "task dependencies contain a cycle involving: {}",
@@ -296,25 +234,6 @@ pub fn validate_task_graph_dependencies(items: &[AgentTodoItem]) -> Result<(), S
         ));
     }
     Ok(())
-}
-
-/// Returns all task IDs that transitively depend on `root_id` (excluding `root_id` itself).
-#[must_use]
-pub fn downstream_dependents(items: &[AgentTodoItem], root_id: &str) -> Vec<String> {
-    let mut visited = std::collections::HashSet::new();
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back(root_id.to_owned());
-    let mut result = Vec::new();
-
-    while let Some(current) = queue.pop_front() {
-        for item in items {
-            if item.depends_on.iter().any(|d| d == &current) && visited.insert(item.id.clone()) {
-                result.push(item.id.clone());
-                queue.push_back(item.id.clone());
-            }
-        }
-    }
-    result
 }
 
 /// Author of a stored message.
@@ -457,16 +376,15 @@ pub struct AgentMessageMeta {
     pub contexts: Vec<MessageContextRef>,
 }
 
-/// One stored message of a session. Messages form a tree: `parent_id` links to the previous
-/// message and siblings are alternatives made by edit (user messages) and retry (the first
-/// assistant message of a turn). The session's `head_message_id` selects the active path.
+/// One stored message of a session. A session's messages are one list ordered by `seq`; edit
+/// and retry truncate it (D-393).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentMessage {
     /// Message id.
     pub id: String,
     /// Owning session.
     pub session_id: String,
-    /// Insertion order within the session, from 1 (an ordering key, not a path position).
+    /// Position within the session, from 1.
     pub seq: i64,
     /// Author.
     pub role: AgentRole,
@@ -481,10 +399,6 @@ pub struct AgentMessage {
     pub error: Option<String>,
     /// The run that stored the message.
     pub run_id: Option<String>,
-    /// The previous message of the path; `None` for a root.
-    pub parent_id: Option<String>,
-    /// Position among the messages sharing `parent_id`, from 0.
-    pub branch_index: u32,
     /// The assistant message is still being written (or the run died before it finished).
     pub partial: bool,
     /// Cost of the model call behind an assistant message, in millionths of a US dollar.
@@ -495,11 +409,6 @@ pub struct AgentMessage {
     /// Skills, steer flag and cited sources.
     #[serde(default)]
     pub meta: AgentMessageMeta,
-    /// Ids of the messages at this node (same parent) ordered by `branch_index`, itself
-    /// included. Filled by the store for read results and empty when the message has no
-    /// sibling.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub branch_siblings: Vec<String>,
     /// Files attached to the message. Filled by the service layer, never stored in the row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AgentAttachment>,
@@ -721,12 +630,12 @@ impl AgentMessage {
     }
 }
 
-/// A session with one page of its active path.
+/// A session with one page of its messages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSessionDetail {
     /// The session.
     pub session: AgentSession,
-    /// Messages of the active path in order, oldest first.
+    /// Messages in order, oldest first.
     pub messages: Vec<AgentMessage>,
     /// Older turns exist before the first returned message.
     pub has_more: bool,
@@ -922,18 +831,19 @@ pub enum HumanGateKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HumanGateBody {
-    /// The plan the model submitted, as Markdown plus an optional structured Task Graph (`任务图`).
+    /// The plan the model submitted, as Markdown plus an optional run board draft.
     Plan {
         /// The plan text.
         markdown: String,
         /// The model's title for it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
-        /// Top-level list items of the plan (or structured task node count when `tasks` is set).
+        /// Top-level list items of the plan (or the draft's node count when `board` is set).
         steps: u32,
-        /// Optional structured DAG nodes with `depends_on`, `kind`, `role`, and `group`.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tasks: Vec<AgentTodoItem>,
+        /// The run board approving builds (it replaces the chat's board); never stored as a board
+        /// before approval.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<board::BoardDraft>,
     },
     /// A question the model asked (`ask_user`). Shown as plain text; the UI adds "Other".
     Question {
@@ -943,6 +853,10 @@ pub enum HumanGateBody {
         options: Vec<QuestionOption>,
         /// More than one option may be chosen.
         multi: bool,
+        /// What a board confirmation is about (option 1 confirms, 2 keeps the board); `None` for
+        /// an `ask_user` question.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board: Option<board::BoardGate>,
     },
 }
 
@@ -1060,9 +974,9 @@ pub struct LiveCostLimit {
     pub tokens: Option<bool>,
 }
 
-/// Whole turns of the active path, with whether more turns exist on either side.
+/// Whole turns of a session, with whether more turns exist on either side.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AgentPathWindow {
+pub struct AgentMessageWindow {
     /// The messages of the turns, oldest first.
     pub messages: Vec<AgentMessage>,
     /// Earlier turns exist.
@@ -1080,7 +994,7 @@ pub struct AgentSessionSummary {
     pub title: String,
     /// The session's model.
     pub target: Option<AgentTarget>,
-    /// Stored messages (every branch).
+    /// Stored messages.
     pub message_count: i64,
     /// Text of the last user or assistant message, cut to 160 characters.
     pub preview: String,
@@ -1102,9 +1016,6 @@ pub struct AgentSessionSummary {
     /// Name of that workspace; `None` when unbound or deleted.
     #[serde(default)]
     pub spanbay_workspace_name: Option<String>,
-    /// The chat this one was branched from ("Branch into new chat"); the list marks a branch by it.
-    #[serde(default)]
-    pub forked_from: Option<String>,
     /// Lines added across pending/conflicting file changes in this session.
     #[serde(default)]
     pub pending_added: u32,
@@ -1253,9 +1164,9 @@ pub struct AgentSessionPatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentExportFormat {
-    /// Readable Markdown transcript of the active path.
+    /// Readable Markdown transcript of the messages.
     Markdown,
-    /// The session, its active path and its runs as JSON.
+    /// The session, its messages and its runs as JSON.
     Json,
 }
 
@@ -1450,7 +1361,7 @@ pub struct AgentRunSummary {
 /// What deleting a message takes with it (also the preview shown before the user confirms).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageDeletion {
-    /// The message and its descendants.
+    /// The message and every later one.
     pub messages: usize,
     /// Runs all of whose messages are among them.
     pub runs: usize,
@@ -1462,10 +1373,6 @@ pub struct MessageDeletion {
     /// Undo goes with them.
     #[serde(default)]
     pub pending_file_changes: usize,
-    /// Leaf messages among them: the branches that end below the message (the active path and
-    /// every retry or edit kept under it).
-    #[serde(default)]
-    pub branches: usize,
 }
 
 /// Most messages a session's queue holds.
@@ -1490,6 +1397,9 @@ pub struct QueuedTurn {
     pub contexts: Vec<serde_json::Value>,
     /// When it was queued, Unix milliseconds.
     pub created_at_ms: i64,
+    /// The composer's board switch it was queued with; its turn runs with it.
+    #[serde(default)]
+    pub board_mode: board::BoardMode,
 }
 
 /// What a queued message carries; stored as JSON in `agent_queue.content_json`.
@@ -1503,6 +1413,9 @@ pub struct QueuedContent {
     /// Mentioned objects (`ContextRef`s as sent).
     #[serde(default)]
     pub contexts: Vec<serde_json::Value>,
+    /// The composer's board switch the turn runs with.
+    #[serde(default)]
+    pub board_mode: board::BoardMode,
 }
 
 impl From<Vec<HubPart>> for QueuedContent {
@@ -2340,8 +2253,6 @@ mod tests {
             model: None,
             error: None,
             run_id: None,
-            parent_id: None,
-            branch_index: 0,
             partial: false,
             cost_micro_usd: 0,
             cost_currency: None,
@@ -2349,7 +2260,6 @@ mod tests {
                 contexts,
                 ..Default::default()
             },
-            branch_siblings: Vec::new(),
             attachments: Vec::new(),
             created_at_ms: 1,
         }

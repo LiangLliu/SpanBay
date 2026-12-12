@@ -1134,6 +1134,48 @@ fn agent_fallbacks_patch_persist_and_validate() {
 }
 
 #[test]
+fn role_models_follow_base_roles_and_refuse_unknown_keys() {
+    use crate::agent::AgentModelRole;
+    let patch = |roles: serde_json::Value| {
+        Settings::default().patched(
+            SettingsSection::Ai,
+            &json!({"agent": {"role_models": roles}}),
+        )
+    };
+    let settings = patch(json!({"fast": "p/f", "pdf": "p/scan"})).unwrap();
+    let roles = &settings.ai.agent.role_models;
+    assert_eq!(
+        roles.resolve(AgentModelRole::Task),
+        Some((AgentModelRole::Fast, "p/f"))
+    );
+    assert_eq!(
+        roles.resolve(AgentModelRole::Pdf),
+        Some((AgentModelRole::Pdf, "p/scan"))
+    );
+    // No vision model: an image falls to the chat's model.
+    assert_eq!(roles.resolve(AgentModelRole::Image), None);
+    let cleared = settings
+        .patched(
+            SettingsSection::Ai,
+            &json!({"agent": {"role_models": {"pdf": null}}}),
+        )
+        .unwrap();
+    assert_eq!(cleared.ai.agent.role_models.get(AgentModelRole::Pdf), None);
+    assert!(patch(json!({"tiny": "p/m"})).is_err());
+    let error = message(patch(json!({"small": "nope"})).unwrap_err());
+    assert!(error.contains("ai.agent.role_models.small"), "{error}");
+    // A stored key a newer build wrote, or a null, is dropped instead of failing the section.
+    let row = StoredSetting {
+        section: "ai".to_owned(),
+        version: SETTINGS_VERSION,
+        value_json: r#"{"agent": {"role_models": {"fast": "p/f", "later": "p/x", "deep": null}}}"#
+            .to_owned(),
+    };
+    let loaded = Settings::from_rows(&[row]).ai.agent.role_models;
+    assert_eq!(loaded.configured(), [(AgentModelRole::Fast, "p/f")]);
+}
+
+#[test]
 fn gwy3_extra_hosts_and_tokens_off_cannot_be_patched_together() {
     let code = |error: AppError| error.code();
     let open = Settings::default()

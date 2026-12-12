@@ -41,6 +41,24 @@ const RUN_LIMITS: &[LimitRow] = &[
         range: None,
     },
     LimitRow {
+        key: "Concurrent nodes per run board",
+        value_re: r"^(\d+)$",
+        consts: &["MAX_BOARD_NODES"],
+        range: None,
+    },
+    LimitRow {
+        key: "Stages per run board",
+        value_re: r"^(\d+)$",
+        consts: &["BOARD_STAGES"],
+        range: None,
+    },
+    LimitRow {
+        key: "Nodes per run board",
+        value_re: r"^(\d+)$",
+        consts: &["BOARD_NODES"],
+        range: None,
+    },
+    LimitRow {
         key: "Approval wait, foreground chat",
         value_re: r"^none$",
         consts: &[],

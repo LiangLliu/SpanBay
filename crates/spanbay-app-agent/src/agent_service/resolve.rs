@@ -20,11 +20,13 @@ use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_agent::agent::skills::{
     SkillInfo, render_skill_blocks, skill_bodies, skills_prompt_section,
 };
+use spanbay_agent::agent::tools::board::{BOARD_CREATE, BOARD_FORCED_RULE};
 use spanbay_agent::agent::tools::{ToolRegistry, ToolSpec};
 use spanbay_app_state::AppState;
 use spanbay_base::time;
 use spanbay_llm::llm::usage::local_day;
 use spanbay_model::agent::AgentSession;
+use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::settings::{RoleModels, ToolApproval};
 use spanbay_store::{agent, workspace};
@@ -68,6 +70,8 @@ pub(super) struct Fingerprint {
     roles: RoleModels,
     /// The user's global instructions changed (`ai.agent.global_instructions`, in the prompt).
     global_instructions: String,
+    /// The composer's board switch of the turn (it adds or hides the board tools).
+    board_mode: BoardMode,
 }
 
 impl Fingerprint {
@@ -96,7 +100,7 @@ pub(super) struct Resolved {
     pub skills: Vec<SkillInfo>,
     /// Estimated tokens of the project instructions inside `system`.
     pub instructions_tokens: u64,
-    /// The trusted folder's git branch, for the read-before-write guard (`branch_state`).
+    /// The trusted folder's git branch, for the read-before-write guard (`run.rs`).
     pub branch: Option<String>,
 }
 
@@ -279,6 +283,7 @@ pub(super) fn fingerprint(state: &AppState, session: &AgentSession, plan: bool) 
         trust: (trusted, instructions.map(|(_, hash)| hash)),
         roles: agent.role_models.clone(),
         global_instructions: agent.global_instructions.clone(),
+        board_mode: state.agent.board_mode(&session.id),
     }
 }
 
@@ -291,6 +296,7 @@ pub(super) async fn resolve(
     connect: bool,
 ) -> Resolved {
     let plan = role == Role::Main && state.agent.plan_active(&session.id);
+    let board_mode = state.agent.board_mode(&session.id);
     let FolderFacts {
         skills,
         trusted,
@@ -318,9 +324,24 @@ pub(super) async fn resolve(
         spanbay_agent::agent::tools::submit_plan::register(&mut kept);
         let specs = kept.specs();
         (kept, specs)
+    } else if let Role::Node(function) = role {
+        // A node keeps the part of a general sub-agent's tools its function allows.
+        let mut kept = ToolRegistry::new();
+        for spec in function.narrow(tools.registry.specs(), |spec| (spec.class, spec.read_only)) {
+            if let Some(tool) = tools.registry.get(&spec.name) {
+                kept.register(Arc::clone(tool));
+            }
+        }
+        let specs = kept.specs();
+        (kept, specs)
     } else {
-        let specs = tools.registry.specs();
-        (tools.registry, specs)
+        let mut registry = tools.registry;
+        // Only a chat's own agent outside Plan builds or changes a board (D-394).
+        if role == Role::Main && board_mode != BoardMode::None {
+            spanbay_agent::agent::tools::board::register(&mut registry);
+        }
+        let specs = registry.specs();
+        (registry, specs)
     };
     let tool_names: Vec<String> = specs.iter().map(|spec| spec.name.clone()).collect();
     let tz = state.llm().tz_offset_minutes();
@@ -351,6 +372,7 @@ pub(super) async fn resolve(
         trust: (trusted, instructions.as_ref().map(|(_, hash)| hash.clone())),
         roles,
         global_instructions: settings.ai.agent.global_instructions.clone(),
+        board_mode,
     };
     let mut system = build_system_prompt(&PromptInput {
         kind: role.prompt_kind(),
@@ -376,6 +398,26 @@ pub(super) async fn resolve(
         today: &today,
         time_zone: Some(&time_zone),
     });
+    if let Role::Node(function) = role {
+        system.push_str("\n\n");
+        system.push_str(function.template().prompt);
+    }
+    if board_mode == BoardMode::Build && tool_names.iter().any(|name| name == BOARD_CREATE) {
+        system.push('\n');
+        system.push_str(BOARD_FORCED_RULE);
+    }
+    // In Plan the switch shapes the plan's board draft instead (D-394).
+    if plan {
+        match board_mode {
+            BoardMode::Build => system.push_str(
+                "\nThe user asked for a run board this turn: include `board` in submit_plan.",
+            ),
+            BoardMode::None => system.push_str(
+                "\nThe user turned the run board off this turn: submit the plan without `board`.",
+            ),
+            BoardMode::Auto => {}
+        }
+    }
     // Changes from run to run, so it goes last.
     for name in &tools.connecting {
         system.push_str(&format!(

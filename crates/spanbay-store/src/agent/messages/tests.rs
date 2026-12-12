@@ -1,5 +1,5 @@
 //! Message rows: partial streaming rows, crash-safe tool turns, model history and compaction,
-//! the paged active path and message attachments.
+//! the paged message list and message attachments.
 
 use super::*;
 use crate::agent::test_support::*;
@@ -65,9 +65,9 @@ fn partial_rows_model_history_compaction_and_turn_paging() {
     })
     .unwrap();
 
-    let (p1, more1) = agent::list_active_path_page(&store, "s", None, 1).unwrap();
+    let (p1, more1) = agent::list_messages_page(&store, "s", None, 1).unwrap();
     assert_eq!((ids(&p1), more1), (vec!["u2", "a2"], true));
-    let (p2, more2) = agent::list_active_path_page(&store, "s", Some(p1[0].seq), 1).unwrap();
+    let (p2, more2) = agent::list_messages_page(&store, "s", Some(p1[0].seq), 1).unwrap();
     assert_eq!((ids(&p2), more2), (vec!["u1", "a1", "steer", "a1b"], false));
 
     // Compaction summary replaces earlier turns in model history
@@ -166,15 +166,15 @@ fn a_page_opens_around_a_turn_and_scrolls_forward_from_it() {
     let store = store_with(&["s"]);
     turns_of(&store, "s", 30);
 
-    let window = agent::list_active_path_around(&store, "s", "a12", 10)
+    let window = agent::list_messages_around(&store, "s", "a12", 10)
         .unwrap()
         .unwrap();
     assert!(window.has_before && window.has_after);
     let next =
-        agent::list_active_path_after(&store, "s", window.messages.last().unwrap().seq, 5).unwrap();
+        agent::list_messages_after(&store, "s", window.messages.last().unwrap().seq, 5).unwrap();
     assert!(next.messages[0].seq > window.messages.last().unwrap().seq);
     assert!(
-        agent::list_active_path_around(&store, "s", "missing", 10)
+        agent::list_messages_around(&store, "s", "missing", 10)
             .unwrap()
             .is_none()
     );

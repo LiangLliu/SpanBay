@@ -611,48 +611,10 @@ window.PD.renderDialogSpec = (id, state) => {
       foot: `<button class="btn" data-action="close-dialog">关闭</button><button class="btn btn-primary" data-dialog-done="已保存流程运行选项">应用</button>`,
     },
     "run-monitor": {
-      size: "xl",
-      title: "工作流监控 · 统一 ProcessView",
-      body: `
-        <div id="rm-canvas-root" class="rm-canvas">
-          <div class="row-between" style="flex-wrap:wrap;gap:8px">
-            <div class="pv-hist-nav">
-              <button type="button" data-rm-run-prev title="上一条运行">‹</button>
-              <span id="rm-run-label" style="padding:0 8px;font-size:12px;font-weight:600;color:var(--ink-1)">#4 修复网关 429 熔断 · 待审批</span>
-              <button type="button" data-rm-run-next title="下一条运行">›</button>
-            </div>
-            <div id="rm-kpis" class="row-center" style="gap:8px;flex-wrap:wrap"></div>
-          </div>
-
-          <div class="pv-bar" style="margin:0 -18px;padding:7px 18px">
-            <div class="seg" data-rm-view-bar>
-              <button type="button" data-rm-view="steps">步骤</button>
-              <button type="button" class="active" data-rm-view="graph">执行图</button>
-              <button type="button" data-rm-view="timeline">时间轴</button>
-              <button type="button" data-rm-view="changes">改动 <span class="tab-cnt">1</span></button>
-            </div>
-            <span class="pv-bar-sep"></span>
-            <div class="seg" data-rm-dir-bar>
-              <button type="button" class="active" data-rm-dir="lr">横排</button>
-              <button type="button" data-rm-dir="tb">竖排</button>
-              <button type="button" data-rm-dir="serpentine">折行</button>
-            </div>
-            <button type="button" id="rm-toggle-lanes" class="tag tag-accent" data-rm-toggle="lanes">泳道</button>
-            <button type="button" id="rm-toggle-align" class="tag tag-accent" data-rm-toggle="align">居中</button>
-            <button type="button" id="rm-reset-layout" class="btn btn-sm" hidden data-rm-reset>↺ 重置排版</button>
-            <div class="row-center ml-auto" style="gap:4px">
-              <button type="button" class="btn-icon" data-rm-zoom="-0.15" title="缩小">−</button>
-              <span id="rm-zoom-lbl" class="mono fs-2xs text-muted" style="min-width:36px;text-align:center">100%</span>
-              <button type="button" class="btn-icon" data-rm-zoom="0.15" title="放大">+</button>
-            </div>
-          </div>
-
-          <div class="pv-stage-shell" style="margin:0 -18px -16px;border-top:0">
-            <div id="rm-stage-main" class="pv-main-pane"></div>
-            <aside id="rm-node-detail" class="pv-inspector"></aside>
-          </div>
-        </div>`,
-      foot: `<span class="dialog-foot-note">与 HTTP 流程共用同一套 ProcessView 引擎（拖拽调位 · 泳道 · 横/竖/折行 · 瀑布时间轴）；审批统一在对话关卡区处理</span><button class="btn" data-action="close-dialog">关闭 (Esc)</button>`,
+      size: "xl board",
+      title: "运行看板",
+      body: `<div id="bd-modal-root" class="col-stack" style="flex:1;min-height:0"></div>`,
+      foot: `<span class="dialog-foot-note">阶段串行，阶段内按依赖并行；审批仍在对话关卡区处理</span><button class="btn" data-action="close-dialog">关闭 (Esc)</button>`,
     },
     "reset-all": {
       size: "sm", tone: "danger",

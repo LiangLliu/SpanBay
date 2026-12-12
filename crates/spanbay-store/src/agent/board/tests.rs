@@ -1,5 +1,5 @@
-//! The run board and the attention feed: lanes, seen marks, unseen runs, pending changes of a run
-//! and of abandoned branches, per-currency costs, run extras, the last answer and sub-agent
+//! The run board and the attention feed: lanes, seen marks, unseen runs, pending changes of a run,
+//! per-currency costs, run extras, the last answer and sub-agent
 //! counts.
 
 use super::*;
@@ -481,13 +481,10 @@ fn batched_board_and_message_queries_match_single_row_queries() {
                 model: None,
                 error: None,
                 run_id: None,
-                parent_id: None,
-                branch_index: 0,
                 partial: false,
                 cost_micro_usd: 0,
                 cost_currency: None,
                 meta: AgentMessageMeta::default(),
-                branch_siblings: Vec::new(),
                 attachments: Vec::new(),
                 created_at_ms: 1_000,
             },
@@ -523,13 +520,10 @@ fn batched_board_and_message_queries_match_single_row_queries() {
                 model: Some("m".into()),
                 error: None,
                 run_id: Some("r-1".into()),
-                parent_id: None,
-                branch_index: 0,
                 partial: false,
                 cost_micro_usd: 0,
                 cost_currency: None,
                 meta: AgentMessageMeta::default(),
-                branch_siblings: Vec::new(),
                 attachments: Vec::new(),
                 created_at_ms: 1_100,
             },
@@ -543,13 +537,10 @@ fn batched_board_and_message_queries_match_single_row_queries() {
                 model: None,
                 error: None,
                 run_id: Some("r-1".into()),
-                parent_id: None,
-                branch_index: 0,
                 partial: false,
                 cost_micro_usd: 0,
                 cost_currency: None,
                 meta: AgentMessageMeta::default(),
-                branch_siblings: Vec::new(),
                 attachments: Vec::new(),
                 created_at_ms: 1_101,
             },

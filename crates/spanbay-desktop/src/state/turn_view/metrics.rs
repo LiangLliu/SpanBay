@@ -7,7 +7,7 @@ use spanbay_core::model::agent::{AgentMessage, FileChange, FileChangeKind, FileC
 use spanbay_core::model::hub::HubPart;
 
 use super::super::chat_reducer::{ChatThreadState, LiveFileChange, LiveToolMeta};
-use super::super::run_graph::GraphNodeStatus;
+use super::super::run_status::GraphNodeStatus;
 use super::super::tool_trace::ToolCategory;
 use super::explore::{is_readonly_explore_tool, is_search_explore_tool};
 use super::{TurnActivityItem, TurnFileChangeSummary, TurnFoldStats, TurnMetricsSummary};

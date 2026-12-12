@@ -187,17 +187,17 @@ impl AppShell {
             |this, batches, cx| {
                 if let Some(last) = batches.into_iter().last() {
                     this.state.attention = last.event;
+                    let approvals = this.state.attention.approvals.clone();
+                    this.workflow_modal
+                        .update(cx, |m, cx| m.set_approvals(approvals, cx));
                     this.refresh_running_work(cx);
-                    if this.state.active_module == NavModule::Runs {
-                        this.modules.refresh_runs_if_mounted(cx);
-                    }
-                    if this.workflow_modal.read(cx).is_open() {
-                        this.workflow_modal.update(cx, |m, cx| m.reload_all(cx));
-                    }
                     cx.notify();
                 }
             },
         ));
+
+        // 3b. Run board changes: the Runs cards, the open board modal and the chat header.
+        tasks.push(Self::subscribe_board_events(cx));
 
         // 4. Core LlmEvent stream so Gateway port, Providers health dot, and Running Work stay live.
         let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
