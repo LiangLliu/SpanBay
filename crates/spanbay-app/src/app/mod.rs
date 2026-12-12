@@ -14,36 +14,37 @@ use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_model::WorkspaceId;
 use spanbay_store::{DbConnection, workspace};
 
+// Every item has one public path: the re-export at this module's root (D-391).
 pub(crate) mod ai_run_service;
-pub mod app_info_service;
+pub(crate) mod app_info_service;
 pub(crate) mod data_service;
-pub mod dto;
-pub mod environment_service;
-pub mod execution_service;
-pub mod factory_service;
-pub mod flow_service;
-pub mod global_context_service;
-pub mod history_cookies_service;
-pub mod import_export_service;
+pub(crate) mod dto;
+pub(crate) mod environment_service;
+pub(crate) mod execution_service;
+pub(crate) mod factory_service;
+pub(crate) mod flow_service;
+pub(crate) mod global_context_service;
+pub(crate) mod history_cookies_service;
+pub(crate) mod import_export_service;
 pub(crate) mod import_service;
 pub(crate) mod items_service;
-pub mod mock_service;
+pub(crate) mod mock_service;
 pub(crate) mod oauth_service;
-pub mod open_service;
-pub mod request_model_service;
+pub(crate) mod open_service;
+pub(crate) mod request_model_service;
 pub(crate) mod response_service;
-pub mod reveal_service;
-pub mod secret_hosts;
-pub mod snippet_service;
+pub(crate) mod reveal_service;
+pub(crate) mod secret_hosts;
+pub(crate) mod snippet_service;
 pub(crate) mod system_checks;
 pub(crate) mod system_service;
-pub mod tab_session_service;
-pub mod tree_copy_service;
-pub mod tree_service;
-pub mod unresolved_scan;
-pub mod validation_service;
-pub mod workspace_read_service;
-pub mod workspace_service;
+pub(crate) mod tab_session_service;
+pub(crate) mod tree_copy_service;
+pub(crate) mod tree_service;
+pub(crate) mod unresolved_scan;
+pub(crate) mod validation_service;
+pub(crate) mod workspace_read_service;
+pub(crate) mod workspace_service;
 
 #[cfg(test)]
 mod tests;
@@ -55,7 +56,8 @@ pub use ai_run_service::{
     ai_request_run_impl,
 };
 pub use app_info_service::{
-    AppInfoDto, SecretStoreState, ShellInfo, app_info_impl, settings_registry_get_impl,
+    AppInfoDto, SecretStoreState, ShellInfo, app_info_impl, secret_store_state,
+    settings_registry_get_impl,
 };
 pub use data_service::{
     ChatRetentionPreviewDto, ClearAttachmentsOptions, DataBackupDto, DataClearReportDto,
@@ -79,17 +81,21 @@ pub use environment_service::{
     VariableScope, environment_compare_impl, environment_delete_impl, environment_duplicate_impl,
     environment_list_impl, environment_resolved_list_impl, environment_restore_impl,
     environment_save_impl, environment_secret_copy_impl, environment_variable_define,
-    notify_environments_changed,
+    first_free_environment_name, notify_environments_changed,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_service::request_execute_impl;
 pub use execution_service::{
-    execution_cancel_impl, request_body_validate_file_path_with_context_impl,
-    request_execute_draft_impl, request_execute_draft_to_file_impl, run_collection_impl,
+    ExecutionContext, ExecutionMeta, Persistence, SentCredentials, execute_request_pipeline_traced,
+    execution_cancel_impl, execution_context_for,
+    request_body_validate_file_path_with_context_impl, request_execute_draft_impl,
+    request_execute_draft_to_file_impl, response_cookie_entries, run_collection_impl,
+    runs_pre_request_scripts,
 };
+pub use factory_service::{flow_new, mock_server_new};
 pub use flow_service::{
-    FlowListEntryDto, flow_delete_impl, flow_list_impl, flow_run_impl, flow_run_list_impl,
-    flow_save_impl,
+    FlowListEntryDto, flow_delete_impl, flow_delete_with_undo_impl, flow_list_impl, flow_run_impl,
+    flow_run_list_impl, flow_save_async_impl, flow_save_impl,
 };
 pub use global_context_service::{
     AppGlobalsDto, GlobalContextSnapshotDto, GlobalKeyUsageDto, GlobalProfileDto, GlobalRefItemDto,
@@ -114,8 +120,9 @@ pub use history_cookies_service::{
 #[cfg(test)]
 pub(crate) use import_export_service::postman_export_suggested_filename;
 pub use import_export_service::{
-    collection_import_text_impl, environment_export_impl, environment_import_text_impl,
-    postman_export_impl, postman_export_save_to_path_impl, postman_import_text_impl,
+    MAX_IMPORT_FILE_BYTES, collection_import_text_impl, environment_export_impl,
+    environment_import_text_impl, postman_export_filename, postman_export_impl,
+    postman_export_save_to_path_impl, postman_import_text_impl, read_capped,
     response_save_bytes_to_path_impl, response_save_handle_to_path_impl,
     response_save_to_path_impl, response_suggested_file_name,
 };
@@ -128,35 +135,50 @@ pub use items_service::{
 };
 pub use mock_service::{
     mock_openapi_import_impl, mock_port_suggest_impl, mock_recording_routes_impl,
-    mock_recording_set_impl, mock_route_from_log_impl, mock_server_clear_logs_impl,
-    mock_server_data_get_impl, mock_server_data_reset_impl, mock_server_delete_impl,
-    mock_server_duplicate_impl, mock_server_export_save_to_path_impl,
-    mock_server_export_suggested_filename, mock_server_import_json_impl,
-    mock_server_import_mockoon_impl, mock_server_list_impl, mock_server_logs_impl,
-    mock_server_logs_subscribe_impl, mock_server_logs_unsubscribe_impl, mock_server_save_impl,
-    mock_server_start_impl, mock_server_state_reset_impl, mock_server_status_list_impl,
-    mock_server_stop_impl,
+    mock_recording_set_impl, mock_route_from_log_impl, mock_runtime_config,
+    mock_server_clear_logs_impl, mock_server_data_get_impl, mock_server_data_reset_impl,
+    mock_server_delete_impl, mock_server_delete_with_undo_impl, mock_server_duplicate_impl,
+    mock_server_export_save_to_path_impl, mock_server_export_suggested_filename,
+    mock_server_import_json_impl, mock_server_import_mockoon_impl, mock_server_list_impl,
+    mock_server_logs_impl, mock_server_logs_subscribe_impl, mock_server_logs_unsubscribe_impl,
+    mock_server_save_impl, mock_server_start_impl, mock_server_state_reset_impl,
+    mock_server_status_list_impl, mock_server_stop_impl, validate_mock_server,
 };
 pub use oauth_service::{
     OAuthTokenInput, TokenInfoDto, oauth_token_clear_impl, oauth_token_fetch_impl,
     oauth_token_refresh_impl, oauth_token_status_impl, oauth_token_store_as_impl,
 };
-pub use open_service::{open_path_impl, open_path_validate};
+pub use open_service::{launch_confirmed, open_path_impl, open_path_validate};
+pub use request_model_service::{
+    AuthPreview, AuthPreviewLocation, AuthSource, EffectiveAuth, EffectiveAuthInput,
+    draft_normalize, request_effective_auth,
+};
 pub use response_service::{BodySource, response_filter_jsonpath_impl, response_format_body_impl};
 pub use reveal_service::{reveal_path_impl, reveal_path_validate};
-pub use secret_hosts::{DeclaredHostDto, HostSource, environment_declared_hosts_impl};
+pub use secret_hosts::{
+    DeclaredHostDto, HostSource, carried_secret, declared_hosts, ensure_secret_hosts_declared,
+    environment_declared_hosts_impl, environment_hosts, host_listed, host_of_url,
+};
+pub use snippet_service::request_code_snippet_impl;
 pub use system_checks::{
     CaBundleInfoDto, ProxyTestDto, ProxyTestOutcome, network_ca_test_impl, network_proxy_test_impl,
 };
 pub use system_service::{open_external_validate, system_open_external_impl};
+pub use tab_session_service::{
+    DropReason, DroppedTab, EditorTab, RestoredSession, RestoredTab, SessionTab,
+    TAB_SESSION_VERSION, TabSession, tab_session_load, tab_session_save,
+};
 pub use tree_copy_service::{CopyItemInput, CopyItemKind, CopyItemResult, tree_copy_impl};
 pub use tree_service::{
-    DeletedKind, RestoreFailureDto, RestoreReportDto, collection_delete_impl, folder_delete_impl,
-    request_delete_impl, restore_deleted_impl,
+    DeletedKind, RestoreFailureDto, RestoreReportDto, collection_delete_impl, delete_discarding,
+    folder_delete_impl, request_delete_impl, restore_deleted_impl,
 };
 pub use unresolved_scan::{
     UnresolvedCollectionDto, UnresolvedRequestDto, UnresolvedVariableDto,
-    environment_unresolved_scan_impl,
+    environment_unresolved_scan_impl, request_tokens,
+};
+pub use validation_service::{
+    ValidationIssue, first_issue_error, mock_server_issues, validate_flow,
 };
 pub use workspace_read_service::{
     request_get_any_workspace_impl, request_get_impl, request_get_with_revision_impl,
@@ -176,9 +198,7 @@ pub use workspace_service::{
 pub use environment_service::environment_delete_discarding_secrets;
 #[cfg(test)]
 pub(crate) use execution_service::execute_request_pipeline;
-pub(crate) use execution_service::{
-    ExecutionContext, ExecutionMeta, Persistence, execution_context, execution_context_for,
-};
+pub(crate) use execution_service::execution_context;
 pub(crate) use history_cookies_service::{
     clear_stale_history_refs, cookie_jar_timestamp, execution_history_id,
     execution_history_timestamp, new_run_id,

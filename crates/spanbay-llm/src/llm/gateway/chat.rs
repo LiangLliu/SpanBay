@@ -56,7 +56,7 @@ use super::passthrough::{
 use super::pump::Pump;
 use super::reply::{bytes_response, with_dropped};
 use super::server::{Context, GatewayBody, status_of};
-use super::walk::{Gate, Refusal, Spent, Stop, Walk};
+use super::walk::{Gate, PrepCache, Refusal, Spent, Stop, Walk};
 
 /// The Messages API version header a passthrough forwards as the client sent it.
 pub(super) const VERSION_HEADER: &str = "anthropic-version";
@@ -90,14 +90,21 @@ pub(super) struct Inbound {
 }
 
 impl Inbound {
-    /// The model the client asked for: the body's, else the URL's.
+    /// The model the client asked for: Gemini's URL names it (a body `model` does not override
+    /// it), the other protocols' body does.
     pub(super) fn requested(&self) -> String {
-        self.json
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| self.hint.model.clone())
-            .unwrap_or_default()
+        let body = || {
+            self.json
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let named = if self.protocol == Protocol::Gemini {
+            self.hint.model.clone().or_else(body)
+        } else {
+            body().or_else(|| self.hint.model.clone())
+        };
+        named.unwrap_or_default()
     }
 
     /// The model name the call is planned with: the mapped default, else the client's name.
@@ -170,17 +177,20 @@ struct Preparer<'a> {
     stream: bool,
     capture: bool,
     wants_hub: bool,
-    cache: Vec<Option<Prep>>,
+    cache: PrepCache<Prep>,
 }
 
 impl Preparer<'_> {
     fn prepared(&mut self, group: usize, target: &Target) -> &Prep {
-        let prep = match self.cache[group].take() {
-            Some(prep) => prep,
-            None => self.build(target),
-        };
-        self.cache[group].insert(prep)
+        match self.cache.position(group, target) {
+            Some(at) => self.cache.at(group, at),
+            None => {
+                let prep = self.build(target);
+                self.cache.insert(group, target, prep)
+            }
+        }
     }
+
     fn refused(&self, feature: &str, outbound: Protocol, target: &Target) -> Prep {
         Prep::Refused(Refusal {
             reason: format!("cannot carry {feature}"),
@@ -465,6 +475,8 @@ pub(super) fn with_headers(target: &Target, headers: &[(String, String)]) -> Tar
 /// What one successful attempt delivered.
 enum Delivered {
     Json {
+        /// The status the client gets: the upstream's own 2xx in a verbatim forward.
+        status: u16,
         body: Bytes,
         usage: HubUsage,
         text: String,
@@ -569,7 +581,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
         stream,
         capture: journal.capturing(),
         wants_hub: journal.wants_hub(),
-        cache: (0..plan.groups.len()).map(|_| None).collect(),
+        cache: PrepCache::new(plan.groups.len()),
     };
     let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();
@@ -656,7 +668,8 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                     codec_in,
                     &requested,
                     failover.idle,
-                    first_byte,
+                    // One first-byte budget covers the headers and the first content.
+                    remaining_timeout(call.timeout, meta.started()),
                     body_timeout,
                     cancel,
                 )
@@ -670,6 +683,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                 let mut permitted = permitted;
                 match delivered {
                     Delivered::Json {
+                        status,
                         body,
                         usage,
                         text,
@@ -701,7 +715,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                         }
                         journal.end(&Ended::Success);
                         return with_dropped(
-                            bytes_response(200, "application/json", body),
+                            bytes_response(status, "application/json", body),
                             notes.as_deref(),
                         );
                     }
@@ -762,7 +776,7 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
                 // without them for the rest of the session, in-app calls included.
                 journal.failed(&permitted.target, Some(out), meta, &error, sent);
                 refuse_cache(&context.llm, &permitted.target.provider_id);
-                gate.cache[permitted.group] = None;
+                gate.cache.forget(permitted.group, &permitted.target);
                 again = Some(permitted);
             }
             Err(error) => {
@@ -782,7 +796,10 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
 /// Reads the 2xx answer of an attempt: the whole JSON (converted for the client unless it is a
 /// verbatim forward), or the first events of a stream (failover is still possible until its first
 /// content event).
-#[allow(clippy::too_many_arguments)] // one call site; a struct would only rename the arguments
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site; a struct would only rename the arguments"
+)]
 async fn read_answer(
     response: reqwest::Response,
     stream: bool,
@@ -804,6 +821,7 @@ async fn read_answer(
         let buffered = upstream.prime(first_byte).await?;
         return Ok(Delivered::Stream(upstream, buffered));
     }
+    let status = response.status().as_u16();
     let raw = read_body(response, body_timeout, cancel).await?;
     let json = parse_json(&raw)?;
     let decoded = reply_codec
@@ -816,6 +834,7 @@ async fn read_answer(
             |response| (response.usage.clone(), response.text()),
         );
         return Ok(Delivered::Json {
+            status,
             body: raw,
             usage,
             text,
@@ -828,6 +847,7 @@ async fn read_answer(
     let body = serde_json::to_vec(&codec_in.encode_response(&response))
         .map_err(|error| AttemptError::Invalid(AppError::from(error)))?;
     Ok(Delivered::Json {
+        status: 200,
         body: Bytes::from(body),
         usage,
         text,

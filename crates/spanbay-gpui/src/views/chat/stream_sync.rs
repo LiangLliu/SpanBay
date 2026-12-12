@@ -20,11 +20,10 @@ use spanbay_desktop::core::model::events::{EventSink, Sequenced};
 use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::state::{BatchEffects, ChatThreadState};
 use spanbay_desktop::streams::{
-    AGENT_RESUBSCRIBE_BACKOFF, AGENT_RESUBSCRIBE_DELAYS, StreamReceiver, channel_sink,
-    coalesced_agent_sink,
+    AGENT_RESUBSCRIBE_BACKOFF, AGENT_RESUBSCRIBE_DELAYS, StreamReceiver, coalesced_agent_sink,
 };
 
-use crate::bridge::{runtime, subscribe_stream_into};
+use crate::bridge::{runtime, subscribe_stream_into, subscribe_stream_resilient};
 use crate::ui::Tone;
 
 use super::metrics::extract_inline_thinking;
@@ -38,15 +37,19 @@ impl ChatView {
         if self.attention_task.is_some() {
             return;
         }
-        let rt = runtime(cx);
-        let (sink, rx) = channel_sink::<Sequenced<AgentAttention>>();
-        if agent_attention_subscribe_impl(rt.state(), None, sink).is_ok() {
-            self.attention_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
+        // Resubscribes with backoff when the feed closes and reloads the board it may have missed.
+        self.attention_task = Some(subscribe_stream_resilient(
+            cx,
+            "chat attention",
+            16,
+            |state, sink| agent_attention_subscribe_impl(state, None, sink),
+            |this, batch: Vec<Sequenced<AgentAttention>>, cx| {
                 if !batch.is_empty() {
                     this.load_board(cx);
                 }
-            }));
-        }
+            },
+            |this, cx| this.load_board(cx),
+        ));
     }
 
     pub(super) fn start_elapsed_ticker(&mut self, cx: &mut Context<Self>) {

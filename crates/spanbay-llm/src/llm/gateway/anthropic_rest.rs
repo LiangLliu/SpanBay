@@ -265,7 +265,7 @@ async fn follow_up(
     match bindings::send(context, &call(context, &target, &url), method, body, family).await {
         Ok(response) => {
             if *method == Method::DELETE {
-                context.shared.anthropic.remove(id);
+                context.shared.anthropic.remove(context, id);
             }
             bindings::relayed(response)
         }
@@ -616,7 +616,6 @@ mod tests {
             provider_id: "p".into(),
             key_id: "k".into(),
             model: "m".into(),
-            client: None,
         };
         let found = first_bound_file(&body, MAX_FILE_ID_DEPTH, &|id| {
             (id == "file_b").then(|| binding.clone())

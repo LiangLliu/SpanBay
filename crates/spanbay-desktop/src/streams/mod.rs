@@ -4,6 +4,7 @@
 //! dropping the consumer [`StreamReceiver`] closes the channel and causes `EventSink::is_gone()`
 //! to immediately return `true`, so core producers reap gone subscribers automatically.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,28 @@ pub const AGENT_RESUBSCRIBE_DELAYS: [Duration; 3] = [
 ];
 /// After the retries are spent (the stream is marked degraded), the next attempt waits this long.
 pub const AGENT_RESUBSCRIBE_BACKOFF: Duration = Duration::from_secs(60);
+/// Unread events a consumer may fall behind by. Past it the stream closes (`is_gone()` turns
+/// `true`, `recv` returns `None`), so a stalled UI costs bounded memory and re-reads its snapshot
+/// when it resubscribes instead of the producer queueing without limit.
+pub const STREAM_BACKLOG_MAX: usize = 65_536;
+
+/// Unread-event accounting shared by one [`ChannelSink`] family and its [`StreamReceiver`].
+struct Backlog {
+    queued: AtomicUsize,
+    overflowed: AtomicBool,
+    /// Unread events allowed before the stream closes.
+    max: usize,
+}
+
+impl Backlog {
+    fn new(max: usize) -> Arc<Self> {
+        Arc::new(Self {
+            queued: AtomicUsize::new(0),
+            overflowed: AtomicBool::new(false),
+            max,
+        })
+    }
+}
 
 /// Drop-guard that aborts an in-flight Tokio [`JoinHandle`] if the outer UI task is cancelled,
 /// ensuring stream receivers drop immediately and upstream [`EventSink::is_gone`] becomes `true`.
@@ -56,16 +79,32 @@ impl<T> Drop for AbortOnDrop<T> {
 /// Consumer side of an in-process typed core stream.
 pub struct StreamReceiver<E> {
     rx: UnboundedReceiver<E>,
+    backlog: Arc<Backlog>,
 }
 
 impl<E> StreamReceiver<E> {
-    /// Awaits the next event, or `None` when the producer finishes or closes.
+    /// Awaits the next event, or `None` when the producer finishes or closes, or the consumer
+    /// fell [`STREAM_BACKLOG_MAX`] events behind.
     pub async fn recv(&mut self) -> Option<E> {
-        self.rx.recv().await
+        if self.backlog.overflowed.load(Ordering::Acquire) {
+            return None;
+        }
+        let event = self.rx.recv().await?;
+        self.backlog.queued.fetch_sub(1, Ordering::AcqRel);
+        Some(event)
     }
 
     /// Awaits the first event and greedily drains any immediately queued siblings up to `max_batch`.
     pub async fn recv_batch(&mut self, max_batch: usize) -> Option<Vec<E>> {
+        let batch = self.take_batch(max_batch).await?;
+        self.backlog.queued.fetch_sub(batch.len(), Ordering::AcqRel);
+        Some(batch)
+    }
+
+    async fn take_batch(&mut self, max_batch: usize) -> Option<Vec<E>> {
+        if self.backlog.overflowed.load(Ordering::Acquire) {
+            return None;
+        }
         let first = self.rx.recv().await?;
         let mut batch = Vec::with_capacity(max_batch.min(32));
         batch.push(first);
@@ -83,24 +122,58 @@ impl<E> StreamReceiver<E> {
 #[derive(Clone)]
 pub struct ChannelSink<E> {
     tx: UnboundedSender<E>,
+    backlog: Arc<Backlog>,
 }
 
 impl<E: Send + 'static> ChannelSink<E> {
-    /// Creates a connected `(sink, receiver)` pair.
+    /// Creates a connected `(sink, receiver)` pair that closes past [`STREAM_BACKLOG_MAX`]
+    /// unread events.
     #[must_use]
     pub fn pair() -> (Self, StreamReceiver<E>) {
+        Self::pair_with_backlog(STREAM_BACKLOG_MAX)
+    }
+
+    /// A pair with no backlog limit, for the host's own services (dock, notifications) that
+    /// subscribe once and could not recover from a closed stream. Their handlers only compare
+    /// small snapshots, so they never fall far behind.
+    #[must_use]
+    pub fn unbounded_pair() -> (Self, StreamReceiver<E>) {
+        Self::pair_with_backlog(usize::MAX)
+    }
+
+    fn pair_with_backlog(max: usize) -> (Self, StreamReceiver<E>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Self { tx }, StreamReceiver { rx })
+        let backlog = Backlog::new(max);
+        (
+            Self {
+                tx,
+                backlog: Arc::clone(&backlog),
+            },
+            StreamReceiver { rx, backlog },
+        )
     }
 }
 
 impl<E: Send + 'static> EventSink<E> for ChannelSink<E> {
     fn emit(&self, event: E) -> bool {
-        self.tx.send(event).is_ok()
+        let backlog = &self.backlog;
+        if backlog.overflowed.load(Ordering::Acquire) {
+            return false;
+        }
+        if backlog.queued.fetch_add(1, Ordering::AcqRel) >= backlog.max {
+            backlog.queued.fetch_sub(1, Ordering::AcqRel);
+            backlog.overflowed.store(true, Ordering::Release);
+            return false;
+        }
+        if self.tx.send(event).is_err() {
+            backlog.queued.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        true
     }
 
     fn is_gone(&self) -> bool {
-        self.tx.is_closed()
+        self.tx.is_closed() || self.backlog.overflowed.load(Ordering::Acquire)
     }
 }
 
@@ -433,6 +506,40 @@ mod tests {
         drop(rx);
         assert!(sink.is_gone());
         assert!(!sink.emit(2));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_consumer_closes_the_stream_at_the_backlog_cap() {
+        let (sink, mut rx) = channel_sink::<usize>();
+        for n in 0..STREAM_BACKLOG_MAX {
+            assert!(sink.emit(n));
+        }
+        assert!(
+            !sink.emit(STREAM_BACKLOG_MAX),
+            "the cap refuses the next event"
+        );
+        assert!(sink.is_gone(), "the producer reaps the subscriber");
+        assert_eq!(rx.recv().await, None, "the consumer sees the stream end");
+    }
+
+    #[tokio::test]
+    async fn an_unbounded_service_stream_stays_open_past_the_cap() {
+        let (sink, mut rx) = ChannelSink::<usize>::unbounded_pair();
+        for n in 0..=STREAM_BACKLOG_MAX {
+            assert!(sink.emit(n));
+        }
+        assert!(!sink.is_gone());
+        assert_eq!(rx.recv().await, Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_consumer_that_keeps_up_never_hits_the_cap() {
+        let (sink, mut rx) = channel_sink::<usize>();
+        for n in 0..STREAM_BACKLOG_MAX * 2 {
+            assert!(sink.emit(n));
+            assert_eq!(rx.recv_batch(4).await, Some(vec![n]));
+        }
+        assert!(!sink.is_gone());
     }
 
     #[tokio::test]

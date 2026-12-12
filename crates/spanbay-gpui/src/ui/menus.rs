@@ -11,7 +11,7 @@ use spanbay_desktop::core::model::HttpMethod;
 
 use super::icons::{UiIcon, icon_xs};
 use super::primitives::{h_row, v_col};
-use super::theme::{palette, to_hsla};
+use super::theme::{palette, to_hsla, ui_px};
 use super::widgets::text_tooltip;
 /// Semantic OKLCH foreground color for an HTTP method: GET, POST, PUT, PATCH and DELETE have
 /// their own `--m-*` token; the read-only rest (HEAD, OPTIONS, TRACE) is muted.
@@ -97,7 +97,7 @@ pub fn popover_header(
         .border_color(to_hsla(p.line.composite_over(p.overlay)))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(to_hsla(p.muted))
                 .child(title.into()),
@@ -107,7 +107,7 @@ pub fn popover_header(
             div()
                 .id(act_id)
                 .cursor_pointer()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(to_hsla(p.accent_ink))
                 .on_click(move |ev, window, cx| handler(ev, window, cx))
@@ -259,7 +259,7 @@ pub fn menu_group_label(label: impl Into<SharedString>, cx: &App) -> Div {
         .px(px(8.0))
         .pt(px(4.0))
         .pb(px(2.0))
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
         .text_color(to_hsla(p.muted))
         .child(label.into())
@@ -299,6 +299,6 @@ pub fn menu_item_disabled(
                 .min_w_0()
                 .gap(px(1.0))
                 .child(div().text_xs().truncate().child(label.into()))
-                .child(div().text_size(px(10.5)).truncate().child(reason_s)),
+                .child(div().text_size(ui_px(10.5)).truncate().child(reason_s)),
         )
 }

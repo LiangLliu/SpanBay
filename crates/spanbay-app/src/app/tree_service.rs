@@ -2,8 +2,8 @@
 //!
 //! Single responsibility: everything the collection tree needs that is not a plain save. A
 //! delete lifts the removed subtree (a deleted collection's secret variable values included) into
-//! the in-memory `DeleteUndoStore` for up to 60 s (the toast dismissal shortens it to 1 s, as for
-//! environments), and `restore_deleted` writes it back. Folder deletes cascade to subfolders but
+//! the in-memory `DeleteUndoStore` for up to 60 s, as for environments, and `restore_deleted`
+//! writes it back. Folder deletes cascade to subfolders but
 //! only unlink their requests (`folder_id` is `ON DELETE SET NULL`); a restore re-links them.
 //! A collection delete removes everything below it. The history rows that pointed at a deleted
 //! request lose that link (`ON DELETE SET NULL`) for good.
@@ -31,6 +31,10 @@ pub enum DeletedKind {
     Folder,
     /// A collection (with everything below it).
     Collection,
+    /// A mock server definition (a restore leaves it stopped).
+    MockServer,
+    /// A flow with its stored run summaries.
+    Flow,
 }
 
 /// One thing a restore could not bring back.
@@ -131,6 +135,27 @@ fn capture_and_delete(
                 requests,
             }))
         }
+        DeletedKind::MockServer => {
+            let Some(server) =
+                workspace::get_mock_server(tx, id)?.filter(|s| &s.workspace_id == workspace)
+            else {
+                return Ok(None);
+            };
+            workspace::delete_mock_server(tx, id, workspace.as_str())?;
+            Ok(Some(Held::MockServer(Box::new(server))))
+        }
+        DeletedKind::Flow => {
+            let Some(flow) = workspace::get_flow(tx, id)?.filter(|f| &f.workspace_id == workspace)
+            else {
+                return Ok(None);
+            };
+            let runs = workspace::list_flow_runs(tx, id)?;
+            workspace::delete_flow(tx, id, workspace.as_str())?;
+            Ok(Some(Held::Flow {
+                flow: Box::new(flow),
+                runs,
+            }))
+        }
     }
 }
 
@@ -154,6 +179,8 @@ pub(crate) fn delete_at(
             DeletedKind::Request => "request",
             DeletedKind::Folder => "folder",
             DeletedKind::Collection => "collection",
+            DeletedKind::MockServer => "mock server",
+            DeletedKind::Flow => "flow",
         };
         return Err(not_found(name, id, workspace_id));
     };
@@ -167,7 +194,7 @@ pub(crate) fn delete_at(
     ))
 }
 
-fn delete_impl(
+pub(crate) fn delete_impl(
     state: &AppState,
     workspace_id: &str,
     kind: DeletedKind,
@@ -179,8 +206,8 @@ fn delete_impl(
 }
 
 /// Deletes a workspace's saved request. The removed request stays restorable
-/// ([`restore_deleted_impl`]) until the toast is dismissed ([`commit_delete_undo_impl`]) plus 1 s,
-/// and at most 60 s. An unknown id, or one owned by another workspace, is `NotFound`.
+/// ([`restore_deleted_impl`]) for 60 s. An unknown id, or one owned by another workspace, is
+/// `NotFound`.
 pub fn request_delete_impl(
     state: &AppState,
     workspace_id: String,
@@ -240,12 +267,18 @@ pub(crate) fn snapshot_collection(
 /// `others` (a "Replace"): `restore_deleted` deletes what the import added, writes `before`
 /// back with its ids and brings `others` back. The rewrite is already committed, so a
 /// collection of `others` that cannot be removed goes to `warnings` and the token still holds
-/// `before` and every collection that was removed. Returns the token and how many of `others`
-/// were removed.
+/// `before` and every collection that was removed. `after` is the collection as the import left
+/// it; the restore refuses once it changed. Returns the token and how many of `others` were
+/// removed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one caller hands over the import's two snapshots and its id lists"
+)]
 pub(crate) fn hold_update(
     state: &AppState,
     workspace: &WorkspaceId,
     before: CollectionSnapshot,
+    after: CollectionSnapshot,
     added_folders: Vec<FolderId>,
     added_requests: Vec<RequestId>,
     others: &[String],
@@ -281,17 +314,20 @@ pub(crate) fn hold_update(
         }
     }
     let replaced = removed.len();
-    let (collection, folders, requests) = before;
+    let held = |(collection, folders, requests): CollectionSnapshot| {
+        Box::new(Held::Collection {
+            collection: Box::new(collection),
+            folders,
+            requests,
+        })
+    };
     let token = state.delete_undo.insert_at(
         now,
         DeletedSubtree {
             workspace_id: workspace.clone(),
             held: Held::Updated {
-                before: Box::new(Held::Collection {
-                    collection: Box::new(collection),
-                    folders,
-                    requests,
-                }),
+                before: held(before),
+                after: held(after),
                 added_folders,
                 added_requests,
                 removed,
@@ -384,6 +420,38 @@ fn restore(tx: &spanbay_store::Tx<'_>, workspace: &WorkspaceId, held: &Held) -> 
                 Err(message) => report.fail(id, DeletedKind::Request, message),
             }
         }
+        Held::MockServer(server) => {
+            let id = server.id.as_str();
+            let result = match workspace::get_mock_server(tx, id) {
+                Ok(Some(_)) => Err(TAKEN.to_owned()),
+                Ok(None) => write(tx, |sp| workspace::save_mock_server(sp, server)).map_err(text),
+                Err(error) => Err(text(error)),
+            };
+            match result {
+                Ok(()) => report.restored.push(id.to_owned()),
+                Err(message) => report.fail(id, DeletedKind::MockServer, message),
+            }
+        }
+        Held::Flow { flow, runs } => {
+            let id = flow.id.as_str();
+            let result = match workspace::get_flow(tx, id) {
+                Ok(Some(_)) => Err(TAKEN.to_owned()),
+                Ok(None) => write(tx, |sp| {
+                    workspace::save_flow(sp, flow)?;
+                    // Oldest first, so the retention prune keeps the same newest runs.
+                    for run in runs.iter().rev() {
+                        workspace::save_flow_run(sp, workspace.as_str(), run)?;
+                    }
+                    Ok::<_, StorageError>(())
+                })
+                .map_err(text),
+                Err(error) => Err(text(error)),
+            };
+            match result {
+                Ok(()) => report.restored.push(id.to_owned()),
+                Err(message) => report.fail(id, DeletedKind::Flow, message),
+            }
+        }
         Held::Folder { folders, links } => {
             let mut back: HashSet<&FolderId> = HashSet::new();
             for folder in folders {
@@ -447,10 +515,40 @@ fn restore(tx: &spanbay_store::Tx<'_>, workspace: &WorkspaceId, held: &Held) -> 
         }
         Held::Updated {
             before,
+            after,
             added_folders,
             added_requests,
             removed,
         } => {
+            // Undo puts back the state before the import only while nothing touched the
+            // collection since: an edit made after the import is never overwritten.
+            if let Held::Collection {
+                collection,
+                folders,
+                requests,
+            } = after.as_ref()
+            {
+                let id = collection.id.as_str();
+                match snapshot_collection(tx, workspace, &collection.id) {
+                    Ok(Some((now, now_folders, now_requests)))
+                        if now == **collection
+                            && now_folders == *folders
+                            && now_requests == *requests => {}
+                    Ok(_) => {
+                        report.fail(
+                            id,
+                            DeletedKind::Collection,
+                            "it changed after the import, so the import cannot be undone"
+                                .to_owned(),
+                        );
+                        return report;
+                    }
+                    Err(error) => {
+                        report.fail(id, DeletedKind::Collection, error.message().to_owned());
+                        return report;
+                    }
+                }
+            }
             // What the import added goes first; one already deleted by hand is not a failure.
             for id in added_requests {
                 if let Err(error) = write(tx, |sp| workspace::delete_request(sp, workspace, id)) {

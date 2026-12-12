@@ -1,8 +1,8 @@
 //! In-memory hold for deleted things that an Undo toast can still bring back.
 //!
 //! Single responsibility: keep a removed value (an environment, a request subtree), secret
-//! values included, until its hard limit or one second after the toast is dismissed, and drop it
-//! on time so secrets never outlive the hold. Holds what the `environment_service`,
+//! values included, until its hard limit (60 s) or until a restore spends it, and drop it on
+//! time so secrets never outlive the hold. Holds what the `environment_service`,
 //! `tree_service` and `history_cookies_service` use-cases of `spanbay-app` delete.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_base::id::prefixed_uuid;
 use spanbay_model::{
-    Collection, Environment, ExecutionHistoryEntry, Folder, FolderId, Request, RequestId,
-    WorkspaceId,
+    Collection, Environment, ExecutionHistoryEntry, Flow, FlowRunSummary, Folder, FolderId,
+    MockServer, Request, RequestId, WorkspaceId,
 };
 
 /// The longest a deleted value stays restorable, whatever the toast does.
@@ -129,7 +129,7 @@ impl<T: UndoHeld + Send + 'static> UndoStore<T> {
     }
 
     /// Makes sure a timer thread is waiting for the earliest expiry, and wakes it so it re-reads
-    /// the deadlines after an insert or a dismissal. The thread ends when no entry is left or the
+    /// the deadlines after an insert. The thread ends when no entry is left or the
     /// store is dropped. A thread that cannot be spawned is harmless: every access purges too.
     pub fn arm_timer(&self) {
         let mut state = self.shared.lock();
@@ -188,10 +188,17 @@ impl UndoHeld for Environment {
     }
 }
 
-/// What is held for one delete of the request tree.
+/// What is held for one delete of the request tree, a mock server or a flow.
 #[derive(Clone)]
 pub enum Held {
     Request(Box<Request>),
+    /// A mock server definition (restored stopped).
+    MockServer(Box<MockServer>),
+    /// A flow with its stored run summaries (newest first).
+    Flow {
+        flow: Box<Flow>,
+        runs: Vec<FlowRunSummary>,
+    },
     /// The folder and its subfolders (parents first) and the requests that were in any of them.
     Folder {
         folders: Vec<Folder>,
@@ -206,16 +213,20 @@ pub enum Held {
     /// An import's "Update" (or id-keeping "Replace") into a stored collection: that collection
     /// as it was (a `Collection`, not deleted), what the import added, which a restore deletes
     /// before it writes the old state back, and the other collections of the same name a
-    /// "Replace" removed.
+    /// "Replace" removed. `after` is the collection as the import left it (a `Collection`): a
+    /// restore refuses when the stored collection no longer matches it, so later edits are never
+    /// overwritten.
     Updated {
         before: Box<Held>,
+        after: Box<Held>,
         added_folders: Vec<FolderId>,
         added_requests: Vec<RequestId>,
         removed: Vec<Held>,
     },
 }
 
-/// A deleted request, folder or collection, secret values included, held for the Undo toast.
+/// A deleted request, folder, collection, mock server or flow, secret values included, held for
+/// the Undo toast.
 #[derive(Clone)]
 pub struct DeletedSubtree {
     pub workspace_id: WorkspaceId,

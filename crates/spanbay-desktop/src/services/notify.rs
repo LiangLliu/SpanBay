@@ -12,7 +12,7 @@ use spanbay_core::{
     agent::attention::{AgentAttention, GateSignal, PendingApprovalSummary},
     app::{
         AppState, agent_attention_subscribe_impl, agent_session_title_impl, set_window_focused,
-        settings_get_impl, window_focused,
+        window_focused,
     },
     logging::{LogLevel, log_line},
     model::{
@@ -228,7 +228,7 @@ impl NotifySink {
     fn handle(&mut self, event: Sequenced<AgentAttention>) {
         let next = event.event;
         let focused = window_focused(&self.state);
-        let mode = settings_get_impl(&self.state).general.notify_when_away;
+        let mode = self.state.settings().general.notify_when_away;
         let alerts = plan(&next, self.previous.as_ref(), focused, mode);
         self.previous = Some(next);
         spawn_alerts(
@@ -252,7 +252,7 @@ impl NotifySink {
 }
 
 fn deliver(state: &AppState, window: &Arc<dyn HostWindow>, alert: &Alert) {
-    let language = crate::i18n::resolve_language(settings_get_impl(state).general.language);
+    let language = crate::i18n::resolve_language(state.settings().general.language);
     let chat = agent_session_title_impl(state, &alert.session_id)
         .filter(|title| !title.trim().is_empty())
         .unwrap_or_else(|| "SpanBay".to_owned());
@@ -301,8 +301,9 @@ pub fn start_notifications(
     set_window_focused(runtime.state(), window.is_focused());
     let state = runtime.state_cloned();
     runtime.spawn_async(async move {
-        let (channel, mut events) = crate::streams::channel_sink();
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, channel) {
+        let (channel, mut events) =
+            crate::streams::ChannelSink::<Sequenced<AgentAttention>>::unbounded_pair();
+        if let Err(error) = agent_attention_subscribe_impl(&state, None, Arc::new(channel)) {
             log_line(
                 LogLevel::Error,
                 "notify",

@@ -9,6 +9,7 @@ use serde_json::Value;
 use url::Url;
 
 use spanbay_base::{crypto::sha256_hex, secrets::redact_secrets};
+use spanbay_llm_domain::llm::failure::parse_retry_after;
 use spanbay_llm_domain::llm::sniff_summary::PROXY_DNS_NOTE;
 use spanbay_llm_domain::llm::sniff_summary::{EvidenceItem, clean_field};
 
@@ -57,12 +58,10 @@ fn status_meaning(status: u16) -> &'static str {
     }
 }
 
-/// `Retry-After` in whole seconds when the header is a number.
+/// The `Retry-After` wait (delay seconds or an HTTP date).
 pub(super) fn retry_after(response: &SafeResponse) -> Option<Duration> {
-    response
-        .header("retry-after")
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(Duration::from_secs)
+    let value = response.header("retry-after")?;
+    parse_retry_after(value, spanbay_base::time::now_ms()).map(Duration::from_millis)
 }
 
 /// Whether `needle` occurs in the body. Searching the raw bytes finds the same matches as

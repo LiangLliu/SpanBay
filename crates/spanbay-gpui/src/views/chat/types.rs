@@ -1,6 +1,7 @@
 //! Shared chat UI value types: sidebar mode, modals, handoffs, configured model options, and
 //! cached provider metadata.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -103,6 +104,13 @@ pub enum ImageViewerSource {
     },
 }
 
+/// One attachment chip of the edit-message dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditAttachment {
+    pub id: String,
+    pub name: String,
+}
+
 /// Active modal dialog over `ChatView`.
 #[derive(Debug, Clone)]
 pub enum ChatModal {
@@ -123,6 +131,10 @@ pub enum ChatModal {
     },
     EditMessage {
         message_id: String,
+        /// Attachments the edited message keeps; removed chips are not sent again.
+        attachments: Vec<EditAttachment>,
+        /// An edit is on its way to the core; Save is disabled until it answers.
+        submitting: bool,
     },
     /// A thumbnail opened full size; `key` names the decoded image in `ChatView::media_cache`.
     ImageViewer {
@@ -189,12 +201,23 @@ pub(super) struct ChatTaskState {
     pub search_task: Option<Task<()>>,
     pub search_debounce_task: Option<Task<()>>,
     pub board_task: Option<Task<()>>,
+    /// A board change arrived while `board_task` ran: read the board once more when it lands.
+    pub board_dirty: bool,
+    /// Session whose run Stop hit before the run existed (`""` while the chat is created).
+    pub stop_requested: Option<String>,
+    /// The first question card was answered: clear its shared "Other" field on the next render.
+    pub question_reset: bool,
     pub review_diff_task: Option<Task<()>>,
     pub toggles_version: u64,
     pub last_measure_sig: (u64, TranscriptDensity),
     pub last_has_live: bool,
     pub last_live_thread_version: u64,
+    /// Header reasoning toggle state `(any, all open)` keyed by the versions it was read at.
+    pub reasoning_summary: Cell<Option<ReasoningSummaryCache>>,
 }
+
+/// `(versions read at, (any reasoning, all open))` for [`ChatTaskState::reasoning_summary`].
+pub type ReasoningSummaryCache = ((u64, u64, u64), (bool, bool));
 
 impl Default for ChatTaskState {
     fn default() -> Self {
@@ -203,11 +226,15 @@ impl Default for ChatTaskState {
             search_task: None,
             search_debounce_task: None,
             board_task: None,
+            board_dirty: false,
+            stop_requested: None,
+            question_reset: false,
             review_diff_task: None,
             toggles_version: 0,
             last_measure_sig: (0, TranscriptDensity::default()),
             last_has_live: false,
             last_live_thread_version: u64::MAX,
+            reasoning_summary: Cell::new(None),
         }
     }
 }

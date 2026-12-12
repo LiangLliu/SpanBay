@@ -1,4 +1,4 @@
-//! Modal dialogs for `MockView`: Delete confirmation, Import (SpanBay / Mockoon / OpenAPI), and Export options.
+//! Modal dialogs for `MockView`: Import (SpanBay / Mockoon / OpenAPI), and Export options.
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, IntoElement, ParentElement as _, SharedString,
@@ -8,10 +8,10 @@ use gpui_kit::{
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary,
-    code_editor, form_input, form_input_with_prefix, h_row, icon_xs, modal_dialog,
-    modal_dialog_with_subtitle_tracked, palette, segmented_toggle, setting_row, stacked_field,
-    to_hsla, toggle_switch, toned_modal_dialog, v_col,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, btn_secondary, code_editor,
+    form_input, form_input_with_prefix, h_row, icon_xs, modal_dialog,
+    modal_dialog_with_subtitle_tracked, segmented_toggle, setting_row, stacked_field,
+    toggle_switch, v_col,
 };
 
 use super::actions::parse_mock_port;
@@ -32,6 +32,14 @@ pub fn render_modal(
     };
 
     let el = match modal {
+        MockModal::ConfirmDelete {
+            id,
+            name,
+            running,
+            dirty,
+        } => super::actions_server::render_confirm_delete(
+            view, id, name, running, dirty, window, cx, on_close,
+        ),
         MockModal::CreateServer => {
             let m = Tr(view.lang).mock();
             let name_ok = !view.new_srv_name_input.read(cx).value().trim().is_empty();
@@ -90,50 +98,6 @@ pub fn render_modal(
                 body,
                 footer,
                 &view.modal_focus,
-                window,
-                cx,
-                on_close,
-            )
-        }
-        MockModal::DeleteServer { id, name } => {
-            let p = palette(cx);
-            let body = v_col()
-                .gap(px(10.0))
-                .child(
-                    div().text_sm().text_color(to_hsla(p.ink)).child(
-                        Tr(view.lang)
-                            .mock()
-                            .modals_permanently_delete_mock_server_and(name),
-                    ),
-                )
-                .into_any_element();
-            let footer = h_row()
-                .gap(px(8.0))
-                .child(
-                    btn_secondary("mock-del-cancel", Tr(view.lang).common().cancel()).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.active_modal = None;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    btn_danger(
-                        "mock-del-confirm",
-                        Tr(view.lang).mock().modals_delete_server(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.delete_server(id.clone(), cx);
-                    })),
-                )
-                .into_any_element();
-            toned_modal_dialog(
-                "mock-delete-modal",
-                Tr(view.lang).mock().modals_delete_mock_server(),
-                Some(Tone::Danger),
-                440.0,
-                body,
-                footer,
                 window,
                 cx,
                 on_close,

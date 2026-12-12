@@ -477,17 +477,27 @@ impl ShellState {
         if module == NavModule::Settings && self.active_module != NavModule::Settings {
             self.previous_non_settings_module = self.active_module;
         }
+        self.push_back_history();
+        self.nav_forward.clear();
+        self.active_module = module;
+    }
+
+    /// Records the current module as a back step, keeping the 32 most recent.
+    fn push_back_history(&mut self) {
         self.nav_back.push(self.active_module);
         if self.nav_back.len() > 32 {
             self.nav_back.remove(0);
         }
-        self.nav_forward.clear();
-        self.active_module = module;
     }
 
     pub fn leave_settings(&mut self) {
         if self.active_module == NavModule::Settings {
             self.active_module = self.previous_non_settings_module;
+            // Entering Settings recorded this module as a back step; landing on it again must not
+            // leave a back step that goes nowhere.
+            if self.nav_back.last() == Some(&self.active_module) {
+                self.nav_back.pop();
+            }
         }
     }
 
@@ -517,7 +527,7 @@ impl ShellState {
     /// Steps forward in module navigation history (`⌘]` on macOS / `Alt+Right` on Linux).
     pub fn navigate_forward(&mut self) -> Option<NavModule> {
         let next = self.nav_forward.pop()?;
-        self.nav_back.push(self.active_module);
+        self.push_back_history();
         if next == NavModule::Settings && self.active_module != NavModule::Settings {
             self.previous_non_settings_module = self.active_module;
         }
@@ -574,6 +584,14 @@ impl ShellState {
         local.sidebar_width = self.sidebar_width;
         local.active_workspace_id = self.active_workspace_id.clone();
         local.active_environment_id = self.active_environment_id.clone();
+        // Forget environments of deleted workspaces (an empty list means none were loaded).
+        if !self.workspaces.is_empty() {
+            local.active_environment_by_workspace.retain(|wid, _| {
+                self.workspaces
+                    .iter()
+                    .any(|w| w.id.as_str() == wid.as_str())
+            });
+        }
         if let Some(wid) = &self.active_workspace_id {
             local.set_active_environment_for(wid, self.active_environment_id.clone());
         }
@@ -592,6 +610,15 @@ mod tests {
         assert_eq!(shell.active_module, NavModule::Settings);
         assert_eq!(shell.toggle_settings(), NavModule::Flows);
         assert_eq!(shell.active_module, NavModule::Flows);
+    }
+
+    #[test]
+    fn going_back_out_of_settings_leaves_no_dead_back_step() {
+        let mut shell = ShellState::new(&UiLocalState::default(), Settings::default(), vec![]);
+        shell.navigate(NavModule::Flows);
+        shell.navigate(NavModule::Settings);
+        assert_eq!(shell.navigate_back(), Some(NavModule::Flows));
+        assert_eq!(shell.navigate_back(), Some(NavModule::Requests));
     }
 
     #[test]

@@ -30,15 +30,15 @@ pub(super) fn render_body_tab(
     let kind = BodyKind::from_body(&tab.draft.body);
     let ent = cx.entity().clone();
 
+    let r = crate::ui::tr(cx).requests();
     let seg = tab_bar_segmented("req-body-kind-seg")
-        .selected_index(kind.index())
-        .child(tab_item(crate::ui::tr(cx).requests().editor_body_none_2()))
+        .selected_index(kind.index().unwrap_or_default())
+        .child(tab_item(r.editor_body_none_2()))
         .child(tab_item("JSON"))
         .child(tab_item("Raw"))
-        .child(tab_item("Form"))
+        .child(tab_item(r.editor_body_form()))
         .child(tab_item("Multipart"))
-        .child(tab_item("GraphQL"))
-        .child(tab_item("Binary"))
+        .child(tab_item(r.editor_body_binary()))
         .on_click(move |idx, window, cx| {
             let next = BodyKind::from_index(*idx);
             ent.update(cx, |this, cx| {
@@ -51,7 +51,8 @@ pub(super) fn render_body_tab(
                         _ => String::new(),
                     };
                     t.draft.body = match next {
-                        BodyKind::None => RequestBody::None,
+                        // `from_index` never yields GraphQL (not a segment).
+                        BodyKind::None | BodyKind::Graphql => RequestBody::None,
                         BodyKind::Json => RequestBody::Json { content: prev_txt },
                         BodyKind::Raw => RequestBody::RawText {
                             content: prev_txt,
@@ -59,11 +60,6 @@ pub(super) fn render_body_tab(
                         },
                         BodyKind::Form => RequestBody::FormUrlEncoded { fields: Vec::new() },
                         BodyKind::Multipart => RequestBody::Multipart { parts: Vec::new() },
-                        BodyKind::Graphql => RequestBody::Graphql {
-                            query: "query {\n  \n}".into(),
-                            variables_json: Some("{}".into()),
-                            operation_name: None,
-                        },
                         BodyKind::Binary => RequestBody::Binary {
                             file_path: String::new(),
                             content_type: None,
@@ -76,7 +72,12 @@ pub(super) fn render_body_tab(
             });
         });
 
-    let mut top_bar = h_row().w_full().justify_between().gap(px(8.0)).child(seg);
+    // A GraphQL body is picked with the request type selector, so it shows no body segments.
+    let mut top_bar = h_row()
+        .w_full()
+        .justify_between()
+        .gap(px(8.0))
+        .children((kind != BodyKind::Graphql).then_some(seg));
     if kind == BodyKind::Json {
         top_bar = top_bar.child(
             btn_ghost(
@@ -383,7 +384,10 @@ pub(super) fn render_body_tab(
                     .flex_1()
                     .h_full()
                     .gap(px(4.0))
-                    .child(section_heading("Query", cx))
+                    .child(section_heading(
+                        crate::ui::tr(cx).requests().editor_body_query(),
+                        cx,
+                    ))
                     .child(
                         v_col()
                             .flex_1()
@@ -397,7 +401,10 @@ pub(super) fn render_body_tab(
                     .w(px(280.0))
                     .h_full()
                     .gap(px(4.0))
-                    .child(section_heading("Variables (JSON)", cx))
+                    .child(section_heading(
+                        crate::ui::tr(cx).requests().editor_body_variables_json(),
+                        cx,
+                    ))
                     .child(
                         v_col()
                             .flex_1()

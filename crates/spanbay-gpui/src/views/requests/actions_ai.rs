@@ -20,12 +20,42 @@ use spanbay_desktop::streams::channel_sink;
 
 use super::RequestsView;
 use super::model::{
-    ActiveModal, AiMessageDraft, RequestFailureInfo, build_ai_body_json,
-    parse_ai_builder_from_request,
+    ActiveModal, AiMessageDraft, RequestFailureInfo, RequestType, apply_graphql_switch,
+    build_ai_body_json, parse_ai_builder_from_request,
 };
 use crate::bridge::subscribe_stream_into;
 
 impl RequestsView {
+    /// Applies the identity-strip type selector. GraphQL is an HTTP request with a GraphQL body:
+    /// switching between HTTP and GraphQL converts the body (`{"query", "variables"}` JSON ⇄
+    /// query + variables) and stashes what GraphQL cannot carry, so nothing typed is lost.
+    pub fn switch_active_request_type(
+        &mut self,
+        to: RequestType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if to == RequestType::Ai {
+            self.switch_active_request_mode(RequestMode::AiApi, window, cx);
+            return;
+        }
+        self.switch_active_request_mode(RequestMode::Http, window, cx);
+        self.snapshot_active_tab(cx);
+        let Some(tab) = self.active_req_mut() else {
+            return;
+        };
+        if !apply_graphql_switch(
+            &mut tab.draft,
+            &mut tab.http_body_stash,
+            to == RequestType::Graphql,
+        ) {
+            return;
+        }
+        tab.recompute_dirty();
+        self.hydrate_active_tab(window, cx);
+        cx.notify();
+    }
+
     /// Safely switches the active request between HTTP and AI API mode via `request_switch_mode`.
     pub fn switch_active_request_mode(
         &mut self,

@@ -14,7 +14,7 @@ use spanbay_model::{
 use spanbay_store::{workspace, write};
 
 use super::*;
-use crate::app::validation_service::{validate_flow, validate_mock_server};
+use crate::app::validation_service::{mock_server_issues, validate_flow};
 use crate::app::{flow_save_impl, mock_server_save_impl, workspace_create_impl};
 
 fn mock_server(workspace_id: &str, port: u16) -> MockServer {
@@ -204,7 +204,7 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
 fn mock_server_issues_cover_every_rule_and_match_the_save_error() {
     let state = state_with_workspace();
     let mut server = mock_server("ws_1", 4010);
-    assert!(validate_mock_server(&server).is_empty());
+    assert!(mock_server_issues(&server).is_empty());
 
     server.id = " ".into();
     server.name = "".into();
@@ -217,7 +217,7 @@ fn mock_server_issues_cover_every_rule_and_match_the_save_error() {
     server.routes[0].data_bucket_id = " ".into();
     server.routes[0].responses[0].status_code = 99;
     server.routes[0].responses[0].latency_ms = 60_001;
-    let issues = validate_mock_server(&server);
+    let issues = mock_server_issues(&server);
     let fields: Vec<_> = issues.iter().map(|i| i.field.as_str()).collect();
     assert_eq!(
         fields,
@@ -266,7 +266,7 @@ fn unsupported_regex_rules_are_rejected_on_save_and_start_but_other_operators_ar
         rule("r3", Regex, r"^\d+$"),
         rule("r4", RegexIgnoreCase, "^(?!admin)"),
     ];
-    let issues = validate_mock_server(&server);
+    let issues = mock_server_issues(&server);
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert_eq!(issues[0].field, "routes[0].responses[0].rules[3].value");
     assert_eq!(
@@ -287,7 +287,7 @@ fn unsupported_regex_rules_are_rejected_on_save_and_start_but_other_operators_ar
     assert_eq!(error.message(), issues[0].message);
 
     server.routes[0].responses[0].rules[3].value = "^admin".into();
-    assert!(validate_mock_server(&server).is_empty());
+    assert!(mock_server_issues(&server).is_empty());
     mock_server_save_impl(&state, server).expect("a valid regex saves");
 }
 
@@ -428,7 +428,7 @@ fn mock_server_issues_match_the_shared_conformance_fixture() {
             *server.pointer_mut(&pointer).unwrap() = pair[1].clone();
         }
         let server: MockServer = serde_json::from_value(server).unwrap();
-        let fields: Vec<String> = validate_mock_server(&server)
+        let fields: Vec<String> = mock_server_issues(&server)
             .into_iter()
             .map(|issue| issue.field)
             .collect();

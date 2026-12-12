@@ -13,6 +13,8 @@ use super::RequestsView;
 use super::model::{
     ActiveModal, HttpEdTab, NewRequestKind, OpenTab, RequestTabState, default_ai_request,
 };
+use spanbay_desktop::state::ToastKind;
+
 use crate::ui::Tone;
 
 impl RequestsView {
@@ -56,6 +58,7 @@ impl RequestsView {
         let Some(ws) = self.workspace_id.clone() else {
             return;
         };
+        self.cancel_pending_open();
         self.snapshot_active_tab(cx);
         let first_model = self.first_enabled_model_tuple();
         let id = prefixed_uuid("req");
@@ -150,8 +153,7 @@ impl RequestsView {
     }
 
     pub fn switch_to_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_request_task = None;
-        self.open_request_generation = self.open_request_generation.wrapping_add(1);
+        self.cancel_pending_open();
         if self.active_tab_id.as_deref() == Some(tab_id) {
             return;
         }
@@ -184,6 +186,16 @@ impl RequestsView {
     }
 
     pub fn force_close_tab(&mut self, tab_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_tab_inner(tab_id, Some(window), cx);
+    }
+
+    /// Closes `tab_id`; without a window the next render hydrates the newly active tab.
+    fn close_tab_inner(
+        &mut self,
+        tab_id: &str,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
         if let Some(tab) = self.tabs.iter().find(|t| t.tab_id() == tab_id) {
             self.cancel_tab_execution(tab, cx);
@@ -194,7 +206,10 @@ impl RequestsView {
         self.response_tasks.remove(tab_id);
         if was_active {
             self.active_tab_id = self.tabs.last().map(|t| t.tab_id().to_owned());
-            self.hydrate_active_tab(window, cx);
+            match window {
+                Some(window) => self.hydrate_active_tab(window, cx),
+                None => self.pending_hydrate = true,
+            }
             self.refresh_effective_auth(cx);
             self.reload_resolved_vars(cx);
         }
@@ -208,12 +223,36 @@ impl RequestsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.snapshot_active_tab(cx);
-        let Some(tab) = self.active_req() else {
+        if let Some(tid) = self.active_req().map(|t| t.tab_id.clone()) {
+            self.save_tab(&tid, force_overwrite, false, cx);
+        }
+    }
+
+    /// Saves request tab `tid`. With `close_after`, the tab closes once that save (or the one
+    /// already in flight) succeeds and leaves nothing unsaved; a conflict or error keeps it open.
+    pub(super) fn save_tab(
+        &mut self,
+        tid: &str,
+        force_overwrite: bool,
+        close_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tab_id.as_deref() == Some(tid) {
+            self.snapshot_active_tab(cx);
+        }
+        let Some(tab) = self.tab_req_response_mut(tid) else {
             return;
         };
+        tab.close_after_save |= close_after;
+        // One save at a time per tab: a second ⌘S would reuse the same revision and hit a
+        // false `Conflict`.
+        if tab.saving {
+            return;
+        }
+        tab.saving = true;
         let tid = tab.tab_id.clone();
         let ws_id = tab.draft.workspace_id.as_str().to_owned();
+        let sent = tab.draft.clone();
         let input = tab.to_save_input();
         let base_rev = if force_overwrite {
             None
@@ -225,29 +264,47 @@ impl RequestsView {
             cx,
             move |state| request_save_checked_impl(state, input, base_rev.as_deref()),
             move |this, res, cx| {
+                let close_after = this.tab_req_response_mut(&tid).is_some_and(|t| {
+                    t.saving = false;
+                    std::mem::take(&mut t.close_after_save)
+                });
                 match res {
                     Ok(saved) => {
+                        let (mut close, mut save_again) = (false, false);
                         if let Some(t) = this.tab_req_mut(&tid) {
-                            t.saved_request_id = Some(saved.id.as_str().to_owned());
-                            t.revision = saved.revision.clone();
-                            t.draft = saved.clone();
-                            t.saved_snapshot = Some(saved.clone());
-                            t.dirty = false;
+                            t.apply_saved(&sent, &saved);
+                            // Edits typed while the save was in flight are saved too, then the
+                            // tab closes.
+                            close = close_after && !t.dirty;
+                            save_again = close_after && t.dirty;
                         }
                         this.upsert_sidebar_request(&saved);
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            ToastKind::Success,
                             crate::ui::tr(cx).requests().act_saved_item(&saved.name),
-                        ));
+                            cx,
+                        );
                         this.reload_workspace_no_window(ws_id, cx);
-                        this.persist_tab_session(cx);
+                        if close {
+                            this.close_tab_inner(&tid, None, cx);
+                        } else {
+                            this.persist_tab_session(cx);
+                        }
+                        if save_again {
+                            this.save_tab(&tid, false, true, cx);
+                        }
                     }
-                    Err(AppError::Conflict { .. }) => {
+                    // A late conflict for a tab closed meanwhile has nothing left to overwrite.
+                    Err(AppError::Conflict { .. })
+                        if this.tabs.iter().any(|t| t.tab_id() == tid) =>
+                    {
                         this.active_modal = Some(ActiveModal::StaleWriteConfirm {
                             tab_id: tid,
                             name: req_name,
+                            close_after,
                         });
                     }
+                    Err(AppError::Conflict { .. }) => {}
                     Err(err) => {
                         this.status_msg = Some((Tone::Danger, err.message().to_owned()));
                     }
@@ -269,6 +326,9 @@ impl RequestsView {
         let Some(tab) = self.active_req_mut() else {
             return;
         };
+        if tab.saving {
+            return;
+        }
         if !name.trim().is_empty() {
             tab.draft.name = name.trim().to_owned();
         }
@@ -278,8 +338,10 @@ impl RequestsView {
         tab.draft.folder_id = folder_id
             .as_deref()
             .and_then(|s| spanbay_desktop::core::model::FolderId::new(s).ok());
+        tab.saving = true;
         let tid = tab.tab_id.clone();
         let ws_id = tab.draft.workspace_id.as_str().to_owned();
+        let sent = tab.draft.clone();
         let input = tab.to_save_input();
         self.name_input
             .update(cx, |i, cx| i.set_value(input.name.clone(), window, cx));
@@ -287,21 +349,21 @@ impl RequestsView {
             cx,
             move |state| request_save_impl(state, input),
             move |this, res, cx| {
+                if let Some(t) = this.tab_req_response_mut(&tid) {
+                    t.saving = false;
+                }
                 match res {
                     Ok(saved) => {
                         if let Some(t) = this.tab_req_mut(&tid) {
-                            t.saved_request_id = Some(saved.id.as_str().to_owned());
-                            t.revision = saved.revision.clone();
-                            t.draft = saved.clone();
-                            t.saved_snapshot = Some(saved.clone());
-                            t.dirty = false;
+                            t.apply_saved(&sent, &saved);
                         }
                         this.upsert_sidebar_request(&saved);
                         this.active_modal = None;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            ToastKind::Success,
                             crate::ui::tr(cx).requests().act_saved_item(&saved.name),
-                        ));
+                            cx,
+                        );
                         this.reload_workspace_no_window(ws_id, cx);
                         this.refresh_effective_auth(cx);
                         this.persist_tab_session(cx);

@@ -798,9 +798,10 @@ pub fn agent_session_delete_message_impl(
 }
 
 /// Edit: deletes `message_id` and every later message and appends `parts` as a new user message
-/// (skills carried over) in one transaction, and returns it; the caller then starts the run that
-/// answers it. Refused while a run is active or the chat has no model, so a truncation is never
-/// left without the run that follows it.
+/// (skills and the attached `<context>` parts with their refs carried over, so the chips stay)
+/// in one transaction, and returns it; the caller then starts the run that answers it. Refused
+/// while a run is active or the chat has no model, so a truncation is never left without the run
+/// that follows it.
 pub fn agent_message_prepare_edit_impl(
     state: &AppState,
     session_id: &str,
@@ -819,8 +820,12 @@ pub fn agent_message_prepare_edit_impl(
                 "only a message you wrote that opens a turn can be edited",
             ));
         }
+        // Contexts go last, as a new message lays them out (`user_authored_texts` relies on it).
+        let mut parts = parts;
+        parts.extend(context_parts(&old));
         let meta = AgentMessageMeta {
             skills: old.meta.skills,
+            contexts: old.meta.contexts,
             ..AgentMessageMeta::default()
         };
         Ok(agent::edit_user_message(
@@ -831,6 +836,21 @@ pub fn agent_message_prepare_edit_impl(
     forget_truncated_reads(state, session_id);
     fill_attachments(state, &store, std::slice::from_mut(&mut message))?;
     Ok(message)
+}
+
+/// The text parts of `message` the user did not write: its attached `<context>` blocks, in order.
+fn context_parts(message: &AgentMessage) -> Vec<HubPart> {
+    // `user_authored_texts` borrows from `parts`, so identity tells the two apart.
+    let authored: Vec<*const u8> = message.user_authored_texts().map(str::as_ptr).collect();
+    message
+        .parts
+        .iter()
+        .filter(|part| {
+            matches!(part, HubPart::Text { text, .. }
+                if !text.is_empty() && !authored.contains(&text.as_ptr()))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Retry: deletes every message after the user message that opened the turn of `message_id` and

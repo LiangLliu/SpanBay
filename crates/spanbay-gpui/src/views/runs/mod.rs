@@ -28,6 +28,8 @@ pub struct RunsView {
     pub boards: BoardViewState,
     pub pending_handoff: Cell<Option<RunsHandoff>>,
     pub(crate) cards_task: Option<Task<()>>,
+    /// A board change arrived while `cards_task` ran: reload once more when it lands.
+    cards_dirty: bool,
 }
 
 impl RunsView {
@@ -36,6 +38,7 @@ impl RunsView {
             boards: BoardViewState::default(),
             pending_handoff: Cell::new(None),
             cards_task: None,
+            cards_dirty: false,
         };
         view.reload_all(cx);
         view
@@ -47,6 +50,11 @@ impl RunsView {
 
     /// Reloads the cards (on open and on every board change).
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
+        // One read at a time: dropping a running read would not stop its blocking work.
+        if self.cards_task.is_some() {
+            self.cards_dirty = true;
+            return;
+        }
         self.cards_task = Some(spawn_blocking_into(
             cx,
             agent_board_cards_impl,
@@ -55,6 +63,9 @@ impl RunsView {
                 if let Ok(cards) = res {
                     this.boards.set_cards(cards);
                     cx.notify();
+                }
+                if std::mem::take(&mut this.cards_dirty) {
+                    this.reload_all(cx);
                 }
             },
         ));

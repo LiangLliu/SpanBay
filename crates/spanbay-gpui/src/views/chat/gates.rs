@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use spanbay_desktop::core::app::agent_plan_approve_impl;
 use spanbay_desktop::core::model::agent::{HumanGateBody, HumanGateDto};
@@ -22,6 +22,13 @@ use super::ChatView;
 use super::composer_triggers_tokens::ComposerSubmitBackup;
 use super::gates_extra::board_draft_preview;
 
+/// The "Other" field of a secondary question card and the subscription that answers from it;
+/// both go away with the card.
+pub struct QuestionInput {
+    pub input: Entity<InputState>,
+    _subscription: Subscription,
+}
+
 impl ChatView {
     pub fn approve_plan(
         &mut self,
@@ -34,7 +41,7 @@ impl ChatView {
             return;
         }
         // The approval goes to the model in the interface language, followed by any composer note.
-        let (note, _skills, _contexts, draft_backup) = self.extract_composer_payload(cx);
+        let (note, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
         let backup = ComposerSubmitBackup {
             draft: draft_backup,
             attachments: Vec::new(),
@@ -53,7 +60,9 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_plan_approve_impl(&state, &sid, Some(text), mode).await },
+            move |state| async move {
+                agent_plan_approve_impl(&state, &sid, Some(text), mode, skills, contexts).await
+            },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     if res.is_err() {
@@ -70,7 +79,10 @@ impl ChatView {
                         {
                             session.permission_mode = m;
                         }
-                        this.thread.open_gates.clear();
+                        // Only the plan is settled; other runs' questions keep waiting.
+                        this.thread
+                            .open_gates
+                            .retain(|(_, g)| !matches!(g.body, HumanGateBody::Plan { .. }));
                         this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
                         this.status_msg = Some((
                             Tone::Success,
@@ -128,39 +140,42 @@ impl ChatView {
     /// Ensures secondary question cards (`ix > 0`) each have their own [`InputState`] entity and
     /// `PressEnter` / `Change` subscription so multiple open question cards never share one input.
     pub(super) fn sync_question_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active_secondary: std::collections::HashSet<String> = self
+        if !self.question_other_inputs.is_empty() {
+            let gates = &self.thread.open_gates;
+            self.question_other_inputs.retain(|cid, _| {
+                gates.iter().skip(1).any(|(_, g)| {
+                    g.call_id == *cid && matches!(g.body, HumanGateBody::Question { .. })
+                })
+            });
+        }
+        // Allocates only when a card is new.
+        let missing: Vec<(String, String, bool)> = self
             .thread
             .open_gates
             .iter()
-            .enumerate()
-            .filter(|&(ix, (_, g))| ix > 0 && matches!(g.body, HumanGateBody::Question { .. }))
-            .map(|(_, (_, g))| g.call_id.clone())
+            .skip(1)
+            .filter_map(|(run_id, g)| match g.body {
+                HumanGateBody::Question { multi, .. }
+                    if !self.question_other_inputs.contains_key(&g.call_id) =>
+                {
+                    Some((run_id.clone(), g.call_id.clone(), multi))
+                }
+                _ => None,
+            })
             .collect();
-        self.question_other_inputs
-            .retain(|cid, _| active_secondary.contains(cid));
-        for (ix, (run_id, gate)) in self.thread.open_gates.clone().into_iter().enumerate() {
-            if ix == 0 {
-                continue;
-            }
-            let HumanGateBody::Question { multi, .. } = gate.body else {
-                continue;
-            };
-            let cid = gate.call_id;
-            if self.question_other_inputs.contains_key(&cid) {
-                continue;
-            }
+        for (run_id, cid, multi) in missing {
             let ph = crate::ui::tr(cx).chat().ph_custom_answer();
             let input: Entity<InputState> =
                 cx.new(|cx| InputState::new(window, cx).placeholder(ph));
             let cid_sub = cid.clone();
-            let rid_sub = run_id.clone();
+            let rid_sub = run_id;
             let sub =
                 cx.subscribe_in(
                     &input,
                     window,
-                    move |this, inp, ev: &InputEvent, w, cx| match ev {
+                    move |this, inp, ev: &InputEvent, _, cx| match ev {
                         InputEvent::PressEnter { .. } => {
-                            this.answer_question(rid_sub.clone(), cid_sub.clone(), false, w, cx);
+                            this.answer_question(rid_sub.clone(), cid_sub.clone(), false, cx);
                         }
                         InputEvent::Change if !multi => {
                             if !inp.read(cx).value().trim().is_empty()
@@ -174,8 +189,13 @@ impl ChatView {
                         _ => {}
                     },
                 );
-            self._subscriptions.push(sub);
-            self.question_other_inputs.insert(cid, input);
+            self.question_other_inputs.insert(
+                cid,
+                QuestionInput {
+                    input,
+                    _subscription: sub,
+                },
+            );
         }
     }
 }
@@ -258,18 +278,12 @@ pub fn render_human_gate(
                             cx.propagate();
                         }
                     }))
-                    .on_action(cx.listener(move |this, _: &SubmitGate, window, cx| {
+                    .on_action(cx.listener(move |this, _: &SubmitGate, _, cx| {
                         if this.active_modal.is_some() {
                             cx.propagate();
                             return;
                         }
-                        this.answer_question(
-                            r_sub_act.clone(),
-                            c_sub_act.clone(),
-                            false,
-                            window,
-                            cx,
-                        );
+                        this.answer_question(r_sub_act.clone(), c_sub_act.clone(), false, cx);
                     }))
                     .on_action(cx.listener(move |this, _: &SkipGate, window, cx| {
                         if this.active_modal.is_some() {
@@ -285,13 +299,7 @@ pub fn render_human_gate(
                             window.focus(&this.gate_focus, cx);
                             cx.notify();
                         } else {
-                            this.answer_question(
-                                r_skip_act.clone(),
-                                c_skip_act.clone(),
-                                true,
-                                window,
-                                cx,
-                            );
+                            this.answer_question(r_skip_act.clone(), c_skip_act.clone(), true, cx);
                         }
                     }));
             }
@@ -327,7 +335,7 @@ pub fn render_human_gate(
                     } else {
                         view.question_other_inputs
                             .get(&gate.call_id)
-                            .unwrap_or(&view.question_other_input)
+                            .map_or(&view.question_other_input, |q| &q.input)
                     }))
                     .child(
                         h_row()
@@ -352,12 +360,11 @@ pub fn render_human_gate(
                                             ch.gate_question_skip(),
                                         )
                                         .on_click(
-                                            cx.listener(move |this, _, window, cx| {
+                                            cx.listener(move |this, _, _, cx| {
                                                 this.answer_question(
                                                     r_skip.clone(),
                                                     c_skip.clone(),
                                                     true,
-                                                    window,
                                                     cx,
                                                 );
                                             }),
@@ -372,12 +379,11 @@ pub fn render_human_gate(
                                             ch.gates_submit_answer(),
                                         )
                                         .on_click(
-                                            cx.listener(move |this, _, window, cx| {
+                                            cx.listener(move |this, _, _, cx| {
                                                 this.answer_question(
                                                     r_sub.clone(),
                                                     c_sub.clone(),
                                                     false,
-                                                    window,
                                                     cx,
                                                 );
                                             }),

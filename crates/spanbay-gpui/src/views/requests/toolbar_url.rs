@@ -4,7 +4,7 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as
 use spanbay_desktop::core::model::HttpMethod;
 
 use crate::ui::{
-    Anchor, Popover, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, btn_primary, h_row,
+    Anchor, Popover, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, btn_secondary, h_row,
     icon_xs, menu_option, method_badge, method_pill, palette, popover, popover_header,
     select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
 };
@@ -79,7 +79,7 @@ pub fn render_http_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>
 
     let send_btn: gpui_kit::AnyElement = if sending {
         let stop_lbl = crate::ui::tr(cx).requests().send_stop();
-        btn_danger("req-stop-btn", stop_lbl)
+        btn_secondary("req-stop-btn", stop_lbl)
             .icon(icon_xs(UiIcon::Stop))
             .tooltip(crate::app::actions::label_with_shortcut(
                 stop_lbl, "run.stop", cx,

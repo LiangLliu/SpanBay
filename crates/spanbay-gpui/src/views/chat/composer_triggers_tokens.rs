@@ -26,6 +26,18 @@ use crate::ui::{
 use super::ChatView;
 use super::types::DiffCommentChip;
 
+/// Draft key of the chat that has no session yet (the drafts store never evicts it).
+const NEW_CHAT_DRAFT_KEY: &str = "__new__";
+
+/// Key of `session_id`'s draft and stashed attachments; the new chat has its own key.
+pub(super) fn draft_key(session_id: &str) -> &str {
+    if session_id.is_empty() {
+        NEW_CHAT_DRAFT_KEY
+    } else {
+        session_id
+    }
+}
+
 /// Pending composer text + inline atomic tokens to restore on next render.
 #[derive(Debug, Clone, Default)]
 pub struct PendingComposerDraft {
@@ -173,9 +185,6 @@ impl ChatView {
 
     /// Saves the current (or pending) composer text and inline tokens into `self.drafts`.
     pub fn save_composer_draft_for(&mut self, session_id: &str, cx: &App) {
-        if session_id.is_empty() {
-            return;
-        }
         let draft = if self.editing_queue_id.is_some()
             && let Some(prior) = &self.triggers.editing_queue_prior_draft
         {
@@ -186,14 +195,15 @@ impl ChatView {
                 .unwrap_or_else(|| self.capture_composer_draft(cx))
         };
         self.drafts
-            .set_with_tokens(session_id, draft.text, draft.tokens);
+            .set_with_tokens(draft_key(session_id), draft.text, draft.tokens);
         runtime(cx).save_chat_drafts(&self.drafts);
     }
 
     /// Loads a persisted draft (text + tokens) for `session_id` into `pending_draft_sync`.
     pub fn queue_load_draft_for(&mut self, session_id: &str) {
-        let text = self.drafts.get(session_id).unwrap_or_default().to_owned();
-        let tokens = self.drafts.get_tokens(session_id).to_vec();
+        let key = draft_key(session_id);
+        let text = self.drafts.get(key).unwrap_or_default().to_owned();
+        let tokens = self.drafts.get_tokens(key).to_vec();
         self.pending_draft_sync = Some(PendingComposerDraft { text, tokens });
     }
 

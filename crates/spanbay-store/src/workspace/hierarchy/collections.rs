@@ -212,6 +212,13 @@ pub fn delete_collection(
     )?;
     if owned {
         delete_collection_secrets(tx, id.as_str())?;
+        // The collection's requests go with it (`ON DELETE CASCADE`), so do their proxy
+        // passwords.
+        tx.prepare_cached(
+            "DELETE FROM secrets WHERE secret_ref IN (
+                 SELECT 'request.' || id || '.proxy_password' FROM requests WHERE collection_id = ?1)",
+        )?
+        .execute(params![id.as_str()])?;
     }
     let affected_rows = tx.execute(
         "DELETE FROM collections WHERE workspace_id = ?1 AND id = ?2",

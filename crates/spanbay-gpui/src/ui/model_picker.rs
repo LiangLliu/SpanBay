@@ -28,7 +28,7 @@ use super::i18n::tr;
 use super::icons::{UiIcon, icon_xs};
 use super::menus::{menu_divider, menu_option};
 use super::primitives::{h_row, section_heading, v_col};
-use super::theme::{mono_font_family, palette, to_hsla};
+use super::theme::{mono_font_family, palette, to_hsla, ui_px};
 use super::widgets::{popover, popover_full_trigger, search_input};
 
 /// Initial rendered model-row budget before offering "Show more" (search always scans 100% of items).
@@ -543,7 +543,7 @@ fn render_picker_content(
                 .child(section_heading((*pname).to_owned(), pop_cx))
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(ui_px(10.5))
                         .font_family(mono_font_family(pop_cx))
                         .text_color(to_hsla(p.faint))
                         .child(items.len().to_string()),
@@ -677,7 +677,7 @@ fn render_picker_content(
         .pb(px(2.0))
         .border_t_1()
         .border_color(to_hsla(p.line.composite_over(p.overlay)))
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .text_color(to_hsla(p.faint))
         .child(sh.model_picker_kbd_hint());
 
@@ -814,7 +814,7 @@ fn render_special_row(
             )
             .children(sp.subtitle.clone().map(|sub| {
                 div()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .text_color(to_hsla(p.muted))
                     .child(sub)
             })),
@@ -855,7 +855,7 @@ fn render_model_row(
     if let Some(ctx) = item.context_tokens {
         meta_row = meta_row.child(
             div()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .font_family(mono_font_family(cx))
                 .text_color(to_hsla(p.muted))
                 .child(format_tokens_compact(Some(ctx))),
@@ -869,7 +869,7 @@ fn render_model_row(
             .bg(to_hsla(p.sunken))
             .border_1()
             .border_color(to_hsla(p.line.composite_over(p.sunken)))
-            .text_size(px(10.0))
+            .text_size(ui_px(10.0))
             .text_color(to_hsla(p.muted))
             .child(lbl)
     };

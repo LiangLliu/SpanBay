@@ -5,9 +5,10 @@
 //! context and returns [`Outcome::Allow`], [`Outcome::Ask`] or [`Outcome::Block`] with the deciding
 //! [`DecisionLayer`] and a plain-language reason. The first layer that matches decides:
 //!
-//! 1. hard blocks: a command on the safety rules ([`safety`]), a block a tool reports
+//! 1. hard blocks: a command on the safety rules ([`safety`]) and a block a tool reports
 //!    (`CallInspection::hard_block`: a path outside the Folder, a write under `.git/`, a secret in
-//!    a URL), Plan mode refusing anything that is not read-only;
+//!    a URL). Plan mode is not decided here: the host refuses a main run's non-read-only call
+//!    before it is inspected;
 //! 2. per-tool Block, and a stored Block rule: the user's Block holds on a forced-Ask path too;
 //! 3. forced Ask: a protected path, a Production target, an untrusted MCP server, a URL with no
 //!    provenance, a networked shell command that contacts a host with no provenance
@@ -79,7 +80,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecisionLayer {
-    /// A safety rule, a tool-reported hard block or Plan mode.
+    /// A safety rule or a tool-reported hard block.
     HardBlock,
     /// A reason that asks in every mode.
     ForcedAsk,

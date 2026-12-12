@@ -34,9 +34,9 @@ use super::{
 };
 
 /// Rejects mock servers with blank IDs/names, invalid ports, routes, statuses or latencies
-/// (the first of the issues `misc_logic_service::validate_mock_server` lists).
+/// (the first of the issues [`super::mock_server_issues`] lists).
 pub fn validate_mock_server(server: &MockServer) -> Result<(), AppError> {
-    first_issue_error(validation_service::validate_mock_server(server))
+    first_issue_error(validation_service::mock_server_issues(server))
 }
 
 /// Reports whether a mock server is running, the port, prefix and URL it is bound to, its
@@ -165,6 +165,23 @@ pub fn mock_server_delete_impl(
 
     state.sync.notify_changed();
     deleted_or_not_found(deleted, "mock server", &server_id, &workspace_id)
+}
+
+/// Deletes a mock server from the Mock pane and stops its listener. The definition stays
+/// restorable with `restore_deleted_impl` until it expires (60 s) and comes back stopped.
+pub fn mock_server_delete_with_undo_impl(
+    state: &AppState,
+    workspace_id: String,
+    server_id: String,
+) -> Result<spanbay_app_state::undo_store::UndoToken, AppError> {
+    let token = super::tree_service::delete_impl(
+        state,
+        &workspace_id,
+        super::tree_service::DeletedKind::MockServer,
+        &server_id,
+    )?;
+    state.mocks.stop(&server_id);
+    Ok(token)
 }
 
 /// Starts the listener of a stored mock server and returns its bound status.

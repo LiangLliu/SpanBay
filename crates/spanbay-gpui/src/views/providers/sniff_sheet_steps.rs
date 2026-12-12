@@ -175,7 +175,7 @@ pub(super) fn render_step_two(
             RouteVerdict::Works => badge(pr.prov_ep_works(), Tone::Success, cx),
             RouteVerdict::Exists => badge(pr.prov_sniff_sheet_steps_exists(), Tone::Accent, cx),
             RouteVerdict::Absent => badge(pr.prov_sniff_sheet_steps_absent(), Tone::Neutral, cx),
-            RouteVerdict::Unclear => badge("Unclear", Tone::Warning, cx),
+            RouteVerdict::Unclear => badge(pr.prov_sniff_sheet_steps_unclear(), Tone::Warning, cx),
         };
         ep_table = ep_table.child(
             h_row()

@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use spanbay_llm_domain::llm::balance_state::BalanceErrorKind;
+use spanbay_llm_domain::llm::failure::parse_retry_after;
 
 use crate::llm::safe_http::{SafeResponse, SafeTransportError};
 
@@ -62,7 +63,8 @@ impl BalanceError {
             let now_ms = chrono::Utc::now().timestamp_millis();
             error.retry_after_ms = response
                 .header("retry-after")
-                .and_then(|value| retry_after_ms(value, now_ms));
+                .and_then(|value| parse_retry_after(value, now_ms))
+                .map(|ms| ms.min(MAX_RETRY_AFTER_MS));
         }
         error
     }
@@ -133,37 +135,9 @@ impl BalanceError {
 /// Longest wait a `Retry-After` may impose on the automatic refresh: one day.
 const MAX_RETRY_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 
-/// A `Retry-After` value (delay seconds, or an HTTP date) as milliseconds from `now_ms`, capped
-/// at one day; a date in the past is `0`, anything unparseable is `None`.
-fn retry_after_ms(value: &str, now_ms: i64) -> Option<u64> {
-    let value = value.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(seconds.saturating_mul(1000).min(MAX_RETRY_AFTER_MS));
-    }
-    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    let wait = at.timestamp_millis().saturating_sub(now_ms).max(0);
-    Some(u64::try_from(wait).unwrap_or(0).min(MAX_RETRY_AFTER_MS))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retry_after_reads_seconds_and_dates_and_is_capped() {
-        assert_eq!(retry_after_ms("120", 0), Some(120_000));
-        assert_eq!(retry_after_ms("999999999", 0), Some(MAX_RETRY_AFTER_MS));
-        // Sun, 06 Nov 1994 08:49:40 GMT is 784111780000 ms.
-        assert_eq!(
-            retry_after_ms("Sun, 06 Nov 1994 08:49:40 GMT", 784_111_770_000),
-            Some(10_000)
-        );
-        assert_eq!(
-            retry_after_ms("Sun, 06 Nov 1994 08:49:40 GMT", 784_111_790_000),
-            Some(0)
-        );
-        assert_eq!(retry_after_ms("soon", 0), None);
-    }
 
     #[test]
     fn statuses_map_to_the_error_classes() {

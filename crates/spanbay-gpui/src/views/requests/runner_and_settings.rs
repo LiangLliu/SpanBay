@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use crate::ui::{
     PaginationBar, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
-    btn_danger, btn_primary, card, checkbox, data_row, h_row, icon_xs, kv_chip, method_badge,
+    btn_primary, btn_secondary, card, checkbox, data_row, h_row, icon_xs, kv_chip, method_badge,
     number_field, page_slice, pagination_bar, palette, progress_bar, section_heading,
     status_indicator, to_hsla, toggle_switch, v_col,
 };
@@ -83,7 +83,7 @@ pub fn render_runner_tab(
                         .children(running.then(|| status_indicator(StatusShape::Run, cx))),
                 )
                 .child(if running {
-                    btn_danger("runner-stop", crate::ui::tr(cx).requests().run_stop())
+                    btn_secondary("runner-stop", crate::ui::tr(cx).requests().run_stop())
                         .icon(icon_xs(UiIcon::Stop))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.stop_collection_run(&tid_stop, cx);

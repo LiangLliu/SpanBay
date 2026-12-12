@@ -12,7 +12,7 @@ use spanbay_desktop::core::{
     },
     time,
 };
-use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
+use spanbay_desktop::services::{FileFilter, SaveFileSpec};
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
@@ -166,9 +166,13 @@ impl SettingsView {
             }],
             starting_dir: None,
         };
-        let Some(dest) = RfdDialog.save_file(&spec) else {
+        crate::ui::prompt_save_file(cx, spec, |this, dest, cx| this.backup_database_to(dest, cx));
+    }
+
+    fn backup_database_to(&mut self, dest: std::path::PathBuf, cx: &mut Context<Self>) {
+        if self.data_busy {
             return;
-        };
+        }
         self.data_busy = true;
         cx.notify();
         self.run_blocking(

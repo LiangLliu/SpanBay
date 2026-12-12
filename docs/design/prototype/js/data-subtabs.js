@@ -77,7 +77,7 @@ window.PD = window.PD || {};
       startBtn.textContent = isEn ? "Start Gateway" : "启动网关";
     }
     if (createBtn) {
-      createBtn.className = gwSetup.running ? "btn btn-sm btn-primary" : "btn btn-sm";
+      createBtn.className = "btn btn-sm"; // a running service has no primary (design §3.1)
       createBtn.textContent = isEn ? "+ Create token" : "+ 创建令牌";
     }
     if (restartBtn) {
@@ -86,9 +86,9 @@ window.PD = window.PD || {};
     }
     if (powerBtn) {
       powerBtn.hidden = !gwSetup.running;
-      powerBtn.textContent = isEn ? "Stop" : "停止网关";
+      powerBtn.textContent = isEn ? "Stop gateway" : "停止网关";
     }
-    if (setupBtn) setupBtn.textContent = isEn ? "Client setup…" : "接入编码工具…";
+    if (setupBtn) setupBtn.textContent = isEn ? "Client setup" : "接入指南";
     if (authTag) {
       authTag.className = gwSetup.authRequired ? "tag tag-ok" : "tag tag-warn";
       authTag.textContent = gwSetup.authRequired
@@ -375,7 +375,7 @@ window.PD = window.PD || {};
       firstReqHtml = `
         <div class="row-between" style="flex-wrap:wrap;gap:8px;padding-top:2px">
           ${badgeHtml}
-          <button type="button" class="btn btn-sm btn-ghost" data-tab-jump="gw-main:traffic">${isEn ? "View traffic →" : "查看流量日志 →"}</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-tab-jump="gw-main:traffic">${isEn ? "View gateway calls →" : "查看网关调用 →"}</button>
         </div>`;
     }
 
@@ -566,7 +566,7 @@ window.PD = window.PD || {};
   // ── 1. Mock Rule Branch Templates (422 / 409 / 201) ───────────────────────
   window.PD.MOCK_BRANCHES = {
     "201": {
-      title: "返回内容（3 · 201 Created ★ 默认命中）",
+      title: "返回内容（3 · 201 Created · 默认响应）",
       status: "201",
       delay: "120",
       ruleExpr: `Body JSONPath: <code>$.invoice_id</code> 存在 且 Header <code>Idempotency-Key != dup-1</code>`,
@@ -854,13 +854,22 @@ window.PD = window.PD || {};
             <div class="mono fs-xs text-ink2">Authorization: Bearer <span class="url-var">{{token}}</span>（来自当前环境 Staging 的本地 0600 保险库）</div>
           </div>
         </div>`,
-      body: () => `
+      // GraphQL is chosen in the request type strip (HTTP / GraphQL / AI), so the body segments never
+      // list it; a GraphQL request's body is its Query + Variables editor with no segments.
+      body: () => window.PD.reqMode === "graphql" ? `
+        <div class="col-stack">
+          <div class="row-between"><span class="fs-xs text-muted">GraphQL 正文：Query 与 Variables，以 POST JSON 发送</span><button class="btn btn-sm btn-ghost" data-toast="已格式化 GraphQL 查询">格式化</button></div>
+          <div class="card-panel"><div class="card-panel-head"><span>Query</span></div><pre class="mono fs-xs" style="margin:0">query Invoices($status: String!) {
+  invoices(status: $status, first: 25) { id amountDue currency }
+}</pre></div>
+          <div class="card-panel"><div class="card-panel-head"><span>Variables</span></div><pre class="mono fs-xs" style="margin:0">{ "status": "open" }</pre></div>
+        </div>` : `
         <div class="col-stack">
           <div class="row-between">
-            <div class="seg"><button class="active" data-action="seg-pick">无正文</button><button data-action="seg-pick">JSON</button><button data-action="seg-pick">Raw</button><button data-action="seg-pick">Form</button><button data-action="seg-pick">Multipart</button><button data-action="seg-pick">GraphQL</button><button data-action="seg-pick">Binary</button></div>
+            <div class="seg"><button class="active" data-action="seg-pick">无正文</button><button data-action="seg-pick">JSON</button><button data-action="seg-pick">Raw</button><button data-action="seg-pick">Form</button><button data-action="seg-pick">Multipart</button><button data-action="seg-pick">Binary</button></div>
             <button class="btn btn-sm btn-ghost" data-toast="已格式化 JSON 请求体">格式化</button>
           </div>
-          <p class="set-row-desc">GET / HEAD 仅在正文非空时发送，TRACE 带正文时拒绝发送；支持 JSON、多语言 Raw、URL 编码表单、Multipart（含文件）、GraphQL（Query + Variables）与二进制文件校验。</p>
+          <p class="set-row-desc">GET / HEAD 仅在正文非空时发送，TRACE 带正文时拒绝发送；支持 JSON、多语言 Raw、URL 编码表单、Multipart（含文件）与二进制文件校验。</p>
         </div>`,
       assert: () => `
         <div class="col-stack-sm">
@@ -1043,7 +1052,7 @@ window.PD = window.PD || {};
         </div>`,
       proxy: () => `
         <div class="card-panel" style="grid-column:1 / -1">
-          <div class="card-panel-head"><span>未命中路由时透明代理回源</span>${sw(false)}</div>
+          <div class="card-panel-head"><span>未命中路由时透明转发</span>${sw(false)}</div>
           <div class="field-col"><span class="field-label">上游回源地址（仅未匹配任何本地路由时转发）</span><div class="input-box"><input value="https://billing.staging.acme.dev" /></div></div>
           <p class="set-row-desc">开启后，本地只 Mock 正在开发的接口，其余请求无缝透传至测试环境，并支持一键录制成新路由。</p>
         </div>`,
@@ -1109,7 +1118,7 @@ window.PD = window.PD || {};
         return `
         <div class="gw-body">
           <div class="card-panel">
-            <div class="card-panel-head"><span>${isEn ? `Client Tokens (${gwSetup.clients.length} active)` : `客户端令牌（${gwSetup.clients.length}个有效）`}</span><div class="row-center"><button type="button" class="btn btn-sm" data-tab-jump="gw-main:setup">${isEn ? "Client setup…" : "接入编码工具…"}</button><button type="button" class="btn btn-sm btn-primary" data-toast="${isEn ? "Expand inline create-token form" : "在卡片内展开创建令牌表单"}">${isEn ? "+ Create token" : "+ 创建令牌"}</button></div></div>
+            <div class="card-panel-head"><span>${isEn ? `Client Tokens (${gwSetup.clients.length} active)` : `客户端令牌（${gwSetup.clients.length}个有效）`}</span><div class="row-center"><button type="button" class="btn btn-sm" data-tab-jump="gw-main:setup">${isEn ? "Client setup" : "接入指南"}</button><button type="button" class="btn btn-sm btn-primary" data-toast="${isEn ? "Expand inline create-token form" : "在卡片内展开创建令牌表单"}">${isEn ? "+ Create token" : "+ 创建令牌"}</button></div></div>
             <table class="kv-table">
               <thead><tr><th>${isEn ? "Client" : "客户端"}</th><th>${isEn ? "Token" : "令牌"}</th><th>${isEn ? "Allowed Models" : "允许模型范围"}</th><th style="width:170px">${isEn ? "Actions" : "操作"}</th></tr></thead>
               <tbody>${rowsHtml}</tbody>
@@ -1161,7 +1170,7 @@ window.PD = window.PD || {};
             )}
             ${row(
               "已捕获正文",
-              "当前已存 18 条（1.4 MiB），清空不影响用量统计与调用日志元数据。",
+              "当前已存 18 条（1.4 MiB），清空不影响用量汇总与调用日志元数据。",
               `<button type="button" class="btn btn-sm" data-toast="已清空本地捕获正文（释放 1.4 MiB）">清空已捕获正文…</button>`
             )}
           </div>

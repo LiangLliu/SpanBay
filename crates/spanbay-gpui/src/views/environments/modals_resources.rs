@@ -6,11 +6,12 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::model::models::TlsCertificateKind;
 use spanbay_desktop::i18n::Tr;
-use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
+use spanbay_desktop::services::{FileFilter, FilePickerSpec};
 
 use crate::ui::{
-    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog,
-    segmented_toggle, setting_row, text_input, toggle_switch, toned_modal_dialog, v_col,
+    DialogFocus, Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog,
+    prompt_pick_file_in, segmented_toggle, setting_row, text_input, toggle_switch,
+    toned_modal_dialog, v_col,
 };
 
 use super::state::{EnvModal, EnvironmentsView};
@@ -171,8 +172,8 @@ pub fn render_add_cert_modal(
                         "cert-pick-c",
                         Tr(view.lang).environments().modals_resources_browse(),
                     )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        let spec = FilePickerSpec {
                             title: None,
                             filters: vec![FileFilter {
                                 name: "Certificates".to_owned(),
@@ -185,12 +186,13 @@ pub fn render_add_cert_modal(
                                 ],
                             }],
                             starting_dir: None,
-                        }) {
+                        };
+                        prompt_pick_file_in(window, cx, spec, |this, path, window, cx| {
                             this.cert_path_input.update(cx, |s, cx| {
                                 s.set_value(path.display().to_string(), window, cx);
                             });
                             cx.notify();
-                        }
+                        });
                     })),
                 ),
             cx,
@@ -210,20 +212,21 @@ pub fn render_add_cert_modal(
                             "cert-pick-k",
                             Tr(view.lang).environments().modals_resources_browse(),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            let spec = FilePickerSpec {
                                 title: None,
                                 filters: vec![FileFilter {
                                     name: "Private Keys".to_owned(),
                                     extensions: vec!["key".into(), "pem".into()],
                                 }],
                                 starting_dir: None,
-                            }) {
+                            };
+                            prompt_pick_file_in(window, cx, spec, |this, path, window, cx| {
                                 this.cert_key_input.update(cx, |s, cx| {
                                     s.set_value(path.display().to_string(), window, cx);
                                 });
                                 cx.notify();
-                            }
+                            });
                         })),
                     ),
                 cx,
@@ -324,6 +327,7 @@ pub fn render_delete_cert_modal(
             .environments()
             .modals_resources_delete_tls_certificate(),
         Some(Tone::Danger),
+        DialogFocus::Cancel,
         440.0,
         body,
         footer,

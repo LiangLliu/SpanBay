@@ -43,7 +43,7 @@ impl ChatView {
         self.question_other_inputs.remove(&call_id);
         self.question_draft_choices
             .insert(call_id.clone(), vec![choice]);
-        self.answer_question(run_id, call_id, false, window, cx);
+        self.answer_question(run_id, call_id, false, cx);
     }
 }
 

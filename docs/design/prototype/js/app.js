@@ -345,14 +345,14 @@
   function navigateBack() {
     if (state.module === "settings") { leaveSettings(); return; }
     const prev = state.navBack.pop();
-    if (!prev) { ov()?.toast("已是历史记录起点"); return; }
+    if (!prev) { ov()?.toast("已是导航历史的第一页"); return; }
     state.navForward.push(state.module);
     setModule(prev, { skipHistory: true });
     ov()?.toast(`已返回「${prev}」`);
   }
   function navigateForward() {
     const next = state.navForward.pop();
-    if (!next) { ov()?.toast("已是历史记录终点"); return; }
+    if (!next) { ov()?.toast("已是导航历史的最后一页"); return; }
     state.navBack.push(state.module);
     setModule(next, { skipHistory: true });
     ov()?.toast(`已前进至「${next}」`);
@@ -374,6 +374,7 @@
   };
 
   function setSettingsPage(pageId) {
+    window.PD.settingsFieldsLeave?.();
     const mapped = SET_PAGE_ALIASES[pageId] || pageId;
     const def = SETTINGS_PAGES[mapped] ? mapped : "appearance";
     state.setPage = def;
@@ -408,9 +409,36 @@
   }
   window.PD.setSettingsPage = setSettingsPage;
 
+  // In-flight sends turn the button into a secondary "停止 …" with the stop icon (design §5:
+  // stop buttons name their object); returns true while the send is still running or was just stopped.
+  function inflight(btn, stopLabel, stoppedMsg, done) {
+    if (btn.dataset.done) return false;
+    const restore = () => {
+      btn.innerHTML = btn.dataset.label;
+      btn.className = btn.dataset.cls;
+      delete btn.dataset.inflight;
+    };
+    if (btn.dataset.inflight) {
+      clearTimeout(Number(btn.dataset.inflight));
+      restore();
+      ov()?.toast(stoppedMsg, { tone: "warn" });
+      return true;
+    }
+    btn.dataset.label = btn.innerHTML;
+    btn.dataset.cls = btn.className;
+    btn.innerHTML = `${PD.ico("stop")} ${stopLabel}`;
+    btn.className = btn.className.replace("btn-primary", "").trim();
+    btn.dataset.inflight = String(setTimeout(() => { restore(); done(); }, 1200));
+    return true;
+  }
+
   function setReqMode(mode, clickedEl) {
     state.reqMode = mode;
-    if (byId("req-http-view")) byId("req-http-view").hidden = mode !== "http";
+    window.PD.reqMode = mode;
+    const bodyTab = document.querySelector('[data-tab-group="req-ed"] [data-tab="body"].active');
+    if (bodyTab) setSubTab("req-ed", "body");
+    // GraphQL is an HTTP request with a structured body: it shares the HTTP editor.
+    if (byId("req-http-view")) byId("req-http-view").hidden = mode === "ai";
     if (byId("req-ai-view")) byId("req-ai-view").hidden = mode !== "ai";
     const clickedTab = clickedEl?.classList?.contains("doc-tab") ? clickedEl : null;
     document.querySelectorAll("[data-req-mode]").forEach((el) => {
@@ -707,13 +735,14 @@
     if (titleEl) titleEl.textContent = model.name;
     const stEl = byId("flow-work-status");
     if (stEl) {
-      stEl.textContent = flowUi.running ? "↻ 运行中…" : model.statusText;
+      stEl.textContent = flowUi.running ? "运行中…" : model.statusText;
       stEl.className = `tag ${flowUi.running ? "tag-accent" : model.statusTone === "bad" ? "tag-bad" : "tag-ok"}`;
     }
     const runBtn = byId("flow-run-btn");
     if (runBtn) {
-      runBtn.textContent = flowUi.running ? "■ 停止流程" : "▶ 运行流程";
-      runBtn.className = `btn btn-sm ${flowUi.running ? "btn-danger" : "btn-primary"}`;
+      // Stop is a secondary action that names its object; Run is the one primary (design §3.1).
+      runBtn.innerHTML = flowUi.running ? `${PD.ico("stop")} 停止流程` : `${PD.ico("play")} 运行流程`;
+      runBtn.className = `btn btn-sm ${flowUi.running ? "" : "btn-primary"}`;
     }
     const runs = flowUi.getRuns();
     const curRun = runs[flowUi.runIdx];
@@ -1427,6 +1456,21 @@
     const t = e.target.closest("button, td[data-action], tr[data-usage-view], [data-nav-to], [data-req-mode], [data-prov-view], [data-env-tab], [data-env-pick], [data-profile-pick], [data-env-color], [data-env-edit-mode], [data-usage-view], [data-usage-scope], [data-tab-jump], [data-tab], [data-mock-server], [data-set-page], [data-set-palette], [data-set-accent], [data-set-syntax], [data-set-mode], [data-set-density], [data-set-platform], [data-action]");
     if (!t) { if (wirePop && !wirePop.hidden && !e.target.closest("#wire-popover")) wirePop.hidden = true; return; }
 
+    // Restorable deletes never confirm: the toast names the object and offers Undo (design §9.2).
+    // Not restorable (a running server, unsaved changes) asks first; a running flow must be stopped.
+    if (t.dataset.deleteConfirm) { ov()?.openDialog(t.dataset.deleteConfirm); return; }
+    if (t.dataset.deleteGuard === "flow" && flowUi.running) {
+      ov()?.toast("「电商下单支付全链路」正在运行，先停止流程再删除", { tone: "warn" });
+      return;
+    }
+    if (t.dataset.deleteUndo) {
+      if (t.closest(".dialog-box")) ov()?.closeDialog();
+      const what = t.dataset.deleteUndo;
+      const sp = /^[A-Za-z0-9]/.test(what) ? " " : ""; // CJK–Latin spacing (design §2.4)
+      ov()?.toast(`已删除${sp}${what}`, { tone: "warn", undo: () => ov()?.toast(`已恢复${sp}${what}`) });
+      return;
+    }
+
     if (t.dataset.navTo) {
       setModule(t.dataset.navTo);
       if (t.dataset.subView === "ai" || t.dataset.subView === "http") setReqMode(t.dataset.subView);
@@ -1721,7 +1765,12 @@
         }
         break;
       }
+      case "send-ai":
+        inflight(t, "停止 AI 请求", "已停止 AI 请求 · 已收到的 3 帧保留", () => ov()?.toast("已收到流式响应（首 token 延迟 228 ms，共 7 帧）"));
+        break;
       case "send-http": {
+        if (inflight(t, "停止请求", "已停止请求 · 已收到的响应头与部分正文保留", () => { t.dataset.done = "1"; t.click(); })) break;
+        delete t.dataset.done;
         const ms = 148 + Math.floor(Math.random() * 56);
         if (byId("req-resp-ms")) byId("req-resp-ms").textContent = `${ms} ms`;
         if (byId("req-resp-age")) byId("req-resp-age").textContent = "刚刚";
@@ -1771,6 +1820,7 @@
       case "send-chat": {
         const inp = byId("chat-composer-input");
         const val = inp?.value.trim();
+        if (val && window.PD.ChatFlow?.isWelcome?.()) { window.PD.ChatFlow.startNewChat(val); break; }
         if (inp) inp.value = "";
         ov()?.toast(val ? `已加入待发队列：「${val.slice(0, 24)}${val.length > 24 ? "…" : ""}」` : "已将后续消息加入待发队列");
         break;
@@ -1808,7 +1858,7 @@
       case "deny-gate": {
         const approve = t.dataset.action === "approve-gate";
         const card = byId("chat-gate-card"); const done = byId("chat-gate-resolved"); const txt = byId("chat-gate-resolved-text");
-        if (txt) txt.textContent = approve ? "✓ 已批准执行命令，智能体继续运行中…" : "✕ 已拒绝本次命令执行，智能体已等待你的进一步指令";
+        if (txt) txt.textContent = approve ? "已批准执行命令，智能体继续运行中…" : "已拒绝本次命令执行，智能体在等待你的进一步指令";
         if (done) {
           done.style.background = approve ? "var(--ok-soft)" : "var(--warn-soft)";
           done.style.borderColor = approve ? "var(--ok-border)" : "var(--warn-border)";
@@ -2087,7 +2137,7 @@
     const setupTabBtn = document.querySelector('[data-tab-group="gw-main"] [data-tab="setup"]');
     if (setupTabBtn) setupTabBtn.textContent = eff === "en" ? "Client setup" : "接入指南";
     const cmdSetupTitle = byId("cmd-setup-title");
-    if (cmdSetupTitle) cmdSetupTitle.textContent = eff === "en" ? "Client Setup Guide…" : "编程工具接入指南…";
+    if (cmdSetupTitle) cmdSetupTitle.textContent = eff === "en" ? "Local gateway client setup…" : "本地网关接入指南…";
     applyTheme();
     window.PD.syncGwHeader?.();
     if (!opts.skipSync) {

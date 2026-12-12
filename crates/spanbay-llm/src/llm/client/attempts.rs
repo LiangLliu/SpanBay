@@ -23,7 +23,7 @@ use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
 use crate::llm::{
     failover::{AttemptPlan, Step, exhausted_status, observe},
-    failure::{Failure, FailureScope, Verdict},
+    failure::{Failure, Verdict},
 };
 
 use super::journal::{Ended, Journal};
@@ -276,7 +276,7 @@ impl Run {
         if let Some(last) = self.attempts.last_mut() {
             last.transient = Some(super::is_transient(&failure));
         }
-        if failure.scope == FailureScope::Key {
+        if failure.rejects_key() {
             self.rejected.insert(attempt.target.key_id.clone());
         }
         let line = super::flow::redact_client_error(

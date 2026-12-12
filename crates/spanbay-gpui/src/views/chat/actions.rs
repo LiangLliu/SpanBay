@@ -1,20 +1,18 @@
 //! Chat mutations, optimistic send/queue/auto-model binding, session lifecycle, and approval handlers.
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui_kit::{Context, FollowMode, Window};
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
 use spanbay_desktop::core::agent::dto::{AgentRunInput, ContextRef, ContextUse};
 use spanbay_desktop::core::app::{
-    AgentPageRequest, AppState, agent_approval_answer_impl, agent_plan_set_impl,
-    agent_run_continue_impl, agent_run_start_impl, agent_run_stop_impl, agent_session_create_impl,
-    agent_session_get_impl, agent_session_update_impl, agent_workspace_info_impl,
-    environment_list_impl, llm_model_list_impl, llm_provider_list_impl,
+    AgentPageRequest, agent_approval_answer_impl, agent_plan_set_impl, agent_run_continue_impl,
+    agent_run_start_impl, agent_run_stop_impl, agent_session_create_impl, agent_session_get_impl,
+    agent_session_update_impl, agent_workspace_info_impl, environment_list_impl,
 };
 use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::agent::{
-    AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, AgentTarget, ApprovalDecision,
+    AgentRole, AgentRunStatus, AgentSessionInput, AgentSessionPatch, ApprovalDecision,
     ApprovalScope,
 };
 use spanbay_desktop::state::{ChatThreadState, RunError, provisional_run_summary};
@@ -22,62 +20,11 @@ use spanbay_desktop::state::{ChatThreadState, RunError, provisional_run_summary}
 use crate::bridge::runtime;
 use crate::ui::Tone;
 
+use super::ChatView;
 use super::actions_extra::{resolve_active_binding, start_error_text};
-use super::composer_triggers_tokens::ComposerSubmitBackup;
+use super::composer_triggers_tokens::{ComposerSubmitBackup, draft_key};
+use super::support::resolve_fallback_target;
 use super::types::LastApprovalNotice;
-use super::{ChatView, ModelOption, ProviderChatMeta};
-
-pub(super) fn load_model_options(
-    state: &AppState,
-) -> (Vec<ModelOption>, HashMap<String, ProviderChatMeta>) {
-    let providers = llm_provider_list_impl(state).unwrap_or_default();
-    let models = llm_model_list_impl(state, None).unwrap_or_default();
-    let mut meta = HashMap::with_capacity(providers.len());
-    let mut provider_enabled = HashMap::with_capacity(providers.len());
-    for p in &providers {
-        provider_enabled.insert(p.id.as_str(), p.enabled);
-        meta.insert(
-            p.id.clone(),
-            ProviderChatMeta {
-                name: p.name.clone(),
-                primary_protocol: p.primary_protocol,
-                preset_id: p.preset_id.clone(),
-                reasoning_request: p.quirks.reasoning_request,
-            },
-        );
-    }
-    let mut opts = Vec::with_capacity(models.len());
-    for m in models {
-        let pname = meta
-            .get(&m.provider_id)
-            .map_or_else(|| m.provider_id.clone(), |p| p.name.clone());
-        let enabled = m.enabled
-            && provider_enabled
-                .get(m.provider_id.as_str())
-                .copied()
-                .unwrap_or(true);
-        opts.push(ModelOption {
-            provider_id: m.provider_id,
-            provider_name: pname,
-            model_id: m.model_id,
-            enabled,
-            context_tokens: m.context,
-            reasoning: m.capabilities.reasoning.supported,
-            tools: m.tools || m.capabilities.tools.supported,
-            vision: m.vision || m.capabilities.vision.supported,
-        });
-    }
-    opts.sort_by_key(|m| !m.enabled);
-    (opts, meta)
-}
-
-pub(super) fn resolve_fallback_target(state: &AppState) -> Option<AgentTarget> {
-    if let Some(target) = state.settings().ai.agent.default_target.clone() {
-        return Some(target);
-    }
-    let (opts, _) = load_model_options(state);
-    opts.iter().find(|m| m.enabled).map(ModelOption::target)
-}
 
 impl ChatView {
     pub fn send_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,6 +97,9 @@ impl ChatView {
         cx.notify();
 
         if sid.is_empty() {
+            // The text is on its way; a failed start puts it back through `backup`.
+            self.drafts.set(draft_key(""), String::new());
+            runtime(cx).save_chat_drafts(&self.drafts);
             let text_for_run = text;
             let active_ws = self.active_workspace_id.clone();
             let active_env = self.active_environment_id.clone();
@@ -184,6 +134,20 @@ impl ChatView {
                 },
                 move |this, res, cx| {
                     this.submitting_sessions.remove("");
+                    let stopped = this.tasks.stop_requested.as_deref() == Some("");
+                    if stopped {
+                        this.tasks.stop_requested = None;
+                    }
+                    if stopped && this.stream_epoch == epoch && this.thread.session_id.is_empty() {
+                        // Stopped before the chat existed: open it with the message unsent.
+                        if let Ok((session, _, _)) = res {
+                            this.refresh_catalog(cx);
+                            this.open_session(session.id, cx);
+                        }
+                        this.restore_composer_backup(backup);
+                        cx.notify();
+                        return;
+                    }
                     if this.stream_epoch != epoch || !this.thread.session_id.is_empty() {
                         if let Ok((session, _, _)) = res {
                             this.save_backup_draft_for_session(&session.id, &backup.draft, cx);
@@ -326,9 +290,12 @@ impl ChatView {
                         run_env_id = env_id;
                     }
                 }
-                if enable_plan {
-                    let _ = agent_plan_set_impl(&state, &sid, true).await;
-                }
+                // Without Plan the turn would run with full tools: a failed switch refuses it.
+                let plan_set = if enable_plan {
+                    agent_plan_set_impl(&state, &sid, true).await.map(|_| ())
+                } else {
+                    Ok(())
+                };
                 let sid_post = sid.clone();
                 let bound_on_start = run_ws_id.is_some();
                 let input = AgentRunInput {
@@ -342,7 +309,10 @@ impl ChatView {
                     context_use: ContextUse::Mention,
                     board_mode,
                 };
-                let res = agent_run_start_impl(&state, input).await;
+                let res = match plan_set {
+                    Ok(()) => agent_run_start_impl(&state, input).await,
+                    Err(err) => Err(err),
+                };
                 let mut provisional_title = None;
                 let mut bound_refresh = None;
                 if res.is_ok()
@@ -376,6 +346,11 @@ impl ChatView {
             },
             move |this, (res, auto_session, provisional_title, bound_refresh), cx| {
                 this.submitting_sessions.remove(&sid_for_cb);
+                let stop_requested =
+                    this.tasks.stop_requested.as_deref() == Some(sid_for_cb.as_str());
+                if stop_requested {
+                    this.tasks.stop_requested = None;
+                }
                 if let Some((bound_session, envs)) = bound_refresh
                     && this.thread.session_id == bound_session.id
                 {
@@ -389,6 +364,9 @@ impl ChatView {
                 this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
                 match res {
                     Ok(started) => {
+                        if stop_requested {
+                            this.stop_run_by_id(started.run_id.clone(), cx);
+                        }
                         if this.thread.session_id == sid_for_cb && this.board_mode == board_mode {
                             this.board_mode = BoardMode::Auto;
                         }
@@ -453,8 +431,19 @@ impl ChatView {
             .filter(|r| r.status.is_active())
             .map(|r| r.run_id.clone());
         let sid = self.thread.session_id.clone();
+        if active_run_id.is_none() && self.submitting_sessions.contains(&sid) {
+            // The chat or its run is still being created: stop the run as soon as it exists.
+            self.tasks.stop_requested = Some(sid.clone());
+            if sid.is_empty() {
+                self.submitting_sessions.remove("");
+                self.pending_user_text = None;
+                self.run_started_at = None;
+                self.tick_task = None;
+            }
+            cx.notify();
+            return;
+        }
         if active_run_id.is_none() && sid.is_empty() {
-            self.submitting_sessions.remove("");
             self.tick_task = None;
             cx.notify();
             return;
@@ -471,7 +460,15 @@ impl ChatView {
                 });
                 id.is_some_and(|run_id| agent_run_stop_impl(state, &run_id))
             },
-            |_, _, _| {},
+            |this, stopped, cx| {
+                if !stopped {
+                    this.status_msg = Some((
+                        Tone::Warning,
+                        crate::ui::tr(cx).chat().act_no_active_run().into(),
+                    ));
+                    cx.notify();
+                }
+            },
         );
     }
 

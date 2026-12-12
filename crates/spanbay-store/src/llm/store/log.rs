@@ -26,7 +26,7 @@ use crate::{StorageError, Tx};
 
 mod retention;
 
-pub use retention::{PruneLimits, PruneReport, prune_log};
+pub use retention::{PruneLimits, PruneReport, prune_log, prune_log_unreported};
 
 // One column list for the SELECTs and the INSERT: `concat!` needs a literal, so the list is a
 // macro. The SELECTs prepend `id`; column order is what `entry_from_row` reads by index.
@@ -546,8 +546,8 @@ fn clear_batch(tx: &Tx<'_>, filter: &LogFilter) -> Result<Option<(usize, i64)>, 
         stmt.query_row(params_from_iter(values.iter()), |row| row.get(0))?
     };
     {
-        // Not every connection enforces foreign keys, so the captures of the deleted rows go
-        // explicitly.
+        // Every SpanBay connection would cascade this (`foreign_keys = ON`); explicit so a
+        // connection without foreign keys (an external tool) leaves no orphan captures.
         let mut stmt = tx.prepare(&format!(
             "DELETE FROM llm_debug_captures WHERE request_log_id IN \
                  (SELECT id FROM llm_request_log WHERE {where_sql} AND id <= ?{tail_param})"

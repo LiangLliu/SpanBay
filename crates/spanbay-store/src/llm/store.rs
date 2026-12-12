@@ -69,7 +69,8 @@ pub use keys::{
 };
 pub use log::{
     LogWrite, PruneLimits, PruneReport, clear_log, count_log, get_log, insert_log,
-    insert_log_batch, list_log, log_id_for_request_id, new_request_id, prune_log, query_log_page,
+    insert_log_batch, list_log, log_id_for_request_id, new_request_id, prune_log,
+    prune_log_unreported, query_log_page,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use model_capabilities::set_model_capabilities_override;

@@ -182,10 +182,6 @@ impl From<&EnvironmentVariableDto> for EditableVarRow {
 #[derive(Debug, Clone)]
 pub enum EnvModal {
     CreateEnv,
-    DeleteEnv {
-        id: String,
-        name: String,
-    },
     ImportEnv,
     ExportEnv {
         id: String,
@@ -336,6 +332,7 @@ pub struct EnvironmentsView {
     // Modals, feedback, sync
     pub active_modal: Option<EnvModal>,
     pub status_msg: Option<(Tone, String)>,
+    pub load: crate::views::load_state::LoadState,
     pub pending_sync: bool,
     pub syncing: bool,
     pub(super) dotenv_preview: Option<super::bulk_dotenv::DotenvPreview>,
@@ -496,6 +493,7 @@ impl EnvironmentsView {
 
     pub(super) fn reset_workspace_state(&mut self, workspace_id: Option<String>) {
         self.envs_task = None;
+        self.load.reset();
         self.analysis_task = None;
         self.globals_task = None;
         self.cookies_task = None;

@@ -29,6 +29,21 @@ fn stream_decoding_assembles_interleaved_tool_calls() {
 }
 
 #[test]
+fn tool_calls_without_an_index_are_told_apart_by_their_ids() {
+    let out = decode_chunks(&[
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"id":"a1","type":"function","function":{"name":"f","arguments":"{\"a\""}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"function":{"arguments":":1}"}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"id":"b1","type":"function","function":{"name":"g","arguments":"{}"}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ]);
+    assert_eq!(
+        collect_events(&out).unwrap().tool_calls(),
+        vec![("a1", "f", "{\"a\":1}"), ("b1", "g", "{}")]
+    );
+}
+
+#[test]
 fn stream_round_trip_preserves_events() {
     let round_trip = [
         HubEvent::Start {

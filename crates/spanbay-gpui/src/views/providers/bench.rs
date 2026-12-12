@@ -18,7 +18,7 @@ use spanbay_desktop::core::llm::{
     providers::Provider,
     records::{ProviderKey, ProviderModel},
 };
-use spanbay_desktop::services::{FileFilter, HostDialog, RfdDialog, SaveFileSpec};
+use spanbay_desktop::services::SaveFileSpec;
 
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::{InputEvent, InputState, Tone};
@@ -339,8 +339,8 @@ impl BenchView {
                 match res {
                     Ok(rep) => {
                         this.last_apply_id = rep.apply_id;
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_bench_applied_enabled_disabled_created(
@@ -348,7 +348,8 @@ impl BenchView {
                                     rep.disabled.len(),
                                     rep.created.len(),
                                 ),
-                        ));
+                            cx,
+                        );
                         parent.update(cx, |p, cx| p.reload_all(cx));
                     }
                     Err(err) => this.flash = Some((Tone::Danger, err.message().to_owned())),
@@ -368,37 +369,46 @@ impl BenchView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| {
-                let file =
-                    llm_probe_export_impl(state, &rid, &ProbeExportFilter::default(), format)?;
-                let spec = SaveFileSpec {
-                    title: None,
-                    starting_dir: None,
-                    file_name: Some(file.file_name),
-                    filters: vec![FileFilter {
-                        name: "CSV / JSON".into(),
-                        extensions: vec!["csv".into(), "json".into()],
-                    }],
-                };
-                let Some(dest) = RfdDialog.save_file(&spec) else {
-                    return Ok::<Option<String>, spanbay_desktop::core::error::AppError>(None);
-                };
-                std::fs::write(&dest, file.bytes).map_err(|e| {
+            move |state| llm_probe_export_impl(state, &rid, &ProbeExportFilter::default(), format),
+            move |this, res, cx| match res {
+                Ok(file) => {
+                    let spec = SaveFileSpec {
+                        file_name: Some(file.file_name),
+                        ..Default::default()
+                    };
+                    let bytes = file.bytes;
+                    crate::ui::prompt_save_file(cx, spec, move |this, dest, cx| {
+                        this.write_export(dest, bytes, cx);
+                    });
+                }
+                Err(e) => {
+                    this.flash = Some((Tone::Danger, e.message().to_owned()));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    fn write_export(&mut self, dest: std::path::PathBuf, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |_| {
+                std::fs::write(&dest, bytes).map_err(|e| {
                     spanbay_desktop::core::error::AppError::io(format!("export write failed: {e}"))
                 })?;
-                Ok(Some(dest.display().to_string()))
+                Ok::<_, spanbay_desktop::core::error::AppError>(dest.display().to_string())
             },
             move |this, res, cx| {
                 match res {
-                    Ok(Some(path)) => {
-                        this.flash = Some((
-                            Tone::Success,
+                    Ok(path) => {
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_bench_exported_report_to(path),
-                        ));
+                            cx,
+                        );
                     }
-                    Ok(None) => {}
                     Err(e) => this.flash = Some((Tone::Danger, e.message().to_owned())),
                 }
                 cx.notify();

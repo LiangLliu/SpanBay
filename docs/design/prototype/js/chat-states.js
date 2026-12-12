@@ -33,6 +33,7 @@
     bar: $("#cs-bar"),
     select: $("#cs-state-select"),
   };
+  let creating = null; // pending new-chat creation timer (see ChatFlow below)
   const defaultHeadHtml = el.head.innerHTML;
   const defaultListHtml = el.list.innerHTML;
 
@@ -963,7 +964,7 @@
       el.sendSlot.innerHTML = `
         <button class="btn btn-sm" data-cs="queue-add" title="排入下一轮队列 (↵)">排队 ↵</button>
         <button class="btn btn-sm" data-cs="steer-send" title="立即引导当前轮 (${steerKey})">引导 ${steerKey}</button>
-        <button class="btn btn-sm btn-danger" data-cs="stop-run" title="停止当前运行 (${stopKey})">■ ${t("run.stop")}</button>`;
+        <button class="btn btn-sm" data-cs="stop-run" title="停止运行 (${stopKey})">${PD.ico("stop")} ${t("run.stop")}</button>`;
     } else {
       el.sendSlot.innerHTML = noModel()
         ? `<button class="send-circle" data-action="send-chat" disabled title="${t("composer.no_model_hint")}">↑</button>`
@@ -1188,7 +1189,7 @@
     if (goBtn) { go(goBtn.dataset.csGo); return; }
 
     const tgt = e.target.closest("[data-cs]");
-      if (e.target.closest('[data-action="send-chat"]')) {
+      if (e.target.closest('[data-action="send-chat"]') && !creating) {
         composerChips = [];
         renderComposerExtras(current, variant);
       }
@@ -1372,20 +1373,27 @@
         break;
       }
       case "edit-user-msg": {
-        el.composer.value = tgt.dataset.csText ?? CS.USER_429 ?? "";
-        el.editBanner.hidden = false;
-        el.editBanner.innerHTML = `
-          <span><b>正在编辑历史指令</b> · 重发后删除此条及其后的全部消息 · 此轮包含 2 个文件改动</span>
-          <div class="row-center" style="gap:6px">
-            <button class="btn btn-sm" data-cs="cancel-edit-queue">${t("common.cancel")}</button>
-            <button class="btn btn-sm" data-cs="submit-user-edit" data-cs-undo="0">仅重发指令</button>
-            <button class="btn btn-sm btn-primary" data-cs="submit-user-edit" data-cs-undo="1">撤销文件改动并重发 (↵)</button>
-          </div>`;
-        el.composer.focus();
+        // Edit opens a dialog: context chips are read-only, attachments can be removed, and a
+        // refused resend shows its reason inside the dialog, which stays open (first try is refused
+        // here to demo that).
+        window.PD.editMsg = { text: tgt.dataset.csText ?? CS.USER_429 ?? "", refuseOnce: true };
+        ov()?.openDialog("edit-user-msg");
+        document.getElementById("edit-msg-text")?.focus();
         break;
       }
+      case "edit-rm-att":
+        tgt.closest(".cs-chip")?.remove();
+        break;
       case "submit-user-edit": {
         const undoFirst = tgt.dataset.csUndo === "1";
+        const err = document.getElementById("edit-msg-err");
+        if (err && window.PD.editMsg?.refuseOnce) {
+          window.PD.editMsg.refuseOnce = false;
+          err.textContent = "未能重发：上一轮仍在运行。先停止当前轮再重发；你的编辑与附件都还在。";
+          err.hidden = false;
+          break;
+        }
+        ov()?.closeDialog();
         el.editBanner.hidden = true;
         el.composer.value = "";
         ov()?.toast(undoFirst ? "已回滚本轮 2 个文件改动，删除其后消息并重新发起对话" : "已保留当前磁盘文件，删除其后消息并重新发起对话");
@@ -1672,7 +1680,7 @@
       if (current?.running) {
         e.preventDefault();
         if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
-          ov()?.toast(CS.lang === "en" ? "Stopped active turn and sent immediately (⇧⌘↵)" : "已停止当前回合，并立即发送输入框内容 (⇧⌘↵)", { tone: "warn" });
+          ov()?.toast(CS.lang === "en" ? "Stopped active turn and sent immediately (⇧⌘↵)" : "已停止当前这一轮，并立即发送输入框内容 (⇧⌘↵)", { tone: "warn" });
         } else if (e.metaKey || e.ctrlKey) {
           $('[data-cs="steer-send"]')?.click();
         } else {
@@ -1727,6 +1735,37 @@
       foot: `<button class="btn" data-action="close-dialog">${t("common.cancel")}</button><button class="btn btn-primary" data-dialog-done="已保存允许范围并继续执行" data-cs="allow" data-cs-id="a-cmd" data-cs-scope="session">保存并允许</button>`,
     };
   };
+
+  // ── New chat being created (welcome → first send) ─────────────────────────
+  // Stop while the chat is still being created: the new chat stays, no run starts, and the message
+  // stays in the composer so nothing typed is lost.
+  window.PD.ChatFlow = {
+    isWelcome: () => current?.id === "welcome",
+    startNewChat(text) {
+      el.composer.value = text;
+      el.sendSlot.innerHTML = `<span class="fs-xs text-muted">正在创建对话…</span>
+        <button class="btn btn-sm" data-cs="stop-new-chat" title="停止">${PD.ico("stop")} 停止</button>`;
+      creating = setTimeout(() => {
+        creating = null;
+        el.composer.value = "";
+        go("running", "streaming");
+      }, 1800);
+    },
+  };
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest('[data-cs="stop-new-chat"]') || !creating) return;
+    clearTimeout(creating);
+    creating = null;
+    const text = el.composer.value;
+    render("welcome");
+    el.composer.value = text;
+    const title = el.head.querySelector(".work-title");
+    if (title) title.textContent = "新对话";
+    const first = el.list.querySelector(".list-row");
+    first?.insertAdjacentHTML("beforebegin", `<button class="list-row selected"><span class="list-row-title">新对话</span><span class="text-faint fs-2xs ml-auto">刚刚</span></button>`);
+    ov()?.toast("已停止：新对话已创建，没有开始运行，消息留在输入框");
+    el.composer.focus();
+  });
 
   // ── Boot ──────────────────────────────────────────────────────────────────
   populateSelect();

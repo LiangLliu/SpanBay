@@ -277,7 +277,7 @@ async fn by_id(
     match bindings::send(context, &call, &method, body, None).await {
         Ok(response) => {
             if action == ById::Delete {
-                context.shared.responses.remove(id);
+                context.shared.responses.remove(context, id);
             }
             bindings::relayed(response)
         }

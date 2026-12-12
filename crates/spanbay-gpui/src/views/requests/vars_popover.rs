@@ -123,10 +123,11 @@ impl RequestsView {
                     Ok(_) => {
                         this.var_pop_edit_key = None;
                         this.reload_resolved_vars(cx);
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx).requests().vars_quick_saved(&key_toast),
-                        ));
+                            cx,
+                        );
                     }
                     Err(e) => {
                         this.status_msg = Some((Tone::Danger, e.message().to_owned()));
@@ -555,7 +556,7 @@ pub fn render_variables_popover(view: &RequestsView, cx: &mut Context<RequestsVi
 #[cfg(test)]
 mod unresolved_tests {
     use super::*;
-    use spanbay_desktop::core::app::unresolved_scan::request_tokens;
+    use spanbay_desktop::core::app::request_tokens;
     use spanbay_desktop::core::model::{AuthConfig, KeyValue, Request};
 
     #[test]

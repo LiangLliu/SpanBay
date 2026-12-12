@@ -5,7 +5,7 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::{App, Global, Hsla, SharedString, Window, hsla, px};
+use gpui_kit::{App, Global, Hsla, Rems, SharedString, Window, hsla, px, rems};
 use spanbay_desktop::core::model::settings::{
     AppearanceSettings, Density, EditorSettings, Theme as SettingsTheme,
 };
@@ -92,6 +92,13 @@ pub fn cached_syntax_preview(id: SyntaxThemeId, cx: &App) -> ResolvedSyntaxPalet
         .borrow_mut()
         .entry(id)
         .or_insert_with(|| resolve_syntax_palette(id, &theme.colors))
+}
+
+/// A prototype pixel size (authored at the default 14px UI font) expressed in rems, so primitive
+/// text follows `appearance.ui_font_size` through [`sync_window_scale`]'s rem size.
+#[must_use]
+pub const fn ui_px(px_at_default: f32) -> Rems {
+    rems(px_at_default / 16.0)
 }
 
 /// Converts a framework-agnostic [`RgbaColor`] to GPUI [`Hsla`].

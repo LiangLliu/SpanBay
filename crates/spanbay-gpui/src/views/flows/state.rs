@@ -92,7 +92,8 @@ pub struct FlowDragState {
 #[derive(Debug, Clone)]
 pub enum FlowModal {
     CreateFlow,
-    DeleteFlow {
+    /// Delete of a flow with unsaved changes: the draft is not restorable.
+    ConfirmDelete {
         id: String,
         name: String,
     },
@@ -188,6 +189,11 @@ pub struct FlowsView {
     // Modals, feedback, sync
     pub active_modal: Option<FlowModal>,
     pub status_msg: Option<(Tone, String)>,
+    pub load: crate::views::load_state::LoadState,
+    /// Token and name of the last deleted flow, for the Undo banner.
+    pub delete_undo: Option<(spanbay_desktop::core::app::UndoToken, String)>,
+    /// Clears `delete_undo` when the 60 s hold expires.
+    pub(super) delete_undo_timer: Option<Task<()>>,
     pub pending_sync: bool,
     pub syncing: bool,
     pub pending_handoff: Cell<Option<FlowsHandoff>>,

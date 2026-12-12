@@ -302,13 +302,13 @@ impl ProviderConfigForm {
                 match res {
                     Ok(saved) => {
                         this.view = saved.clone();
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
-                                .prov_detail_config_configuration_saved()
-                                .into(),
-                        ));
+                                .prov_detail_config_configuration_saved(),
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             if let Some(slot) = p
                                 .providers

@@ -41,9 +41,8 @@ pub fn llm_gateway_stop_impl(state: &AppState) -> GatewayStatus {
     state.llm.gateway.stop(&state.llm)
 }
 
-/// Stops (draining) and starts again, which also applies the Failover settings a running gateway
-/// kept until now. The report names the open connections that were
-/// dropped, for the confirm text. Blocks.
+/// Stops (draining) and starts again. The report names the open connections that were dropped,
+/// for the confirm text. Blocks.
 ///
 /// # Errors
 /// See [`GatewayManager::start`]; a failed start is also in the status (`last_error`).

@@ -9,7 +9,8 @@ pub mod instance_lock;
 pub use instance_lock::DataDirLock;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::JoinHandle;
@@ -58,11 +59,19 @@ impl StartFailure {
     }
 }
 
+/// How long dropping [`DesktopRuntime`] waits for blocking-pool work before abandoning it.
+const RUNTIME_DROP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Pure-Rust desktop runtime shared across the UI shell and all background services.
 pub struct DesktopRuntime {
     state: AppState,
     data_dirs: Option<DataDirs>,
-    tokio: Arc<Runtime>,
+    tokio: Handle,
+    /// Owned so `Drop` can bound the wait for blocking tasks; `None` only once dropped.
+    runtime: Option<Runtime>,
+    /// Post-paint startup work, cancelled before the core shuts down so it cannot start
+    /// services (the gateway) behind the shutdown.
+    startup_tasks: Mutex<Vec<JoinHandle<()>>>,
     set_aside_notice: Option<String>,
     persistence: PersistenceWorker,
 }
@@ -126,18 +135,19 @@ impl DesktopRuntime {
         set_aside_notice: Option<String>,
     ) -> Result<Self, StartFailure> {
         let _ = crate::i18n::detect_system_language();
-        let tokio = Builder::new_multi_thread()
+        let runtime = Builder::new_multi_thread()
             .thread_name("spanbay-core")
             .enable_all()
             .build()
             .map_err(|error| {
                 StartFailure::failed(format!("failed to start async runtime: {error}"))
             })?;
-        let tokio = Arc::new(tokio);
         Ok(Self {
             state,
             data_dirs,
-            tokio,
+            tokio: runtime.handle().clone(),
+            runtime: Some(runtime),
+            startup_tasks: Mutex::new(Vec::new()),
             set_aside_notice,
             persistence: PersistenceWorker::new(),
         })
@@ -158,7 +168,7 @@ impl DesktopRuntime {
     /// Handle to the shared multi-threaded Tokio runtime.
     #[must_use]
     pub fn tokio_handle(&self) -> Handle {
-        self.tokio.handle().clone()
+        self.tokio.clone()
     }
 
     /// Notice explaining where a mismatched-schema database was moved aside, if any.
@@ -255,14 +265,14 @@ impl DesktopRuntime {
         F: FnOnce(Vec<String>) + Send + 'static,
     {
         let state = self.state.clone();
-        self.tokio.spawn(async move {
+        self.track_startup(self.tokio.spawn(async move {
             state.bootstrap_ai(StartOptions::default()).await;
             let notices = state.startup_notices.get().unwrap_or_default();
             on_notices(notices);
-        });
+        }));
 
         let retention_state = self.state.clone();
-        self.tokio.spawn(async move {
+        self.track_startup(self.tokio.spawn(async move {
             if let Err(error) = start_chat_retention_job(&retention_state) {
                 log_line(
                     LogLevel::Error,
@@ -270,17 +280,52 @@ impl DesktopRuntime {
                     &format!("chat retention did not start: {}", error.message()),
                 );
             }
-        });
+        }));
     }
 
-    /// Runs `AppState::shutdown()` to completion, stopping agent runs, MCP children, mock
-    /// servers, the balance scheduler, and the local gateway cleanly.
+    fn track_startup(&self, task: JoinHandle<()>) {
+        self.startup_tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(task);
+    }
+
+    /// Cancels unfinished startup work, then runs `AppState::shutdown()` to completion, stopping
+    /// agent runs, MCP children, mock servers, the balance scheduler, and the local gateway.
     pub fn shutdown_blocking(&self) {
         self.persistence.flush();
+        let startup = std::mem::take(
+            &mut *self
+                .startup_tasks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let state = self.state.clone();
         self.tokio.block_on(async move {
+            for task in &startup {
+                task.abort();
+            }
+            // Wait until each cancelled task is gone, so none resumes behind the shutdown.
+            for task in startup {
+                let _ = task.await;
+            }
             state.shutdown().await;
         });
+    }
+}
+
+impl Drop for DesktopRuntime {
+    fn drop(&mut self) {
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        // A blocking wait panics inside an async context; elsewhere a stuck blocking task must
+        // not hang the exit forever.
+        if Handle::try_current().is_ok() {
+            runtime.shutdown_background();
+        } else {
+            runtime.shutdown_timeout(RUNTIME_DROP_TIMEOUT);
+        }
     }
 }
 
@@ -358,7 +403,15 @@ pub fn failure_message(path: Option<&Path>, error: &str) -> String {
 
 fn open_failure_message(path: &Path, error: &StorageError) -> String {
     match error {
+        // The message says what to do (a schema from another build, a non-UTF-8 data path):
+        // the generic "writable, not in use" hint would point the wrong way.
         StorageError::UnsupportedSchemaVersion { .. } => {
+            format!(
+                "SpanBay could not open its database at:\n{}\n\n{error}",
+                path.display()
+            )
+        }
+        StorageError::Io(inner) if inner.kind() == std::io::ErrorKind::InvalidInput => {
             format!(
                 "SpanBay could not open its database at:\n{}\n\n{error}",
                 path.display()
@@ -380,6 +433,29 @@ mod tests {
             spanbay_core::app::workspace_list_impl(runtime.state()).expect("list workspaces");
         assert!(workspaces.is_empty());
         runtime.shutdown_blocking();
+    }
+
+    #[test]
+    fn shutdown_cancels_unfinished_startup_work_before_the_core_stops() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct SetOnDrop(Arc<AtomicBool>);
+        impl Drop for SetOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let runtime = DesktopRuntime::open_in_memory().expect("in-memory runtime opens");
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let guard = SetOnDrop(Arc::clone(&cancelled));
+        runtime.track_startup(runtime.spawn_async(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        }));
+        runtime.shutdown_blocking();
+        assert!(cancelled.load(Ordering::SeqCst));
     }
 
     #[test]

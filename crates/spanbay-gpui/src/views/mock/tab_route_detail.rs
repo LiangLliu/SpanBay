@@ -7,12 +7,12 @@ use spanbay_desktop::core::model::items::{
     MockBodySource, MockFault, MockRoute, MockServer, MockStream, MockStreamEnd, MockStreamEvent,
 };
 use spanbay_desktop::i18n::Tr;
-use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog};
+use spanbay_desktop::services::FilePickerSpec;
 
 use crate::ui::{
     Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary, card, choice_chip, code_editor,
-    data_row, h_row, meta_pill, number_field, palette, section_header, segmented_toggle,
-    text_input, to_hsla, v_col,
+    data_row, h_row, meta_pill, number_field, palette, prompt_pick_file_in, section_header,
+    segmented_toggle, text_input, to_hsla, v_col,
 };
 
 use super::state::MockView;
@@ -288,8 +288,9 @@ pub fn render_response_branches(
                 )
                 .child(
                     btn_secondary("mock-pick-body-file", mk.tab_route_detail_browse()).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            if let Some(path) = RfdDialog.pick_file(&FilePickerSpec::default()) {
+                        cx.listener(|_, _, window, cx| {
+                            let spec = FilePickerSpec::default();
+                            prompt_pick_file_in(window, cx, spec, |this, path, window, cx| {
                                 let s = path.display().to_string();
                                 this.resp_file_input
                                     .update(cx, |inp, cx| inp.set_value(s.clone(), window, cx));
@@ -298,7 +299,7 @@ pub fn render_response_branches(
                                     this.dirty = true;
                                 }
                                 cx.notify();
-                            }
+                            });
                         }),
                     ),
                 ),

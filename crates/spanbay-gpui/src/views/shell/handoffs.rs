@@ -2,17 +2,11 @@
 
 use std::time::Duration;
 
-use gpui_kit::{Context, Task, WeakEntity, Window};
-use spanbay_desktop::core::agent::dto::BoardEvent;
-use spanbay_desktop::core::app::agent_board_subscribe_impl;
-use spanbay_desktop::core::model::events::Sequenced;
-use spanbay_desktop::streams::channel_sink;
-
+use gpui_kit::{Context, WeakEntity, Window};
 use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, PaletteAction, ToastKind};
 
 use super::AppShell;
 use super::module_host::ModuleHost;
-use crate::bridge::{runtime, subscribe_stream_into};
 use crate::views::{
     chat::ChatHandoff,
     environments::state::EnvResourceTab,
@@ -210,7 +204,9 @@ impl AppShell {
                 self.modules
                     .open_first_collection_runner(ws_id, active_env_id, window, cx);
             }
-            PaletteAction::SwitchWorkspace(id) => self.switch_workspace(id, cx),
+            PaletteAction::SwitchWorkspace(id) => {
+                self.request_switch_workspace(id, None, window, cx);
+            }
             PaletteAction::OpenChatSession(sid) => {
                 self.navigate(NavModule::Chat, cx);
                 self.modules.open_chat_session_mounted(sid, window, cx);
@@ -316,6 +312,12 @@ impl AppShell {
                         IoTab::Import
                     };
                     self.open_import_export(tab, export_collection_id, window, cx);
+                }
+                RequestsHandoff::OpenRequestInWorkspace {
+                    workspace_id,
+                    request_id,
+                } => {
+                    self.request_switch_workspace(workspace_id, Some(request_id), window, cx);
                 }
                 RequestsHandoff::AskAgent {
                     title,
@@ -454,15 +456,17 @@ impl AppShell {
                     request_id,
                 } => {
                     // Same target as the palette's "open request": the saved request's tab.
-                    if let Some(wid) = &workspace_id
-                        && self.state.active_workspace_id.as_deref() != Some(wid.as_str())
-                    {
-                        self.switch_workspace(wid.clone(), cx);
+                    // Cross-workspace targets go through the switch guard, which opens afterwards.
+                    match workspace_id.or_else(|| self.state.active_workspace_id.clone()) {
+                        Some(wid) => {
+                            self.request_switch_workspace(wid, Some(request_id), window, cx);
+                        }
+                        None => {
+                            self.navigate(NavModule::Requests, cx);
+                            self.modules
+                                .open_saved_request_by_id(None, request_id, window, cx);
+                        }
                     }
-                    let ws_id = workspace_id.or_else(|| self.state.active_workspace_id.clone());
-                    self.navigate(NavModule::Requests, cx);
-                    self.modules
-                        .open_saved_request_by_id(ws_id, request_id, window, cx);
                 }
                 ChatHandoff::OpenBoardModal { session_id, title } => {
                     self.open_board_modal(session_id, title, cx);
@@ -498,21 +502,5 @@ impl AppShell {
                 }
             }
         }
-    }
-}
-
-impl AppShell {
-    /// Follows run board changes: the Runs cards, the open board modal and the chat header.
-    pub(super) fn subscribe_board_events(cx: &mut Context<Self>) -> Task<()> {
-        let (sink, rx) = channel_sink::<Sequenced<BoardEvent>>();
-        let _ = agent_board_subscribe_impl(runtime(cx).state(), None, sink);
-        subscribe_stream_into(cx, rx, 32, |this, batch, cx| {
-            // One reload per batch: a burst of node updates costs one read per view.
-            let events: Vec<BoardEvent> = batch.into_iter().map(|e| e.event).collect();
-            this.modules.on_board_events(&events, cx);
-            this.workflow_modal
-                .update(cx, |m, cx| m.on_board_events(&events, cx));
-            cx.notify();
-        })
     }
 }

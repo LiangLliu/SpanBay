@@ -651,60 +651,55 @@ pub fn redact_secrets(text: &str, needles: &[String]) -> String {
 /// the store knows are secrets (the migration scrub), without the pattern corpus.
 #[must_use]
 pub fn redact_known_values<'a>(text: &'a str, needles: &[String]) -> Cow<'a, str> {
-    let mut forms: Vec<String> = Vec::new();
-    for needle in needles
+    replace_forms(text, &value_forms(needles, MIN_REDACTION_CHARS))
+}
+
+/// Replaces every non-empty secret value (raw, form-, path- and JSON-encoded) in `input` with the
+/// mask, whatever its length. Longer forms go first, so a secret that contains another one is
+/// masked whole instead of leaving its tail behind.
+#[must_use]
+pub fn mask_secrets(input: &str, secret_values: &[String]) -> String {
+    replace_forms(input, &value_forms(secret_values, 1)).into_owned()
+}
+
+/// Every form a value of at least `min_chars` characters can take in text: raw, form-encoded,
+/// path-encoded and JSON-escaped; longest first (ties by text, so duplicates sit together and
+/// `dedup` drops them).
+fn value_forms(values: &[String], min_chars: usize) -> Vec<String> {
+    let floor = min_chars.max(1);
+    let mut forms = Vec::new();
+    for value in values
         .iter()
-        .filter(|needle| needle.chars().count() >= MIN_REDACTION_CHARS)
+        .filter(|value| value.chars().take(floor).count() == floor)
     {
-        forms.push(needle.clone());
-        let encoded: String = url::form_urlencoded::byte_serialize(needle.as_bytes()).collect();
-        let escaped = serde_json::to_string(needle)
-            .map(|json| json.trim_matches('"').to_owned())
-            .unwrap_or_default();
-        for form in [encoded, escaped] {
-            if form != *needle && form.chars().count() >= MIN_REDACTION_CHARS {
-                forms.push(form);
-            }
-        }
+        let form_encoded: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        let path_encoded = crate::url_encode::encode_path_segment(value);
+        // Serializing a `&str` cannot fail; an error only drops this one form.
+        let escaped = serde_json::to_string(value.as_str())
+            .ok()
+            .and_then(|json| json.get(1..json.len().saturating_sub(1)).map(str::to_owned));
+        forms.push(value.clone());
+        forms.extend(
+            [Some(form_encoded), Some(path_encoded), escaped]
+                .into_iter()
+                .flatten(),
+        );
     }
-    // Longest first, so a secret that contains a shorter one is replaced whole.
-    forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
+    forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     forms.dedup();
+    forms
+}
+
+/// `text` with every one of `forms` (longest first) replaced by [`REDACTED`]; borrowed when none
+/// occurs.
+fn replace_forms<'a>(text: &'a str, forms: &[String]) -> Cow<'a, str> {
     let mut out = Cow::Borrowed(text);
-    for form in &forms {
+    for form in forms.iter().filter(|form| !form.is_empty()) {
         if out.contains(form.as_str()) {
             out = Cow::Owned(out.replace(form.as_str(), REDACTED));
         }
     }
     out
-}
-
-/// Replaces every secret value (raw, form-, path- and JSON-encoded) in `input` with the mask.
-/// Longer values go first, so a secret that contains another one is masked whole instead of
-/// leaving its tail behind.
-pub fn mask_secrets(input: &str, secret_values: &[String]) -> String {
-    let mut values: Vec<&String> = secret_values
-        .iter()
-        .filter(|value| !value.is_empty())
-        .collect();
-    values.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    values.into_iter().fold(input.to_owned(), |masked, value| {
-        let masked = masked.replace(value.as_str(), REDACTED);
-        let form_encoded: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
-        let path_encoded = crate::url_encode::encode_path_segment(value);
-        // Serialization of a `&str` cannot fail; if it somehow did, fall back
-        // to the already masked plain form instead of panicking.
-        let json = serde_json::to_string(value).unwrap_or_default();
-        let json_escaped = json
-            .strip_prefix('"')
-            .and_then(|inner| inner.strip_suffix('"'))
-            .filter(|inner| !inner.is_empty())
-            .unwrap_or(value.as_str());
-        masked
-            .replace(form_encoded.as_str(), REDACTED)
-            .replace(path_encoded.as_str(), REDACTED)
-            .replace(json_escaped, REDACTED)
-    })
 }
 
 /// What an opaque URL path segment or an identity value is replaced with.

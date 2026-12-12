@@ -9,8 +9,8 @@ use super::AppShell;
 use super::sidebar_popovers::render_workspace_popover;
 use crate::app::actions::current_shortcut_os;
 use crate::ui::{
-    StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_row, palette,
-    section_heading, status_indicator, text_tooltip, to_hsla, tr, v_col,
+    StatusShape, Tone, UiIcon, badge, btn_icon, h_row, icon, icon_xs, kbd_chip, list_nav_item,
+    list_row, palette, section_heading, status_indicator, text_tooltip, to_hsla, tr, v_col,
 };
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -208,7 +208,7 @@ fn render_nav_item(
                 None => label.to_owned(),
             };
         let hover_bg = to_hsla(p.hover.composite_over(p.canvas));
-        let mut tile = div()
+        let tile = div()
             .id(id)
             .relative()
             .size(px(34.0))
@@ -221,6 +221,7 @@ fn render_nav_item(
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.navigate(module, cx);
             }));
+        let mut tile = list_nav_item(tile, cx);
         if selected {
             tile = tile
                 .bg(to_hsla(p.selected))

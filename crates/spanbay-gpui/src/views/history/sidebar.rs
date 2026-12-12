@@ -19,6 +19,7 @@ use crate::ui::{
     section_heading, select_pill_with_dot, to_hsla, v_col,
 };
 use crate::views::global_ref_picker::env_color_hsla;
+use crate::views::load_state::{load_error_panel, stale_banner};
 
 pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyElement {
     let p = palette(cx);
@@ -28,9 +29,9 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
     let sources = [
         (HistorySource::Request, "req", h.src_req_short()),
         (HistorySource::Flow, "flow", h.src_flow()),
-        (HistorySource::Runner, "runner", "Runner"),
+        (HistorySource::Runner, "runner", h.src_runner()),
         (HistorySource::Mock, "mock", "Mock"),
-        (HistorySource::Agent, "agent", "Agent"),
+        (HistorySource::Agent, "agent", h.src_agent()),
     ];
     let mut src_row = h_row().gap(px(4.0)).flex_wrap();
     for (src, id_tag, lbl) in sources {
@@ -185,7 +186,11 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
                     if total_shown == 0 {
                         return;
                     }
-                    this.active_modal = Some(HistoryModal::ClearFiltered { count: total_shown });
+                    this.active_modal = Some(HistoryModal::ClearFiltered {
+                        count: total_shown,
+                        clearing: false,
+                        error: None,
+                    });
                     cx.notify();
                 })),
         )
@@ -204,23 +209,50 @@ pub fn render_sidebar(view: &HistoryView, cx: &mut Context<HistoryView>) -> AnyE
     );
 
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
-    if view.entries.is_empty() {
-        list = list.child(empty_inline(
-            if view.workspace_total == Some(0) {
-                Tr(view.lang).history().sidebar_no_requests_recorded_yet()
-            } else {
-                Tr(view.lang)
-                    .history()
-                    .sidebar_no_entries_match_this_filter()
-            },
-            Some(SharedString::from(
-                Tr(view.lang)
-                    .history()
-                    .sidebar_requests_flows_runner_mock_and(),
-            )),
-            None,
+    if let Some(err) = view.load.stale_error() {
+        list = list.child(stale_banner(
+            "hist-stale-retry",
+            err,
+            cx.listener(|this, _, _, cx| this.reload_page(true, cx)),
             cx,
         ));
+    }
+    if view.entries.is_empty() {
+        if let Some(err) = view.load.first_load_error() {
+            list = list.child(load_error_panel(
+                "hist-load-error",
+                h.load_failed(),
+                err,
+                cx.listener(|this, _, _, cx| this.reload_page_with_envs(true, true, cx)),
+                cx,
+            ));
+        } else if !view.load.is_loaded() {
+            // First read still running: nothing rather than a false "no history".
+            list = list.child(div());
+        } else if view.filter.is_empty() {
+            list = list.child(empty_inline(
+                h.sidebar_no_requests_recorded_yet(),
+                Some(SharedString::from(
+                    h.sidebar_requests_flows_runner_mock_and(),
+                )),
+                None,
+                cx,
+            ));
+        } else {
+            list = list.child(empty_inline(
+                h.sidebar_no_entries_match_this_filter(),
+                None,
+                Some(
+                    btn_ghost(
+                        "hist-empty-clear-filter",
+                        crate::ui::tr(cx).common().list_clear_filter(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx)))
+                    .into_any_element(),
+                ),
+                cx,
+            ));
+        }
     } else {
         let now_ms = time::now_ms() as i64;
         let mut last_bucket: Option<u8> = None;
@@ -396,9 +428,9 @@ pub fn source_label(
     let h = Tr(lang).history();
     match src {
         HistorySource::Request => h.src_req(),
-        HistorySource::Runner => "Runner",
+        HistorySource::Runner => h.src_runner(),
         HistorySource::Flow => h.src_flow(),
         HistorySource::Mock => "Mock",
-        HistorySource::Agent => "Agent",
+        HistorySource::Agent => h.src_agent(),
     }
 }

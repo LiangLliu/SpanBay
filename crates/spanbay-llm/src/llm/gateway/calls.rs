@@ -41,7 +41,7 @@ use super::passthrough::with_model;
 use super::reply::bytes_response;
 use super::server::{Context, GatewayBody, status_of};
 use super::systemone;
-use super::walk::{Gate, Refusal, Spent, Stop, Walk};
+use super::walk::{Gate, PrepCache, Refusal, Spent, Stop, Walk};
 
 /// Whole-request timeout of an upstream call.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -71,32 +71,32 @@ enum Prep {
 struct Preparer<F> {
     prepare: F,
     capture: bool,
-    cache: Vec<Option<Prep>>,
+    cache: PrepCache<Prep>,
 }
 
 impl<F: FnMut(&Target) -> Result<Option<Prepared>, AppError>> Preparer<F> {
     fn prepared(&mut self, group: usize, target: &Target) -> &Prep {
-        let prep = match self.cache[group].take() {
-            Some(prep) => prep,
-            None => match (self.prepare)(target) {
-                Ok(Some(mut prepared)) => {
-                    if !prepared.same {
-                        // A converted body differs from the client's: keep it in the capture.
-                        prepared.bounded = self.capture.then(|| bound_body(&prepared.body));
-                    }
-                    Prep::Ready(prepared)
+        if let Some(at) = self.cache.position(group, target) {
+            return self.cache.at(group, at);
+        }
+        let prep = match (self.prepare)(target) {
+            Ok(Some(mut prepared)) => {
+                if !prepared.same {
+                    // A converted body differs from the client's: keep it in the capture.
+                    prepared.bounded = self.capture.then(|| bound_body(&prepared.body));
                 }
-                Ok(None) => Prep::Skip(Refusal {
-                    reason: "the provider has no matching endpoint".to_owned(),
-                    message: format!(
-                        "provider {} has no endpoint for this request",
-                        target.provider_name
-                    ),
-                }),
-                Err(error) => Prep::Invalid(error),
-            },
+                Prep::Ready(prepared)
+            }
+            Ok(None) => Prep::Skip(Refusal {
+                reason: "the provider has no matching endpoint".to_owned(),
+                message: format!(
+                    "provider {} has no endpoint for this request",
+                    target.provider_name
+                ),
+            }),
+            Err(error) => Prep::Invalid(error),
         };
-        self.cache[group].insert(prep)
+        self.cache.insert(group, target, prep)
     }
 }
 
@@ -197,7 +197,7 @@ async fn run_then(
     let mut gate = Preparer {
         prepare,
         capture: journal.capturing(),
-        cache: (0..plan.groups.len()).map(|_| None).collect(),
+        cache: PrepCache::new(plan.groups.len()),
     };
     let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();

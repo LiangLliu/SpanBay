@@ -287,12 +287,14 @@ pub(super) fn render_step_one(
                                         .child("*"),
                                 ),
                         )
-                        .children(
-                            sheet
-                                .normalized
-                                .as_ref()
-                                .map(|n| meta_pill(format!("Origin: {}", n.origin), cx)),
-                        ),
+                        .children(sheet.normalized.as_ref().map(|n| {
+                            meta_pill(
+                                crate::ui::tr(cx)
+                                    .providers()
+                                    .prov_sniff_sheet_step1_origin(&n.origin),
+                                cx,
+                            )
+                        })),
                 )
                 .child(div().w_full().min_w_0().child(text_input(&sheet.url_input)))
                 .child(

@@ -257,3 +257,73 @@ async fn role_models_and_fallbacks_are_validated_and_reported() {
         ["fake/fake-mini"]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_node_whose_role_model_is_gone_fails_instead_of_running_on_the_chat_model() {
+    use spanbay_model::agent::board::{BoardDraft, BoardStatus, BoardTaskStatus};
+
+    let world = world(|_, _| text_answer("node report"));
+    let state = &world.state;
+    add_model(state, "fake-mini");
+    set_roles(state, json!({"fast": "fake/fake-mini"})).unwrap();
+    llm_model_save_impl(
+        state,
+        ProviderModel {
+            provider_id: "fake".into(),
+            model_id: "fake-mini".into(),
+            source: ModelSource::Manual,
+            enabled: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    let draft: BoardDraft = serde_json::from_value(json!({
+        "title": "Ship", "origin": "auto", "stages": [{"title": "One", "tasks": [
+            {"key": "a", "title": "A", "function": "researcher", "model_role": "fast"}
+        ]}]
+    }))
+    .unwrap();
+    state
+        .db()
+        .write(|tx| {
+            agent::replace_board(
+                tx,
+                &session.id,
+                &draft,
+                spanbay_agent::agent::tools::board::CAPS,
+                1,
+            )
+        })
+        .unwrap();
+    state
+        .db()
+        .write(|tx| agent::set_board_status(tx, &session.id, BoardStatus::Paused, 1))
+        .unwrap();
+
+    assert!(
+        crate::agent_service::agent_board_resume_impl(state, &session.id)
+            .await
+            .unwrap()
+    );
+    super::run::wait_until("the board stops", || {
+        crate::agent_service::agent_board_get_impl(state, &session.id)
+            .unwrap()
+            .is_some_and(|view| view.board.status == BoardStatus::Error)
+    })
+    .await;
+    let view = crate::agent_service::agent_board_get_impl(state, &session.id)
+        .unwrap()
+        .unwrap();
+    let node = &view.board.stages[0].tasks[0];
+    assert_eq!(node.status, BoardTaskStatus::Failed);
+    assert!(
+        node.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("fast role"),
+        "{:?}",
+        node.error
+    );
+    assert!(!world.upstream.requests().iter().any(is_subagent));
+}

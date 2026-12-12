@@ -20,7 +20,10 @@ use spanbay_model::agent::{FileChange, FileChangeStatus};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::agent;
 
-use super::board_scheduler::{detach_cancelled, emit, end_detached, find_task, kick, live};
+use super::board_scheduler::{
+    detach_cancelled, emit, end_detached, ensure_chat_model_for, find_task, kick, live,
+    unfinished_nodes,
+};
 use super::changes::agent_change_undo_impl;
 use super::host::blocking;
 
@@ -164,6 +167,10 @@ pub async fn agent_board_stop_impl(state: &AppState, session_id: &str) -> Result
 pub async fn agent_board_resume_impl(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let sid = session_id.to_owned();
     let (resumed, old) = blocking(state, move |state| {
+        let board = agent::load_board(&*state.db().conn()?, &sid)?;
+        if let Some(board) = &board {
+            ensure_chat_model_for(state, &sid, unfinished_nodes(board, None))?;
+        }
         let mut boards = live(state);
         let resumable = matches!(
             agent::load_board(&*state.db().conn()?, &sid)?.map(|board| board.status),
@@ -218,14 +225,18 @@ fn repend(
 /// Stops the run of node `task_id` alone; the node ends paused and the others go on. Returns
 /// whether the node was running.
 pub fn agent_board_node_stop_impl(state: &AppState, session_id: &str, task_id: &str) -> bool {
-    let boards = live(state);
-    let Some(Some(run)) = boards
-        .get(session_id)
-        .and_then(|live| live.nodes.get(task_id))
-    else {
+    let mut boards = live(state);
+    let Some(live) = boards.get_mut(session_id) else {
         return false;
     };
-    run.cancel.cancel();
+    match live.nodes.get(task_id) {
+        Some(Some(run)) => run.cancel.cancel(),
+        // Its run is being created: it is cancelled as soon as it exists.
+        Some(None) => {
+            live.stopping.insert(task_id.to_owned());
+        }
+        None => return false,
+    }
     true
 }
 
@@ -252,6 +263,14 @@ pub async fn agent_board_node_retry_impl(
 ) -> Result<(), AppError> {
     let (sid, tid) = (session_id.to_owned(), task_id.to_owned());
     let old = blocking(state, move |state| -> Result<_, AppError> {
+        // A retry runs the board again: the node itself and every node not finished yet.
+        let board = load(state, &sid)?;
+        let retried = find_task(&board, &tid).map(|task| (task.model_role, task.function));
+        ensure_chat_model_for(
+            state,
+            &sid,
+            retried.into_iter().chain(unfinished_nodes(&board, None)),
+        )?;
         // The undo (file and store work) runs outside the live lock; the checks run again
         // under it right before the write, so no node starts in between.
         if undo {
@@ -415,6 +434,12 @@ pub async fn agent_board_node_skip_impl(
     let (sid, tid) = (session_id.to_owned(), task_id.to_owned());
     // The check and the write happen under the live lock, so the node cannot start in between.
     blocking(state, move |state| -> Result<(), AppError> {
+        // Only a failed board runs again on a skip; skipping on a paused board starts nothing.
+        let board = load(state, &sid)?;
+        if board.status == BoardStatus::Error {
+            // The skipped node itself never runs.
+            ensure_chat_model_for(state, &sid, unfinished_nodes(&board, Some(&tid)))?;
+        }
         let boards = live(state);
         if boards
             .get(&sid)

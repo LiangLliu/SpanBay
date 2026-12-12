@@ -240,7 +240,7 @@ pub(super) async fn follow_up(
     match bindings::send(context, &call, method, body, family).await {
         Ok(response) => {
             if *method == Method::DELETE {
-                context.shared.gemini.remove(name);
+                context.shared.gemini.remove(context, name);
             }
             bindings::relayed(response)
         }

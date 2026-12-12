@@ -1857,6 +1857,10 @@ pub enum ApprovalScope {
     Tool,
 }
 
+/// The `error_kind` of an [`AgentEvent::Error`] that ends a cancelled run (the `AppError` kind
+/// name, also sent for a stop at the cost limit).
+pub const CANCELLED_ERROR_KIND: &str = "Cancelled";
+
 /// Progress of a run as the UI reads it from the run's event stream. Every event of a run's hub is
 /// numbered by `Sequenced`; a run ends with exactly one `Done` or `Error`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

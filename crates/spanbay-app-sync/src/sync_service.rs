@@ -210,26 +210,15 @@ fn apply_outcome<T>(status: &mut StoredStatus, outcome: &Result<T, AppError>, no
 /// Unchanged files are not rewritten, a file another machine changed more recently is left alone
 /// (`skipped_newer`) and only stale files this machine wrote earlier are removed; secrets are
 /// included only when `settings.sync.include_secrets` is on. "Export now" is the user keeping
-/// the local copy on purpose and runs unguarded; `guarded` (the status line's Retry) runs the
-/// auto-exporter's checks first and writes nothing while the folder holds changes this machine
-/// has not imported.
+/// the local copy on purpose and runs without the auto-exporter's pending-change checks.
 pub fn sync_export_impl(
     state: &AppState,
     directory: Option<String>,
 ) -> Result<SyncExportResult, AppError> {
-    sync_export_with_impl(state, directory, false)
-}
-
-/// [`sync_export_impl`], guarded or not.
-pub fn sync_export_with_impl(
-    state: &AppState,
-    directory: Option<String>,
-    guarded: bool,
-) -> Result<SyncExportResult, AppError> {
     let settings = state.settings();
     let dir = resolve_directory(directory, &settings)?;
     let outcome = snapshot(state, &settings)
-        .and_then(|docs| export_docs(state.db(), &dir, &docs, &settings, guarded));
+        .and_then(|docs| export_docs(state.db(), &dir, &docs, &settings, false));
     record_outcome(state.db(), &dir, &outcome);
     state.sync.record(
         &outcome
@@ -292,10 +281,8 @@ pub(crate) fn auto_export_on_store(
     }
     let dir = Path::new(&settings.sync.directory);
     let skills = agent_skill_refs_discover(&settings, managed_skills_dir);
-    let docs = {
-        let store = db.conn()?;
-        sync::collect_local(&store, &settings, &skills)
-    };
+    // One snapshot, as for a manual export: never rows from before and after a concurrent write.
+    let docs = db.read(|connection| sync::collect_local(connection, &settings, &skills));
     let outcome = docs.and_then(|docs| export_docs(db, dir, &docs, &settings, true));
     record_outcome(db, dir, &outcome);
     outcome.map(|_| true)
@@ -743,6 +730,56 @@ mod folder_tests {
             remove_secrets_from_folder_impl(&state),
             Err(AppError::Validation { .. })
         ));
+    }
+
+    #[test]
+    fn guarded_export_skips_unchanged_files_and_writes_changed_ones() {
+        let root = TempDir::new();
+        let db = root.path().join("app.db");
+        let dir = root.path().join("sync");
+        let state = AppState::open(&db).expect("state opens");
+        state.on_start().expect("start");
+        spanbay_app::app::workspace_create_impl(&state, "ws1".into(), "One".into()).expect("ws");
+        let save = |id: &str, name: &str, url: &str, position: i64| {
+            let mut request = spanbay_model::Request::new(id, "ws1", name, url).expect("request");
+            request.position = position;
+            state
+                .db()
+                .write(|tx| workspace::save_request(tx, &request))
+                .expect("save request");
+        };
+        for i in 0..5 {
+            save(
+                &format!("r{i}"),
+                &format!("Req {i}"),
+                "https://example.com",
+                i,
+            );
+        }
+        spanbay_app_state::settings_update_impl(
+            &state,
+            spanbay_model::settings::SettingsSection::Sync,
+            &serde_json::json!({
+                "directory": dir.display().to_string(),
+                "include_secrets": false,
+                "auto_export": true
+            }),
+        )
+        .expect("sync settings");
+        let guarded = || {
+            let settings = state.settings();
+            let docs = snapshot(&state, &settings).expect("snapshot");
+            export_docs(state.db(), &dir, &docs, &settings, true).expect("guarded export")
+        };
+
+        assert!(guarded().files_written >= 3);
+        // A second guarded export with no changes writes nothing.
+        assert_eq!(guarded().files_written, 0);
+        // One changed entity rewrites only its file plus manifest.json.
+        save("r0", "Req 0 edited", "https://example.com/v2", 0);
+        assert_eq!(guarded().files_written, 2);
+        assert!(auto_export_job(&db, None).expect("auto export"));
+        assert_eq!(guarded().files_written, 0);
     }
 
     #[test]

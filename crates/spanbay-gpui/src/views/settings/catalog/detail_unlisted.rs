@@ -8,9 +8,10 @@ use spanbay_desktop::core::model::model_catalog::{PricingMode, SUPPORTED_CURRENC
 use spanbay_desktop::state::models_settings::{format_effective_price, format_effective_source};
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary, card,
-    checkbox, h_row, icon_xs, inline_tag, mono_font_family, palette, search_input, section_heading,
-    select_dropdown, tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog, v_col,
+    DialogFocus, Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary,
+    card, checkbox, h_row, icon_xs, inline_tag, mono_font_family, palette, search_input,
+    section_heading, select_dropdown, tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog,
+    v_col,
 };
 
 use super::CatalogSettingsView;
@@ -429,6 +430,7 @@ pub fn render_delete_modal(
         "cat-delete-user-model-modal",
         s.catalog_delete_modal_title(),
         Some(Tone::Danger),
+        DialogFocus::Cancel,
         440.0,
         body,
         footer,

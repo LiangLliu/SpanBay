@@ -21,7 +21,7 @@ use crate::ui::{
 };
 
 use super::ChatView;
-use super::reasoning::message_has_reasoning;
+use super::reasoning::reasoning_summary;
 use super::types::ChatModal;
 use super::welcome::context_binding_summary;
 
@@ -37,18 +37,7 @@ pub fn render_header(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoEl
         .session
         .as_ref()
         .is_some_and(|s| s.pinned_at_ms.is_some());
-    let reasoning_msg_ids: Vec<String> = view
-        .thread
-        .messages
-        .iter()
-        .filter(|m| message_has_reasoning(m))
-        .map(|m| format!("reason-{}", m.id))
-        .collect();
-    let has_any_reasoning = !reasoning_msg_ids.is_empty();
-    let all_reasoning_open = has_any_reasoning
-        && reasoning_msg_ids
-            .iter()
-            .all(|k| view.expanded_reasoning.contains(k));
+    let (has_any_reasoning, all_reasoning_open) = reasoning_summary(view);
     let can_rename = !view.thread.session_id.is_empty();
     let rename_sid = view.thread.session_id.clone();
     let rename_title = title.clone();

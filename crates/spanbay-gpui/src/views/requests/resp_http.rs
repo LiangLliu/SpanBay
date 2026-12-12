@@ -3,7 +3,6 @@
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::executor::BodyIncomplete;
 use spanbay_desktop::core::time;
-use spanbay_desktop::services::clipboard;
 use spanbay_desktop::time::format_relative_age;
 
 use crate::ui::{
@@ -196,11 +195,8 @@ pub fn render_http_response(
                         .tooltip(crate::ui::tr(cx).exchange().resp_http_copy_response())
                         .on_click(cx.listener(|this, _, _, cx| {
                             let txt = this.response_editor.read(cx).value().to_string();
-                            let _ = clipboard::set_text(&txt);
-                            this.status_msg = Some((
-                                Tone::Success,
-                                crate::ui::tr(cx).exchange().resp_http_copied_body().into(),
-                            ));
+                            let msg = crate::ui::tr(cx).exchange().resp_http_copied_body();
+                            crate::ui::copy_with_feedback(&txt, msg, cx);
                             cx.notify();
                         })),
                 ),
@@ -224,7 +220,11 @@ pub fn render_http_response(
                 .exchange()
                 .resp_ai_headers(resp.headers.len()),
         ))
-        .child(tab_item(format!("Cookie ({})", resp.cookies.len())))
+        .child(tab_item(
+            crate::ui::tr(cx)
+                .exchange()
+                .resp_http_cookies(resp.cookies.len()),
+        ))
         .child(tab_item(crate::ui::tr(cx).exchange().trace_region()))
         .child(tab_item(test_lbl))
         .on_click(move |idx, _, cx| {

@@ -16,9 +16,7 @@ use spanbay_desktop::core::model::factories::environment_new;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::clipboard;
-use spanbay_desktop::services::{
-    FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
-};
+use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
 
 use super::state::{EditableVarRow, EnvModal, EnvironmentsView};
 use crate::bridge::{runtime, spawn_blocking_into};
@@ -80,8 +78,9 @@ impl EnvironmentsView {
                             this.load_env_into_draft(&cur);
                         }
                         this.refresh_env_analysis(cx);
+                        this.load.succeeded();
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => this.load.failed(e.message()),
                 }
                 cx.notify();
             },
@@ -452,43 +451,42 @@ impl EnvironmentsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let suggested = format!("{name}.postman_environment.json");
-        let Some(path): Option<PathBuf> = RfdDialog.save_file(&SaveFileSpec {
+        let spec = SaveFileSpec {
             title: None,
-            file_name: Some(suggested),
+            file_name: Some(format!("{name}.postman_environment.json")),
             filters: vec![FileFilter {
                 name: "JSON".to_owned(),
                 extensions: vec!["json".to_owned()],
             }],
             starting_dir: None,
-        }) else {
-            return;
         };
-        self.run_blocking_for_ws(
-            cx,
-            move |state| {
-                let json = environment_export_impl(state, ws_id, id, include_secrets)?;
-                spanbay_desktop::core::platform::write_private_file(&path, json)
-                    .map_err(|e| spanbay_desktop::core::error::AppError::io(e.to_string()))?;
-                Ok::<_, AppError>(())
-            },
-            |this, res, cx| {
-                this.active_modal = None;
-                match res {
-                    Ok(()) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .environments()
-                                .actions_exported_environment_file()
-                                .to_owned(),
-                        ));
+        crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
+            this.run_blocking_for_ws(
+                cx,
+                move |state| {
+                    let json = environment_export_impl(state, ws_id, id, include_secrets)?;
+                    spanbay_desktop::core::platform::write_private_file(&path, json)
+                        .map_err(|e| spanbay_desktop::core::error::AppError::io(e.to_string()))?;
+                    Ok::<_, AppError>(())
+                },
+                |this, res, cx| {
+                    this.active_modal = None;
+                    match res {
+                        Ok(()) => {
+                            this.status_msg = Some((
+                                Tone::Success,
+                                Tr(this.lang)
+                                    .environments()
+                                    .actions_exported_environment_file()
+                                    .to_owned(),
+                            ));
+                        }
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn import_env_from_editor(&mut self, cx: &mut Context<Self>) {
@@ -527,40 +525,40 @@ impl EnvironmentsView {
     }
 
     pub fn load_import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
+        let spec = FilePickerSpec {
             title: None,
             filters: vec![FileFilter {
                 name: "JSON / .env".to_owned(),
                 extensions: vec!["json".to_owned(), "env".to_owned(), "txt".to_owned()],
             }],
             starting_dir: None,
-        }) else {
-            return;
         };
         let win = window.window_handle();
-        self.run_blocking_for_ws(
-            cx,
-            move |_| {
-                spanbay_desktop::core::app::import_export_service::read_capped(
-                    &path,
-                    spanbay_desktop::core::app::import_export_service::MAX_IMPORT_FILE_BYTES,
-                    "environment import file",
-                )
-            },
-            move |this, res, cx| match res {
-                Ok(text) => {
-                    let _ = win.update(cx, |_, window, cx| {
-                        this.import_editor
-                            .update(cx, |s, cx| s.set_value(text, window, cx));
-                    });
-                    cx.notify();
-                }
-                Err(e) => {
-                    this.status_msg = Some((Tone::Danger, e.to_string()));
-                    cx.notify();
-                }
-            },
-        );
+        crate::ui::prompt_pick_file(cx, spec, move |this, path, cx| {
+            this.run_blocking_for_ws(
+                cx,
+                move |_| {
+                    spanbay_desktop::core::app::read_capped(
+                        &path,
+                        spanbay_desktop::core::app::MAX_IMPORT_FILE_BYTES,
+                        "environment import file",
+                    )
+                },
+                move |this, res, cx| match res {
+                    Ok(text) => {
+                        let _ = win.update(cx, |_, window, cx| {
+                            this.import_editor
+                                .update(cx, |s, cx| s.set_value(text, window, cx));
+                        });
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        this.status_msg = Some((Tone::Danger, e.to_string()));
+                        cx.notify();
+                    }
+                },
+            );
+        });
     }
 }
 

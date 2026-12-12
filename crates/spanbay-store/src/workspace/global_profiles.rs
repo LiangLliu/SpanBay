@@ -9,7 +9,9 @@ use spanbay_base::time::now_ms;
 use spanbay_model::models::{EnvColor, EnvironmentVariable, GlobalProfile, ProfileProxyMode};
 use spanbay_model::variables::{VariableScopes, global_scopes};
 
-use super::environments::{column_value, revision_of, variable_row};
+use super::environments::{
+    column_value, has_legacy_proxy_password, reject_proxy_password_key, revision_of, variable_row,
+};
 use crate::secrets;
 use crate::sql::i64_from_usize;
 use crate::{StorageError, Tx};
@@ -317,15 +319,10 @@ pub fn resolve_global_scopes(connection: &Connection) -> Result<VariableScopes, 
 /// Upserts `profile` and its variables on `connection`. If `profile.is_active` is true, every
 /// other profile is deactivated in the same transaction.
 pub fn save_global_profile(tx: &Tx<'_>, profile: &GlobalProfile) -> Result<(), StorageError> {
+    reject_proxy_password_key(&profile.variables, "profile")?;
     let now = now_ms();
     let id = profile.id.as_str();
     let split = proxy_url::split(profile.proxy_url.trim());
-    let proxy_ref = spanbay_model::credentials::profile_secret(id);
-    if let Some(password) = split.password {
-        secrets::put(tx, &proxy_ref, &password, now)?;
-    } else if !split.is_masked {
-        secrets::delete(tx, &proxy_ref)?;
-    }
     if profile.is_active {
         tx.execute(
             "UPDATE global_profiles SET is_active = 0 WHERE id <> ?1 AND is_active = 1",
@@ -368,6 +365,17 @@ pub fn save_global_profile(tx: &Tx<'_>, profile: &GlobalProfile) -> Result<(), S
         ],
     )?;
 
+    // A masked URL's stored password survives the variable secrets' delete (see
+    // `save_environment`).
+    let proxy_ref = spanbay_model::credentials::profile_secret(id);
+    let kept_password = if split.password.is_none()
+        && split.is_masked
+        && has_legacy_proxy_password(tx, "global_profile_variables", "profile_id", id)?
+    {
+        secrets::get(tx, &proxy_ref)?
+    } else {
+        None
+    };
     tx.execute(
         "DELETE FROM secrets WHERE secret_ref IN (
              SELECT 'profile.' || profile_id || '.' || key
@@ -375,6 +383,11 @@ pub fn save_global_profile(tx: &Tx<'_>, profile: &GlobalProfile) -> Result<(), S
          )",
         params![id],
     )?;
+    if let Some(password) = split.password.or(kept_password) {
+        secrets::put(tx, &proxy_ref, &password, now)?;
+    } else if !split.is_masked {
+        secrets::delete(tx, &proxy_ref)?;
+    }
     tx.execute(
         "DELETE FROM global_profile_variables WHERE profile_id = ?1",
         params![id],

@@ -9,7 +9,9 @@
 
 pub mod actions;
 pub mod actions_edit;
+pub mod actions_server;
 pub mod actions_try;
+pub mod inputs_sync;
 pub mod modals;
 mod route_list;
 pub mod sidebar;
@@ -37,10 +39,10 @@ use spanbay_desktop::services::clipboard;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_danger, btn_icon, btn_primary,
-    btn_secondary, dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs,
-    meta_pill, palette, resizable_panel, status_indicator, subtab_strip, tab_bar_underline,
-    tab_item, to_hsla, toolbar_strip, v_col,
+    InputEvent, InputState, StatusShape, Tone, UiIcon, alert_banner, badge, btn_icon, btn_primary,
+    btn_secondary, dismissible_banner, h_resizable, h_row, icon_xs, meta_pill, palette,
+    resizable_panel, status_indicator, subtab_strip, tab_bar_underline, tab_item, to_hsla,
+    toolbar_strip, v_col,
 };
 
 pub use state::{MockHandoff, MockView};
@@ -259,6 +261,10 @@ impl MockView {
             modal_focus: cx.focus_handle(),
             modal_return_focus: None,
             status_msg: None,
+            load: Default::default(),
+            logs_error: None,
+            delete_undo: None,
+            delete_undo_timer: None,
             pending_sync: false,
             syncing: false,
             pending_handoff: Cell::new(None),
@@ -266,6 +272,7 @@ impl MockView {
             reload_task: None,
             live_attach_task: None,
             status_refresh_task: None,
+            status_refresh_due: None,
             live_data_task: None,
             pending_tasks: crate::bridge::TaskBag::default(),
         };
@@ -282,7 +289,12 @@ impl MockView {
         self.unsubscribe_logs(cx);
         self.reload_task = None;
         self.status_refresh_task = None;
+        self.status_refresh_due = None;
         self.live_data_task = None;
+        self.load.reset();
+        self.logs_error = None;
+        self.delete_undo = None;
+        self.delete_undo_timer = None;
         self.workspace_id = workspace_id.clone();
         self.servers.clear();
         self.statuses.clear();
@@ -393,11 +405,13 @@ impl Render for MockView {
                             btn_icon("mock-copy-url", UiIcon::Copy)
                                 .tooltip(Tr(self.lang).mock().mock_copy_local_url())
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = clipboard::set_text(&url_copy);
-                                    this.status_msg = Some((
-                                        Tone::Success,
-                                        Tr(this.lang).mock().mock_copied_local_url().to_owned(),
-                                    ));
+                                    this.status_msg = Some(match clipboard::set_text(&url_copy) {
+                                        Ok(()) => (
+                                            Tone::Success,
+                                            Tr(this.lang).mock().mock_copied_local_url().to_owned(),
+                                        ),
+                                        Err(e) => (Tone::Danger, e.message().to_owned()),
+                                    });
                                     cx.notify();
                                 })),
                         ),
@@ -406,8 +420,9 @@ impl Render for MockView {
                     h_row()
                         .gap(px(6.0))
                         .flex_shrink_0()
+                        // Start is the one primary (it saves first); Save and Stop stay secondary.
                         .child(if self.dirty {
-                            btn_primary("mock-save-btn", Tr(self.lang).common().save())
+                            btn_secondary("mock-save-btn", Tr(self.lang).common().save())
                                 .icon(icon_xs(UiIcon::Check))
                                 .on_click(cx.listener(|this, _, _, cx| this.save_draft(cx)))
                         } else {
@@ -415,7 +430,7 @@ impl Render for MockView {
                                 .on_click(cx.listener(|this, _, _, cx| this.save_draft(cx)))
                         })
                         .child(if running {
-                            btn_danger("mock-run-btn", Tr(self.lang).mock().mock_stop())
+                            btn_secondary("mock-run-btn", Tr(self.lang).mock().mock_stop())
                                 .icon(icon_xs(UiIcon::Stop))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_start_stop(cx)))
                         } else {
@@ -441,11 +456,11 @@ impl Render for MockView {
                             btn_icon("mock-del-srv", UiIcon::Trash)
                                 .tooltip(Tr(self.lang).mock().settings_delete())
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_modal = Some(MockModal::DeleteServer {
-                                        id: srv_id_del.clone(),
-                                        name: srv_name_del.clone(),
-                                    });
-                                    cx.notify();
+                                    this.request_delete_server(
+                                        srv_id_del.clone(),
+                                        srv_name_del.clone(),
+                                        cx,
+                                    );
                                 })),
                         ),
                 );
@@ -514,37 +529,28 @@ impl Render for MockView {
 
             detail.child(div().flex_1().min_h_0().w_full().child(tab_body))
         } else {
-            v_col().size_full().child(empty_state_with_actions(
-                UiIcon::Server,
-                Tr(self.lang).mock().mock_no_mock_server_selected(),
-                Tr(self.lang).mock().mock_run_local_loopback_http_crud(),
-                Some(
-                    h_row()
-                        .gap(px(8.0))
-                        .child(
-                            btn_primary(
-                                "mock-empty-new",
-                                Tr(self.lang).mock().mock_new_mock_server(),
-                            )
-                            .icon(icon_xs(UiIcon::Plus))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.focus_handle.focus(window, cx);
-                                    this.open_create_server_modal(window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            btn_secondary("mock-empty-imp", Tr(self.lang).mock().empty_import())
-                                .icon(icon_xs(UiIcon::Upload))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_import_modal(window, cx);
-                                })),
-                        )
-                        .into_any_element(),
-                ),
-                cx,
-            ))
+            v_col()
+                .size_full()
+                .child(sidebar::render_no_selection(self, cx))
+        };
+        let right = match &self.delete_undo {
+            Some((_, name)) => v_col()
+                .size_full()
+                .child(
+                    div().px(px(12.0)).pt(px(8.0)).child(alert_banner(
+                        Tone::Warning,
+                        crate::ui::tr(cx).mock().actions_deleted_server_undo(name),
+                        Some(
+                            btn_secondary("mock-undo-del", Tr(self.lang).common().undo())
+                                .icon(icon_xs(UiIcon::RotateCcw))
+                                .on_click(cx.listener(|this, _, _, cx| this.undo_delete_server(cx)))
+                                .into_any_element(),
+                        ),
+                        cx,
+                    )),
+                )
+                .child(div().flex_1().min_h_0().child(right)),
+            None => right,
         };
 
         let mut root = div()

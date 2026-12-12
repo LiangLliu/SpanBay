@@ -8,12 +8,12 @@ use gpui_kit::{
 use spanbay_desktop::core::model::agent::board::{BoardCardGroup, BoardSessionCard, BoardStatus};
 
 use crate::ui::{
-    ScrollableElement as _, Tone, badge, btn_primary, btn_secondary, h_row, palette,
-    status_indicator, to_hsla, track_test_bounds, v_col,
+    ScrollableElement as _, Tone, badge, btn_secondary, h_row, palette, status_indicator, to_hsla,
+    track_test_bounds, v_col,
 };
 
 use super::RunsView;
-use super::status::{board_status_meta, board_task_visual, card_group_label, format_relative_age};
+use super::status::{board_status_badge, board_task_visual, card_group_label, format_relative_age};
 
 pub fn render_runs_page(view: &RunsView, cx: &mut Context<RunsView>) -> AnyElement {
     let p = palette(cx);
@@ -105,7 +105,6 @@ pub fn render_runs_page(view: &RunsView, cx: &mut Context<RunsView>) -> AnyEleme
 fn render_card(card: &BoardSessionCard, now: i64, cx: &mut Context<RunsView>) -> AnyElement {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();
-    let (status_word, status_tone) = board_status_meta(card.status, cx);
     let stage = card
         .current_stage_ord
         .map_or(card.stage_count, |ord| ord.saturating_add(1));
@@ -174,7 +173,7 @@ fn render_card(card: &BoardSessionCard, now: i64, cx: &mut Context<RunsView>) ->
                                 .truncate()
                                 .child(SharedString::from(title)),
                         )
-                        .child(badge(status_word, status_tone, cx))
+                        .child(board_status_badge(card.status, cx))
                         .child(badge(progress, Tone::Accent, cx))
                         .children((card.running > 0).then(|| {
                             badge(
@@ -225,7 +224,7 @@ fn render_card(card: &BoardSessionCard, now: i64, cx: &mut Context<RunsView>) ->
                     })),
                 )
                 .child(
-                    btn_primary(
+                    btn_secondary(
                         SharedString::from(format!("runs-open-board-{}", card.session_id)),
                         ch.board_open_board(),
                     )

@@ -23,19 +23,36 @@ pub(super) struct ChatStreamDecoder {
     finished: bool,
     /// Tool call indices already started, in arrival order.
     tool_indices: Vec<u32>,
+    /// The id of the call started last, which an entry without `index` continues.
+    last_id: Option<String>,
 }
 
 impl ChatStreamDecoder {
+    /// The index of an entry that names none: a new call when it brings an id other than the
+    /// last call's, else the call started last (the first one when none was).
+    fn implicit_index(&self, call: &Value) -> u32 {
+        let fresh_id = call["id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && self.last_id.as_deref() != Some(id));
+        match self.tool_indices.iter().max() {
+            Some(&last) if fresh_id => last.saturating_add(1),
+            Some(_) => self.tool_indices.last().copied().unwrap_or_default(),
+            None => 0,
+        }
+    }
+
     fn tool_call_events(&mut self, calls: &mut [Value], out: &mut Vec<HubEvent>) {
-        for (position, call) in calls.iter_mut().enumerate() {
-            let index = call["index"]
-                .as_u64()
-                .map_or_else(|| u32::try_from(position).unwrap_or(u32::MAX), to_u32);
+        for call in calls.iter_mut() {
+            let index = match call["index"].as_u64() {
+                Some(index) => to_u32(index),
+                None => self.implicit_index(call),
+            };
             if !self.tool_indices.contains(&index) {
                 self.tool_indices.push(index);
                 let id = take_str(call, "id")
                     .filter(|id| !id.is_empty())
                     .unwrap_or_else(|| format!("call_{index}"));
+                self.last_id = Some(id.clone());
                 let name = call
                     .get_mut("function")
                     .and_then(|function| take_str(function, "name"))

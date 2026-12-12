@@ -23,8 +23,7 @@ use spanbay_model::phase::PhaseValue;
 
 use crate::llm::adapters::{StreamDecoder, codec};
 use crate::llm::capture_record::AttemptTiming;
-use crate::llm::failover::parse_retry_after;
-use crate::llm::failure::{FailureKind, is_retryable_status};
+use crate::llm::failure::{FailureKind, is_retryable_status, parse_retry_after};
 use crate::llm::hub::HubEvent;
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
@@ -433,7 +432,7 @@ pub fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|ms| ms.is_finite() && *ms >= 0.0)
         .map(|ms| ms.min(3.0e14) as u64)
-        .or_else(|| parse_retry_after(text("retry-after")?, std::time::SystemTime::now()))
+        .or_else(|| parse_retry_after(text("retry-after")?, spanbay_base::time::now_ms()))
 }
 
 /// POSTs the body and returns the 2xx response, still unread, and what the attempt learned, on

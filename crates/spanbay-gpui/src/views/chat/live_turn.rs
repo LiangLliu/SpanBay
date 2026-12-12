@@ -9,7 +9,6 @@ use gpui_kit::{
 use spanbay_desktop::core::model::agent::{FileChangeKind, FileChangeStatus};
 use spanbay_desktop::core::model::hub::HubPart;
 use spanbay_desktop::core::model::settings::ToolApproval;
-use spanbay_desktop::services::clipboard;
 use spanbay_desktop::{
     core::agent::tools::submit_plan::PlanOutcomeKind,
     state::{AssistantTurnView, GraphNodeStatus, TurnFileChangeSummary, plan_outcome},
@@ -347,12 +346,8 @@ pub fn render_turn_footer(
                     )
                     .tooltip(ch.thread_copy_2())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let _ = clipboard::set_text(&copy_text);
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).chat().thread_copied_2().into(),
-                        ));
-                        cx.notify();
+                        let done = crate::ui::tr(cx).chat().thread_copied_2();
+                        this.copy_to_clipboard(&copy_text, done, cx);
                     })),
                 )
                 .children(idle.then_some(retry_id.clone()).flatten().map(|mid_rt| {

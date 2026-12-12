@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
 
-use spanbay_desktop::core::app::history_cookies_service::{
-    HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
-    history_run_children_impl,
-};
 use spanbay_desktop::core::app::{
     HISTORY_EXPORT_FILE_NAME, HistoryExportScope, environment_list_impl,
     history_clear_filtered_impl, history_export_save_to_path_impl, history_get_impl,
     settings_get_impl,
+};
+use spanbay_desktop::core::app::{
+    HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
+    history_run_children_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::id::prefixed_uuid;
@@ -21,10 +21,10 @@ use spanbay_desktop::core::model::{
 };
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
-use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
+use spanbay_desktop::services::{FileFilter, SaveFileSpec};
 use spanbay_desktop::state::models_settings::MODELS_SEARCH_DEBOUNCE_MS;
 
-use super::state::{HistoryHandoff, HistoryView};
+use super::state::{HistoryHandoff, HistoryModal, HistoryView};
 use crate::bridge::{runtime, spawn_blocking_into};
 use crate::ui::Tone;
 
@@ -158,6 +158,7 @@ impl HistoryView {
                         if page.mock_dropped.is_some() {
                             this.mock_dropped = page.mock_dropped;
                         }
+                        this.load.succeeded();
                         this.entries = page.entries;
                         this.next_cursor = page.next_cursor;
 
@@ -177,7 +178,7 @@ impl HistoryView {
                             }
                         }
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => this.load.failed(e.message()),
                 }
                 cx.notify();
             },
@@ -402,14 +403,27 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
+        // One clear at a time: a second click while it runs does nothing.
+        let Some(HistoryModal::ClearFiltered {
+            clearing, error, ..
+        }) = self.active_modal.as_mut()
+        else {
+            return;
+        };
+        if *clearing {
+            return;
+        }
+        *clearing = true;
+        *error = None;
+        cx.notify();
         let filter = self.filter.clone();
         self.run_blocking(
             cx,
             move |state| history_clear_filtered_impl(state, ws_id, filter),
             |this, res, cx| {
-                this.active_modal = None;
                 match res {
                     Ok(removed) => {
+                        this.active_modal = None;
                         this.last_undo = None;
                         this.selected_id = None;
                         this.selected_entry = None;
@@ -422,7 +436,15 @@ impl HistoryView {
                         ));
                         this.reload_page(true, cx);
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        if let Some(HistoryModal::ClearFiltered {
+                            clearing, error, ..
+                        }) = this.active_modal.as_mut()
+                        {
+                            *clearing = false;
+                            *error = Some(e.message().to_owned());
+                        }
+                    }
                 }
                 cx.notify();
             },
@@ -433,7 +455,7 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let path: Option<PathBuf> = RfdDialog.save_file(&SaveFileSpec {
+        let spec = SaveFileSpec {
             title: None,
             file_name: Some(HISTORY_EXPORT_FILE_NAME.to_owned()),
             filters: vec![FileFilter {
@@ -441,30 +463,32 @@ impl HistoryView {
                 extensions: vec!["har".to_owned(), "json".to_owned()],
             }],
             starting_dir: None,
-        });
+        };
         let scope = match single_id {
             Some(id) => HistoryExportScope::Ids(vec![id]),
             None => HistoryExportScope::Filter(self.filter.clone()),
         };
-        self.run_blocking(
-            cx,
-            move |state| history_export_save_to_path_impl(state, ws_id, scope, path),
-            |this, res, cx| {
-                match res {
-                    Ok(r) if r.saved => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .history()
-                                .actions_exported_entry_s_to_har(r.entries),
-                        ));
+        crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
+            this.run_blocking(
+                cx,
+                move |state| history_export_save_to_path_impl(state, ws_id, scope, Some(path)),
+                |this, res, cx| {
+                    match res {
+                        Ok(r) if r.saved => {
+                            this.status_msg = Some((
+                                Tone::Success,
+                                Tr(this.lang)
+                                    .history()
+                                    .actions_exported_entry_s_to_har(r.entries),
+                            ));
+                        }
+                        Ok(_) => {}
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                     }
-                    Ok(_) => {}
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn open_in_requests(&mut self, entry: &ExecutionHistoryEntry, cx: &mut Context<Self>) {

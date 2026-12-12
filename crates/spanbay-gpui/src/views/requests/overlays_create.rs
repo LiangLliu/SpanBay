@@ -3,7 +3,6 @@
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 
 use spanbay_desktop::core::snippets::SnippetLanguage;
-use spanbay_desktop::services::clipboard;
 
 use super::RequestsView;
 use super::model::ActiveModal;
@@ -320,15 +319,10 @@ pub(super) fn render_code_snippets(
         .icon(icon_xs(UiIcon::Copy))
         .on_click(cx.listener(|this, _, _, cx| {
             let code = this.snippet_editor.read(cx).value().to_string();
-            let _ = clipboard::set_text(&code);
-            this.status_msg = Some((
-                Tone::Success,
-                crate::ui::tr(cx)
-                    .requests()
-                    .overlays_copied_snippet()
-                    .into(),
-            ));
-            this.active_modal = None;
+            let msg = crate::ui::tr(cx).requests().overlays_copied_snippet();
+            if crate::ui::copy_with_feedback(&code, msg, cx) {
+                this.active_modal = None;
+            }
             cx.notify();
         })),
     );

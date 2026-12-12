@@ -10,10 +10,10 @@ use spanbay_desktop::core::model::items::FlowStepKind;
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger, btn_icon, btn_primary,
-    btn_secondary, data_row, empty_inline, h_row, icon_xs, list_row, method_badge, modal_dialog,
-    palette, search_input, section_header, setting_row, text_input, to_hsla, toggle_switch,
-    toned_modal_dialog, v_col,
+    DialogFocus, ScrollableElement as _, Tone, UiIcon, alert_banner, btn_danger, btn_icon,
+    btn_primary, btn_secondary, data_row, empty_inline, h_row, icon_xs, list_row, method_badge,
+    modal_dialog, palette, search_input, section_header, setting_row, text_input, to_hsla,
+    toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::state::{FlowModal, FlowsView};
@@ -35,6 +35,9 @@ pub fn render_modal(
     };
 
     let el = match modal {
+        FlowModal::ConfirmDelete { id, name } => {
+            super::actions_delete::render_confirm_delete(view, id, name, window, cx, on_close)
+        }
         FlowModal::CreateFlow => {
             let body = v_col()
                 .w_full()
@@ -73,43 +76,6 @@ pub fn render_modal(
                 on_close,
             )
         }
-        FlowModal::DeleteFlow { id, name } => {
-            let p = palette(cx);
-            let body = div()
-                .text_sm()
-                .text_color(to_hsla(p.ink))
-                .child(fl.modals_permanently_delete_flow_and_its(name))
-                .into_any_element();
-            let footer = h_row()
-                .gap(px(8.0))
-                .child(
-                    btn_secondary("flow-del-cancel", Tr(view.lang).common().cancel()).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.active_modal = None;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    btn_danger("flow-del-confirm", fl.modals_delete_flow()).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.delete_flow(id.clone(), cx);
-                        },
-                    )),
-                )
-                .into_any_element();
-            toned_modal_dialog(
-                "flow-delete-modal",
-                fl.modals_delete_flow(),
-                Some(Tone::Danger),
-                430.0,
-                body,
-                footer,
-                window,
-                cx,
-                on_close,
-            )
-        }
         FlowModal::ConfirmRun {
             reason,
             max_steps,
@@ -141,6 +107,7 @@ pub fn render_modal(
                 "flow-guard-modal",
                 fl.modals_production_environment_guard(),
                 Some(Tone::Warning),
+                DialogFocus::Cancel,
                 460.0,
                 body,
                 footer,

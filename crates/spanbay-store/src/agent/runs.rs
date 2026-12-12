@@ -323,6 +323,13 @@ pub fn set_run_board_task(tx: &Tx<'_>, run_id: &str, task_id: &str) -> Result<bo
         > 0)
 }
 
+/// Unlinks run `run_id` from its board node: a run that never started is no attempt of it.
+pub fn clear_run_board_task(tx: &Tx<'_>, run_id: &str) -> Result<(), StorageError> {
+    tx.prepare_cached("UPDATE agent_runs SET board_task_id = NULL WHERE id = ?1")?
+        .execute(params![run_id])?;
+    Ok(())
+}
+
 /// Every run of board node `task_id`, oldest first.
 pub fn board_task_run_ids(
     connection: &Connection,

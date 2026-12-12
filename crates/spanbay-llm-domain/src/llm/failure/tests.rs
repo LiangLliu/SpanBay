@@ -483,3 +483,32 @@ fn vendor_error_fixtures_get_their_kind_and_scope() {
         );
     }
 }
+
+#[test]
+fn a_rate_limit_rests_one_model_but_a_rejected_key_is_skipped_for_the_request() {
+    assert!(!observed(Some(429), None, "rate limit exceeded").rejects_key());
+    assert!(observed(Some(401), None, "Invalid API key").rejects_key());
+    assert!(observed(Some(402), None, "Insufficient balance").rejects_key());
+    assert!(!observed(Some(500), None, "upstream failed").rejects_key());
+}
+
+#[test]
+fn retry_after_header_parses_seconds_and_dates() {
+    // 784111777 is Sun, 06 Nov 1994 08:49:37 GMT.
+    let now = 784_111_777_000;
+    assert_eq!(parse_retry_after("2", now), Some(2000));
+    assert_eq!(parse_retry_after(" 0 ", now), Some(0));
+    assert_eq!(parse_retry_after("1.5", now), Some(1500));
+    assert_eq!(parse_retry_after("-3", now), None);
+    assert_eq!(parse_retry_after("soon", now), None);
+    assert_eq!(parse_retry_after("", now), None);
+    assert_eq!(parse_retry_after("inf", now), None);
+    assert_eq!(
+        parse_retry_after("Sun, 06 Nov 1994 08:49:40 GMT", now),
+        Some(3000)
+    );
+    assert_eq!(
+        parse_retry_after("Sun, 06 Nov 1994 08:00:00 GMT", now),
+        Some(0)
+    );
+}

@@ -109,7 +109,8 @@ pub(crate) fn workspace_count(connection: &Connection) -> Result<i64, StorageErr
 }
 
 /// Deletes every secret a workspace owns: those of its environment, global and collection
-/// variables, its TLS key passphrases and its OAuth 2.0 tokens. Runs before the workspace row
+/// variables, the proxy passwords of its environments and requests, its TLS key passphrases and
+/// its OAuth 2.0 tokens. Runs before the workspace row
 /// (and with it the rows naming them) is deleted; the secrets table has no foreign key to them.
 fn delete_workspace_secrets(tx: &Tx<'_>, workspace_id: &str) -> Result<(), StorageError> {
     tx.execute(
@@ -123,6 +124,10 @@ fn delete_workspace_secrets(tx: &Tx<'_>, workspace_id: &str) -> Result<(), Stora
             SELECT 'global.' || workspace_id || '.' || key
             FROM global_variables
             WHERE workspace_id = ?1 AND is_secret = 1
+            UNION ALL
+            SELECT 'env.' || id || '.proxy_password' FROM environments WHERE workspace_id = ?1
+            UNION ALL
+            SELECT 'request.' || id || '.proxy_password' FROM requests WHERE workspace_id = ?1
         )
         ",
         params![workspace_id],

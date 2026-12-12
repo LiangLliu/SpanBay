@@ -36,9 +36,14 @@ pub struct UiLocalState {
     /// Per-workspace remembered active environment id (`workspace_id -> environment_id`).
     pub active_environment_by_workspace: BTreeMap<String, String>,
     pub pane_widths: BTreeMap<String, f32>,
-    /// Command palette frecency map: `item_id -> (use_count, last_used_ms)`.
+    /// Command palette frecency map: `item_id -> (use_count, last_used_ms)`; the most recently
+    /// used [`MAX_PALETTE_FRECENCY`] entries are kept.
     pub palette_frecency: BTreeMap<String, (u32, i64)>,
 }
+
+/// Command palette items whose frecency is remembered; older ones (often deleted requests or
+/// chats) are dropped on save and load.
+pub const MAX_PALETTE_FRECENCY: usize = 200;
 
 impl Default for UiLocalState {
     fn default() -> Self {
@@ -102,12 +107,53 @@ impl UiLocalState {
             syntax_theme: self.syntax_theme,
         }
     }
+    /// Loads `ui_state.json`; a file that does not parse is moved to `ui_state.json.corrupt`
+    /// (logged) so the next save cannot silently overwrite the only copy.
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default()
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str::<Self>(&raw) {
+            Ok(mut state) => {
+                state.enforce_bounds();
+                state
+            }
+            Err(error) => {
+                let mut backup = path.as_os_str().to_owned();
+                backup.push(".corrupt");
+                let moved = fs::rename(path, &backup).map_or_else(
+                    |rename_error| format!("could not keep a copy: {rename_error}"),
+                    |()| format!("kept as {}", Path::new(&backup).display()),
+                );
+                log_line(
+                    LogLevel::Warn,
+                    "persistence",
+                    &format!("ignoring unreadable {} ({error}); {moved}", path.display()),
+                );
+                Self::default()
+            }
+        }
+    }
+
+    /// Keeps the [`MAX_PALETTE_FRECENCY`] most recently used palette entries.
+    fn enforce_bounds(&mut self) {
+        let excess = self
+            .palette_frecency
+            .len()
+            .saturating_sub(MAX_PALETTE_FRECENCY);
+        if excess == 0 {
+            return;
+        }
+        let mut by_age: Vec<(i64, String)> = self
+            .palette_frecency
+            .iter()
+            .map(|(id, &(_, last_used))| (last_used, id.clone()))
+            .collect();
+        by_age.sort_unstable();
+        for (_, id) in by_age.into_iter().take(excess) {
+            self.palette_frecency.remove(&id);
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), AppError> {
@@ -148,6 +194,9 @@ pub struct ChatDraftsStore {
     pub drafts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub draft_tokens: BTreeMap<String, Vec<PersistedDraftToken>>,
+    /// Last edit per draft (Unix ms), so the cap evicts the least recently edited draft.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    updated_ms: BTreeMap<String, i64>,
     /// Set when `load_or_default` encountered a newer/unknown schema version so subsequent
     /// `save()` calls leave the on-disk file intact instead of clobbering it.
     #[serde(skip)]
@@ -160,6 +209,7 @@ impl Default for ChatDraftsStore {
             version: CHAT_DRAFTS_VERSION,
             drafts: BTreeMap::new(),
             draft_tokens: BTreeMap::new(),
+            updated_ms: BTreeMap::new(),
             preserve_unknown_version: false,
         }
     }
@@ -244,18 +294,23 @@ impl ChatDraftsStore {
 
     fn evict_excess(&mut self, keep_sid: Option<&str>) {
         while self.drafts.len() > MAX_CHAT_DRAFTS {
+            // Least recently edited first; drafts saved before edit times existed count as oldest.
             let victim = self
                 .drafts
                 .keys()
-                .find(|key| key.as_str() != "__new__" && keep_sid != Some(key.as_str()))
+                .filter(|key| key.as_str() != "__new__" && keep_sid != Some(key.as_str()))
+                .min_by_key(|key| (self.updated_ms.get(*key).copied().unwrap_or(0), *key))
                 .cloned();
             let Some(victim) = victim else { break };
             self.drafts.remove(&victim);
             self.draft_tokens.remove(&victim);
+            self.updated_ms.remove(&victim);
         }
     }
 
     fn enforce_bounds(&mut self, keep_sid: Option<&str>) {
+        let drafts = &self.drafts;
+        self.updated_ms.retain(|sid, _| drafts.contains_key(sid));
         self.evict_excess(keep_sid);
         for text in self.drafts.values_mut() {
             truncate_draft_text(text);
@@ -294,8 +349,11 @@ impl ChatDraftsStore {
         if text.trim().is_empty() && clean_tokens.is_empty() {
             self.drafts.remove(session_id);
             self.draft_tokens.remove(session_id);
+            self.updated_ms.remove(session_id);
         } else {
             self.drafts.insert(session_id.to_owned(), text);
+            self.updated_ms
+                .insert(session_id.to_owned(), spanbay_core::time::now_ms());
             if clean_tokens.is_empty() {
                 self.draft_tokens.remove(session_id);
             } else {
@@ -463,7 +521,9 @@ impl PersistenceWorker {
     }
 
     pub fn save_ui_state(&self, path: PathBuf, ui: &UiLocalState) {
-        let ui = Arc::new(ui.clone());
+        let mut ui = ui.clone();
+        ui.enforce_bounds();
+        let ui = Arc::new(ui);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.ui = Some(Arc::clone(&ui));
         state.pending.insert(path, PendingWrite::Ui(ui));
@@ -581,6 +641,46 @@ mod tests {
         assert_eq!(loaded_drafts.get_tokens("s1"), &[tok]);
         assert_eq!(loaded_drafts.get("s2"), None);
         assert!(loaded_drafts.get_tokens("s2").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ui_state_keeps_recent_frecency_and_backs_up_an_unreadable_file() {
+        let dir =
+            std::env::temp_dir().join(format!("spanbay-desktop-ui-bounds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ui_path = dir.join("ui_state.json");
+
+        let mut ui = UiLocalState::default();
+        let total = MAX_PALETTE_FRECENCY + 50;
+        for n in 0..total {
+            ui.palette_frecency
+                .insert(format!("item-{n:04}"), (1, i64::try_from(n).unwrap()));
+        }
+        let worker = PersistenceWorker::new();
+        worker.save_ui_state(ui_path.clone(), &ui);
+        worker.flush();
+        let loaded = UiLocalState::load_or_default(&ui_path);
+        assert_eq!(loaded.palette_frecency.len(), MAX_PALETTE_FRECENCY);
+        assert!(!loaded.palette_frecency.contains_key("item-0049"));
+        assert!(loaded.palette_frecency.contains_key("item-0050"));
+        assert!(
+            loaded
+                .palette_frecency
+                .contains_key(&format!("item-{:04}", total - 1))
+        );
+
+        fs::write(&ui_path, "{ not json").unwrap();
+        assert_eq!(
+            UiLocalState::load_or_default(&ui_path),
+            UiLocalState::default()
+        );
+        assert!(!ui_path.exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("ui_state.json.corrupt")).unwrap(),
+            "{ not json"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

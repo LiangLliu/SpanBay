@@ -3,7 +3,6 @@
 
 use spanbay_desktop::core::model::agent::{AgentToolCallRecord, ApprovalScope, OutputStream};
 use spanbay_desktop::core::model::hub::HubPart;
-use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::{
     ApprovalResolution, SettingsSection, ToolCategory, ToolInlineMetric, ToolPreviewBody,
     ToolTracePresentation, format_human_bytes, format_mcp_tool_name,
@@ -158,12 +157,8 @@ pub(super) fn render_trace_detail(
                 )
                 .icon(icon_xs(UiIcon::Copy))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = clipboard::set_text(&path_cp);
-                    this.status_msg = Some((
-                        Tone::Success,
-                        crate::ui::tr(cx).chat().trace_copied_path().into(),
-                    ));
-                    cx.notify();
+                    let done = crate::ui::tr(cx).chat().trace_copied_path();
+                    this.copy_to_clipboard(&path_cp, done, cx);
                 })),
             );
             if has_workspace {
@@ -264,10 +259,7 @@ pub(super) fn render_trace_detail(
                 )
                 .tooltip(crate::ui::tr(cx).common().copy())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = clipboard::set_text(&cmd_cp);
-                    this.status_msg =
-                        Some((Tone::Success, crate::ui::tr(cx).common().copied().into()));
-                    cx.notify();
+                    this.copy_to_clipboard(&cmd_cp, crate::ui::tr(cx).common().copied(), cx);
                 })),
             );
         if !matches!(pres.preview, ToolPreviewBody::Empty) {

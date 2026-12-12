@@ -15,10 +15,10 @@ window.PD = window.PD || {};
       "runs.title": "运行看板",
       "runs.meta": "{n} 个对话有看板",
       "runs.filter_ph": "按对话标题或节点筛选…",
-      "runs.group.running": "执行中",
-      "runs.group.attention": "需处理与报错",
+      "runs.group.running": "运行中",
+      "runs.group.attention": "需要你与失败",
       "runs.group.paused": "已暂停",
-      "runs.group.done": "已完成",
+      "runs.group.done": "完成",
       "runs.empty_group": "没有看板",
       "runs.open_chat": "进入对话",
       "runs.open_board": "打开看板",
@@ -27,7 +27,7 @@ window.PD = window.PD || {};
       "board.title": "运行看板 · {title}",
       "board.pause": "暂停",
       "board.resume": "继续",
-      "board.stop": "停止",
+      "board.stop": "停止看板",
       "board.pause_hint": "暂停会取消运行中的节点并退回待开始，已完成的保留",
       "board.stop_confirm": "停止整张看板？所有未完成的节点都会取消（失败的保持失败），已完成的保留；点「继续」会重新派发已取消的节点。",
       "board.interrupted": "应用重启时看板在执行，已标记为中断。点「继续」从未完成的节点重新派发。",
@@ -47,12 +47,12 @@ window.PD = window.PD || {};
       "st.failed": "失败",
       "st.skipped": "已跳过",
       "st.cancelled": "已取消",
-      "board.st.running": "执行中",
-      "board.st.attention": "需处理",
-      "board.st.error": "报错",
+      "board.st.running": "运行中",
+      "board.st.attention": "需要你",
+      "board.st.error": "失败",
       "board.st.paused": "已暂停",
       "board.st.interrupted": "已中断",
-      "board.st.done": "已完成",
+      "board.st.done": "完成",
       "node.owner": "执行者",
       "node.owner_value": "子智能体 · {key}",
       "node.function": "职能",
@@ -111,7 +111,7 @@ window.PD = window.PD || {};
       "runs.meta": "{n} chats have a board",
       "runs.filter_ph": "Filter by chat title or node…",
       "runs.group.running": "Running",
-      "runs.group.attention": "Needs you & errors",
+      "runs.group.attention": "Needs you & failed",
       "runs.group.paused": "Paused",
       "runs.group.done": "Done",
       "runs.empty_group": "No boards",
@@ -122,7 +122,7 @@ window.PD = window.PD || {};
       "board.title": "Run board · {title}",
       "board.pause": "Pause",
       "board.resume": "Resume",
-      "board.stop": "Stop",
+      "board.stop": "Stop board",
       "board.pause_hint": "Pausing cancels running nodes and returns them to pending; done nodes stay",
       "board.stop_confirm": "Stop the whole board? Every unfinished node is cancelled (failed ones stay failed); done nodes stay, and Resume dispatches the cancelled ones again.",
       "board.interrupted": "The board was running when the app restarted and is marked interrupted. Resume re-dispatches the unfinished nodes.",
@@ -144,7 +144,7 @@ window.PD = window.PD || {};
       "st.cancelled": "Cancelled",
       "board.st.running": "Running",
       "board.st.attention": "Needs you",
-      "board.st.error": "Error",
+      "board.st.error": "Failed",
       "board.st.paused": "Paused",
       "board.st.interrupted": "Interrupted",
       "board.st.done": "Done",
@@ -212,7 +212,12 @@ window.PD = window.PD || {};
     pending: ["dot-idle", ""], running: ["dot-run", ""], done: ["dot-ok", ""], paused: ["bd-dot-pause", ""],
     blocked: ["dot-warn", "text-warn"], failed: ["dot-bad", "text-bad"], skipped: ["bd-dot-square", ""], cancelled: ["bd-dot-square", ""],
   };
-  const BOARD_TONE = { running: "", attention: "tag-warn", error: "tag-bad", paused: "", interrupted: "tag-warn", done: "tag-ok" };
+  // Board status as shape + word + word colour, never a filled badge (design §2.2): only "needs you",
+  // interrupted (warning) and failed (error) carry a colour; done and running read as secondary text.
+  const BOARD_SHAPE = {
+    running: ["dot-run", "text-muted"], attention: ["dot-warn", "text-warn"], error: ["dot-bad", "text-bad"],
+    paused: ["bd-dot-pause", "text-muted"], interrupted: ["dot-warn", "text-warn"], done: ["dot-ok", "text-muted"],
+  };
   const GROUP_OF = { running: "running", attention: "attention", error: "attention", paused: "paused", interrupted: "paused", done: "done" };
 
   const n = (id, title, fn, role, model, status, extra = {}) => ({ id, title, fn, role, model, status, deps: [], dur: "—", progress: 0, ...extra });
@@ -295,6 +300,8 @@ window.PD = window.PD || {};
     return t("runs.progress", { s: Math.min(sDone + 1, b.stages.length), st: b.stages.length, d: done, n: all.length });
   };
   const dot = (status) => `<span class="dot ${SHAPE[status]?.[0] || "dot-idle"}"></span>`;
+  const boardStatus = (status) =>
+    `<span class="row-center fs-xs ${BOARD_SHAPE[status][1]}" style="gap:5px"><span class="dot ${BOARD_SHAPE[status][0]}"></span>${t(`board.st.${status}`)}</span>`;
   const word = (status) => `<span class="fs-2xs ${SHAPE[status]?.[1] || "text-muted"}">${t(`st.${status}`)}</span>`;
 
   // ── Runs module: one card per chat, four groups, no history ────────────────
@@ -310,7 +317,7 @@ window.PD = window.PD || {};
         <div class="runs-card-info">
           <div class="runs-card-head">
             <b>${esc(b.session)}</b>
-            <span class="tag ${BOARD_TONE[b.status]}">${t(`board.st.${b.status}`)}</span>
+            ${boardStatus(b.status)}
             <span class="tag tag-accent">${esc(progress(b))}</span>
             ${running ? `<span class="tag">${t("board.concurrency", { used: running, max: b.maxNodes })}</span>` : ""}
           </div>
@@ -320,7 +327,7 @@ window.PD = window.PD || {};
         </div>
         <div class="row-center" style="flex:none">
           <button type="button" class="btn btn-sm" data-nav-to="chat">${t("runs.open_chat")}</button>
-          <button type="button" class="btn btn-sm btn-primary" data-modal="run-monitor" data-bd-board="${i}">${t("runs.open_board")}</button>
+          <button type="button" class="btn btn-sm" data-modal="run-monitor" data-bd-board="${i}">${t("runs.open_board")}</button>
         </div>
       </div>`;
   }
@@ -443,9 +450,9 @@ window.PD = window.PD || {};
     if (b.status === "done") return "";
     // Pause only applies to running boards; an errored board resumes like a paused one.
     if (b.status === "paused" || b.status === "interrupted" || b.status === "error") {
-      return `<button type="button" class="btn btn-sm btn-primary" data-bd-task="resume">${t("board.resume")}</button><button type="button" class="btn btn-sm btn-danger" data-bd-task="stop">${t("board.stop")}</button>`;
+      return `<button type="button" class="btn btn-sm btn-primary" data-bd-task="resume">${t("board.resume")}</button><button type="button" class="btn btn-sm" data-bd-task="stop">${PD.ico("stop")} ${t("board.stop")}</button>`;
     }
-    return `<button type="button" class="btn btn-sm" data-bd-task="pause" title="${esc(t("board.pause_hint"))}">${t("board.pause")}</button><button type="button" class="btn btn-sm btn-danger" data-bd-task="stop">${t("board.stop")}</button>`;
+    return `<button type="button" class="btn btn-sm" data-bd-task="pause" title="${esc(t("board.pause_hint"))}">${t("board.pause")}</button><button type="button" class="btn btn-sm" data-bd-task="stop">${PD.ico("stop")} ${t("board.stop")}</button>`;
   }
 
   function renderModal() {
@@ -457,7 +464,7 @@ window.PD = window.PD || {};
     const running = tasksOf(b).filter((x) => x.status === "running").length;
     root.innerHTML = `
       <div class="bd-toolbar">
-        <span class="tag ${BOARD_TONE[b.status]}">${t(`board.st.${b.status}`)}</span>
+        ${boardStatus(b.status)}
         <span class="tag tag-accent">${esc(progress(b))}</span>
         <span class="tag">${t("board.concurrency", { used: running, max: b.maxNodes })}</span>
         <div class="row-center ml-auto" style="gap:6px">${taskControls(b)}</div>

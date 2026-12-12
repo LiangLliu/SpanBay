@@ -45,7 +45,7 @@ window.PD.POPOVER_TEMPLATES = {
   workspace: () => `
     <div class="pop-head"><span>切换工作区</span><span class="tag">本地存储</span></div>
     <button class="pop-opt active" data-pop-toast="当前工作区：Billing platform"><span class="ws-badge" style="width:18px;height:18px;font-size:10px">B</span><div class="pop-opt-col"><span>Billing platform</span><span class="pop-opt-sub">17 个请求 · 3 个环境 · 仅本机</span></div><span>✓</span></button>
-    <button class="pop-opt" data-pop-toast="已切换至工作区：Internal Gateway"><span class="ws-badge" style="width:18px;height:18px;font-size:10px;background:var(--accent)">I</span><div class="pop-opt-col"><span>Internal Gateway</span><span class="pop-opt-sub">9 个请求 · 2 个环境 · 文件夹同步</span></div></button>
+    <button class="pop-opt" data-modal="switch-workspace"><span class="ws-badge" style="width:18px;height:18px;font-size:10px;background:var(--accent)">I</span><div class="pop-opt-col"><span>Internal Gateway</span><span class="pop-opt-sub">9 个请求 · 2 个环境 · 文件夹同步</span></div></button>
     <div class="pop-sep"></div>
     <button class="pop-opt" data-modal="new-workspace">+ 新建工作区…</button>
     <button class="pop-opt" data-modal="import-export">导入 / 导出工作区…</button>`,
@@ -202,7 +202,7 @@ window.PD.POPOVER_TEMPLATES = {
       </button>
       <button type="button" class="pop-opt" data-new-req="ai" role="menuitem">
         <svg class="pop-ico" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
-        <span class="flex-1">AI API 调试</span>
+        <span class="flex-1">AI 请求</span>
       </button>
       <div class="pop-sep"></div>
       <div class="pop-head"><span>组织容器</span></div>
@@ -420,6 +420,44 @@ window.PD.renderDialogSpec = (id, state) => {
       title: "确认更改服务商解析主机？",
       body: `<p>更改全局变量 <code>{{global.RELAY_BASE_URL}}</code> 会导致服务商 <b>relay.acme.dev</b> 的解析目标主机发生变化。</p><p class="text-bad fw-600">为防止密钥泄露到新主机，确认后将自动重置该服务商的直存密钥并要求重新配置（全局引用密钥不受影响）。</p>`,
       foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-dialog-done="已确认主机更改并保存全局变量库" data-toast-tone="warn">确认主机更改并保存</button>`,
+    },
+    "delete-mock-running": {
+      size: "sm", tone: "danger",
+      title: "删除 Mock 服务？",
+      body: `<p>「Billing stub」正在运行，删除会先停止服务。</p><p>这台服务未保存的更改会被丢弃，无法恢复。</p><p class="fs-xs text-muted">已保存的服务在删除后 60 秒内可撤销，恢复后处于停止状态。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-delete-undo="Mock 服务「Billing stub」">删除服务</button>`,
+    },
+    "switch-workspace": {
+      size: "sm", tone: "danger",
+      title: "丢弃更改并切换工作区？",
+      body: `
+        <p>切换到 <b>Internal Gateway</b> 前，下面的工作会丢弃或停止：</p>
+        <ul class="col-stack-sm" style="list-style:disc;padding-left:18px">
+          <li>未保存的更改：环境「Staging」、流程「电商下单支付全链路」</li>
+          <li>运行中的流程：「电商下单支付全链路」（已发出 4 个请求）</li>
+          <li>运行中的集合运行：「Billing API」（12/18）</li>
+        </ul>
+        <p class="text-bad fw-600">丢弃的更改不能撤销；已发出的请求不会回滚。</p>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn btn-danger" data-dialog-done="已切换至工作区：Internal Gateway" data-toast-tone="warn">丢弃并切换</button>`,
+    },
+    "edit-user-msg": {
+      size: "md",
+      title: "编辑并重发",
+      subtitle: "重发后删除此条及其后的全部消息 · 此轮包含 2 个文件改动",
+      body: `
+        <textarea id="edit-msg-text" class="dotenv-area" rows="4" aria-label="消息内容">${escAttr(window.PD?.editMsg?.text || "")}</textarea>
+        <div class="fs-2xs text-muted">上下文 · 只读，随原消息一起重发</div>
+        <div class="row-center" style="gap:6px;flex-wrap:wrap">
+          <span class="cs-chip" title="只读上下文，不能在这里移除">@crates/spanbay-core/src/llm/router.rs:200-240</span>
+          <span class="cs-chip" title="只读上下文，不能在这里移除">工作区 · Billing platform</span>
+        </div>
+        <div class="fs-2xs text-muted">附件 · 可移除</div>
+        <div id="edit-msg-atts" class="row-center" style="gap:6px;flex-wrap:wrap">
+          <span class="cs-chip">gateway-log-1106.json <span class="sub">209 KB</span><button class="rm" data-cs="edit-rm-att" aria-label="移除附件 gateway-log-1106.json">×</button></span>
+          <span class="cs-chip">claude-code-429.png <span class="sub">88 KB</span><button class="rm" data-cs="edit-rm-att" aria-label="移除附件 claude-code-429.png">×</button></span>
+        </div>
+        <div id="edit-msg-err" class="cs-dlg-err" role="alert" hidden></div>`,
+      foot: `<button class="btn" data-action="close-dialog">取消</button><button class="btn" data-cs="submit-user-edit" data-cs-undo="0">仅重发指令</button><button class="btn btn-primary" data-cs="submit-user-edit" data-cs-undo="1">撤销文件改动并重发</button>`,
     },
     "clear-history": {
       size: "sm", tone: "danger",
@@ -681,7 +719,7 @@ Content-Type: application/json
       </div>
       <div class="row-center">
         <button class="btn btn-sm" data-nav-to="requests" data-sub-view="ai" data-action="close-drawer">在 AI 请求中打开</button>
-        <button class="btn btn-sm btn-primary" data-nav-to="chat" data-action="close-drawer">交给智能体排查</button>
+        <button class="btn btn-sm btn-primary" data-nav-to="chat" data-action="close-drawer">问智能体</button>
       </div>`,
   },
 };

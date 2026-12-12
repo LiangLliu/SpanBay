@@ -15,8 +15,7 @@ impl RequestsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_request_task = None;
-        self.open_request_generation = self.open_request_generation.wrapping_add(1);
+        self.cancel_pending_open();
         if let Some(tab_id) = self.tabs.iter().find_map(|tab| match tab {
             OpenTab::Request(tab)
                 if tab.saved_request_id.as_deref() == Some(request_id.as_str()) =>
@@ -56,7 +55,14 @@ impl RequestsView {
                     }
                     let req = match found {
                         Ok(Some(req)) => req,
-                        Ok(None) => return,
+                        Ok(None) => {
+                            this.status_msg = Some((
+                                crate::ui::Tone::Warning,
+                                crate::ui::tr(cx).requests().act_request_not_found().into(),
+                            ));
+                            cx.notify();
+                            return;
+                        }
                         Err(err) => {
                             this.status_msg =
                                 Some((crate::ui::Tone::Danger, err.message().to_owned()));
@@ -65,7 +71,14 @@ impl RequestsView {
                         }
                     };
                     if this.workspace_id.as_deref() != Some(req.workspace_id.as_str()) {
-                        this.set_workspace(Some(req.workspace_id.as_str().to_owned()), cx);
+                        this.emit_handoff(
+                            super::model::RequestsHandoff::OpenRequestInWorkspace {
+                                workspace_id: req.workspace_id.as_str().to_owned(),
+                                request_id: req.id.as_str().to_owned(),
+                            },
+                            cx,
+                        );
+                        return;
                     }
                     this.upsert_sidebar_request(&req);
                     let target_workspace = this.workspace_id.clone();

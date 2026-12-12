@@ -24,23 +24,30 @@ pub struct DotEnvParseResult {
 }
 
 /// Parses `.env` format text (`KEY=VALUE`, optional `export ` prefix, single/double quotes,
-/// `# comments`). Duplicate keys keep the last occurrence while preserving order of first appearance.
+/// double-quoted values spanning lines, `# comments` with consecutive comment lines forming one
+/// note). Duplicate keys keep the last occurrence while preserving order of first appearance.
 #[must_use]
 pub fn parse_dotenv(text: &str) -> DotEnvParseResult {
     let mut entries: Vec<DotEnvEntry> = Vec::new();
     let mut entry_by_key = HashMap::<String, usize>::new();
     let mut warnings = Vec::new();
     let mut pending_note = String::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut next_line = 0usize;
 
-    for (index, raw_line) in text.lines().enumerate() {
-        let line_no = index + 1;
+    while let Some(&raw_line) = lines.get(next_line) {
+        let line_no = next_line + 1;
+        next_line += 1;
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             pending_note.clear();
             continue;
         }
         if let Some(comment) = trimmed.strip_prefix('#') {
-            pending_note = comment.trim().to_owned();
+            if !pending_note.is_empty() {
+                pending_note.push('\n');
+            }
+            pending_note.push_str(comment.trim());
             continue;
         }
         let body = trimmed
@@ -61,7 +68,45 @@ pub fn parse_dotenv(text: &str) -> DotEnvParseResult {
                 continue;
             }
         };
-        let (value, inline_note) = parse_dotenv_value(raw_value.trim());
+        let raw_value = raw_value.trim();
+        let joined;
+        let raw_value = if raw_value
+            .strip_prefix('"')
+            .is_some_and(|rest| !closes_double_quote(rest))
+        {
+            // An unclosed double quote continues on the following lines (PEM keys, JSON blobs)
+            // up to the line that closes it. A newline ends any escape, so each line is checked
+            // on its own. Not closed before the next assignment line (or the end): only this
+            // line is read, so later entries survive.
+            let mut closing = None;
+            for (offset, more) in lines[next_line..].iter().enumerate() {
+                if looks_like_assignment(more) {
+                    break;
+                }
+                if closes_double_quote(more) {
+                    closing = Some(offset);
+                    break;
+                }
+            }
+            if let Some(offset) = closing {
+                let mut buf = raw_value.to_owned();
+                for more in &lines[next_line..=next_line + offset] {
+                    buf.push('\n');
+                    buf.push_str(more);
+                }
+                next_line += offset + 1;
+                joined = buf;
+                joined.as_str()
+            } else {
+                warnings.push(format!(
+                    "line {line_no}: unclosed double quote; read as a single line"
+                ));
+                raw_value
+            }
+        } else {
+            raw_value
+        };
+        let (value, inline_note) = parse_dotenv_value(raw_value);
         let note = if !inline_note.is_empty() {
             inline_note
         } else {
@@ -86,6 +131,40 @@ pub fn parse_dotenv(text: &str) -> DotEnvParseResult {
     }
 
     DotEnvParseResult { entries, warnings }
+}
+
+/// Whether `line` reads as a new entry (`KEY=value`, `export KEY=...` with an identifier-like
+/// key), which ends an unclosed quoted value. A plain `KEY=` with nothing after it is not one: a
+/// base64 line of a PEM key ends in `=` padding the same way; nor is a JSON line holding a `=`.
+fn looks_like_assignment(line: &str) -> bool {
+    let trimmed = line.trim();
+    let (exported, body) = match trimmed.strip_prefix("export ") {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, trimmed),
+    };
+    let Some((key, value)) = body.split_once('=') else {
+        return false;
+    };
+    let mut chars = key.trim_end().chars();
+    let identifier = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+    identifier && (exported || !value.trim().trim_start_matches('=').is_empty())
+}
+
+/// Whether `rest` (the text after an opening `"`) holds the unescaped closing quote.
+fn closes_double_quote(rest: &str) -> bool {
+    let mut escaped = false;
+    for ch in rest.chars() {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn parse_dotenv_value(raw: &str) -> (String, String) {
@@ -159,8 +238,8 @@ pub fn format_dotenv(variables: &[EnvironmentVariable], include_secrets: bool) -
         if !var.enabled {
             continue;
         }
-        if !var.note.trim().is_empty() {
-            lines.push(format!("# {}", var.note.trim()));
+        for note_line in var.note.trim().lines() {
+            lines.push(format!("# {}", note_line.trim()));
         }
         let raw_value = if var.is_secret && !include_secrets {
             ""
@@ -340,5 +419,56 @@ bad line without equals
         assert_eq!(reparsed.entries[0].value, "hello world");
         assert_eq!(reparsed.entries[0].note, "primary host");
         assert_eq!(reparsed.entries[1].value, "");
+    }
+
+    #[test]
+    fn multi_line_values_and_notes_parse_and_roundtrip() {
+        let text = "KEY=\"-----BEGIN-----\nabc\n-----END-----\" # pem\nNEXT=1\n";
+        let result = parse_dotenv(text);
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        assert_eq!(
+            result.entries[0].value,
+            "-----BEGIN-----\nabc\n-----END-----"
+        );
+        assert_eq!(result.entries[0].note, "pem");
+        assert_eq!(result.entries[1].key, "NEXT");
+
+        let mut var = EnvironmentVariable::plain("HOST", "h").unwrap();
+        var.note = "first line\nsecond line".to_owned();
+        let reparsed = parse_dotenv(&format_dotenv(&[var], false));
+        assert!(reparsed.warnings.is_empty(), "{:?}", reparsed.warnings);
+        assert_eq!(reparsed.entries[0].key, "HOST");
+        assert_eq!(reparsed.entries[0].note, "first line\nsecond line");
+    }
+
+    #[test]
+    fn an_unclosed_double_quote_stops_at_the_next_assignment() {
+        let result = parse_dotenv("A=\"abc\nB=1\nC=\"x\"\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        let values: Vec<(&str, &str)> = result
+            .entries
+            .iter()
+            .map(|e| (e.key.as_str(), e.value.as_str()))
+            .collect();
+        assert_eq!(values[1..], [("B", "1"), ("C", "x")]);
+
+        // A PEM body line ending in `=` padding is no assignment.
+        let pem = parse_dotenv("K=\"-----BEGIN-----\nAbCd=\n-----END-----\"\n");
+        assert!(pem.warnings.is_empty(), "{:?}", pem.warnings);
+        assert_eq!(
+            pem.entries[0].value,
+            "-----BEGIN-----\nAbCd=\n-----END-----"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_double_quote_reads_one_line_and_keeps_the_rest() {
+        let result = parse_dotenv("A=\"open\nB=2\nC=3\n");
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert!(result.warnings[0].starts_with("line 1:"));
+        let keys: Vec<&str> = result.entries.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["A", "B", "C"]);
+        assert_eq!(result.entries[1].value, "2");
+        assert_eq!(result.entries[2].value, "3");
     }
 }

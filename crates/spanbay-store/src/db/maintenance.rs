@@ -129,18 +129,28 @@ fn set_aside(path: &Path, extra: &[PathBuf], stamp: &str) -> Result<Vec<PathBuf>
     Ok(moved.into_iter().map(|(_, target)| target).collect())
 }
 
-/// Writes a consistent copy of the database to `destination` and, when a vault is attached, of
-/// the vault to `<destination>.secrets`, each through `VACUUM INTO` (one read transaction, so
-/// concurrent writers neither block nor tear the copy). Each copy is built in an owner-only temp
-/// file next to its destination and renamed over it at the end, so an existing file is replaced
-/// only by a complete copy.
+/// Writes a copy of the database to `destination` and, when a vault is attached, of the vault to
+/// `<destination>.secrets`, each through `VACUUM INTO`. Each copy is consistent in itself (one
+/// read transaction, so concurrent writers neither block nor tear it), but the two are separate
+/// snapshots: SQLite cannot run `VACUUM INTO` inside a transaction, so a write committed between
+/// them can be in one copy and not the other. Each copy is built in an owner-only temp file next
+/// to its destination and renamed over it at the end, the vault first, so an existing file is
+/// replaced only by a complete copy and a failure never pairs a new database with an old vault.
 ///
 /// # Errors
-/// [`StorageError`] when a file cannot be created or SQLite fails; nothing is left half written.
+/// [`StorageError::Validation`] for a destination that is not valid UTF-8 (SQLite would write
+/// another file); [`StorageError`] when a file cannot be created or SQLite fails. Temp files
+/// that were not renamed are removed.
 pub fn backup_database(
     connection: &Connection,
     destination: &Path,
 ) -> Result<BackupFiles, StorageError> {
+    if destination.to_str().is_none() {
+        return Err(StorageError::validation(format!(
+            "the backup path {} is not valid UTF-8",
+            destination.display()
+        )));
+    }
     let secrets = vault_attached(connection)?.then(|| vault_path(destination));
     let mut targets = vec![("main", destination.to_path_buf())];
     if let Some(secrets) = &secrets {
@@ -155,6 +165,7 @@ pub fn backup_database(
             let _ = std::fs::remove_file(&temp);
             spanbay_base::platform::open_private_append(&temp).map(drop)?;
             written.push((temp.clone(), target.clone()));
+            // Lossless: `destination` was checked to be UTF-8 and the suffixes are ASCII.
             connection.execute(
                 &format!("VACUUM {schema} INTO ?1"),
                 [temp.to_string_lossy().as_ref()],
@@ -168,11 +179,20 @@ pub fn backup_database(
         }
         return Err(error);
     }
-    let mut bytes = 0;
-    for (temp, target) in &written {
-        std::fs::rename(temp, target)?;
-        bytes += std::fs::metadata(target).map_or(0, |meta| meta.len());
+    // The vault (last written) is renamed first: when a later rename fails, the old database is
+    // left next to a newer vault rather than a new database next to an old vault.
+    for (index, (temp, target)) in written.iter().enumerate().rev() {
+        if let Err(error) = std::fs::rename(temp, target) {
+            for (temp, _) in &written[..=index] {
+                let _ = std::fs::remove_file(temp);
+            }
+            return Err(error.into());
+        }
     }
+    let bytes = written
+        .iter()
+        .map(|(_, target)| std::fs::metadata(target).map_or(0, |meta| meta.len()))
+        .sum();
     Ok(BackupFiles {
         database: destination.to_path_buf(),
         secrets,
@@ -202,18 +222,30 @@ pub fn compact_database(connection: &Connection) -> Result<(), StorageError> {
 
 fn vacuum_and_checkpoint(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch("VACUUM main;")?;
-    if vault_attached(connection)? {
+    let schemas: &[&str] = if vault_attached(connection)? {
         connection.execute_batch("VACUUM vault;")?;
-    }
-    // The pragma answers a row (busy, log, checkpointed): read it rather than execute it.
-    let busy: i64 =
-        connection.query_row("PRAGMA main.wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-    if busy != 0 {
-        log_line(
-            LogLevel::Info,
-            "store",
-            "compaction left the write-ahead log for the next checkpoint: a reader holds it",
-        );
+        &["main", "vault"]
+    } else {
+        &["main"]
+    };
+    // The pragma answers a row (busy, log, checkpointed): read it rather than execute it. The
+    // vault's log is truncated too, so deleted secrets do not linger in it; on a database that
+    // is not in WAL mode the pragma is a no-op.
+    for schema in schemas {
+        let busy: i64 = connection.query_row(
+            &format!("PRAGMA {schema}.wal_checkpoint(TRUNCATE)"),
+            [],
+            |row| row.get(0),
+        )?;
+        if busy != 0 {
+            log_line(
+                LogLevel::Info,
+                "store",
+                &format!(
+                    "compaction left the {schema} write-ahead log for the next checkpoint: a reader holds it"
+                ),
+            );
+        }
     }
     Ok(())
 }

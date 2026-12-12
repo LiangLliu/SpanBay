@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{AppContext as _, Context, Entity, Window};
+use gpui_kit::{AppContext as _, Context, Entity, EntityId, SharedString, Window};
 use spanbay_desktop::core::app::{DataClearReportDto, SyncFolderKind};
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::proxy_url;
@@ -116,6 +116,10 @@ pub struct SettingsInputs {
     pub adv_console_entries: Entity<InputState>,
     pub adv_console_msg_kib: Entity<InputState>,
     pub adv_test_results: Entity<InputState>,
+
+    /// Inline validation errors (design §6) keyed by input; such inputs keep the user's draft
+    /// instead of being re-synced from stored settings.
+    pub field_errors: HashMap<EntityId, String>,
 }
 
 fn new_input(
@@ -257,7 +261,16 @@ impl SettingsInputs {
                 cx,
             ),
             adv_test_results: new_input(adv.max_test_results.to_string(), "1000", window, cx),
+            field_errors: HashMap::new(),
         }
+    }
+
+    /// The inline validation error shown under `input`'s settings row.
+    #[must_use]
+    pub fn error_for(&self, input: &Entity<InputState>) -> Option<SharedString> {
+        self.field_errors
+            .get(&input.entity_id())
+            .map(|e| SharedString::from(e.clone()))
     }
 
     /// Re-synchronizes every input & slider controller from a freshly persisted [`Settings`].
@@ -280,11 +293,12 @@ impl SettingsInputs {
         self.tab_size_slider
             .update(cx, |s, cx| s.set_value(tab_val, window, cx));
 
+        let errors = &self.field_errors;
         let set = |ent: &Entity<InputState>,
                    v: String,
                    window: &mut Window,
                    cx: &mut Context<SettingsView>| {
-            if ent.read(cx).value().as_ref() != v {
+            if !errors.contains_key(&ent.entity_id()) && ent.read(cx).value().as_ref() != v {
                 ent.update(cx, |i, cx| i.set_value(v, window, cx));
             }
         };

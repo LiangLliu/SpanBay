@@ -14,8 +14,8 @@
 //! The decision is one transaction under the live-board lock, so two wake-ups never start the
 //! same node twice. Lock order: live boards, then the store.
 
-use std::collections::HashMap;
-use std::sync::{Arc, MutexGuard, PoisonError, Weak};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, MutexGuard, PoisonError, TryLockError, Weak};
 
 use futures_util::future::BoxFuture;
 
@@ -35,7 +35,8 @@ use spanbay_model::agent::board::{
     Board, BoardChangePatch, BoardDraft, BoardStage, BoardStatus, BoardTask, BoardTaskStatus,
 };
 use spanbay_model::agent::{
-    AgentEvent, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus, AgentStopReason,
+    AgentEvent, AgentModelRole, AgentRole, AgentRunKind, AgentRunResult, AgentRunStatus,
+    AgentStopReason, NodeFunction,
 };
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::{Tx, agent};
@@ -86,6 +87,7 @@ pub(super) async fn replace_and_start(
     // One live-lock hop: no pass can start a root for the old board between its stop and the
     // write, and a refused draft leaves the old board running.
     let (board, old) = blocking(state, move |state| {
+        ensure_board_model(state, &sid)?;
         let mut boards = live(state);
         let board = state
             .db()
@@ -116,6 +118,30 @@ pub(super) async fn apply_change(
 ) -> Result<Board, AppError> {
     let sid = session_id.to_owned();
     let board = blocking(state, move |state| {
+        // A paused or interrupted board waits for Resume, which checks the model then.
+        let current = agent::load_board(&*state.db().conn()?, &sid)?;
+        if let Some(current) = current
+            && !matches!(
+                current.status,
+                BoardStatus::Paused | BoardStatus::Interrupted
+            )
+        {
+            // The nodes left to run: every new or changed one, not a finished one kept as is.
+            let kept: HashSet<&str> = current
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.tasks)
+                .filter(|task| task.status.is_finished() && !patch.rework.contains(&task.key))
+                .map(|task| task.key.as_str())
+                .collect();
+            let to_run = patch
+                .stages
+                .iter()
+                .flat_map(|stage| &stage.tasks)
+                .filter(|draft| !kept.contains(draft.key.as_str()))
+                .map(|draft| (draft.model_role, draft.function));
+            ensure_chat_model_for(state, &sid, to_run)?;
+        }
         state.db().write(|tx| -> Result<Board, AppError> {
             let now = time::now_ms();
             agent::apply_change_patch(tx, &sid, &patch, CAPS, now)?;
@@ -141,10 +167,61 @@ pub(super) async fn apply_change(
             }
             kept
         });
+        live.stopping
+            .retain(|task_id| find_task(&board, task_id).is_some());
     }
     emit(state, session_id, &board.id, BoardEventKind::Updated);
     kick(state, session_id);
     Ok(board)
+}
+
+/// Refuses board work no model can do now: the chat's model answers every node whose role has
+/// no model of its own. Blocking; call it before the live lock and any connection are taken.
+///
+/// # Errors
+/// `NoModel` as [`super::sessions::ensure_model_usable`]; [`AppError::NotFound`] for an unknown
+/// chat.
+fn ensure_board_model(state: &AppState, session_id: &str) -> Result<(), AppError> {
+    let session = super::sessions::load_session(state, session_id)?;
+    super::sessions::ensure_model_usable(state, session.target.as_ref())
+}
+
+/// [`ensure_board_model`] when one of `nodes` (role, function) runs on the chat's model: its
+/// role (else the function's default role) has no model of its own. Blocking.
+///
+/// # Errors
+/// As [`ensure_board_model`].
+pub(super) fn ensure_chat_model_for(
+    state: &AppState,
+    session_id: &str,
+    mut nodes: impl Iterator<Item = (Option<AgentModelRole>, NodeFunction)>,
+) -> Result<(), AppError> {
+    let settings = state.settings();
+    let roles = &settings.ai.agent.role_models;
+    let on_chat_model = nodes.any(|(role, function)| {
+        roles
+            .resolve(role.unwrap_or(function.template().default_role))
+            .is_none()
+    });
+    if on_chat_model {
+        ensure_board_model(state, session_id)
+    } else {
+        Ok(())
+    }
+}
+
+/// The (role, function) of every node of `board` that may run again (not done or skipped),
+/// but node `except`.
+pub(super) fn unfinished_nodes<'a>(
+    board: &'a Board,
+    except: Option<&'a str>,
+) -> impl Iterator<Item = (Option<AgentModelRole>, NodeFunction)> + 'a {
+    board
+        .stages
+        .iter()
+        .flat_map(|stage| &stage.tasks)
+        .filter(move |task| !task.status.is_finished() && except != Some(task.id.as_str()))
+        .map(|task| (task.model_role, task.function))
 }
 
 /// Stops chat `session_id`'s live board, if any: its node runs are cancelled and its root run
@@ -291,6 +368,9 @@ async fn end_root(state: &AppState, root: &Arc<ActiveRun>, done: bool) {
     finish(state, root, outcome).await;
 }
 
+/// The error of a node whose run ended without its result stored.
+const ORPHAN_REASON: &str = "The node's run ended but its result could not be stored.";
+
 /// One scheduling decision for chat `session_id`. Blocking.
 pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError> {
     let mut boards = live(state);
@@ -338,7 +418,65 @@ pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError>
             }
             return Ok(step);
         }
+        let draining = draining_nodes(state, &board, boards.get(session_id));
+        // A `running` row no run holds (its result could not be stored, not even as a failure)
+        // fails here instead of stalling the board.
+        let orphans: Vec<String> = board
+            .stages
+            .iter()
+            .flat_map(|stage| &stage.tasks)
+            .filter(|task| {
+                task.status == BoardTaskStatus::Running
+                    && !draining.contains(&task.id)
+                    && !boards
+                        .get(session_id)
+                        .is_some_and(|live| live.nodes.contains_key(&task.id))
+            })
+            .map(|task| task.id.clone())
+            .collect();
+        let board = if orphans.is_empty() {
+            board
+        } else {
+            for task_id in &orphans {
+                agent::record_board_task_output(tx, task_id, None, None, Some(ORPHAN_REASON), now)?;
+                agent::set_board_task_status(tx, task_id, BoardTaskStatus::Failed, now)?;
+            }
+            step.changed = Some(board.id.clone());
+            agent::load_board(tx, session_id)?
+                .ok_or_else(|| AppError::not_found(format!("chat {session_id} has no board")))?
+        };
+        let current = board
+            .stages
+            .iter()
+            .enumerate()
+            // A cancelled node keeps its stage current (not dispatched): a stopped board
+            // waits for Resume instead of running later stages.
+            .find(|(_, stage)| stage.tasks.iter().any(|task| !task.status.is_finished()));
         let Some(live) = boards.get_mut(session_id) else {
+            // A root (and its slot) is only worth taking when a node can start now; a node still
+            // draining from an earlier root wakes the scheduler again when it ends.
+            match current {
+                None => {
+                    agent::set_board_status(tx, session_id, BoardStatus::Done, now)?;
+                    step.changed = Some(board.id.clone());
+                    return Ok(step);
+                }
+                Some((_, stage)) => {
+                    let busy = writes_of(&board, |id| draining.contains(id));
+                    let status_of = statuses(stage);
+                    let startable = stage
+                        .tasks
+                        .iter()
+                        .any(|task| is_ready(task, &status_of, draining.contains(&task.id), &busy));
+                    if !startable {
+                        if draining.is_empty() {
+                            agent::set_board_status(tx, session_id, stuck_status(stage), now)?;
+                            step.changed = Some(board.id.clone());
+                        }
+                        return Ok(step);
+                    }
+                }
+            }
             let root = new_root(state, tx, session_id)?;
             boards.insert(
                 session_id.to_owned(),
@@ -347,20 +485,14 @@ pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError>
                     root: Arc::clone(&root),
                     has_slot: false,
                     nodes: HashMap::new(),
+                    stopping: HashSet::new(),
                     attention: false,
                 },
             );
             step.acquire = Some(root);
             return Ok(step);
         };
-        let Some((index, stage)) = board
-            .stages
-            .iter()
-            .enumerate()
-            // A cancelled node keeps its stage current (not dispatched): a stopped board
-            // waits for Resume instead of running later stages.
-            .find(|(_, stage)| stage.tasks.iter().any(|task| !task.status.is_finished()))
-        else {
+        let Some((index, stage)) = current else {
             if live.nodes.is_empty() {
                 agent::set_board_status(tx, session_id, BoardStatus::Done, now)?;
                 step.changed = Some(board.id.clone());
@@ -374,35 +506,17 @@ pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError>
             return Ok(step);
         }
         let concurrency = usize::from(state.settings().ai.agent.board_concurrency.max(1));
-        let mut busy: Vec<&str> = board
-            .stages
-            .iter()
-            .flat_map(|stage| &stage.tasks)
-            .filter(|task| live.nodes.contains_key(&task.id))
-            .flat_map(|task| task.writes.iter().map(String::as_str))
-            .collect();
-        let status_of: HashMap<&str, BoardTaskStatus> = stage
-            .tasks
-            .iter()
-            .map(|task| (task.key.as_str(), task.status))
-            .collect();
+        // A node still draining from an earlier root holds its files like a running one.
+        let mut busy = writes_of(&board, |id| {
+            live.nodes.contains_key(id) || draining.contains(id)
+        });
+        let status_of = statuses(stage);
         for task in &stage.tasks {
             if live.nodes.len() >= concurrency {
                 break;
             }
-            let ready = task.status == BoardTaskStatus::Pending
-                && !live.nodes.contains_key(&task.id)
-                && task.depends_on.iter().all(|key| {
-                    matches!(
-                        status_of.get(key.as_str()),
-                        Some(BoardTaskStatus::Done | BoardTaskStatus::Skipped)
-                    )
-                })
-                && !task
-                    .writes
-                    .iter()
-                    .any(|path| busy.iter().any(|other| overlaps(path, other)));
-            if !ready {
+            let held = live.nodes.contains_key(&task.id) || draining.contains(&task.id);
+            if !is_ready(task, &status_of, held, &busy) {
                 continue;
             }
             busy.extend(task.writes.iter().map(String::as_str));
@@ -417,20 +531,9 @@ pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError>
             });
             step.changed = Some(board.id.clone());
         }
-        if step.dispatch.is_empty() && live.nodes.is_empty() {
+        if step.dispatch.is_empty() && live.nodes.is_empty() && draining.is_empty() {
             // Nothing runs and nothing can start: what is left failed, is blocked or was stopped.
-            let stuck = stage.tasks.iter().any(|task| {
-                matches!(
-                    task.status,
-                    BoardTaskStatus::Failed | BoardTaskStatus::Blocked
-                )
-            });
-            let status = if stuck {
-                BoardStatus::Error
-            } else {
-                BoardStatus::Paused
-            };
-            agent::set_board_status(tx, session_id, status, now)?;
+            agent::set_board_status(tx, session_id, stuck_status(stage), now)?;
             step.changed = Some(board.id.clone());
             if let Some(old) = boards.remove(session_id) {
                 step.end_root = Some((old.root, false));
@@ -438,6 +541,83 @@ pub(super) fn plan(state: &AppState, session_id: &str) -> Result<Step, AppError>
         }
         Ok(step)
     })
+}
+
+/// The nodes of `board` whose run from an earlier root is still active (paused or replaced
+/// roots' nodes drain on their own): they neither start again nor free their files yet.
+fn draining_nodes(state: &AppState, board: &Board, live: Option<&LiveBoard>) -> HashSet<String> {
+    state
+        .agent
+        .runs
+        .active_runs()
+        .into_iter()
+        .filter_map(|run| {
+            let task = run.board_node()?;
+            let held = live
+                .and_then(|live| live.nodes.get(&task))
+                .and_then(Option::as_ref)
+                .is_some_and(|held| Arc::ptr_eq(held, &run));
+            (!held && find_task(board, &task).is_some()).then_some(task)
+        })
+        .collect()
+}
+
+/// The files the nodes of `board` that `held` names write.
+fn writes_of(board: &Board, held: impl Fn(&str) -> bool) -> Vec<&str> {
+    board
+        .stages
+        .iter()
+        .flat_map(|stage| &stage.tasks)
+        .filter(|task| held(&task.id))
+        .flat_map(|task| task.writes.iter().map(String::as_str))
+        .collect()
+}
+
+/// The status of each node of `stage` by key.
+fn statuses(stage: &BoardStage) -> HashMap<&str, BoardTaskStatus> {
+    stage
+        .tasks
+        .iter()
+        .map(|task| (task.key.as_str(), task.status))
+        .collect()
+}
+
+/// Whether `task` may start now: pending, not `held` by a run, its upstream done or skipped and
+/// none of its files `busy`.
+fn is_ready(
+    task: &BoardTask,
+    status_of: &HashMap<&str, BoardTaskStatus>,
+    held: bool,
+    busy: &[&str],
+) -> bool {
+    task.status == BoardTaskStatus::Pending
+        && !held
+        && task.depends_on.iter().all(|key| {
+            matches!(
+                status_of.get(key.as_str()),
+                Some(BoardTaskStatus::Done | BoardTaskStatus::Skipped)
+            )
+        })
+        && !task
+            .writes
+            .iter()
+            .any(|path| busy.iter().any(|other| overlaps(path, other)))
+}
+
+/// The status of a board whose current `stage` has nothing running and nothing that can start:
+/// `error` when a node failed or is blocked, otherwise `paused` (a node was stopped).
+fn stuck_status(stage: &BoardStage) -> BoardStatus {
+    let stuck = stage.tasks.iter().any(|task| {
+        matches!(
+            task.status,
+            BoardTaskStatus::Failed | BoardTaskStatus::Blocked
+        )
+    });
+    if stuck {
+        BoardStatus::Error
+    } else {
+        BoardStatus::Paused
+    }
 }
 
 /// A new root run for chat `session_id`'s board, stored `running` and registered without
@@ -563,6 +743,7 @@ fn begin_node(
     summary.parent_run_id = Some(root.run_id.clone());
     summary.role = base;
     let run = ActiveRun::new(summary, root.cancel.child());
+    run.mark_board_node(&task.id);
     let started = state.agent.runs.register(&run).and_then(|()| {
         let stored = state
             .db()
@@ -598,7 +779,12 @@ fn begin_node(
 }
 
 /// What a node's run left: its status, summary, structured output and error.
-fn node_result(end: ChildEnd, board_paused: bool, report: &str, run_id: &str) -> NodeResult {
+pub(super) fn node_result(
+    end: ChildEnd,
+    board_paused: bool,
+    report: &str,
+    run_id: &str,
+) -> NodeResult {
     let failed = |error: &str| NodeResult {
         status: BoardTaskStatus::Failed,
         summary: None,
@@ -633,7 +819,7 @@ fn node_result(end: ChildEnd, board_paused: bool, report: &str, run_id: &str) ->
     }
 }
 
-struct NodeResult {
+pub(super) struct NodeResult {
     status: BoardTaskStatus,
     summary: Option<String>,
     json: Option<String>,
@@ -642,52 +828,96 @@ struct NodeResult {
 
 /// Recomputes whether any running node of chat `session_id`'s live board waits for the user
 /// (approval, question or cost pause) and, when that changed, stores the board as `attention`
-/// or back as `running`. Cheap when nothing changed: it runs on every node event.
+/// or back as `running`. Cheap when nothing changed: it runs on every node event. The flag
+/// changes on the calling thread when the live lock is free, and the store write runs off it;
+/// when the lock is held (a store write under it) the whole sync runs off it, so an emitting
+/// thread never waits and no update is lost.
 fn sync_attention(state: &AppState, session_id: &str) {
-    let changed = {
-        let mut boards = live(state);
-        let Some(live) = boards.get_mut(session_id) else {
-            return;
-        };
-        let waiting = live
-            .nodes
-            .values()
-            .flatten()
-            .any(|run| run.status() == AgentRunStatus::WaitingApproval);
-        let changed = live.attention != waiting;
-        live.attention = waiting;
-        changed
+    let boards = match state.agent.boards.try_lock() {
+        Ok(boards) => Some(boards),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
     };
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+    let Some(mut boards) = boards else {
+        off_thread(state, session_id, |state, session_id| {
+            if update_attention(&mut live(state), session_id) {
+                write_attention(state, session_id);
+            }
+        });
         return;
     };
-    if !changed {
-        return;
+    let changed = update_attention(&mut boards, session_id);
+    drop(boards);
+    if changed {
+        off_thread(state, session_id, write_attention);
     }
+}
+
+/// Sets the live board's attention flag from its nodes' waits; whether it changed.
+fn update_attention(boards: &mut HashMap<String, LiveBoard>, session_id: &str) -> bool {
+    let Some(live) = boards.get_mut(session_id) else {
+        return false;
+    };
+    let waiting = live
+        .nodes
+        .values()
+        .flatten()
+        .any(|run| run.status() == AgentRunStatus::WaitingApproval);
+    let changed = live.attention != waiting;
+    live.attention = waiting;
+    changed
+}
+
+/// Runs blocking `work` on the blocking pool, or on a thread outside a runtime.
+fn off_thread(
+    state: &AppState,
+    session_id: &str,
+    work: impl FnOnce(&AppState, &str) + Send + 'static,
+) {
     let (state, session_id) = (state.clone(), session_id.to_owned());
-    runtime.spawn(async move {
-        let sid = session_id.clone();
-        // Reads the latest flag under the lock, so writes landing out of order still end right.
-        let written = blocking(&state, move |state| {
-            let boards = live(state);
-            let Some(live) = boards.get(&sid) else {
-                return Ok(None);
-            };
-            let (from, to) = if live.attention {
-                (BoardStatus::Running, BoardStatus::Attention)
-            } else {
-                (BoardStatus::Attention, BoardStatus::Running)
-            };
-            let switched = state
-                .db()
-                .write(|tx| agent::switch_board_status(tx, &sid, &[from], to, time::now_ms()))?;
-            Ok::<_, AppError>(switched.then(|| live.board_id.clone()))
-        })
-        .await;
-        if let Ok(Ok(Some(board_id))) = written {
-            emit(&state, &session_id, &board_id, BoardEventKind::Updated);
-        }
-    });
+    let run = move || work(&state, &session_id);
+    if tokio::runtime::Handle::try_current().is_ok() {
+        drop(tokio::task::spawn_blocking(run));
+    } else {
+        std::thread::spawn(run);
+    }
+}
+
+/// Stores the attention flag and announces a switch. Blocking.
+fn write_attention(state: &AppState, session_id: &str) {
+    let written = store_attention(state, session_id);
+    emit_attention(state, session_id, written);
+}
+
+/// Stores the live board's current attention flag; the board id when the status switched.
+/// Reads the latest flag under the lock, so writes landing out of order still end right.
+/// Blocking.
+fn store_attention(state: &AppState, session_id: &str) -> Result<Option<String>, AppError> {
+    let boards = live(state);
+    let Some(live) = boards.get(session_id) else {
+        return Ok(None);
+    };
+    let (from, to) = if live.attention {
+        (BoardStatus::Running, BoardStatus::Attention)
+    } else {
+        (BoardStatus::Attention, BoardStatus::Running)
+    };
+    let switched = state
+        .db()
+        .write(|tx| agent::switch_board_status(tx, session_id, &[from], to, time::now_ms()))?;
+    Ok(switched.then(|| live.board_id.clone()))
+}
+
+fn emit_attention(state: &AppState, session_id: &str, written: Result<Option<String>, AppError>) {
+    match written {
+        Ok(Some(board_id)) => emit(state, session_id, &board_id, BoardEventKind::Updated),
+        Ok(None) => {}
+        Err(error) => log_line(
+            LogLevel::Warn,
+            "agent.board",
+            &format!("could not store the attention of chat {session_id}'s board: {error}"),
+        ),
+    }
 }
 
 /// Follows a node run's events: the board's attention follows its nodes' waits for the user,
@@ -739,8 +969,14 @@ fn watcher(
                 task_id.clone(),
             );
             runtime.spawn(async move {
+                // Only while the node still runs: a late write must not touch a finished or
+                // reset node.
                 let changed = blocking(&state, move |state| {
                     state.db().write(|tx| {
+                        if agent::board_task_status(tx, &task_id)? != Some(BoardTaskStatus::Running)
+                        {
+                            return Ok(false);
+                        }
                         agent::set_board_task_progress(tx, &task_id, percent, time::now_ms())
                     })
                 })
@@ -765,18 +1001,39 @@ async fn run_node(state: AppState, session_id: String, start: NodeStart) {
     let role = task
         .model_role
         .unwrap_or(task.function.template().default_role);
-    // A role without a model of its own (nor its base role's) runs on the chat's model.
-    let role = role_target(&state, role)
-        .await
-        .ok()
-        .map(|(target, _)| (target, role));
-    let begun = {
-        let (sid, root, task) = (session_id.clone(), Arc::clone(&root), task.clone());
-        blocking(&state, move |state| {
-            begin_node(state, &sid, &root, &task, role, brief)
-        })
-        .await
-        .and_then(|begun| begun)
+    // A role without a model of its own (nor its base role's) runs on the chat's model; a role
+    // whose model cannot be used fails the node instead of quietly running on another model.
+    let configured = state
+        .settings()
+        .ai
+        .agent
+        .role_models
+        .resolve(role)
+        .is_some();
+    let role = if configured {
+        role_target(&state, role)
+            .await
+            .map(|(target, _)| Some((target, role)))
+            .map_err(|error| {
+                AppError::validation(format!(
+                    "The node's {} role cannot run: {}",
+                    role.as_str(),
+                    error.message()
+                ))
+            })
+    } else {
+        Ok(None)
+    };
+    let begun = match role {
+        Ok(role) => {
+            let (sid, root, task) = (session_id.clone(), Arc::clone(&root), task.clone());
+            blocking(&state, move |state| {
+                begin_node(state, &sid, &root, &task, role, brief)
+            })
+            .await
+            .and_then(|begun| begun)
+        }
+        Err(error) => Err(error),
     };
     let (run, result) = match begun {
         Ok(begun) => {
@@ -815,7 +1072,7 @@ async fn run_node(state: AppState, session_id: String, start: NodeStart) {
 /// owns the node (the same root and run in the live board) and the row is still `running`: a
 /// stop, a skip, a retry, a change or a resume that came first wins, and the run record alone
 /// stays. Blocking.
-fn record_node(
+pub(super) fn record_node(
     state: &AppState,
     session_id: &str,
     root: &Arc<ActiveRun>,
@@ -838,8 +1095,7 @@ fn record_node(
     if !owns {
         return Ok(());
     }
-    live.nodes.remove(task_id);
-    state.db().write(|tx| -> Result<(), AppError> {
+    let written = state.db().write(|tx| -> Result<(), AppError> {
         if agent::board_task_status(tx, task_id)? != Some(BoardTaskStatus::Running) {
             return Ok(());
         }
@@ -858,7 +1114,30 @@ fn record_node(
         }
         agent::set_board_task_status(tx, task_id, result.status, now)?;
         Ok(())
-    })
+    });
+    live.nodes.remove(task_id);
+    live.stopping.remove(task_id);
+    if let Err(error) = &written {
+        // A `running` row no run owns would stall the board: the node fails with the reason and
+        // waits for the user's retry or skip; it never reruns (and repeats its side effects) on
+        // its own.
+        let reason = format!("The node's result could not be stored: {error}");
+        let failed = state.db().write(|tx| {
+            let now = time::now_ms();
+            agent::record_board_task_output(tx, task_id, None, None, Some(&reason), now)?;
+            agent::set_board_task_status(tx, task_id, BoardTaskStatus::Failed, now)
+        });
+        if let Err(error) = failed {
+            log_line(
+                LogLevel::Error,
+                "agent.board",
+                &format!(
+                    "board node {task_id} stays running without a run until the next pass: {error}"
+                ),
+            );
+        }
+    }
+    written
 }
 
 /// The node run's loop, from its start to its stored end.
@@ -871,7 +1150,7 @@ async fn drive_node(
     begun: Begun,
 ) -> NodeResult {
     let run = Arc::clone(&begun.run);
-    {
+    let owned = {
         let mut boards = live(state);
         match boards.get_mut(session_id) {
             Some(live)
@@ -879,10 +1158,44 @@ async fn drive_node(
                     && matches!(live.nodes.get(&task.id), Some(None)) =>
             {
                 live.nodes.insert(task.id.clone(), Some(Arc::clone(&run)));
+                // Stopped by the user while the run was being created.
+                if live.stopping.remove(&task.id) {
+                    run.cancel.cancel();
+                }
+                true
             }
             // Paused, replaced, or dropped by a change while the run was being created.
-            _ => run.cancel.cancel(),
+            _ => false,
         }
+    };
+    if !owned {
+        // Nothing owns the node any more: the run never starts and its child chat goes.
+        run.cancel.cancel();
+        finish(state, &run, Err(AppError::cancelled())).await;
+        let (child, run_id) = (begun.session.id.clone(), run.run_id.clone());
+        // The run leaves the node too: its history and undo never count a run that never ran.
+        let gone = blocking(state, move |state| {
+            state
+                .db()
+                .write(|tx| {
+                    agent::clear_run_board_task(tx, &run_id)?;
+                    agent::soft_delete_session(tx, &child, time::now_ms())
+                })
+                .map_err(AppError::from)
+        })
+        .await
+        .and_then(|gone| gone);
+        if let Err(error) = gone {
+            log_line(
+                LogLevel::Warn,
+                "agent.board",
+                &format!(
+                    "could not remove the unused child chat of node {}: {error}",
+                    task.id
+                ),
+            );
+        }
+        return node_result(ChildEnd::Cancelled, true, "", &run.run_id);
     }
     emit(state, session_id, board_id, BoardEventKind::Updated);
     root.begin_child();
@@ -907,12 +1220,14 @@ async fn drive_node(
     let outcome =
         looped.unwrap_or_else(|_| Err(AppError::internal("the node run stopped unexpectedly")));
     let end = end_of(&outcome);
+    // What the node left running goes before the run counts as ended: a node waiting for this
+    // run to drain may start right after.
+    state.agent.processes.kill_session(&child_session).await;
     finish(state, &run, outcome).await;
     if let Some(id) = watching {
         run.hub.unsubscribe(id);
     }
-    // What the node left running goes with it, and its per-chat caches are reclaimed.
-    state.agent.processes.kill_session(&child_session).await;
+    // Its per-chat caches are reclaimed.
     state.agent.read_hashes.forget_session(&child_session);
     state.agent.runs.forget_context_state(&child_session);
     let report = last_text(state, &child_session).await;

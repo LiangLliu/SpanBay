@@ -49,9 +49,24 @@ window.SpanBayOverlays = (() => {
   }
 
   const closeAllPopovers = () => { const r = popRoot(); if (r) r.innerHTML = ""; };
+  // Dialog focus (design §7): focus moves in on open and is locked inside; a danger dialog focuses
+  // Cancel; closing returns focus to whatever opened it.
+  let dialogReturnFocus = null;
+  const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  function focusDialog(box, tone) {
+    if (!box || box.contains(document.activeElement)) return;
+    const target = (tone === "danger" && box.querySelector('.dialog-foot [data-action="close-dialog"]'))
+      || box.querySelector(".dialog-body input:not(:disabled), .dialog-body textarea:not(:disabled), .dialog-body select:not(:disabled)")
+      || box.querySelector(".dialog-foot .btn-primary:not(:disabled)")
+      || box.querySelector(FOCUSABLE);
+    target?.focus();
+  }
   const closeDialog = () => {
     const r = dialogRoot();
     if (r) r.innerHTML = "";
+    const back = dialogReturnFocus;
+    dialogReturnFocus = null;
+    if (back?.isConnected) back.focus();
     wizardState.mockName = undefined;
     wizardState.mockPort = "3001";
   };
@@ -180,6 +195,7 @@ window.SpanBayOverlays = (() => {
     const spec = window.PD?.renderDialogSpec?.(id, wizardState);
     const root = dialogRoot();
     if (!spec || !root) return;
+    if (!root.innerHTML) dialogReturnFocus = document.activeElement;
 
     const existing = root.querySelector(`.dialog-box[data-dialog-id="${id}"]`);
     const titleHtml = `${spec.tone === "danger" ? `<span class="dot dot-bad"></span>` : spec.tone === "warn" ? `<span class="dot dot-warn"></span>` : ""}${spec.title}`;
@@ -239,6 +255,7 @@ window.SpanBayOverlays = (() => {
       const inp = byId("save-as-name");
       if (inp) { inp.focus(); inp.select(); }
     }
+    focusDialog(root.querySelector(".dialog-box"), spec.tone);
   }
 
   function openDrawer(id) {
@@ -317,7 +334,7 @@ window.SpanBayOverlays = (() => {
         tabbar.querySelectorAll(".doc-tab").forEach((el) => el.classList.remove("active"));
         tabbar.insertBefore(tab, plusBtn);
       }
-      const label = kind === "ai" ? "AI API 调试" : kind === "graphql" ? "GraphQL 请求" : "HTTP 请求";
+      const label = kind === "ai" ? "AI 请求" : kind === "graphql" ? "GraphQL 请求" : "HTTP 请求";
       toast(`已新建空白 ${label} 标签页`);
       return;
     }
@@ -670,6 +687,17 @@ window.SpanBayOverlays = (() => {
         e.stopImmediatePropagation();
         const active = items.find((el) => el.classList.contains("active"));
         if (active) active.click();
+        return;
+      }
+    }
+    const box = dialogRoot()?.querySelector(".dialog-box");
+    if (e.key === "Tab" && box && !topModalOpen) {
+      const items = [...box.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (items.length) {
+        const i = items.indexOf(document.activeElement);
+        const next = e.shiftKey ? (i <= 0 ? items.length - 1 : i - 1) : (i === items.length - 1 || i < 0 ? 0 : i + 1);
+        e.preventDefault();
+        items[next].focus();
         return;
       }
     }

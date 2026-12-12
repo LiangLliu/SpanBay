@@ -84,9 +84,10 @@ pub use rules::{
     delete_permission_rule, list_all_permission_rules, list_permission_rules, save_permission_rule,
 };
 pub use runs::{
-    agent_runs_by_ids, board_task_run_ids, get_agent_run, has_active_agent_run, insert_agent_run,
-    interrupt_unfinished_agent_runs, latest_board_task_runs, list_agent_runs,
-    list_child_agent_runs, list_session_main_runs, set_run_board_task, update_agent_run,
+    agent_runs_by_ids, board_task_run_ids, clear_run_board_task, get_agent_run,
+    has_active_agent_run, insert_agent_run, interrupt_unfinished_agent_runs,
+    latest_board_task_runs, list_agent_runs, list_child_agent_runs, list_session_main_runs,
+    set_run_board_task, update_agent_run,
 };
 pub use search::search_agent_messages;
 pub use sessions::{

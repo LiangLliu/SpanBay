@@ -3,7 +3,7 @@
 use std::sync::{Arc, PoisonError, atomic::Ordering};
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::tab_session_service::{
+use spanbay_desktop::core::app::{
     EditorTab, SessionTab, TAB_SESSION_VERSION, TabSession, tab_session_save,
 };
 use spanbay_desktop::core::model::{
@@ -15,10 +15,15 @@ use super::RequestsView;
 use super::model::{AiEdTab, AuthKind, HttpEdTab, OpenTab, RequestTabState, build_ai_body_json};
 
 impl RequestsView {
-    /// Snapshots all shared GPUI editor widgets back into the currently active tab.
-    pub fn snapshot_active_tab(&mut self, cx: &Context<Self>) {
+    /// Drops an in-flight "open saved request" once the user picked another target. Editing or
+    /// sending in the current tab does not cancel it.
+    pub(super) fn cancel_pending_open(&mut self) {
         self.open_request_task = None;
         self.open_request_generation = self.open_request_generation.wrapping_add(1);
+    }
+
+    /// Snapshots all shared GPUI editor widgets back into the currently active tab.
+    pub fn snapshot_active_tab(&mut self, cx: &Context<Self>) {
         let (is_req, is_ai, is_runner, is_container) = match self.active_tab() {
             Some(OpenTab::Request(t)) => (true, t.is_ai(), false, false),
             Some(OpenTab::Runner(_)) => (false, false, true, false),
@@ -327,15 +332,37 @@ impl RequestsView {
                 }
                 tab_session_save(state, &ws_id, &session)
             },
-            |_, _, _| {},
+            |this, res, cx| this.report_tab_session_result(res, cx),
         );
     }
 
+    /// Raises one error toast per failure streak so unsaved drafts never vanish silently.
+    fn report_tab_session_result(
+        &mut self,
+        res: Result<(), spanbay_desktop::core::error::AppError>,
+        cx: &mut Context<Self>,
+    ) {
+        match res {
+            Ok(()) => self.tab_session_failed = false,
+            Err(err) if !self.tab_session_failed => {
+                self.tab_session_failed = true;
+                let msg = crate::ui::tr(cx)
+                    .requests()
+                    .act_tab_session_save_failed(err.message());
+                crate::ui::push_toast(spanbay_desktop::state::ToastKind::Error, msg, cx);
+            }
+            Err(_) => {}
+        }
+    }
+
     /// Snapshots active editor widgets and flushes the workspace tab session synchronously before exit.
-    pub fn flush_tab_session_sync(&mut self, cx: &mut Context<Self>) {
+    pub fn flush_tab_session_sync(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<(), spanbay_desktop::core::error::AppError> {
         self.snapshot_active_tab(cx);
         let Some(ws_id) = self.workspace_id.clone() else {
-            return;
+            return Ok(());
         };
         let session = self.build_tab_session();
         self.tab_session_versions
@@ -346,7 +373,7 @@ impl RequestsView {
             .tab_session_write_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let _ = tab_session_save(crate::bridge::runtime(cx).state(), &ws_id, &session);
+        tab_session_save(crate::bridge::runtime(cx).state(), &ws_id, &session)
     }
 
     pub(super) fn rebuild_tree_index(&mut self) {

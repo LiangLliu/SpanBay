@@ -29,7 +29,6 @@ use spanbay_desktop::core::response_viewer::{
     ALL_RESPONSE_FORMATS, JsonPathFilterOutcomeDto, ResponseBodyFormat, detect_response_format,
     filter_response_jsonpath, format_label, format_response_body_with_indent,
 };
-use spanbay_desktop::services::clipboard;
 
 use crate::bridge::{runtime, spawn_blocking_into};
 
@@ -43,7 +42,7 @@ use super::menus::menu_option;
 use super::primitives::{
     Tone, badge, btn_ghost, btn_icon, btn_secondary, h_row, text_input, v_col,
 };
-use super::theme::{palette, to_hsla};
+use super::theme::{palette, to_hsla, ui_px};
 use super::widgets::{popover, select_pill, tab_bar_segmented, tab_item};
 
 /// Default inline preview ceiling so multi-card inspector drawers stay snappy while Copy keeps full
@@ -340,7 +339,7 @@ pub fn payload_block(
         }
         left = left.child(badge(fmt_badge_label, fmt_tone, cx)).child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.faint))
                 .child(SharedString::from(meta_str)),
         );
@@ -356,8 +355,9 @@ pub fn payload_block(
                     ex.payload_copy(),
                 )
                 .icon(icon_xs(UiIcon::Copy))
-                .on_click(move |_, _, _| {
-                    let _ = clipboard::set_text(&copy_raw);
+                .on_click(move |_, _, cx| {
+                    let msg = super::i18n::tr(cx).common().copied();
+                    super::feedback::copy_with_feedback(&copy_raw, msg, cx);
                 }),
             );
         }
@@ -396,7 +396,7 @@ pub fn payload_block(
                 .bg(to_hsla(p.pane))
                 .border_t_1()
                 .border_color(to_hsla(p.line.composite_over(p.pane)))
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(ex.payload_truncated_preview(
                     super::data::format_bytes(cached.display_bytes_len as u64),
@@ -932,7 +932,7 @@ impl Render for PayloadViewer {
             .flex_shrink_0()
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .text_color(to_hsla(p.faint))
                     .child(SharedString::from(meta)),
             )
@@ -944,8 +944,7 @@ impl Render for PayloadViewer {
                 .tooltip(copy_lbl)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let txt = this.displayed_text(cx);
-                    let _ = clipboard::set_text(&txt);
-                    this.copied_flash = true;
+                    this.copied_flash = super::feedback::copy_text(&txt, cx);
                     cx.notify();
                 })),
             );

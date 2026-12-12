@@ -88,6 +88,8 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
         &session.id,
         Some(text.to_owned()),
         Some(ToolApproval::Ask),
+        Vec::new(),
+        Vec::new(),
     )
     .await
     .unwrap();

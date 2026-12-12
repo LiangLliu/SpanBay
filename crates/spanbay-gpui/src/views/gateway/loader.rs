@@ -10,14 +10,15 @@ use spanbay_desktop::core::app::{
     llm_model_list_view_impl, llm_provider_list_view_impl, llm_subscribe_impl, settings_get_impl,
     storage_usage_impl,
 };
+use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::llm::records::GatewayClient;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::settings::AiGatewaySettings;
-use spanbay_desktop::streams::channel_sink;
 
 use super::{GatewayTab, GatewayView};
-use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_resilient};
+use crate::views::load_state::{load_error_panel, stale_banner};
 
 /// Throttle interval for live gateway overview/traffic refreshes driven by `GatewayLogBatch`.
 const LIVE_REFRESH_INTERVAL: Duration = Duration::from_millis(1_500);
@@ -56,13 +57,23 @@ impl Default for GatewayTaskState {
 }
 
 struct GatewaySnapshot {
-    providers: Vec<ProviderView>,
-    models: Vec<ProviderModelView>,
+    providers: Option<Vec<ProviderView>>,
+    models: Option<Vec<ProviderModelView>>,
     overview: Option<GatewayOverviewDto>,
     gw_settings: AiGatewaySettings,
-    gateway_clients: Vec<GatewayClient>,
-    gateway_rules: Vec<GatewayRule>,
+    gateway_clients: Option<Vec<GatewayClient>>,
+    gateway_rules: Option<Vec<GatewayRule>>,
     captured_bodies: (u64, u64),
+    /// The first list read that failed; its list keeps what an earlier read showed.
+    error: Option<String>,
+}
+
+/// `Some(value)` on success; otherwise records the first error in `error`.
+fn keep_first_error<T>(res: Result<T, AppError>, error: &mut Option<String>) -> Option<T> {
+    res.map_err(|e| {
+        error.get_or_insert_with(|| e.message().to_owned());
+    })
+    .ok()
 }
 
 impl GatewayView {
@@ -97,9 +108,14 @@ impl GatewayView {
         if self.llm_stream_task.is_some() {
             return;
         }
-        let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
-            self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
+        // Resubscribes with backoff (also after a failed first subscribe) and re-reads
+        // everything a closed feed may have missed.
+        self.llm_stream_task = Some(subscribe_stream_resilient(
+            cx,
+            "gateway llm",
+            16,
+            |state, sink| llm_subscribe_impl(state, sink, None),
+            |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let mut need_full_reload = false;
                 let mut incoming_gw_logs = 0u64;
                 for ev in batch {
@@ -135,8 +151,9 @@ impl GatewayView {
                     }
                     this.schedule_live_refresh(true, cx);
                 }
-            }));
-        }
+            },
+            |this, cx| this.reload_all(cx),
+        ));
     }
 
     /// Schedules a throttled lightweight refresh (overview + page-0 traffic only, skipping
@@ -188,22 +205,33 @@ impl GatewayView {
         self.tasks.live_dirty_while_hidden = false;
         self.tasks.reload_all_task = Some(spawn_blocking_into(
             cx,
-            move |state| GatewaySnapshot {
-                providers: llm_provider_list_view_impl(state).unwrap_or_default(),
-                models: llm_model_list_view_impl(state, None).unwrap_or_default(),
-                overview: llm_gateway_overview_impl(state).ok(),
-                gw_settings: settings_get_impl(state).ai.gateway,
-                gateway_clients: llm_gateway_client_list_impl(state).unwrap_or_default(),
-                gateway_rules: llm_gateway_rules_impl(state).unwrap_or_default(),
-                captured_bodies: storage_usage_impl(state)
-                    .ok()
-                    .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
-                    .unwrap_or((0, 0)),
+            move |state| {
+                let mut error = None;
+                GatewaySnapshot {
+                    providers: keep_first_error(llm_provider_list_view_impl(state), &mut error),
+                    models: keep_first_error(llm_model_list_view_impl(state, None), &mut error),
+                    overview: llm_gateway_overview_impl(state).ok(),
+                    gw_settings: settings_get_impl(state).ai.gateway,
+                    gateway_clients: keep_first_error(
+                        llm_gateway_client_list_impl(state),
+                        &mut error,
+                    ),
+                    gateway_rules: keep_first_error(llm_gateway_rules_impl(state), &mut error),
+                    captured_bodies: storage_usage_impl(state)
+                        .ok()
+                        .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
+                        .unwrap_or((0, 0)),
+                    error,
+                }
             },
             |this, snap, cx| {
                 this.tasks.reload_all_task = None;
-                this.providers = snap.providers;
-                this.models = snap.models;
+                if let Some(v) = snap.providers {
+                    this.providers = v;
+                }
+                if let Some(v) = snap.models {
+                    this.models = v;
+                }
                 this.overview = snap.overview;
                 let gw_changed = this.gateway_settings.port != snap.gw_settings.port
                     || this.gateway_settings.extra_allowed_hosts
@@ -215,14 +243,35 @@ impl GatewayView {
                     ));
                 }
                 this.gateway_settings = snap.gw_settings;
-                this.gateway_clients = snap.gateway_clients;
-                this.gateway_rules = snap.gateway_rules;
+                if let Some(v) = snap.gateway_clients {
+                    this.gateway_clients = v;
+                }
+                if let Some(v) = snap.gateway_rules {
+                    this.gateway_rules = v;
+                }
                 this.captured_bodies = snap.captured_bodies;
+                match snap.error {
+                    None => this.load.succeeded(),
+                    Some(e) => this.load.failed(e),
+                }
                 if this.gateway_tab == GatewayTab::Setup {
                     this.refresh_setup(cx);
                 }
                 cx.notify();
             },
         ));
+    }
+
+    /// The read error of the gateway lists: a full placeholder before anything was read, a
+    /// "may be out of date" banner over the lists kept from an earlier read.
+    pub(super) fn load_notice(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let retry = cx.listener(|this, _, _, cx| this.reload_all(cx));
+        if let Some(err) = self.load.first_load_error() {
+            let title = crate::ui::tr(cx).providers().prov_gateway_load_failed();
+            return Some(load_error_panel("gw-load-error", title, err, retry, cx));
+        }
+        self.load
+            .stale_error()
+            .map(|err| stale_banner("gw-stale-retry", err, retry, cx))
     }
 }

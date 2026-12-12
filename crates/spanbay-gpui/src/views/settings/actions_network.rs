@@ -5,7 +5,7 @@
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::network_ca_test_impl;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
-use spanbay_desktop::services::{FileFilter, FilePickerSpec, HostDialog as _, RfdDialog};
+use spanbay_desktop::services::{FileFilter, FilePickerSpec};
 use spanbay_desktop::shortcuts::{UNBOUND_KEY, spec_by_id};
 
 use crate::app::actions::current_shortcut_os;
@@ -28,20 +28,19 @@ impl SettingsView {
             }],
             starting_dir: None,
         };
-        let Some(path) = RfdDialog.pick_file(&spec) else {
-            return;
-        };
-        let s = path.to_string_lossy().to_string();
-        self.inputs
-            .ca_bundle_path
-            .update(cx, |i, cx| i.set_value(s.clone(), window, cx));
-        self.ca_test_result = None;
-        self.patch_section(
-            CoreSection::Network,
-            serde_json::json!({ "ca_bundle_path": s }),
-            cx,
-        );
-        self.test_ca_bundle(cx);
+        crate::ui::prompt_pick_file_in(window, cx, spec, |this, path, window, cx| {
+            let s = path.to_string_lossy().to_string();
+            this.inputs
+                .ca_bundle_path
+                .update(cx, |i, cx| i.set_value(s.clone(), window, cx));
+            this.ca_test_result = None;
+            this.patch_section(
+                CoreSection::Network,
+                serde_json::json!({ "ca_bundle_path": s }),
+                cx,
+            );
+            this.test_ca_bundle(cx);
+        });
     }
 
     pub fn save_ca_bundle(&mut self, cx: &mut Context<Self>) {

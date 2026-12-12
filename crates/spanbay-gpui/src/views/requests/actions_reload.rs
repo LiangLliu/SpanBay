@@ -2,10 +2,8 @@
 
 use gpui_kit::Context;
 
-use spanbay_desktop::core::app::request_model_service::{
-    EffectiveAuthInput, request_effective_auth,
-};
-use spanbay_desktop::core::app::tab_session_service::{RestoredSession, tab_session_load};
+use spanbay_desktop::core::app::{EffectiveAuthInput, request_effective_auth};
+use spanbay_desktop::core::app::{RestoredSession, tab_session_load};
 use spanbay_desktop::core::app::{
     ai_config_get_impl, collection_list_impl, environment_list_impl,
     environment_resolved_list_impl, request_get_with_revision_impl, request_sidebar_rows_impl,

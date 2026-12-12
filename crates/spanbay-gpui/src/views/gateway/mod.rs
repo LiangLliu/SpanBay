@@ -151,6 +151,7 @@ pub struct GatewayView {
     pub(super) pending_gw_inputs_sync: Option<(String, String)>,
     pub(super) llm_stream_task: Option<Task<()>>,
     tasks: loader::GatewayTaskState,
+    load: crate::views::load_state::LoadState,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -242,6 +243,7 @@ impl GatewayView {
             pending_gw_inputs_sync: None,
             llm_stream_task: None,
             tasks: loader::GatewayTaskState::default(),
+            load: Default::default(),
             _subscriptions: vec![tf_sub, tok_sub, model_picker_obs],
         };
         view.ensure_llm_subscribed(cx);
@@ -405,14 +407,14 @@ impl Render for GatewayView {
             pr.prov_gateway_start_the_gateway_to_route().into()
         };
 
-        // Token-first work-head action order:
-        // running => [+ Create token] (primary) [Restart] [Stop] [Usage analytics ↗]
-        // stopped => [Start Gateway] (primary) [+ Create token] [Usage analytics ↗]
+        // A running service has no primary (design §3.1):
+        // running => [+ Create token] [Restart] [Stop gateway] [View usage]
+        // stopped => [Start gateway] (primary) [+ Create token] [View usage]
         let mut right_actions = h_row().flex_shrink_0().gap(px(6.0));
         if gw_running {
             right_actions = right_actions
                 .child(
-                    btn_primary(
+                    btn_secondary(
                         "gw-create-token-top",
                         pr.prov_gateway_clients_custom_token_btn(),
                     )
@@ -493,14 +495,16 @@ impl Render for GatewayView {
                             .border_color(to_hsla(p.line_strong.composite_over(p.surface)))
                             .bg(to_hsla(p.pane))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let _ = clipboard::set_text(&copy_base);
-                                this.status_msg = Some((
-                                    Tone::Success,
-                                    crate::ui::tr(cx)
-                                        .providers()
-                                        .prov_gateway_gateway_url_copied()
-                                        .into(),
-                                ));
+                                this.status_msg = Some(match clipboard::set_text(&copy_base) {
+                                    Ok(()) => (
+                                        Tone::Success,
+                                        crate::ui::tr(cx)
+                                            .providers()
+                                            .prov_gateway_gateway_url_copied()
+                                            .into(),
+                                    ),
+                                    Err(e) => (Tone::Danger, e.message().to_owned()),
+                                });
                                 cx.notify();
                             })),
                     )
@@ -538,7 +542,9 @@ impl Render for GatewayView {
         });
 
         let mut content_col = v_col().w_full().gap(px(14.0));
-        if self.providers.is_empty() {
+        if let Some(notice) = self.load_notice(cx) {
+            content_col = content_col.child(notice);
+        } else if self.providers.is_empty() && self.load.is_loaded() {
             content_col = content_col.child(alert_banner(
                 Tone::Warning,
                 pr.prov_gateway_no_providers_banner(),

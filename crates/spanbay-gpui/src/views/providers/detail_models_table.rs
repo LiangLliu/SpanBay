@@ -338,16 +338,11 @@ pub(super) fn render_models_table(
                         )
                         .child(
                             btn_icon(SharedString::from(format!("pm-copy-{mid}")), UiIcon::Copy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ =
-                                        spanbay_desktop::services::clipboard::set_text(&mid_copy);
-                                    this.status_msg = Some((
-                                        Tone::Success,
-                                        crate::ui::tr(cx)
-                                            .providers()
-                                            .prov_detail_models_table_model_id_copied()
-                                            .into(),
-                                    ));
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    let msg = crate::ui::tr(cx)
+                                        .providers()
+                                        .prov_detail_models_table_model_id_copied();
+                                    crate::ui::copy_with_feedback(&mid_copy, msg, cx);
                                     cx.notify();
                                 })),
                         )

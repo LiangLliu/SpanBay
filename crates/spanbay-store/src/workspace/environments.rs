@@ -118,6 +118,29 @@ fn global_secret_ref(workspace_id: &str, key: &str) -> String {
     format!("global.{workspace_id}.{key}")
 }
 
+/// Last segment of an owner's proxy-password secret ref (`env.<id>.proxy_password`,
+/// `profile.<id>.proxy_password`): a secret variable of this name would share that ref.
+const PROXY_PASSWORD_KEY: &str = "proxy_password";
+
+/// Refuses a secret variable named [`PROXY_PASSWORD_KEY`]: its value and the owner's proxy
+/// password would overwrite (and delete) each other in the secret store. `owner` names the owner
+/// kind in the message.
+pub(super) fn reject_proxy_password_key(
+    variables: &[EnvironmentVariable],
+    owner: &str,
+) -> Result<(), StorageError> {
+    if variables
+        .iter()
+        .any(|variable| variable.is_secret && variable.key.trim() == PROXY_PASSWORD_KEY)
+    {
+        return Err(StorageError::validation(format!(
+            "a secret {owner} variable cannot be named {PROXY_PASSWORD_KEY}: the name is reserved \
+             for the {owner} proxy password"
+        )));
+    }
+    Ok(())
+}
+
 /// What goes into the `value` column of `variable`: a non-empty secret value is moved into the
 /// secret store under `secret_ref` and the column stays blank; anything else is stored as is.
 pub(super) fn column_value<'a>(
@@ -189,14 +212,9 @@ pub fn list_global_variables(
 
 /// Upserts an environment and replaces its variables in the caller's transaction.
 pub fn save_environment(tx: &Tx<'_>, environment: &Environment) -> Result<(), StorageError> {
+    reject_proxy_password_key(&environment.variables, "environment")?;
     let now = now_ms();
     let split_proxy = proxy_url::split(environment.proxy_url.trim());
-    let proxy_ref = spanbay_model::credentials::environment_secret(environment.id.as_str());
-    if let Some(password) = split_proxy.password {
-        secrets::put(tx, &proxy_ref, &password, now)?;
-    } else if !split_proxy.is_masked {
-        secrets::delete(tx, &proxy_ref)?;
-    }
     // The conflict clause only updates a row the workspace already owns, so an id owned by
     // another workspace changes nothing and is reported instead of being taken over. A new
     // row keeps the caller's `guard_changed_at` (an undone delete); an update stamps it
@@ -242,6 +260,22 @@ pub fn save_environment(tx: &Tx<'_>, environment: &Environment) -> Result<(), St
         });
     }
 
+    // A secret variable named `proxy_password` saved before the name was reserved shares the
+    // proxy password's ref, so the variable secrets' delete below would take it too: then a
+    // masked URL's stored password is read first and written back after.
+    let proxy_ref = spanbay_model::credentials::environment_secret(environment.id.as_str());
+    let kept_password = if split_proxy.password.is_none()
+        && split_proxy.is_masked
+        && has_legacy_proxy_password(
+            tx,
+            "environment_variables",
+            "environment_id",
+            environment.id.as_str(),
+        )? {
+        secrets::get(tx, &proxy_ref)?
+    } else {
+        None
+    };
     tx.execute(
         "
         DELETE FROM secrets WHERE secret_ref IN (
@@ -251,6 +285,11 @@ pub fn save_environment(tx: &Tx<'_>, environment: &Environment) -> Result<(), St
         ",
         params![environment.id.as_str()],
     )?;
+    if let Some(password) = split_proxy.password.or(kept_password) {
+        secrets::put(tx, &proxy_ref, &password, now)?;
+    } else if !split_proxy.is_masked {
+        secrets::delete(tx, &proxy_ref)?;
+    }
     tx.execute(
         "DELETE FROM environment_variables WHERE environment_id = ?1",
         params![environment.id.as_str()],
@@ -263,6 +302,22 @@ pub fn save_environment(tx: &Tx<'_>, environment: &Environment) -> Result<(), St
         |key| env_secret_ref(environment.id.as_str(), key),
         &environment.variables,
     )
+}
+
+/// Whether owner `owner_id` in `table` (keyed by `owner_column`) still has a secret variable
+/// named `proxy_password`, saved before the name was reserved.
+pub(super) fn has_legacy_proxy_password(
+    tx: &Tx<'_>,
+    table: &str,
+    owner_column: &str,
+    owner_id: &str,
+) -> Result<bool, StorageError> {
+    Ok(tx
+        .prepare_cached(&format!(
+            "SELECT EXISTS(SELECT 1 FROM {table} \
+             WHERE {owner_column} = ?1 AND key = 'proxy_password' AND is_secret = 1)"
+        ))?
+        .query_row(params![owner_id], |row| row.get(0))?)
 }
 
 /// Loads one environment of a workspace with its variables, or `None` when it does not exist there.

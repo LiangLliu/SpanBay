@@ -255,3 +255,23 @@
   padding: 8px 11px; border-radius: var(--r-sm); background: var(--bg-pane);
   border: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--ink-2);
 }
+
+/* Read states of list modules (js/load-states.js, design §6): blocks hidden unless html[data-ls] matches. */
+.ls-block { display: none; }
+html[data-ls="stale"] .ls-block[data-ls-show="stale"],
+html[data-ls="empty"] .ls-block[data-ls-show="empty"],
+html[data-ls="filtered"] .ls-block[data-ls-show="filtered"],
+html[data-ls="error"] .ls-block[data-ls-show="error"] { display: flex; }
+html[data-ls="loading"] .ls-host > :not(.pane-head):not(.ls-block),
+html[data-ls="error"] .ls-host > :not(.pane-head):not(.ls-block),
+html[data-ls="empty"] .ls-host > :not(.pane-head):not(.ls-block),
+html[data-ls="filtered"] .ls-list > :not(.pane-head):not(.ls-block) { display: none !important; }
+.ls-work > .ls-block { flex: 1; min-height: 0; }
+.ls-banner { flex: 1; display: flex; align-items: center; gap: 8px; margin: 8px; padding: 6px 8px 6px 10px; border: 1px solid var(--warn-border); border-radius: var(--r-md); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-xs); }
+.ls-inline { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 14px; text-align: center; font-size: var(--fs-xs); color: var(--ink-3); }
+.ls-inline b { color: var(--ink-1); font-weight: 600; }
+.ls-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 28px; text-align: center; font-size: var(--fs-xs); }
+.ls-center b { font-size: var(--fs-sm); color: var(--ink-1); }
+.ls-well { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-lg); background: var(--bg-sunken); color: var(--bad); }
+.ls-detail { max-width: 420px; user-select: text; color: var(--ink-3); }
+.set-body .field-err { display: flex; margin-top: 4px; }

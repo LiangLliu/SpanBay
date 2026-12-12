@@ -6,7 +6,7 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Tone, UiIcon, btn_danger, btn_ghost, btn_secondary, h_row, icon_xs, number_field, palette,
-    setting_row, settings_section, to_hsla, top_accent_card, v_col,
+    setting_row_with_error, settings_section, to_hsla, top_accent_card, v_col,
 };
 
 use super::SettingsView;
@@ -45,7 +45,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         ),
         v_col()
             .w_full()
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_script_loop_iteration_limit(),
@@ -56,9 +56,10 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .page_advanced_stops_runaway_loops_in_pre(),
                 )),
                 number_field(&view.inputs.adv_loop_limit, None, 128.0, cx),
+                view.inputs.error_for(&view.inputs.adv_loop_limit),
                 cx,
             ))
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_script_recursion_limit(),
@@ -69,9 +70,10 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .page_advanced_maximum_call_stack_depth_permitted(),
                 )),
                 number_field(&view.inputs.adv_recursion_limit, None, 128.0, cx),
+                view.inputs.error_for(&view.inputs.adv_recursion_limit),
                 cx,
             ))
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_max_pm_sendrequest_calls_per(),
@@ -87,6 +89,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                     128.0,
                     cx,
                 ),
+                view.inputs.error_for(&view.inputs.adv_send_requests),
                 cx,
             )),
         cx,
@@ -122,7 +125,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
         ),
         v_col()
             .w_full()
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_max_console_entries_per_run(),
@@ -138,9 +141,10 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                     128.0,
                     cx,
                 ),
+                view.inputs.error_for(&view.inputs.adv_console_entries),
                 cx,
             ))
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_max_console_message_size(),
@@ -151,9 +155,10 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                         .page_advanced_maximum_bytes_kept_per_console(),
                 )),
                 number_field(&view.inputs.adv_console_msg_kib, Some("KiB"), 128.0, cx),
+                view.inputs.error_for(&view.inputs.adv_console_msg_kib),
                 cx,
             ))
-            .child(setting_row(
+            .child(setting_row_with_error(
                 crate::ui::tr(cx)
                     .settings()
                     .page_advanced_max_pm_test_results_per(),
@@ -169,6 +174,7 @@ pub fn render_advanced(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                     128.0,
                     cx,
                 ),
+                view.inputs.error_for(&view.inputs.adv_test_results),
                 cx,
             )),
         cx,

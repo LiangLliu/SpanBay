@@ -393,10 +393,11 @@ impl RequestsView {
                 }
                 match res {
                     Ok(_) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).requests().act_saved_settings().into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).requests().act_saved_settings(),
+                            cx,
+                        );
                         this.reload_workspace_no_window(ws_reload, cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),

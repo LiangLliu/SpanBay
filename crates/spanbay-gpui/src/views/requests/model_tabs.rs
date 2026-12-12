@@ -2,7 +2,7 @@
 //! `ContainerSettingsTabState`, `OpenTab`) and modal specs for `RequestsView`.
 
 use gpui_kit::SharedString;
-use spanbay_desktop::core::app::request_model_service::EffectiveAuth;
+use spanbay_desktop::core::app::EffectiveAuth;
 use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::llm::ai_run::AiResultDto;
 use spanbay_desktop::core::llm::capture_record::CapturedFrame;
@@ -97,6 +97,12 @@ pub struct RequestTabState {
     pub oauth_token_info: Option<TokenInfoDto>,
     pub oauth_busy: bool,
     pub sending: bool,
+    /// A save for this tab is in flight.
+    pub saving: bool,
+    /// "Save and close": close once the in-flight save succeeds and leaves nothing unsaved.
+    pub close_after_save: bool,
+    /// Body/method GraphQL could not carry, restored when switching back to HTTP.
+    pub http_body_stash: super::model::HttpBodyStash,
     pub cancel_token: Option<String>,
     pub last_http: Option<ExecutionResult>,
     pub last_http_at_ms: Option<i64>,
@@ -105,7 +111,7 @@ pub struct RequestTabState {
     pub http_format: ResponseBodyFormat,
     pub http_formatted_text: Option<SharedString>,
     pub http_jsonpath_query: String,
-    pub http_jsonpath_result: Option<(bool, String, String)>,
+    pub http_jsonpath_result: Option<(bool, SharedString, String)>,
     pub last_ai: Option<AiResultDto>,
     pub ai_live_frames: Vec<CapturedFrame>,
     pub ai_selected_frame: Option<usize>,
@@ -146,6 +152,9 @@ impl RequestTabState {
             oauth_token_info: None,
             oauth_busy: false,
             sending: false,
+            saving: false,
+            close_after_save: false,
+            http_body_stash: None,
             cancel_token: None,
             last_http: None,
             last_http_at_ms: None,
@@ -164,6 +173,22 @@ impl RequestTabState {
             ai_compare_running: false,
             failure: None,
         }
+    }
+
+    /// Applies a finished save. Edits made to the draft while the save was in flight (`draft` no
+    /// longer equals `sent`) are kept on top of the saved identity instead of being overwritten.
+    pub fn apply_saved(&mut self, sent: &Request, saved: &Request) {
+        self.saved_request_id = Some(saved.id.as_str().to_owned());
+        self.revision = saved.revision.clone();
+        self.saved_snapshot = Some(saved.clone());
+        if self.draft == *sent {
+            self.draft = saved.clone();
+        } else {
+            self.draft.id = saved.id.clone();
+            self.draft.workspace_id = saved.workspace_id.clone();
+            self.draft.revision = saved.revision.clone();
+        }
+        self.recompute_dirty();
     }
 
     pub(super) fn touch_draft(&mut self) {
@@ -376,6 +401,11 @@ pub enum RequestsHandoff {
     SetActiveEnvironment(Option<String>),
     OpenHistory,
     OpenUsageCall(String),
+    /// A saved request living in another workspace; the shell runs its guarded switch first.
+    OpenRequestInWorkspace {
+        workspace_id: String,
+        request_id: String,
+    },
     OpenImportExport {
         export_collection_id: Option<String>,
     },
@@ -435,6 +465,8 @@ pub enum ActiveModal {
     StaleWriteConfirm {
         tab_id: String,
         name: String,
+        /// The save was "save and close": the overwrite closes the tab too.
+        close_after: bool,
     },
     CompareModels {
         tab_id: String,
@@ -443,4 +475,36 @@ pub enum ActiveModal {
         estimate: Option<AiCompareEstimateDto>,
         error: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod apply_saved_tests {
+    use spanbay_desktop::core::model::Request;
+
+    use super::RequestTabState;
+
+    #[test]
+    fn finished_save_keeps_edits_made_while_it_was_in_flight() {
+        let req = Request::new("req-1", "ws", "A", "https://a.test").unwrap();
+        let mut tab = RequestTabState::from_request("t".into(), req, true);
+
+        // Edited while the save was in flight: the edit survives on top of the saved identity.
+        let sent = tab.draft.clone();
+        tab.draft.url = "https://b.test".into();
+        let mut saved = sent.clone();
+        saved.revision = Some("r2".into());
+        tab.apply_saved(&sent, &saved);
+        assert_eq!(tab.draft.url, "https://b.test");
+        assert_eq!(tab.revision.as_deref(), Some("r2"));
+        assert_eq!(tab.draft.revision.as_deref(), Some("r2"));
+        assert!(tab.dirty, "the newer edit is still unsaved");
+
+        // No edits during the save: the tab takes the saved request and is clean.
+        let sent = tab.draft.clone();
+        let mut saved = sent.clone();
+        saved.revision = Some("r3".into());
+        tab.apply_saved(&sent, &saved);
+        assert_eq!(tab.draft, saved);
+        assert!(!tab.dirty);
+    }
 }

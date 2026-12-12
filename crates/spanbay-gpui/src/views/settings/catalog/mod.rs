@@ -33,9 +33,8 @@ use spanbay_desktop::state::models_settings::{
     CustomModelFormDraft, ModelDetailTarget, ModelsRoute, ModelsScope, ModelsSettingsState,
     PricingFormDraft, UnlistedMappingDraft,
 };
-use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, subscribe_stream_into};
+use crate::bridge::subscribe_stream_resilient;
 use crate::ui::{InputEvent, InputState, Tone, dismissible_banner, palette, to_hsla, v_col};
 
 /// Cross-module handoff target into `Settings › Models & Pricing`.
@@ -261,9 +260,12 @@ impl CatalogSettingsView {
             _llm_stream_task: None,
         };
 
-        let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if llm_subscribe_impl(runtime(cx).state(), llm_sink, None).is_ok() {
-            let sub_task = subscribe_stream_into(cx, llm_rx, 16, |this, batch, cx| {
+        view._llm_stream_task = Some(subscribe_stream_resilient(
+            cx,
+            "catalog llm",
+            16,
+            |state, sink| llm_subscribe_impl(state, sink, None),
+            |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let relevant = batch.iter().any(|ev| {
                     matches!(
                         ev.event,
@@ -276,9 +278,9 @@ impl CatalogSettingsView {
                 if relevant {
                     this.reload_all(cx);
                 }
-            });
-            view._llm_stream_task = Some(sub_task);
-        }
+            },
+            |this, cx| this.reload_all(cx),
+        ));
 
         if let Some((tab, query)) = initial_target {
             view.configure_target(tab, query, window, cx);

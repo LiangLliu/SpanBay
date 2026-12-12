@@ -10,9 +10,9 @@ use spanbay_desktop::core::sync::SyncKind;
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    Disableable as _, ScrollableElement as _, Tone, alert_banner, badge, btn_danger, btn_primary,
-    btn_secondary, data_row, h_row, modal_dialog, palette, text_input, to_hsla, toggle_switch,
-    toned_modal_dialog, v_col,
+    DialogFocus, Disableable as _, ScrollableElement as _, Tone, alert_banner, badge, btn_danger,
+    btn_primary, btn_secondary, data_row, h_row, modal_dialog, palette, text_input, to_hsla,
+    toggle_switch, toned_modal_dialog, v_col,
 };
 
 use super::SettingsView;
@@ -77,6 +77,7 @@ pub fn render_settings_modal(
                 "settings-reset-all-modal",
                 crate::ui::tr(cx).settings().modals_reset_all_settings_2(),
                 Some(Tone::Danger),
+                DialogFocus::Cancel,
                 460.0,
                 body,
                 footer,
@@ -128,6 +129,7 @@ pub fn render_settings_modal(
                     .settings()
                     .modals_restore_page_title(page_name),
                 Some(Tone::Warning),
+                DialogFocus::Cancel,
                 440.0,
                 body,
                 footer,
@@ -222,6 +224,7 @@ pub fn render_settings_modal(
                     .settings()
                     .modals_include_plaintext_secrets_in_sync(),
                 Some(if risky { Tone::Danger } else { Tone::Warning }),
+                DialogFocus::Cancel,
                 500.0,
                 body_col.into_any_element(),
                 footer,
@@ -428,6 +431,7 @@ pub fn render_settings_modal(
                 "settings-clear-att-modal",
                 crate::ui::tr(cx).settings().modals_clear_chat_attachments(),
                 Some(Tone::Warning),
+                DialogFocus::Cancel,
                 460.0,
                 body,
                 footer,
@@ -474,6 +478,7 @@ pub fn render_settings_modal(
                     .settings()
                     .modals_clear_captured_gateway_bodies(),
                 Some(Tone::Danger),
+                DialogFocus::Cancel,
                 460.0,
                 body,
                 footer,

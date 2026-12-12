@@ -725,7 +725,7 @@ window.PD = window.PD || {};
           <span class="mcp-sec-label">${esc(t("installed"))} <span class="mcp-count-num">${shown.length}</span></span>
           <div class="mcp-sec-actions">
             <div class="mcp-more-wrap">
-              <button class="btn-icon" data-mcp-toggle-more="1" title="More">⋯</button>
+              <button class="btn-icon" data-mcp-toggle-more="1" title="更多" aria-label="更多">${PD.ico("ellipsis")}</button>
               ${st.moreMenuOpen ? `
                 <div class="mcp-more-menu">
                   <button class="pop-opt" data-mcp-go-new="json">${esc(t("moreImport"))}</button>

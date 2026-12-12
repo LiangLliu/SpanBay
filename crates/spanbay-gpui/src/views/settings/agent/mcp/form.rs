@@ -7,10 +7,10 @@ use gpui_kit::{
 use spanbay_desktop::state::{McpEditMode, McpTransportKind};
 
 use crate::ui::{
-    Anchor, CodeEditorSurface, Disableable as _, UiIcon, form_input, form_input_readonly,
-    form_select_trigger, h_row, icon_xs, mcp_back_btn, mcp_btn_ghost, mcp_btn_icon_text,
-    mcp_btn_primary, mcp_btn_surface_sm, mcp_disclosure_btn, menu_option, mono_font_family,
-    palette, popover_full_trigger, segmented_toggle, to_hsla, v_col,
+    Anchor, BtnSize, ButtonSizeExt as _, CodeEditorSurface, Disableable as _, UiIcon, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, form_input, form_input_readonly, form_select_trigger,
+    h_row, icon_xs, mcp_back_btn, mcp_disclosure_btn, menu_option, mono_font_family, palette,
+    popover_full_trigger, segmented_toggle, to_hsla, v_col,
 };
 
 use super::{KvInputRow, McpSettingsView};
@@ -285,15 +285,16 @@ fn render_form_footer(
         .gap(px(10.0))
         .pt(px(6.0))
         .child(
-            mcp_btn_ghost(
+            btn_ghost(
                 SharedString::from(format!("{id_prefix}-cancel")),
                 c.cancel(),
-                cx,
             )
+            .sized(BtnSize::Md)
             .on_click(cx.listener(|this, _, _, cx| this.go_list(cx))),
         )
         .child(
-            mcp_btn_primary(SharedString::from(format!("{id_prefix}-save")), c.save())
+            btn_primary(SharedString::from(format!("{id_prefix}-save")), c.save())
+                .sized(BtnSize::Md)
                 .disabled(!can_save)
                 .on_click(cx.listener(|this, _, window, cx| this.submit_save(window, cx))),
         )
@@ -404,7 +405,8 @@ fn render_env_disclosure(
         .child(stack)
         .child(
             h_row().child(
-                mcp_btn_surface_sm("mcp-env-add", s.mcp_btn_add_env(), cx)
+                btn_secondary("mcp-env-add", s.mcp_btn_add_env())
+                    .sized(BtnSize::Sm)
                     .on_click(cx.listener(|this, _, window, cx| this.add_env_row(window, cx))),
             ),
         )
@@ -505,11 +507,11 @@ fn render_kv_row(
                     .child(s.mcp_saved_mask(mask.clone())),
             )
             .child(
-                mcp_btn_ghost(
+                btn_ghost(
                     SharedString::from(format!("mcp-{prefix}-replace-{row_id}")),
                     s.mcp_btn_replace(),
-                    cx,
                 )
+                .sized(BtnSize::Md)
                 .h(px(20.0))
                 .px(px(6.0))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -546,10 +548,9 @@ fn render_kv_row(
                 .child(div().flex_1().min_w_0().child(val_cell)),
         )
         .child(
-            mcp_btn_icon_text(
+            btn_icon(
                 SharedString::from(format!("mcp-{prefix}-del-{row_id}")),
-                "×",
-                cx,
+                UiIcon::Close,
             )
             .tooltip(crate::ui::tr(cx).common().delete())
             .on_click(cx.listener(move |this, _, window, cx| {

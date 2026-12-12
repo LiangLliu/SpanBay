@@ -111,6 +111,21 @@ pub fn flow_delete_impl(
     deleted_or_not_found(deleted, "flow", &flow_id, &workspace_id)
 }
 
+/// Deletes a flow from the Flows pane with its run summaries; both stay restorable with
+/// `restore_deleted_impl` until it expires (60 s).
+pub fn flow_delete_with_undo_impl(
+    state: &AppState,
+    workspace_id: String,
+    flow_id: String,
+) -> Result<spanbay_app_state::undo_store::UndoToken, AppError> {
+    super::tree_service::delete_impl(
+        state,
+        &workspace_id,
+        super::tree_service::DeletedKind::Flow,
+        &flow_id,
+    )
+}
+
 /// Runs a flow; `cancel_token` lets `execution_cancel_impl` abort it between and during steps.
 ///
 /// `initial_variables` and `cookie_session` fall back to the flow's stored options. `only_step`

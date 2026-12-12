@@ -21,7 +21,7 @@
   "usage.breakdown.output": "Output",
   "usage.breakdown.pricing": "Pricing ↗",
   "usage.breakdown.tokens": "Tokens",
-  "usage.call_drawer.ask_agent": "Ask Agent",
+  "usage.call_drawer.ask_agent": "Ask agent",
   "usage.call_drawer.captured_body_holds_redacted_placeholders": "Captured body holds redacted placeholders. Replay anyway?",
   "usage.call_drawer.confirm": "Confirm",
   "usage.call_drawer.copied_diagnostics_bundle": "Copied diagnostics bundle",

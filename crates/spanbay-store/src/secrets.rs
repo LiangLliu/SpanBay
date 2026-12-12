@@ -30,24 +30,27 @@ struct NeedleVersion {
     data_version: i64,
 }
 
+/// Every stored value with its character count, counted once per refresh so a read only filters.
+type NeedleSnapshot = (NeedleVersion, Vec<(usize, String)>);
+
 #[derive(Default)]
 struct NeedleCache {
     connection: Option<DbConn>,
-    snapshot: Option<(NeedleVersion, Vec<String>)>,
+    snapshot: Option<NeedleSnapshot>,
 }
 
-fn filter_at_least(values: &[String], min_chars: usize) -> Vec<String> {
+fn filter_at_least(values: &[(usize, String)], min_chars: usize) -> Vec<String> {
     let floor = min_chars.max(1);
     values
         .iter()
-        .filter(|value| value.chars().take(floor).count() == floor)
-        .cloned()
+        .filter(|(chars, _)| *chars >= floor)
+        .map(|(_, value)| value.clone())
         .collect()
 }
 
 fn cached_needles(
     connection: &Connection,
-    snapshot: &mut Option<(NeedleVersion, Vec<String>)>,
+    snapshot: &mut Option<NeedleSnapshot>,
     version: NeedleVersion,
     min_chars: usize,
 ) -> Result<Vec<String>, StorageError> {
@@ -56,7 +59,10 @@ fn cached_needles(
     {
         return Ok(filter_at_least(all_values, min_chars));
     }
-    let all_values = rows::values_at_least(connection, 1)?;
+    let all_values: Vec<(usize, String)> = rows::values_at_least(connection, 1)?
+        .into_iter()
+        .map(|value| (value.chars().count(), value))
+        .collect();
     let filtered = filter_at_least(&all_values, min_chars);
     *snapshot = Some((version, all_values));
     Ok(filtered)
@@ -76,9 +82,12 @@ pub struct SqliteSecretStore {
 }
 
 impl SqliteSecretStore {
-    /// A store over `db`. Over a file database a caller holding a connection can still read and
-    /// write secrets; over an in-memory database (one connection) each call borrows that
-    /// connection and must not be made while this thread holds it.
+    /// A store over `db`. Every call borrows its own connection: over a file database a caller
+    /// holding an idle connection can still read and write secrets, but `put`/`delete` while
+    /// this thread holds an open [`crate::write`] transaction wait on that transaction's lock
+    /// and fail with `DatabaseBusy` (write through the `secrets` row functions on the `Tx`
+    /// instead); over an in-memory database (one connection) no call may be made while this
+    /// thread holds it.
     #[must_use]
     pub fn new(db: Db) -> Self {
         Self {

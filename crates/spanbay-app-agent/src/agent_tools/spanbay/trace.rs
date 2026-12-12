@@ -10,9 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
-use spanbay_app::app::request_model_service::{
-    AuthSource, EffectiveAuthInput, request_effective_auth,
-};
+use spanbay_app::app::{AuthSource, EffectiveAuthInput, request_effective_auth};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::tools::ToolClass;

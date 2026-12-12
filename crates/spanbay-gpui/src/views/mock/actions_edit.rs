@@ -18,9 +18,7 @@ use spanbay_desktop::core::model::factories::{
 };
 use spanbay_desktop::core::model::items::MockTransactionLog;
 use spanbay_desktop::i18n::Tr;
-use spanbay_desktop::services::{
-    FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
-};
+use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
 
 use super::state::{MockImportFormat, MockModal, MockSubTab, MockView};
 use crate::bridge::{runtime, spawn_blocking_into};
@@ -233,7 +231,7 @@ impl MockView {
             return;
         };
         let suggested = mock_server_export_suggested_filename();
-        let path: Option<PathBuf> = RfdDialog.save_file(&SaveFileSpec {
+        let spec = SaveFileSpec {
             title: None,
             file_name: Some(suggested),
             filters: vec![FileFilter {
@@ -241,41 +239,43 @@ impl MockView {
                 extensions: vec!["json".to_owned()],
             }],
             starting_dir: None,
-        });
-        self.run_blocking(
-            cx,
-            move |state| {
-                mock_server_export_save_to_path_impl(
-                    state,
-                    ws_id,
-                    Some(vec![sid]),
-                    include_credentials,
-                    path,
-                )
-            },
-            |this, res, cx| {
-                this.active_modal = None;
-                match res {
-                    Ok(r) if r.saved => {
-                        let note = if r.warnings.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", r.warnings.join("; "))
-                        };
-                        this.status_msg = Some((
-                            Tone::Success,
-                            format!(
-                                "{}{note}",
-                                Tr(this.lang).mock().actions_edit_exported_mock_server()
-                            ),
-                        ));
+        };
+        crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
+            this.run_blocking(
+                cx,
+                move |state| {
+                    mock_server_export_save_to_path_impl(
+                        state,
+                        ws_id,
+                        Some(vec![sid]),
+                        include_credentials,
+                        Some(path),
+                    )
+                },
+                |this, res, cx| {
+                    this.active_modal = None;
+                    match res {
+                        Ok(r) if r.saved => {
+                            let note = if r.warnings.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", r.warnings.join("; "))
+                            };
+                            this.status_msg = Some((
+                                Tone::Success,
+                                format!(
+                                    "{}{note}",
+                                    Tr(this.lang).mock().actions_edit_exported_mock_server()
+                                ),
+                            ));
+                        }
+                        Ok(_) => {}
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                     }
-                    Ok(_) => {}
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn run_import(&mut self, format: MockImportFormat, cx: &mut Context<Self>) {
@@ -348,45 +348,45 @@ impl MockView {
     }
 
     pub fn load_import_from_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = RfdDialog.pick_file(&FilePickerSpec {
+        let spec = FilePickerSpec {
             title: None,
             filters: vec![FileFilter {
                 name: "JSON / YAML".to_owned(),
                 extensions: vec!["json".to_owned(), "yaml".to_owned(), "yml".to_owned()],
             }],
             starting_dir: None,
-        }) else {
-            return;
         };
         let win = window.window_handle();
         let expected_ws = self.workspace_id.clone();
-        self.run_blocking(
-            cx,
-            move |_| {
-                spanbay_desktop::core::app::import_export_service::read_capped(
-                    &path,
-                    spanbay_desktop::core::app::import_export_service::MAX_IMPORT_FILE_BYTES,
-                    "mock import file",
-                )
-            },
-            move |this, res, cx| {
-                if this.workspace_id != expected_ws {
-                    return;
-                }
-                match res {
-                    Ok(text) => {
-                        let editor = this.import_editor.clone();
-                        cx.defer(move |cx| {
-                            let _ = win.update(cx, |_, window, cx| {
-                                editor.update(cx, |s, cx| s.set_value(text, window, cx));
-                            });
-                        });
+        crate::ui::prompt_pick_file(cx, spec, move |this, path, cx| {
+            this.run_blocking(
+                cx,
+                move |_| {
+                    spanbay_desktop::core::app::read_capped(
+                        &path,
+                        spanbay_desktop::core::app::MAX_IMPORT_FILE_BYTES,
+                        "mock import file",
+                    )
+                },
+                move |this, res, cx| {
+                    if this.workspace_id != expected_ws {
+                        return;
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    match res {
+                        Ok(text) => {
+                            let editor = this.import_editor.clone();
+                            cx.defer(move |cx| {
+                                let _ = win.update(cx, |_, window, cx| {
+                                    editor.update(cx, |s, cx| s.set_value(text, window, cx));
+                                });
+                            });
+                        }
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    }
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn add_route(&mut self, kind: &'static str, cx: &mut Context<Self>) {

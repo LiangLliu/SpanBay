@@ -73,7 +73,12 @@ impl HistoryDetailTab {
 /// Modal dialogs owned by `HistoryView`.
 #[derive(Debug, Clone)]
 pub enum HistoryModal {
-    ClearFiltered { count: u64 },
+    /// `clearing` disables the confirm button while the clear runs; a failure stays in the dialog.
+    ClearFiltered {
+        count: u64,
+        clearing: bool,
+        error: Option<String>,
+    },
 }
 
 /// Cross-module handoff signals emitted by `HistoryView` and polled by `AppShell`.
@@ -106,6 +111,7 @@ pub struct HistoryView {
     pub search_input: Entity<InputState>,
     pub search_debounce: SearchDebounceState,
     pub loading: bool,
+    pub load: crate::views::load_state::LoadState,
 
     // Selection & full record inspection
     pub selected_id: Option<String>,
@@ -116,6 +122,7 @@ pub struct HistoryView {
     pub run_children_loading: bool,
     pub detail_tab: HistoryDetailTab,
     pub body_viewer: Entity<PayloadViewer>,
+    /// Id and preview length the body viewer shows; compared without allocating every frame.
     pub body_viewer_sig: Option<(String, usize)>,
 
     // Undo & overlays

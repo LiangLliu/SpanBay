@@ -27,8 +27,9 @@ use spanbay_desktop::i18n::resolve_language;
 
 use crate::bridge::runtime;
 use crate::ui::{
-    InputEvent, InputState, PayloadViewer, Tone, btn_danger, btn_secondary, h_resizable, h_row,
-    palette, resizable_panel, to_hsla, toned_modal_dialog,
+    DialogFocus, Disableable as _, InputEvent, InputState, PayloadViewer, Tone, alert_banner,
+    btn_danger, btn_secondary, h_resizable, h_row, palette, resizable_panel, to_hsla,
+    toned_modal_dialog, v_col,
 };
 
 use state::{HistoryDetailTab, HistoryModal};
@@ -65,6 +66,7 @@ impl HistoryView {
             search_input,
             search_debounce: Default::default(),
             loading: false,
+            load: Default::default(),
             selected_id: None,
             selected_entry: None,
             run_children: Vec::new(),
@@ -117,6 +119,7 @@ impl HistoryView {
         self.detail_task = None;
         self.children_task = None;
         self.loading = false;
+        self.load.reset();
         self.entries.clear();
         self.page_cursors = vec![None];
         self.page_index = 0;
@@ -177,11 +180,13 @@ impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
         if let Some(entry) = self.active_entry() {
-            let sig = (
-                entry.id.as_str().to_owned(),
-                entry.response_body_preview.len(),
-            );
-            if self.body_viewer_sig.as_ref() != Some(&sig) {
+            let len = entry.response_body_preview.len();
+            let shown = self
+                .body_viewer_sig
+                .as_ref()
+                .is_some_and(|(id, n)| *n == len && id == entry.id.as_str());
+            if !shown {
+                let sig = (entry.id.as_str().to_owned(), len);
                 let preview = entry.response_body_preview.clone();
                 let ct = entry
                     .response_headers
@@ -209,8 +214,13 @@ impl Render for HistoryView {
                 .child(resizable_panel().child(right)),
         );
 
-        if let Some(HistoryModal::ClearFiltered { count }) = &self.active_modal {
-            let count = *count;
+        if let Some(HistoryModal::ClearFiltered {
+            count,
+            clearing,
+            error,
+        }) = &self.active_modal
+        {
+            let (count, clearing) = (*count, *clearing);
             let entity = cx.entity().clone();
             let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 entity.update(cx, |this, cx| {
@@ -218,13 +228,19 @@ impl Render for HistoryView {
                     cx.notify();
                 });
             };
-            let body = div()
-                .text_sm()
-                .text_color(to_hsla(p.ink))
+            let body = v_col()
+                .gap(px(10.0))
                 .child(
-                    Tr(self.lang)
-                        .history()
-                        .history_permanently_clear_matching_history_entries(count),
+                    div().text_sm().text_color(to_hsla(p.ink)).child(
+                        Tr(self.lang)
+                            .history()
+                            .history_permanently_clear_matching_history_entries(count),
+                    ),
+                )
+                .children(
+                    error
+                        .as_ref()
+                        .map(|msg| alert_banner(Tone::Danger, msg.clone(), None, cx)),
                 )
                 .into_any_element();
             let footer = h_row()
@@ -242,6 +258,8 @@ impl Render for HistoryView {
                         "hist-clr-confirm",
                         Tr(self.lang).history().history_clear_history(),
                     )
+                    .loading(clearing)
+                    .disabled(clearing)
                     .on_click(cx.listener(|this, _, _, cx| this.clear_filtered(cx))),
                 )
                 .into_any_element();
@@ -249,6 +267,7 @@ impl Render for HistoryView {
                 "hist-clear-modal",
                 Tr(self.lang).history().history_clear_filtered_history(),
                 Some(Tone::Danger),
+                DialogFocus::Cancel,
                 440.0,
                 body,
                 footer,
@@ -273,7 +292,7 @@ mod ui_tests {
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
-    use super::HistoryView;
+    use super::{HistoryModal, HistoryView};
     use crate::bridge::CoreBridge;
     use crate::ui::apply_palette;
 
@@ -393,6 +412,109 @@ mod ui_tests {
         assert!(wait_for(visual, &|v| {
             v.debounce_task.is_none() && v.page_task.is_none() && v.entries.len() == 1
         }));
+        rt.shutdown_blocking();
+    }
+
+    /// A failed refresh keeps the rows and shows "may be out of date" instead of an empty list,
+    /// and a second click on Clear while the first runs clears once and closes the dialog.
+    #[gpui_kit::test]
+    fn failed_refresh_keeps_rows_and_clear_runs_once(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        let workspace = Workspace::new("ws-hist2", "History").unwrap();
+        let req =
+            Request::new("req-h2", workspace.id.as_str(), "Beta", "https://e.test/b").unwrap();
+        let entry = ExecutionHistoryEntry::from_success(
+            "hist-2",
+            &req,
+            None,
+            200,
+            "OK",
+            "https://e.test/b",
+            9,
+            "{}",
+            2,
+            1,
+            "1700000000000",
+        )
+        .unwrap();
+        {
+            use spanbay_desktop::core::store::{workspace as ws, write};
+            let store = rt.state().db().conn().unwrap();
+            write(&store, |tx| ws::save_workspace(tx, &workspace)).unwrap();
+            write(&store, |tx| ws::save_request(tx, &req)).unwrap();
+            write(&store, |tx| {
+                ws::save_execution_history(tx, &entry, ws::HISTORY_RETENTION_PER_WORKSPACE)
+            })
+            .unwrap();
+        }
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) =
+            cx.add_window_view(|window, cx| HistoryView::new(Some("ws-hist2".into()), window, cx));
+        let wait_for = |visual: &mut VisualTestContext,
+                        predicate: &dyn Fn(&HistoryView) -> bool| {
+            for _ in 0..80 {
+                visual
+                    .background_executor
+                    .advance_clock(Duration::from_millis(20));
+                visual.run_until_parked();
+                if visual.update(|_, cx| predicate(view.read(cx))) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        assert!(wait_for(visual, &|v| v.load.is_loaded() && v.entries.len() == 1));
+
+        // An unreadable page cursor makes the next read fail after a successful one.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.next_cursor = Some("not-a-cursor".into());
+                v.go_next_page(cx);
+            });
+            window.refresh();
+        });
+        assert!(wait_for(visual, &|v| v.page_task.is_none()
+            && v.load.stale_error().is_some()));
+        visual.update(|window, cx| {
+            let v = view.read(cx);
+            assert_eq!(
+                v.entries.len(),
+                1,
+                "a failed refresh keeps the rows on screen"
+            );
+            assert!(
+                v.load.first_load_error().is_none(),
+                "never drawn as a first-load failure"
+            );
+            window.refresh();
+        });
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.active_modal = Some(HistoryModal::ClearFiltered {
+                    count: 1,
+                    clearing: false,
+                    error: None,
+                });
+                v.clear_filtered(cx);
+                assert!(matches!(
+                    v.active_modal,
+                    Some(HistoryModal::ClearFiltered { clearing: true, .. })
+                ));
+                // A second click while the first clear runs is ignored.
+                v.clear_filtered(cx);
+            });
+            window.refresh();
+        });
+        assert!(wait_for(visual, &|v| v.active_modal.is_none()
+            && v.entries.is_empty()));
         rt.shutdown_blocking();
     }
 }

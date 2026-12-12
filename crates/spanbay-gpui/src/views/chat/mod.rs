@@ -28,6 +28,7 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod sidebar_board;
 pub mod stream_sync;
+pub mod support;
 pub mod thread;
 pub mod thread_header;
 pub mod thread_list;
@@ -67,7 +68,7 @@ use gpui_kit::{
 };
 
 pub use types::{
-    ChatHandoff, ChatModal, ChatSidebarMode, DiffCommentChip, ImageViewerSource,
+    ChatHandoff, ChatModal, ChatSidebarMode, DiffCommentChip, EditAttachment, ImageViewerSource,
     LastApprovalNotice, ModelOption, ProviderChatMeta, ReviewDiffMode, ReviewScope,
     ReviewToolOutput,
 };
@@ -118,7 +119,7 @@ pub struct ChatView {
     pub search_input: Entity<InputState>,
     pub model_picker: Entity<ModelPickerState>,
     pub question_other_input: Entity<InputState>,
-    pub question_other_inputs: HashMap<String, Entity<InputState>>,
+    pub question_other_inputs: HashMap<String, gates::QuestionInput>,
     pub modal_input: Entity<InputState>,
     pub modal_textarea: Entity<TextareaState>,
     pub show_archived: bool,
@@ -134,6 +135,8 @@ pub struct ChatView {
     pub active_environment_id: Option<String>,
     pub available_skills: Vec<AgentSkill>,
     pub pending_attachments: Vec<AgentAttachment>,
+    /// Unsent attachments of chats left with them, by draft key; restored when reopened.
+    pub(super) stashed_attachments: HashMap<String, Vec<AgentAttachment>>,
     pub triggers: composer_triggers::ComposerTriggersState,
     pub question_draft_choices: HashMap<String, Vec<u8>>,
     pub thread: ChatThreadState,
@@ -251,7 +254,7 @@ impl ChatView {
         let question_other_sub = cx.subscribe_in(
             &question_other_input,
             window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
+            |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => {
                     let first_q = this
                         .thread
@@ -260,7 +263,7 @@ impl ChatView {
                         .find(|(_, g)| matches!(g.body, HumanGateBody::Question { .. }))
                         .map(|(rid, g)| (rid.clone(), g.call_id.clone()));
                     if let Some((run_id, call_id)) = first_q {
-                        this.answer_question(run_id, call_id, false, window, cx);
+                        this.answer_question(run_id, call_id, false, cx);
                     }
                 }
                 InputEvent::Change => {
@@ -382,6 +385,7 @@ impl ChatView {
             active_environment_id: None,
             available_skills: Vec::new(),
             pending_attachments: Vec::new(),
+            stashed_attachments: HashMap::new(),
             triggers: composer_triggers::ComposerTriggersState::default(),
             question_draft_choices: HashMap::new(),
             thread: ChatThreadState::default(),
@@ -444,54 +448,16 @@ impl ChatView {
             ],
             pending_tasks: crate::bridge::TaskBag::default(),
         };
+        if view
+            .drafts
+            .get(composer_triggers_tokens::draft_key(""))
+            .is_some()
+        {
+            view.queue_load_draft_for("");
+        }
         view.subscribe_attention(cx);
         view.reload_sessions(cx);
         view
-    }
-
-    pub fn is_run_active(&self) -> bool {
-        self.is_submitting()
-            || self
-                .thread
-                .active_run
-                .as_ref()
-                .is_some_and(|r| r.status.is_active())
-            || !self.thread.streaming_text.is_empty()
-            || !self.thread.streaming_reasoning.is_empty()
-            || !self.thread.pending_tool_calls.is_empty()
-            || !self.thread.pending_approvals.is_empty()
-            || !self.thread.open_gates.is_empty()
-            || self.thread.cost_pause.is_some()
-    }
-
-    #[must_use]
-    pub fn take_pending_handoff(&self) -> Option<ChatHandoff> {
-        self.pending_handoff.take()
-    }
-
-    /// Persists the currently open chat session's composer draft before application exit.
-    pub fn flush_active_draft(&mut self, cx: &gpui_kit::App) {
-        let sid = self.thread.session_id.clone();
-        self.save_composer_draft_for(&sid, cx);
-    }
-
-    /// Returns `true` when the chat composer is focused and inside an active IME composition.
-    pub fn is_composer_composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.composer.read(cx).focus_handle(cx).is_focused(window)
-            && textarea_is_composing(&self.composer, window, cx)
-    }
-
-    pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.triggers.is_open() {
-            self.close_trigger_popup(true, cx);
-            return true;
-        }
-        if self.active_modal.take().is_some() {
-            cx.notify();
-            true
-        } else {
-            false
-        }
     }
 }
 

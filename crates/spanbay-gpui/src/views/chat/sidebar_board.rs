@@ -145,8 +145,14 @@ pub fn render_trash_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElem
             cx,
         ));
     } else {
+        let untitled = crate::ui::tr(cx).chat().header_new_chat();
         for s in &view.trash_sessions {
             let sid = s.id.clone();
+            let title = if s.title.trim().is_empty() {
+                untitled.to_owned()
+            } else {
+                s.title.clone()
+            };
             list = list.child(
                 h_row()
                     .justify_between()
@@ -162,7 +168,7 @@ pub fn render_trash_list(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElem
                             .text_xs()
                             .text_color(to_hsla(p.ink))
                             .truncate()
-                            .child(s.title.clone()),
+                            .child(title),
                     )
                     .child(
                         btn_ghost(

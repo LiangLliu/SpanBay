@@ -508,6 +508,7 @@ const FULL_CSS_MAPPING: &[(&str, &str)] = &[
     ("--bg-bubble-user", "bubble-user"),
     ("--page-edge", "page-edge"),
     ("--scrim", "scrim"),
+    ("--overlay-highlight", "overlay-highlight"),
 ];
 
 const PALETTE_CSS_MAPPING: &[(&str, &str)] = &[
@@ -532,6 +533,7 @@ const PALETTE_CSS_MAPPING: &[(&str, &str)] = &[
     ("--bg-press", "press"),
     ("--page-edge", "page-edge"),
     ("--scrim", "scrim"),
+    ("--overlay-highlight", "overlay-highlight"),
     ("--accent", "accent"),
     ("--accent-hover", "accent-hover"),
     ("--accent-mark", "accent-mark"),

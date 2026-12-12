@@ -1,15 +1,15 @@
 //! Server lifecycle, status polling, live log stream subscription, and recording toggle for `MockView`.
 
+use std::time::Duration;
+
 use gpui_kit::{Context, Focusable as _, ScrollStrategy, Window};
 
-use spanbay_desktop::core::app::factory_service::mock_server_new;
+use spanbay_desktop::core::app::mock_server_new;
 use spanbay_desktop::core::app::{
     environment_list_impl, mock_port_suggest_impl, mock_recording_set_impl,
-    mock_server_data_get_impl, mock_server_delete_impl, mock_server_duplicate_impl,
-    mock_server_list_impl, mock_server_logs_impl, mock_server_logs_subscribe_impl,
-    mock_server_logs_unsubscribe_impl, mock_server_save_impl, mock_server_start_impl,
-    mock_server_state_reset_impl, mock_server_status_list_impl, mock_server_stop_impl,
-    settings_get_impl,
+    mock_server_data_get_impl, mock_server_list_impl, mock_server_logs_impl,
+    mock_server_logs_subscribe_impl, mock_server_logs_unsubscribe_impl, mock_server_save_impl,
+    mock_server_start_impl, mock_server_status_list_impl, mock_server_stop_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::mock::routes::mock_server_add_route;
@@ -18,6 +18,7 @@ use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::streams::channel_sink;
 
+use super::actions_server::{merge_live_entries, merge_log_snapshot};
 use super::state::{MockModal, MockView};
 use crate::bridge::{runtime, spawn_blocking_into, subscribe_stream_into};
 use crate::ui::Tone;
@@ -50,6 +51,11 @@ fn suggest_next_mock_port(existing_ports: &[u16], first_port: u16) -> u16 {
     }
     base
 }
+
+/// Pause before subscribing again after the live log feed closed.
+const RESUBSCRIBE_DELAY: Duration = Duration::from_secs(2);
+/// Live traffic bursts refresh the server statuses at most this often.
+const STATUS_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 
 impl MockView {
     pub fn sync_settings(
@@ -114,8 +120,9 @@ impl MockView {
                         if let Some(id) = this.selected_id.clone() {
                             this.attach_live_server(&id, cx);
                         }
+                        this.load.succeeded();
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => this.load.failed(e.message()),
                 }
                 cx.notify();
             },
@@ -135,6 +142,7 @@ impl MockView {
         self.selected_callback_id = None;
         self.selected_log_id = None;
         self.logs.clear();
+        self.logs_error = None;
         self.traffic_page = 0;
         self.route_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.live_data_task = None;
@@ -167,8 +175,7 @@ impl MockView {
         self.live_attach_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let logs = mock_server_logs_impl(state, ws_for_logs.clone(), sid_for_logs.clone())
-                    .unwrap_or_default();
+                let logs = mock_server_logs_impl(state, ws_for_logs.clone(), sid_for_logs.clone());
                 let live = mock_server_data_get_impl(state, ws_for_logs, sid_for_logs).ok();
                 Ok::<_, AppError>((logs, live))
             },
@@ -180,7 +187,13 @@ impl MockView {
                     return;
                 }
                 if let Ok((logs, live)) = res {
-                    this.logs = logs;
+                    match logs {
+                        Ok(snapshot) => {
+                            this.logs_error = None;
+                            merge_log_snapshot(&mut this.logs, snapshot);
+                        }
+                        Err(e) => this.logs_error = Some(e.message().to_owned()),
+                    }
                     this.live_data = live;
                     cx.notify();
                 }
@@ -196,40 +209,61 @@ impl MockView {
             ) {
                 self.log_sub_id = Some(sub_id);
                 let sid_match = server_id.to_owned();
-                self.log_stream_task = Some(subscribe_stream_into(
-                    cx,
-                    rx,
-                    32,
-                    move |this, events, cx| {
-                        if this.selected_id.as_deref() != Some(sid_match.as_str()) {
-                            return;
-                        }
-                        for ev in events {
-                            match ev {
-                                MockLogEvent::Batch { entries } => {
-                                    for entry in entries {
-                                        if !this.logs.iter().any(|l| l.id == entry.id) {
-                                            this.logs.insert(0, entry);
-                                        }
-                                    }
-                                    this.logs.truncate(500);
-                                }
-                                MockLogEvent::Callback { log_id, result } => {
-                                    if let Some(row) = this.logs.iter_mut().find(|l| l.id == log_id)
-                                    {
-                                        row.callbacks.push(result);
-                                    }
+                let sid_again = server_id.to_owned();
+                let inner = subscribe_stream_into(cx, rx, 32, move |this, events, cx| {
+                    if this.selected_id.as_deref() != Some(sid_match.as_str()) {
+                        return;
+                    }
+                    for ev in events {
+                        match ev {
+                            MockLogEvent::Batch { entries } => {
+                                merge_live_entries(&mut this.logs, entries);
+                            }
+                            MockLogEvent::Callback { log_id, result } => {
+                                if let Some(row) = this.logs.iter_mut().find(|l| l.id == log_id) {
+                                    row.callbacks.push(result);
                                 }
                             }
                         }
-                        if let Some(ws) = this.workspace_id.clone() {
-                            this.refresh_statuses(ws, cx);
+                    }
+                    this.schedule_status_refresh(cx);
+                    cx.notify();
+                });
+                // A feed that fell too far behind is closed by the core: after a pause, re-read
+                // the snapshot and subscribe again (attach merges both by id). Not
+                // `subscribe_stream_resilient`: the feed belongs to the selected server and is
+                // re-attached only while that server runs, with a fresh snapshot each time; a
+                // stopped server ends it for good, so there is no retry loop to back off.
+                self.log_stream_task = Some(cx.spawn(async move |this, cx| {
+                    inner.await;
+                    cx.background_executor().timer(RESUBSCRIBE_DELAY).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.selected_id.as_deref() == Some(sid_again.as_str()) {
+                            this.attach_live_server(&sid_again, cx);
                         }
-                        cx.notify();
-                    },
-                ));
+                    });
+                }));
             }
         }
+    }
+
+    /// Refreshes hit counts at most once per [`STATUS_REFRESH_INTERVAL`] while traffic streams in,
+    /// instead of one store read per log batch.
+    fn schedule_status_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.status_refresh_due.is_some() {
+            return;
+        }
+        self.status_refresh_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(STATUS_REFRESH_INTERVAL)
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.status_refresh_due = None;
+                if let Some(ws) = this.workspace_id.clone() {
+                    this.refresh_statuses(ws, cx);
+                }
+            });
+        }));
     }
 
     pub fn refresh_statuses(&mut self, ws_id: String, cx: &mut Context<Self>) {
@@ -411,97 +445,6 @@ impl MockView {
                                     .to_owned(),
                             ));
                         }
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
-        let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
-            return;
-        };
-        self.run_blocking(
-            cx,
-            move |state| mock_server_duplicate_impl(state, ws_id, sid),
-            |this, res, cx| {
-                match res {
-                    Ok(copy) => {
-                        let id = copy.id.clone();
-                        this.servers.push(copy.clone());
-                        this.selected_id = Some(id);
-                        this.draft = Some(copy);
-                        this.dirty = false;
-                        this.pending_sync = true;
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .mock()
-                                .actions_duplicated_mock_server()
-                                .to_owned(),
-                        ));
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn delete_server(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(ws_id) = self.workspace_id.clone() else {
-            return;
-        };
-        let ws_reload = ws_id.clone();
-        let deleted_id = id.clone();
-        self.run_blocking(
-            cx,
-            move |state| mock_server_delete_impl(state, ws_id, id),
-            move |this, res, cx| {
-                this.active_modal = None;
-                match res {
-                    Ok(()) => {
-                        if this.selected_id.as_deref() == Some(deleted_id.as_str()) {
-                            this.selected_id = None;
-                            this.draft = None;
-                            this.dirty = false;
-                        }
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .mock()
-                                .actions_deleted_mock_server()
-                                .to_owned(),
-                        ));
-                        this.reload(ws_reload, cx);
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn reset_runtime_state(&mut self, cx: &mut Context<Self>) {
-        let (Some(ws_id), Some(sid)) = (self.workspace_id.clone(), self.selected_id.clone()) else {
-            return;
-        };
-        self.run_blocking(
-            cx,
-            move |state| mock_server_state_reset_impl(state, ws_id, sid),
-            |this, res, cx| {
-                match res {
-                    Ok(st) => {
-                        this.statuses.insert(st.server_id.clone(), st);
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .mock()
-                                .actions_reset_counters_and_sequence_cursors()
-                                .to_owned(),
-                        ));
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }

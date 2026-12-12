@@ -198,22 +198,30 @@ pub(super) fn render_ai_timing(ai: &AiResultDto, cx: &Context<RequestsView>) -> 
                         h_row()
                             .gap(px(8.0))
                             .flex_wrap()
-                            .child(kv_chip("Queue", format!("{} ms", ai.timing.queue_ms), cx))
                             .child(kv_chip(
-                                "TTFT",
+                                crate::ui::tr(cx).common().wire_queue(),
+                                format!("{} ms", ai.timing.queue_ms),
+                                cx,
+                            ))
+                            .child(kv_chip(
+                                crate::ui::tr(cx).exchange().resp_ai_ttft(),
                                 ai.ttft_ms
                                     .map(|m| format!("{m} ms"))
                                     .unwrap_or_else(|| "—".into()),
                                 cx,
                             ))
                             .child(kv_chip(
-                                "Stream",
+                                crate::ui::tr(cx).exchange().resp_ai_stream(),
                                 ai.stream_ms
                                     .map(|m| format!("{m} ms"))
                                     .unwrap_or_else(|| "—".into()),
                                 cx,
                             ))
-                            .child(kv_chip("Total", format!("{} ms", ai.total_ms), cx))
+                            .child(kv_chip(
+                                crate::ui::tr(cx).exchange().resp_ai_total(),
+                                format!("{} ms", ai.total_ms),
+                                cx,
+                            ))
                             .child(kv_chip(
                                 crate::ui::tr(cx).exchange().resp_ai_tabs_speed(),
                                 tps,
@@ -461,14 +469,20 @@ pub(super) fn render_compare_pane(
                                 .child(
                                     h_row()
                                         .gap(px(6.0))
-                                        .children(
-                                            r.ttft_ms
-                                                .map(|m| kv_chip("TTFT", format!("{m}ms"), cx)),
-                                        )
-                                        .children(
-                                            r.total_ms
-                                                .map(|m| kv_chip("Total", format!("{m}ms"), cx)),
-                                        )
+                                        .children(r.ttft_ms.map(|m| {
+                                            kv_chip(
+                                                crate::ui::tr(cx).exchange().resp_ai_ttft(),
+                                                format!("{m}ms"),
+                                                cx,
+                                            )
+                                        }))
+                                        .children(r.total_ms.map(|m| {
+                                            kv_chip(
+                                                crate::ui::tr(cx).exchange().resp_ai_total(),
+                                                format!("{m}ms"),
+                                                cx,
+                                            )
+                                        }))
                                         .children(r.cost.as_ref().map(|c| {
                                             badge(format_cost_short(c), Tone::Neutral, cx)
                                         })),

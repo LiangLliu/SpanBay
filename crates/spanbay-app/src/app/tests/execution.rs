@@ -1647,3 +1647,54 @@ async fn history_keeps_the_definition_before_scripts_and_inherited_auth_and_reop
             .contains("collection-literal-token")
     );
 }
+
+/// A context that can no longer load mid-run (the environment was deleted after the first
+/// iteration) stops the run like a cancel: what ran is returned with a failed row naming the
+/// reason, and the run's summary is stored.
+#[tokio::test]
+async fn a_run_whose_context_fails_mid_run_keeps_what_ran_and_its_summary() {
+    let state = AppState::open_in_memory().unwrap();
+    save_scope_collection(&state, "http://127.0.0.1:1");
+    let environment = Environment::new("env_gone", "ws_scope", "Gone").unwrap();
+    state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
+    let mut input = scope_input(None, Some(&["r1"]));
+    input.environment_id = Some("env_gone".into());
+    input.iterations = Some(3);
+    let delete_once = std::sync::Once::new();
+    let sink = |_event: spanbay_model::events::RunnerEvent| {
+        delete_once.call_once(|| {
+            state
+                .db()
+                .write(|tx| {
+                    workspace::delete_environment(
+                        tx,
+                        &WorkspaceId::new("ws_scope").unwrap(),
+                        &spanbay_model::EnvironmentId::new("env_gone").unwrap(),
+                    )
+                })
+                .unwrap();
+        });
+        true
+    };
+
+    let result = run_collection_impl(&state, input, None, &sink)
+        .await
+        .unwrap();
+    assert!(result.stopped);
+    assert_eq!(result.items.len(), 2, "{:?}", result.items);
+    let last = &result.items[1];
+    assert_eq!((last.iteration, last.passed), (1, false));
+    assert!(
+        last.error.as_deref().unwrap().contains("env_gone"),
+        "{:?}",
+        last.error
+    );
+    let stored =
+        workspace::get_collection_run(&state.db().conn().unwrap(), "ws_scope", &result.run_id)
+            .unwrap()
+            .expect("the summary of a stopped run is stored");
+    assert_eq!(stored.total, 2);
+}

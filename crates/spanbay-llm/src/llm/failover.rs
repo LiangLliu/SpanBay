@@ -10,7 +10,7 @@
 //! The model-not-found and context-length patterns are `[INFERENCE]` from vendor documentation and
 //! recorded error bodies (the fixture table in the tests pins them).
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -195,20 +195,6 @@ pub fn attempt_budget(max_retries: u8) -> usize {
 #[must_use]
 pub fn exhausted_status(last_status: Option<u16>) -> u16 {
     last_status.filter(|status| *status >= 400).unwrap_or(502)
-}
-
-/// Parses a `Retry-After` header value (delay seconds, or an HTTP date) into milliseconds from
-/// `now`. A date in the past is `0`; anything unparseable is `None`.
-#[must_use]
-pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<u64> {
-    let value = value.trim();
-    if let Ok(seconds) = value.parse::<f64>() {
-        return (seconds.is_finite() && seconds >= 0.0)
-            .then(|| (seconds * 1000.0).min(3.0e14) as u64);
-    }
-    let date = httpdate::parse_http_date(value).ok()?;
-    let wait = date.duration_since(now).unwrap_or(Duration::ZERO);
-    Some(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// What the `Retry-After` rule needs to know about the request so far.

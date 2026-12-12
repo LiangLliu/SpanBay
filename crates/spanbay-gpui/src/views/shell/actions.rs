@@ -433,3 +433,18 @@ impl AppShell {
         }
     }
 }
+
+impl AppShell {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn close_overlays(&mut self, cx: &mut Context<Self>) {
+        self.state.palette_open = false;
+        self.state.shortcuts_overlay_open = false;
+        self.state.active_utility = None;
+        self.new_workspace_input = None;
+        self.new_workspace_sub = None;
+        if self.workflow_modal.read(cx).is_open() {
+            self.workflow_modal.update(cx, |m, cx| m.close(cx));
+        }
+        cx.notify();
+    }
+}

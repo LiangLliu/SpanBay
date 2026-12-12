@@ -14,9 +14,8 @@ use spanbay_desktop::core::llm::{
     records::{LogFilter, ProviderKey, RequestLogEntry},
 };
 use spanbay_desktop::core::model::events::Sequenced;
-use spanbay_desktop::streams::channel_sink;
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{spawn_async_into, spawn_blocking_into, subscribe_stream_resilient};
 
 use super::{LeftSelection, ProviderTab, ProvidersView, bench, detail_config, sniff_sheet};
 
@@ -35,9 +34,12 @@ impl ProvidersView {
         if self.llm_stream_task.is_some() {
             return;
         }
-        let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
-            self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
+        self.llm_stream_task = Some(subscribe_stream_resilient(
+            cx,
+            "providers llm",
+            16,
+            |state, sink| llm_subscribe_impl(state, sink, None),
+            |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let relevant = batch.iter().any(|ev| {
                     matches!(
                         ev.event,
@@ -51,14 +53,20 @@ impl ProvidersView {
                     )
                 });
                 if relevant {
-                    if !this.rendered_since_live_refresh {
-                        this.live_dirty_while_hidden = true;
-                    } else {
-                        this.rendered_since_live_refresh = false;
-                        this.reload_all(cx);
-                    }
+                    this.on_live_change(cx);
                 }
-            }));
+            },
+            |this, cx| this.on_live_change(cx),
+        ));
+    }
+
+    /// Reloads now when visible, else marks the view stale for its next render.
+    fn on_live_change(&mut self, cx: &mut Context<Self>) {
+        if !self.rendered_since_live_refresh {
+            self.live_dirty_while_hidden = true;
+        } else {
+            self.rendered_since_live_refresh = false;
+            self.reload_all(cx);
         }
     }
 

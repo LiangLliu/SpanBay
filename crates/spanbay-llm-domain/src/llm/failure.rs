@@ -192,6 +192,24 @@ pub struct Failure {
     pub retried: bool,
 }
 
+/// A `Retry-After` value (delay seconds, fractions allowed, or an HTTP date) as milliseconds
+/// from `now_ms` (Unix ms). A date in the past is `0`; anything unparseable is `None`. Callers
+/// apply their own cap.
+///
+/// Dates are read as RFC 2822, which covers the IMF-fixdate servers send (RFC 9110 §5.6.7); the
+/// obsolete RFC 850 and asctime forms are not supported and read as `None` (no delay). chrono is
+/// already this crate's dependency.
+#[must_use]
+pub fn parse_retry_after(value: &str, now_ms: i64) -> Option<u64> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<f64>() {
+        return (seconds.is_finite() && seconds >= 0.0)
+            .then(|| (seconds * 1000.0).min(3.0e14) as u64);
+    }
+    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    u64::try_from(at.timestamp_millis().saturating_sub(now_ms).max(0)).ok()
+}
+
 impl Failure {
     /// Where failover goes next.
     #[must_use]
@@ -201,6 +219,13 @@ impl Failure {
             FailureScope::Model | FailureScope::Target | FailureScope::Local => Verdict::NextTarget,
             FailureScope::Request => Verdict::Return,
         }
+    }
+
+    /// Whether the rest of one request skips the key in every later group: a failure of the key
+    /// itself. A rate limit is about one model on the key, which may still serve another.
+    #[must_use]
+    pub fn rejects_key(&self) -> bool {
+        self.scope == FailureScope::Key && self.kind != FailureKind::RateLimit
     }
 
     /// How long the key rests: exhausted accounts by the header or the long rest (no 429

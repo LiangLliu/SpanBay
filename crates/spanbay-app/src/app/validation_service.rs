@@ -67,7 +67,7 @@ pub fn first_flow_issue_error(flow: &Flow, issues: Vec<ValidationIssue>) -> Resu
 
 /// Every issue of a mock server: blank id/name, port, latency, routes and their responses.
 #[must_use]
-pub fn validate_mock_server(server: &MockServer) -> Vec<ValidationIssue> {
+pub fn mock_server_issues(server: &MockServer) -> Vec<ValidationIssue> {
     let mut issues = Vec::new();
     if server.id.trim().is_empty() {
         issues.push(issue("id", "mock server id cannot be blank"));

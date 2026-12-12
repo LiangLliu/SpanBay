@@ -3,21 +3,22 @@
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::model::agent::AgentSessionPatch;
 use spanbay_desktop::core::model::settings::ToolApproval;
-use spanbay_desktop::state::SettingsSection;
+use spanbay_desktop::state::{SettingsSection, split_agent_message_display};
 
 use crate::ui::{
-    Disableable as _, Tone, alert_banner, btn_danger, btn_ghost, btn_primary, btn_secondary,
-    checkbox, h_row, modal_dialog, multiline_input, palette, text_input, to_hsla,
-    toned_modal_dialog, v_col,
+    DialogFocus, Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, checkbox, h_row, icon_xs, modal_dialog, multiline_input, palette,
+    text_input, to_hsla, toned_modal_dialog, user_message_context_chip, v_col,
 };
 
 use super::ChatView;
 use super::gates_extra::render_scope_modal;
 use super::media::render_image_viewer_modal;
+use super::thread::context_kind_icon;
 use super::types::{ChatHandoff, ChatModal};
 
 pub fn render_active_modal(
@@ -135,6 +136,7 @@ pub fn render_active_modal(
                 "chat-fa-modal",
                 crate::ui::tr(cx).chat().modals_enable_full_access_2(),
                 Some(Tone::Warning),
+                DialogFocus::Cancel,
                 460.0,
                 body,
                 footer,
@@ -180,6 +182,7 @@ pub fn render_active_modal(
                 "chat-del-running-modal",
                 crate::ui::tr(cx).chat().modals_delete_running_chat(),
                 Some(Tone::Danger),
+                DialogFocus::Cancel,
                 440.0,
                 body,
                 footer,
@@ -246,9 +249,65 @@ pub fn render_active_modal(
         ChatModal::ScopeApproval { appr, selected } => {
             render_scope_modal(&appr, selected, window, cx, on_close)
         }
-        ChatModal::EditMessage { message_id } => {
+        ChatModal::EditMessage {
+            message_id,
+            attachments,
+            submitting,
+        } => {
             let ch = crate::ui::tr(cx).chat();
             let has_changes = view.turn_has_active_changes(&message_id);
+            let mut chips = h_row().gap(px(4.0)).flex_wrap();
+            // Context chips stay with the edit (the core carries them over); shown, not editable.
+            if let Some(msg) = view.thread.messages.iter().find(|m| m.id == message_id) {
+                for mention in split_agent_message_display(msg).mentions {
+                    chips = chips.child(user_message_context_chip(
+                        context_kind_icon(&mention.kind),
+                        SharedString::from(mention.label),
+                        cx,
+                    ));
+                }
+            }
+            for att in attachments {
+                let aid = att.id.clone();
+                chips = chips.child(
+                    h_row()
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .bg(to_hsla(p.sunken))
+                        .child(icon_xs(UiIcon::FileText))
+                        .child(div().text_xs().text_color(to_hsla(p.ink)).child(att.name))
+                        .child(
+                            btn_icon(
+                                SharedString::from(format!("chat-ed-att-rm-{}", att.id)),
+                                UiIcon::Close,
+                            )
+                            .tooltip(ch.composer_remove_attachment())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(ChatModal::EditMessage { attachments, .. }) =
+                                        &mut this.active_modal
+                                    {
+                                        attachments.retain(|a| a.id != aid);
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        ),
+                );
+            }
+            // A refused edit keeps the dialog open; say why inside it.
+            let error = view
+                .status_msg
+                .as_ref()
+                .filter(|(tone, _)| *tone == Tone::Danger)
+                .map(|(_, msg)| {
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.bad))
+                        .child(msg.clone())
+                });
             let body = v_col()
                 .gap(px(6.0))
                 .child(
@@ -258,6 +317,8 @@ pub fn render_active_modal(
                         .child(ch.modals_edit_message_and_regenerate_from()),
                 )
                 .child(multiline_input(&view.modal_textarea))
+                .child(chips)
+                .children(error)
                 .into_any_element();
             let mid = message_id.clone();
             let mid_undo = message_id;
@@ -273,28 +334,37 @@ pub fn render_active_modal(
                 )
                 .child(if has_changes {
                     btn_secondary("chat-ed-ok", ch.modals_save_run())
+                        .disabled(submitting)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.confirm_edit_message_with_undo(mid.clone(), false, cx);
                         }))
                         .into_any_element()
                 } else {
                     btn_primary("chat-ed-ok", ch.modals_save_run())
+                        .disabled(submitting)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.confirm_edit_message_with_undo(mid.clone(), false, cx);
                         }))
                         .into_any_element()
                 })
                 .children(has_changes.then(|| {
-                    btn_primary("chat-ed-undo-ok", ch.graph_action_undo_retry()).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    btn_primary("chat-ed-undo-ok", ch.graph_action_undo_retry())
+                        .disabled(submitting)
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.confirm_edit_message_with_undo(mid_undo.clone(), true, cx);
-                        }),
-                    )
+                        }))
                 }))
                 .into_any_element();
-            modal_dialog(
+            // "Undo changes and retry" reverts files: start on Cancel then.
+            toned_modal_dialog(
                 "chat-edit-msg-modal",
                 ch.modals_edit_message(),
+                None,
+                if has_changes {
+                    DialogFocus::Cancel
+                } else {
+                    DialogFocus::Primary
+                },
                 520.0,
                 body,
                 footer,

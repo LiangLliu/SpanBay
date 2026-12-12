@@ -253,21 +253,23 @@ impl SniffProviderSheet {
                 this.saving = false;
                 match res {
                     Ok(saved) => {
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_sniff_sheet_actions_added_from_preset(&saved.name),
-                        ));
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             p.selection = super::LeftSelection::Provider(saved.id);
                             p.sniff_modal = None;
-                            p.status_msg = Some((
-                                Tone::Success,
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
                                 crate::ui::tr(cx)
                                     .providers()
                                     .prov_sniff_sheet_actions_added_provider(saved.name),
-                            ));
+                                cx,
+                            );
                             p.reload_all(cx);
                         });
                     }
@@ -326,21 +328,23 @@ impl SniffProviderSheet {
                 this.saving = false;
                 match res {
                     Ok(saved) => {
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_sniff_sheet_actions_added_unverified_provider(&saved.name),
-                        ));
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             p.selection = super::LeftSelection::Provider(saved.id);
                             p.sniff_modal = None;
-                            p.status_msg = Some((
-                                Tone::Success,
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
                                 crate::ui::tr(cx)
                                     .providers()
                                     .prov_sniff_sheet_actions_added_provider(saved.name),
-                            ));
+                                cx,
+                            );
                             p.reload_all(cx);
                         });
                     }
@@ -417,21 +421,23 @@ impl SniffProviderSheet {
                 this.saving = false;
                 match res {
                     Ok(saved) => {
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_sniff_sheet_actions_saved_provider(&saved.name),
-                        ));
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             p.selection = super::LeftSelection::Provider(saved.id);
                             p.sniff_modal = None;
-                            p.status_msg = Some((
-                                Tone::Success,
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
                                 crate::ui::tr(cx)
                                     .providers()
                                     .prov_sniff_sheet_actions_added_provider(saved.name),
-                            ));
+                                cx,
+                            );
                             p.reload_all(cx);
                         });
                     }
@@ -460,12 +466,13 @@ impl SniffProviderSheet {
                 this.saving = false;
                 match res {
                     Ok(k) => {
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_sniff_sheet_actions_added_key_to_existing_provider(k.name),
-                        ));
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             p.selection = super::LeftSelection::Provider(k.provider_id);
                             p.sniff_modal = None;

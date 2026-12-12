@@ -16,8 +16,8 @@ use crate::ui::{
 
 use super::modal::WorkflowMonitorModal;
 use super::status::{
-    board_status_meta, board_task_label, board_task_visual, format_elapsed_short, model_role_label,
-    node_function_label,
+    board_status_badge, board_task_label, board_task_visual, format_elapsed_short,
+    model_role_label, node_function_label,
 };
 
 pub fn render_board_header(
@@ -53,7 +53,6 @@ pub fn render_board_header(
     } else {
         view.session_title.as_str()
     };
-    let (word, tone) = board_status_meta(board.status, cx);
     let stage_no = board
         .stages
         .iter()
@@ -79,7 +78,7 @@ pub fn render_board_header(
                         .child(SharedString::from(board.title.clone())),
                 ),
         )
-        .child(badge(word, tone, cx))
+        .child(board_status_badge(board.status, cx))
         .child(badge(
             ch.board_progress(stage_no, board.stages.len(), modal.done, modal.total),
             Tone::Accent,

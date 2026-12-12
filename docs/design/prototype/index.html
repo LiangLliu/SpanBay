@@ -50,6 +50,15 @@
       <button data-set-platform="linux">Linux</button>
     </div>
 
+    <div class="proto-seg" role="group" aria-label="数据状态（Mock / 流程 / 历史 / 环境）" title="列表模块的读取状态（设计规范 §6）">
+      <button class="active" data-ls-set="ok">正常</button>
+      <button data-ls-set="loading">读取中</button>
+      <button data-ls-set="error">读取失败</button>
+      <button data-ls-set="empty">空</button>
+      <button data-ls-set="filtered">无匹配</button>
+      <button data-ls-set="stale">可能过期</button>
+    </div>
+
     <span class="proto-spacer"></span>
     <span class="proto-hint"><span class="kbd" data-kbd-id="app.palette">⌘K</span> 搜索 · <span class="kbd" data-kbd-id="app.command_palette">⇧⌘P</span> 命令 · <span class="kbd" data-kbd-id="app.shortcuts">⌘/</span> 快捷键 · <span class="kbd" data-kbd-id="app.sidebar">⌘B</span> 侧栏</span>
     <button class="btn btn-sm" data-action="open-shortcuts">快捷键速查 (<span data-kbd-id="app.shortcuts">⌘/</span>)</button>
@@ -192,7 +201,7 @@
             <div class="pane">
               <div class="pane-head">
                 <span class="pane-title">请求</span>
-                <button id="req-new-btn" class="btn btn-sm btn-primary" data-popover="req-new" title="新建请求、集合或文件夹 (⌘N)" data-kbd-title-id="edit.new" data-kbd-title-zh="新建请求、集合或文件夹" data-kbd-title-en="New Request, Collection or Folder">+ 新建 <span class="fs-2xs">▾</span></button>
+                <button id="req-new-btn" class="btn btn-sm" data-popover="req-new" title="新建请求、集合或文件夹 (⌘N)" data-kbd-title-id="edit.new" data-kbd-title-zh="新建请求、集合或文件夹" data-kbd-title-en="New Request, Collection or Folder">+ 新建 <span class="fs-2xs">▾</span></button>
               </div>
               <div class="pane-search">
                 <div class="input-box sunken">
@@ -205,8 +214,8 @@
                 <div class="tree-folder" data-toggle-folder="col-billing">
                   <span>▾ Billing API</span>
                   <span class="ml-auto row-center" style="gap:4px">
-                    <button class="btn-icon" style="width:20px;height:20px" title="运行集合" data-toast="已打开集合运行标签「Billing API」">▶</button>
-                    <button class="btn-icon" style="width:20px;height:20px" title="集合设置" data-toast="已打开集合设置「Billing API」">⚙</button>
+                    <button class="btn-icon" style="width:20px;height:20px" title="运行集合…" aria-label="运行集合…" data-toast="已打开集合运行标签「Billing API」"><i data-ico="play"></i></button>
+                    <button class="btn-icon" style="width:20px;height:20px" title="集合设置" aria-label="集合设置" data-toast="已打开集合设置「Billing API」"><i data-ico="settings"></i></button>
                   </span>
                 </div>
                 <div data-folder-body="col-billing">
@@ -222,7 +231,7 @@
                   <div class="tree-folder" style="padding-left:16px" data-toggle-folder="fold-refunds">▸ Refunds</div>
                   <div class="tree-folder" style="padding-left:16px" data-toggle-folder="fold-webhooks">▸ Webhooks</div>
                 </div>
-                <div class="list-group-head"><span>AI 调试请求</span></div>
+                <div class="list-group-head"><span>AI 请求</span></div>
                 <button class="tree-item" data-req-mode="ai" data-req-primary="ai"><span class="tree-m mono text-accent fw-600 fs-2xs">AI</span><span>Ping test (DeepSeek)</span></button>
               </div>
               <div class="pane-foot">
@@ -246,11 +255,12 @@
                 <b class="text-ink1 fs-xs">List invoices</b>
                 <span class="tag tag-ok" style="height:18px;font-size:10.5px">已保存</span>
                 <div class="ml-auto row-center" style="gap:8px">
-                  <div class="seg" title="在 HTTP 请求与 AI API 协议调试之间切换">
-                    <button class="active" data-req-mode="http" data-req-primary="http">HTTP</button>
-                    <button data-req-mode="ai" data-req-primary="ai">AI API</button>
+                  <div class="seg" role="radiogroup" aria-label="请求类型" title="请求类型：HTTP、GraphQL 或 AI 请求（同一处选择）">
+                    <button class="active" role="radio" data-req-mode="http" data-req-primary="http">HTTP</button>
+                    <button role="radio" data-req-mode="graphql" data-req-primary="graphql">GraphQL</button>
+                    <button role="radio" data-req-mode="ai" data-req-primary="ai">AI</button>
                   </div>
-                  <button id="req-vars-btn" class="btn btn-sm btn-ghost" data-popover="var-inspect" title="快速查看、搜索、行内编辑生效变量并补全未解析变量">变量 (5) <span class="tag tag-warn" style="height:16px;padding:0 5px;font-size:10px">1 未解析</span></button>
+                  <button id="req-vars-btn" class="btn btn-sm btn-ghost" data-popover="var-inspect" title="快速查看、搜索、行内编辑已解析变量并补全未解析变量">变量 (5) <span class="tag tag-warn" style="height:16px;padding:0 5px;font-size:10px">1 未解析</span></button>
                   <button class="btn btn-sm btn-ghost" data-modal="code-snippets" title="生成代码片段 / 复制为 cURL (⇧⌘C)" data-kbd-title-id="req.copy_curl" data-kbd-title-zh="复制为 cURL / 查看代码片段" data-kbd-title-en="Copy as cURL / Code Snippets">代码</button>
                   <button class="btn btn-sm" data-action="save-req" title="保存当前请求 (⌘S)" data-kbd-title-id="edit.save" data-kbd-title-zh="保存当前请求" data-kbd-title-en="Save Request">保存</button>
                 </div>
@@ -265,7 +275,7 @@
                   </div>
                   <button class="select-pill" data-popover="env-pick"><span id="req-env-dot" class="ec-dot ec-green"></span> <span id="req-env-label">Staging</span> <span class="text-faint">▾</span></button>
                   <button class="btn btn-primary" data-action="send-http" title="发送请求 (⌘↵)" data-kbd-title-id="run.primary" data-kbd-title-zh="发送请求" data-kbd-title-en="Send Request">发送</button>
-                  <button class="btn-icon" title="发送并保存到文件…" data-toast="已打开保存文件对话框（发送并流式写入完整响应）">⬇</button>
+                  <button class="btn-icon" title="发送并保存到文件…" aria-label="发送并保存到文件…" data-toast="已打开保存文件对话框（发送并流式写入完整响应）"><i data-ico="download"></i></button>
                 </div>
 
                 <div class="req-split">
@@ -319,8 +329,8 @@
                       <span class="resp-stat">大小 <b class="mono">4.2 KB</b></span>
                       <span class="resp-stat">HTTP/2</span>
                       <span id="req-resp-age" class="ml-auto text-faint">2 分钟前</span>
-                      <button class="btn btn-sm" data-nav-to="chat">询问智能体</button>
-                      <button class="btn-icon" data-toast="已复制响应体到剪贴板" title="复制响应">⧉</button>
+                      <button class="btn btn-sm" data-nav-to="chat">问智能体</button>
+                      <button class="btn-icon" data-toast="已复制响应体到剪贴板" title="复制响应" aria-label="复制响应"><i data-ico="copy"></i></button>
                     </div>
 
                     <div class="tabs-row" data-tab-group="req-resp">
@@ -385,7 +395,7 @@
                   </div>
                   <div class="seg"><button class="active" data-action="seg-pick">服务商</button><button data-action="seg-pick">自定义 URL</button></div>
                   <button class="btn" data-toast="已打开多模型对比（支持同时对比最多 12 个模型并预估费用）">多模型对比…</button>
-                  <button class="btn btn-primary" data-toast="已收到流式响应（首 token 延迟 228 ms，共 7 帧）">发送</button>
+                  <button class="btn btn-primary" data-action="send-ai" title="发送 AI 请求 (⌘↵)">发送</button>
                 </div>
 
                 <div class="req-split">
@@ -541,7 +551,8 @@
                 <span class="work-meta">延迟 0 ms · 128 次命中 · 已保存</span>
                 <div class="work-actions">
                   <button class="btn btn-sm" data-drawer="mock-try">试一下</button>
-                  <button class="btn btn-sm" data-toast="已停止 Mock 服务 Billing stub (:4010)">停止服务</button>
+                  <button class="btn btn-sm" data-toast="已停止 Mock 服务 Billing stub (:4010)"><i data-ico="stop"></i> 停止服务</button>
+                  <button class="btn-icon" title="删除服务" aria-label="删除服务" data-delete-undo="Mock 服务「Billing stub」" data-delete-confirm="delete-mock-running"><i data-ico="trash"></i></button>
                 </div>
               </div>
               <div class="tabs-row" data-tab-group="mock-main">
@@ -549,9 +560,9 @@
                 <button class="tab-btn" data-tab="data">数据桶 <span class="tab-cnt">2</span></button>
                 <button class="tab-btn" data-tab="headers">响应头 <span class="tab-cnt">1</span></button>
                 <button class="tab-btn" data-tab="callbacks">回调 <span class="tab-cnt">1</span></button>
-                <button class="tab-btn" data-tab="traffic">流量日志 <span class="tab-cnt">12</span></button>
-                <button class="tab-btn" data-tab="proxy">代理</button>
-                <button class="tab-btn" data-tab="settings">服务设置</button>
+                <button class="tab-btn" data-tab="traffic">流量 <span class="tab-cnt">12</span></button>
+                <button class="tab-btn" data-tab="proxy">转发</button>
+                <button class="tab-btn" data-tab="settings">服务</button>
               </div>
 
               <!-- Spacious 2-Column Route Editor (Interactive Rule Branches + Lower Match/Bucket Detail) -->
@@ -576,7 +587,7 @@
                     </button>
                     <button class="list-row selected" style="background:var(--bg-surface)" data-mock-branch="201">
                       <span class="tag tag-ok">201</span>
-                      <span class="flex-1 fs-xs">3 · 201 Created ★ 默认命中</span>
+                      <span class="flex-1 fs-xs">3 · 201 Created · 默认响应</span>
                     </button>
                   </div>
 
@@ -596,7 +607,7 @@
 
                 <div class="card-panel">
                   <div class="card-panel-head">
-                    <span id="mock-branch-title">返回内容（3 · 201 Created ★ 默认命中）</span>
+                    <span id="mock-branch-title">返回内容（3 · 201 Created · 默认响应）</span>
                     <span class="tag tag-ok">JSON 有效</span>
                   </div>
                   <div class="field-grid">
@@ -626,7 +637,7 @@
               <!-- Fixed Non-Overlapping Live Traffic Strip (Click any row for Hit Detail Drawer!) -->
               <div class="mock-traffic">
                 <div class="mock-traffic-head">
-                  <span class="status-mark"><span class="dot dot-live"></span><b class="text-ink1">实时流量</b></span>
+                  <span class="status-mark"><span class="dot dot-live"></span><b class="text-ink1">流量</b></span>
                   <span>启动后共 128 个请求（点击任意命中行查看请求与回调载荷）</span>
                   <button class="ml-auto text-accent" data-tab-jump="mock-main:traffic">打开完整日志</button>
                 </div>
@@ -712,7 +723,8 @@
                   <button class="btn btn-sm" data-modal="flow-vars">变量 (4)</button>
                   <button class="btn btn-sm" data-modal="flow-opts">选项</button>
                   <button class="btn btn-sm" data-toast="已保存流程拓扑与布局偏好">保存</button>
-                  <button id="flow-run-btn" class="btn btn-sm btn-primary" data-action="toggle-flow-run">▶ 运行流程</button>
+                  <button id="flow-run-btn" class="btn btn-sm btn-primary" data-action="toggle-flow-run"><i data-ico="play"></i> 运行流程</button>
+                  <button class="btn-icon" title="删除流程" aria-label="删除流程" data-delete-undo="流程「电商下单支付全链路」及其运行记录" data-delete-guard="flow"><i data-ico="trash"></i></button>
                 </div>
               </div>
 
@@ -820,8 +832,8 @@
                 <span class="work-title mono" style="font-size:13.5px">https://billing.staging.acme.dev/refunds</span>
                 <span class="tag tag-bad">◆ 202 · 断言失败</span>
                 <div class="work-actions">
-                  <button class="btn btn-sm" data-nav-to="chat">交给智能体排查</button>
-                  <button class="btn btn-sm btn-primary" data-nav-to="requests">在请求中重放</button>
+                  <button class="btn btn-sm" data-nav-to="chat">问智能体</button>
+                  <button class="btn btn-sm btn-primary" data-nav-to="requests" title="打开为请求草稿，不会发送">在请求中打开</button>
                 </div>
               </div>
               <div class="hist-origin-strip">
@@ -897,7 +909,7 @@
           <!-- ================================================================ -->
           <section class="module-view" data-module="environments">
             <div class="pane">
-              <div class="pane-head"><span class="pane-title">环境</span><button class="btn btn-sm btn-primary" data-modal="new-env">+ 新建</button></div>
+              <div class="pane-head"><span class="pane-title">环境</span><button class="btn btn-sm" data-modal="new-env">+ 新建</button></div>
               <div class="pane-body" style="padding-top:8px" data-select-list="env-pane">
                 <div class="list-group-head">
                   <span>应用全局</span>
@@ -946,7 +958,7 @@
                 <button class="list-row" data-env-tab="cookies"><span class="list-row-title">Cookie</span><span class="ml-auto tag" style="height:17px">6</span></button>
                 <button class="list-row" data-env-tab="certs"><span class="list-row-title">TLS 证书</span><span class="ml-auto tag" style="height:17px">1</span></button>
               </div>
-              <div class="pane-foot"><span>3 个环境</span><button class="btn-icon" data-toast="已刷新环境与全局上下文">↻</button></div>
+              <div class="pane-foot"><span>3 个环境</span><button class="btn-icon" title="刷新" aria-label="刷新环境" data-toast="已刷新环境与全局上下文"><i data-ico="refresh"></i></button></div>
             </div>
 
             <div class="work">
@@ -973,6 +985,7 @@
                     <button data-env-tab="protect">保护与网络</button>
                   </div>
                   <button id="env-save-btn" class="btn btn-sm btn-primary" data-action="save-env-draft">保存 (<span data-kbd-id="edit.save">⌘S</span>)</button>
+                  <button class="btn-icon" title="删除环境" aria-label="删除环境" data-delete-undo="环境「Staging」及其变量与机密"><i data-ico="trash"></i></button>
                 </div>
               </div>
 
@@ -1068,7 +1081,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
               <div class="pane-head">
                 <span class="pane-title" data-cs-i18n="pane.title">对话</span>
                 <button class="btn-icon" data-toast="显示/隐藏已归档对话" title="已归档对话">▤</button>
-                <button class="btn-icon" data-toast="打开最近删除回收站" title="最近删除">⌫</button>
+                <button class="btn-icon" data-toast="打开最近删除回收站" title="最近删除" aria-label="最近删除"><i data-ico="trash"></i></button>
                 <button class="btn btn-sm" data-cs="go" data-cs-go="welcome">+ 新建</button>
               </div>
               <div class="pane-search">
@@ -1114,9 +1127,9 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                     <button class="tag mono" data-popover="chat-ws" title="切换工作区、目录与环境">Billing · ~/me/SpanBay (main) ▾</button>
                   </div>
                   <div class="work-actions" style="gap:6px;position:relative">
-                    <button class="btn btn-sm mono cs-changes-pill" data-cs="toggle-review" title="打开/收起右侧代码改动审查面板 (⇧⌘D)" data-kbd-title-id="chat.toggle_review" data-kbd-title-zh="打开/收起右侧代码改动审查面板" data-kbd-title-en="Toggle Review Panel">±2 <span class="text-ok">+24</span> <span class="text-bad">−6</span></button>
+                    <button class="btn btn-sm mono cs-changes-pill" data-cs="toggle-review" title="打开/收起审查面板 (⇧⌘D)" data-kbd-title-id="chat.toggle_review" data-kbd-title-zh="打开/收起审查面板" data-kbd-title-en="Toggle Review Panel">±2 <span class="text-ok">+24</span> <span class="text-bad">−6</span></button>
                     <button id="chat-board-btn" class="btn btn-sm btn-ghost" data-modal="run-monitor" data-bd-board="0" title="看板 (⇧⌘A)" data-kbd-title-id="chat.workflow_modal" data-kbd-title-zh="打开本对话的运行看板" data-kbd-title-en="Open this chat's run board">看板</button>
-                    <button class="btn-icon" data-cs="toggle-head-more" title="更多操作与过程详略切换 (⌃O)" data-kbd-title-id="chat.cycle_density" data-kbd-title-zh="更多操作与过程详略切换" data-kbd-title-en="More & Cycle Transcript Density">⋯</button>
+                    <button class="btn-icon" data-cs="toggle-head-more" title="更多操作与过程详略切换 (⌃O)" data-kbd-title-id="chat.cycle_density" data-kbd-title-zh="更多操作与过程详略切换" data-kbd-title-en="More & Cycle Transcript Density" aria-label="更多操作"><i data-ico="ellipsis"></i></button>
                   </div>
                 </div>
               </div>
@@ -1156,14 +1169,14 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
               </div>
             </div>
 
-            <aside id="chat-review-panel" class="chat-review-panel" hidden aria-label="代码与请求改动审查"></aside>
+            <aside id="chat-review-panel" class="chat-review-panel" hidden aria-label="审查面板"></aside>
           </section>
 
           <!-- ================================================================ -->
           <!-- MODULE 6B: GLOBAL RUNS WORKBENCH (Cross-Workspace Agent Runs)    -->
           <!-- ================================================================ -->
           <section class="module-view" data-module="runs">
-            <!-- One card per chat that has a board, grouped 执行中 / 需处理与报错 / 已暂停 / 已完成; no history (js/board.js) -->
+            <!-- One card per chat that has a board, grouped 运行中 / 需要你与失败 / 已暂停 / 完成; no history (js/board.js) -->
             <div id="bd-runs-root" class="runs-work"></div>
           </section>
 
@@ -1194,7 +1207,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
             <div id="prov-relay-view" class="work">
               <div class="work-head">
                 <span class="work-title">relay.acme.dev</span>
-                <span class="tag tag-warn">▲ 2/34 模型测试失败</span>
+                <span class="tag tag-warn">▲ 2/34 个模型探测失败</span>
                 <span class="work-meta mono">https://relay.acme.dev · new-api 0.9.7</span>
                 <div class="work-actions">
                   <button class="btn btn-sm" data-modal="add-provider">重新扫描…</button>
@@ -1242,19 +1255,19 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                         <div class="input-box sm sunken" style="width:130px"><input placeholder="密钥别名" /></div>
                         <div class="input-box sm sunken flex-1"><input id="prov-new-key-inp" placeholder="输入密钥或插入 {{global.KEY}}" /></div>
                         <button class="btn btn-sm" data-popover="global-ref-pick" data-insert-target="prov-new-key-inp" data-insert-replace="1">🌐 全局变量</button>
-                        <button class="btn btn-sm btn-primary" data-toast="已保存 API 密钥至本地 0600 保险库">保存</button>
+                        <button class="btn btn-sm" data-toast="已保存 API 密钥至本地 0600 保险库">保存</button>
                       </div>
                     </div>
 
                     <div class="card-panel">
                       <div class="card-panel-head">
-                        <span>协议能力与端点探测矩阵（Capabilities &amp; Sniff Evidence）</span>
+                        <span>协议能力与端点探测</span>
                         <span class="tag tag-ok">支持 4 / 5 协议族</span>
                       </div>
                       <table class="kv-table">
                         <thead><tr><th>协议族</th><th>上游探测路径</th><th>状态证据</th><th>流式 / 工具</th><th>最近验证</th></tr></thead>
                         <tbody>
-                          <tr><td><b>OpenAI Chat</b></td><td class="mono">/v1/chat/completions</td><td><span class="tag tag-ok">● 200 OK</span></td><td>SSE · Tools</td><td class="text-muted">12 分钟前</td></tr>
+                          <tr><td><b>Chat Completions</b></td><td class="mono">/v1/chat/completions</td><td><span class="tag tag-ok">● 200 OK</span></td><td>SSE · Tools</td><td class="text-muted">12 分钟前</td></tr>
                           <tr><td><b>Anthropic Messages</b></td><td class="mono">/v1/messages</td><td><span class="tag tag-ok">● 200 OK</span></td><td>SSE · Tools</td><td class="text-muted">12 分钟前</td></tr>
                           <tr><td><b>Google Gemini</b></td><td class="mono">/v1beta/models/*</td><td><span class="tag tag-ok">● 200 OK</span></td><td>SSE</td><td class="text-muted">12 分钟前</td></tr>
                           <tr><td><b>Embeddings</b></td><td class="mono">/v1/embeddings</td><td><span class="tag tag-ok">● 200 OK</span></td><td>向量 1536 维</td><td class="text-muted">12 分钟前</td></tr>
@@ -1267,7 +1280,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                   <!-- Side Column (296px): BalanceCard + HealthCard + RecentCalls -->
                   <aside class="prov-side-col">
                     <div class="card-panel">
-                      <div class="card-panel-head"><span>账户余额</span><div class="row-center" style="gap:4px"><button class="select-pill" style="height:24px;padding:0 8px" data-toast="后台余额自动刷新：手动">手动 ▾</button><button class="btn btn-sm btn-ghost" data-toast="已刷新 relay.acme.dev 余额：$12.40 USD">刷新 ↻</button></div></div>
+                      <div class="card-panel-head"><span>账户余额</span><div class="row-center" style="gap:4px"><button class="select-pill" style="height:24px;padding:0 8px" data-toast="后台余额自动刷新：手动">手动 ▾</button><button class="btn btn-sm btn-ghost" data-toast="已刷新 relay.acme.dev 余额：$12.40 USD"><i data-ico="refresh"></i> 刷新余额</button></div></div>
                       <div class="kpi-val">$12.40 <span class="fs-xs text-muted" style="font-weight:500">USD</span></div>
                       <div class="prog-track" style="max-width:none;height:6px"><div class="prog-fill" style="width:25%"></div></div>
                       <div class="fs-2xs text-muted">总额度 $50.00 · 已用 $37.60 · 来源 <code>/api/status</code></div>
@@ -1314,11 +1327,11 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <span id="gw-head-auth-tag" class="tag tag-ok">令牌鉴权已开启</span>
                 <div class="work-actions">
                   <button id="gw-head-power-start" class="btn btn-sm btn-primary" hidden data-gw-start="1">启动网关</button>
-                  <button id="gw-head-create-btn" class="btn btn-sm btn-primary" data-tab-jump="gw-main:clients">+ 创建令牌</button>
+                  <button id="gw-head-create-btn" class="btn btn-sm" data-tab-jump="gw-main:clients">+ 创建令牌</button>
                   <button id="gw-head-restart-btn" class="btn btn-sm" data-toast="正在平滑重启本地网关 :4141…">重启</button>
                   <button id="gw-head-power-btn" class="btn btn-sm" data-gw-toggle-running="1">停止网关</button>
-                  <button id="gw-head-setup-btn" class="btn btn-sm" data-tab-jump="gw-main:setup">接入编码工具…</button>
-                  <button class="btn btn-sm btn-ghost" data-nav-to="usage">用量统计 ↗</button>
+                  <button id="gw-head-setup-btn" class="btn btn-sm" data-tab-jump="gw-main:setup">接入指南</button>
+                  <button class="btn btn-sm btn-ghost" data-nav-to="usage" title="打开用量与日志，来源筛选为本地网关">查看用量</button>
                 </div>
               </div>
               <div class="tabs-row" data-tab-group="gw-main">
@@ -1326,20 +1339,20 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <button class="tab-btn" data-tab="setup">接入指南</button>
                 <button class="tab-btn" data-tab="clients">客户端与令牌 <span id="gw-clients-cnt" class="tab-cnt">3</span></button>
                 <button class="tab-btn" data-tab="rules">备用路由 <span class="tab-cnt">4</span></button>
-                <button class="tab-btn" data-tab="traffic">流量日志 <span class="tab-cnt">412</span></button>
+                <button class="tab-btn" data-tab="traffic">网关调用 <span class="tab-cnt">412</span></button>
                 <button class="tab-btn" data-tab="access">访问控制</button>
               </div>
               <div id="gw-tab-body" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto">
                 <div class="gw-body">
                   <div class="kpi-grid">
                     <div class="kpi-card"><span class="kpi-label">今日网关转发</span><span class="kpi-val">412</span><span class="kpi-sub">12 次经备用链自动恢复</span></div>
-                    <div class="kpi-card"><span class="kpi-label">转发成功率</span><span class="kpi-val">91.0%</span><span class="kpi-sub"><button class="text-warn" data-tab-jump="gw-main:traffic">37 次失败（查看流量 →）</button></span></div>
+                    <div class="kpi-card"><span class="kpi-label">转发成功率</span><span class="kpi-val">91.0%</span><span class="kpi-sub"><button class="text-warn" data-tab-jump="gw-main:traffic">37 次失败（查看调用 →）</button></span></div>
                     <div class="kpi-card"><span class="kpi-label">直通 vs 协议转码</span><span class="kpi-val">318 / 94</span><span class="kpi-sub">同协议零损耗直通优先</span></div>
                     <div class="kpi-card"><span class="kpi-label">网关中位首 token 延迟</span><span class="kpi-val">412 ms</span><span class="kpi-sub">今日流式请求首 token 延迟中位数</span></div>
                   </div>
 
                   <div class="card-panel">
-                    <div class="card-panel-head"><span>协议入口地址（同协议直通或自动转码）</span><button class="text-accent" data-tab-jump="gw-main:traffic">查看流量 →</button></div>
+                    <div class="card-panel-head"><span>协议入口地址（同协议直通或自动转码）</span><button class="text-accent" data-tab-jump="gw-main:traffic">查看网关调用 →</button></div>
                     <table class="kv-table">
                       <thead><tr><th>协议族</th><th>Base URL</th><th>支持路径</th><th style="width:72px">操作</th></tr></thead>
                       <tbody>
@@ -1567,7 +1580,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
               <div id="set-nav-list" class="pane-body">
                 <div class="list-group-head" data-set-group="general"><span>通用</span></div>
                 <button class="list-row" data-set-page="general"><span class="list-row-title">通用</span></button>
-                <button class="list-row selected" data-set-page="appearance"><span class="list-row-title">外观</span><span class="tag ml-auto" style="height:18px">已更改 1</span></button>
+                <button class="list-row selected" data-set-page="appearance"><span class="list-row-title">外观</span><span class="tag ml-auto" style="height:18px" title="与默认值不同 1 项">非默认 1</span></button>
                 <button class="list-row" data-set-page="editor"><span class="list-row-title">代码与编辑器</span></button>
                 <button class="list-row" data-set-page="shortcuts"><span class="list-row-title">快捷键</span></button>
 
@@ -1602,8 +1615,8 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                 <span id="set-crumb-group" class="work-meta">通用 ›</span>
                 <span id="set-crumb-page" class="work-title">外观</span>
                 <div class="work-actions">
-                  <button class="btn btn-sm" id="set-changed-btn" data-toast="当前显示本页已更改的 1 项设置">已更改 1</button>
-                  <span class="status-mark"><span class="dot dot-ok"></span>已保存</span>
+                  <!-- Settings write on change, so there is no "saved" state; this counts values that differ from the defaults. -->
+                  <span class="work-meta" id="set-changed-btn">与默认值不同 1 项</span>
                   <button class="btn btn-sm btn-ghost" data-modal="restore-page">恢复本页默认值…</button>
                 </div>
               </div>
@@ -2062,7 +2075,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
         <button class="palette-item" data-cmd-kind="command" data-action="toggle-rail" data-close-cmd="1"><span class="tag">视图</span><span class="flex-1">折叠或展开侧边栏</span><span class="kbd" data-kbd-id="app.sidebar">⌘B</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="code-snippets" data-close-cmd="1"><span class="tag">代码</span><span class="flex-1">复制请求为 cURL / 查看代码片段…</span><span class="kbd" data-kbd-id="req.copy_curl">⇧⌘C</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="add-provider" data-close-cmd="1"><span class="tag tag-accent">向导</span><span class="flex-1">添加 AI 服务商（智能扫描）…</span></button>
-        <button id="cmd-setup-item" class="palette-item" data-cmd-kind="command" data-nav-to="gateway" data-tab-jump="gw-main:setup" data-close-cmd="1"><span class="tag">网关</span><span id="cmd-setup-title" class="flex-1">编程工具接入指南…</span></button>
+        <button id="cmd-setup-item" class="palette-item" data-cmd-kind="command" data-nav-to="gateway" data-tab-jump="gw-main:setup" data-close-cmd="1"><span class="tag">网关</span><span id="cmd-setup-title" class="flex-1">本地网关接入指南…</span></button>
         <button class="palette-item" data-cmd-kind="command" data-modal="import-export" data-close-cmd="1"><span class="tag">数据</span><span class="flex-1">导入 / 导出工作区（OpenAPI / Postman / cURL）…</span></button>
       </div>
       <div class="palette-foot">
@@ -2081,6 +2094,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <div id="dialog-root"></div>
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>
 
+  <script src="./js/icons.js"></script>
   <script src="./js/shortcuts.js"></script>
   <script src="./js/data-settings.js"></script>
   <script src="./js/data-subtabs.js"></script>
@@ -2095,5 +2109,7 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
   <script src="./js/data-chat-states.js"></script>
   <script src="./js/chat-triggers.js"></script>
   <script src="./js/chat-states.js"></script>
+  <script src="./js/load-states.js"></script>
+  <script src="./js/settings-fields.js"></script>
 </body>
 </html>

@@ -32,7 +32,6 @@ futures-util.workspace = true
 getrandom.workspace = true
 http.workspace = true
 http-body-util.workspace = true
-httpdate.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 if-addrs.workspace = true
@@ -51,6 +50,7 @@ spanbay-base = { path = "../spanbay-base", features = ["test-support"] }
 spanbay-llm-ops = { path = "../spanbay-llm-ops", features = ["test-support"] }
 spanbay-llm-domain = { path = "../spanbay-llm-domain", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
+httpdate.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

@@ -7,8 +7,9 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, h_row,
-    icon_xs, meta_pill, palette, segmented_toggle, setting_row, settings_section,
-    settings_section_padded, spinner_xs, text_input, text_input_mono, to_hsla, v_col,
+    icon_xs, meta_pill, palette, segmented_toggle, setting_row, setting_row_with_error,
+    settings_section, settings_section_padded, spinner_xs, text_input, text_input_mono, to_hsla,
+    v_col,
 };
 
 use super::SettingsView;
@@ -61,7 +62,7 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
     ));
 
     if view.proxy_mode == ProxyModeChoice::Custom {
-        proxy_rows = proxy_rows.child(setting_row(
+        proxy_rows = proxy_rows.child(setting_row_with_error(
             s.page_network_custom_proxy_url(),
             None,
             Some(SharedString::from(
@@ -79,6 +80,7 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                         .disabled(view.proxy_testing)
                         .on_click(cx.listener(|this, _, _, cx| this.test_proxy_connection(cx))),
                 ),
+            view.inputs.error_for(&view.inputs.proxy_url),
             cx,
         ));
     }

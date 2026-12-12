@@ -21,11 +21,10 @@ use spanbay_desktop::core::{
 };
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
-use spanbay_desktop::services::{FileFilter, HostDialog as _, RfdDialog, SaveFileSpec};
-use spanbay_desktop::streams::channel_sink;
+use spanbay_desktop::services::{FileFilter, SaveFileSpec};
 use spanbay_desktop::time::{format_local_datetime, local_tz_offset_minutes};
 
-use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{runtime, spawn_async_into, spawn_blocking_into, subscribe_stream_resilient};
 use crate::ui::{Tone, WindowExt as _};
 
 use super::call_drawer::{CallDetailHost, CallDetailSheet};
@@ -41,9 +40,12 @@ impl UsageView {
         if self.llm_stream_task.is_some() {
             return;
         }
-        let (sink, rx) = channel_sink::<Sequenced<LlmEvent>>();
-        if llm_subscribe_impl(runtime(cx).state(), sink, None).is_ok() {
-            self.llm_stream_task = Some(subscribe_stream_into(cx, rx, 24, |this, batch, cx| {
+        self.llm_stream_task = Some(subscribe_stream_resilient(
+            cx,
+            "usage llm",
+            24,
+            |state, sink| llm_subscribe_impl(state, sink, None),
+            |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let mut need_summary_refresh = false;
                 let mut incoming_logs = 0u64;
                 let mut from_config_change = false;
@@ -92,8 +94,16 @@ impl UsageView {
                     this.schedule_live_refresh(true, cx);
                 }
                 cx.notify();
-            }));
-        }
+            },
+            // Events may have been missed while the stream was closed: re-read everything.
+            |this, cx| {
+                if this.tasks.rendered_since_live_refresh {
+                    this.reload_all(cx);
+                } else {
+                    this.tasks.live_dirty_while_hidden = true;
+                }
+            },
+        ));
     }
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
@@ -372,12 +382,13 @@ impl UsageView {
                 this.active_modal = None;
                 match res {
                     Ok(rep) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             Tr(this.lang)
                                 .usage()
                                 .usage_actions_cleared_call_log_s(rep.rows),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
@@ -395,12 +406,13 @@ impl UsageView {
                 this.active_modal = None;
                 match res {
                     Ok(bytes) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             Tr(this.lang)
                                 .usage()
                                 .usage_actions_deleted_stored_captures_kb_freed(bytes / 1024),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
@@ -441,7 +453,7 @@ impl UsageView {
         });
     }
     pub fn export_csv(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = RfdDialog.save_file(&SaveFileSpec {
+        let spec = SaveFileSpec {
             title: None,
             file_name: Some("spanbay-usage.csv".to_owned()),
             filters: vec![FileFilter {
@@ -449,10 +461,11 @@ impl UsageView {
                 extensions: vec!["csv".to_owned()],
             }],
             starting_dir: None,
-        }) else {
-            return;
         };
+        crate::ui::prompt_save_file(cx, spec, |this, path, cx| this.export_csv_to(path, cx));
+    }
 
+    fn export_csv_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let filter = self.active_log_filter(cx);
         let path_for_msg = path.clone();
         self.track_blocking(
@@ -507,12 +520,9 @@ impl UsageView {
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .usage()
-                                .usage_actions_exported_csv_to(path_for_msg.display()),
-                        ));
+                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, Tr(this.lang)
+                            .usage()
+                            .usage_actions_exported_csv_to(path_for_msg.display()), cx);
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }

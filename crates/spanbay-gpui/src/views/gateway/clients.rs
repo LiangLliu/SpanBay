@@ -58,11 +58,16 @@ pub fn render_clients_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> 
         let copy_btn = btn_primary("gw-copy-new-tok", pr.prov_gateway_clients_copy_token())
             .icon(icon_xs(UiIcon::Copy))
             .on_click(cx.listener(move |this, _, _, cx| {
-                let _ = clipboard::set_text(&copy_tok);
-                let msg = crate::ui::tr(cx)
-                    .providers()
-                    .prov_gateway_clients_token_copied();
-                this.status_msg = Some((Tone::Success, msg.into()));
+                this.status_msg = Some(match clipboard::set_text(&copy_tok) {
+                    Ok(()) => (
+                        Tone::Success,
+                        crate::ui::tr(cx)
+                            .providers()
+                            .prov_gateway_clients_token_copied()
+                            .into(),
+                    ),
+                    Err(e) => (Tone::Danger, e.message().to_owned()),
+                });
                 cx.notify();
             }));
         let gw_port = view

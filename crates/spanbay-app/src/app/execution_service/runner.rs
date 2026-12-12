@@ -144,6 +144,11 @@ pub async fn run_collection_impl(
     let mut stopped = false;
     let mut live = events.is_active();
     let mut steps = 0_usize;
+    // A context that cannot be (re)loaded ends the run where it is: what ran keeps its row and
+    // the run its summary, like a cancel.
+    // (request index, iteration, data row, data preview, error)
+    type Aborted = (usize, u32, Option<u32>, Vec<(String, String)>, AppError);
+    let mut aborted: Option<Aborted> = None;
 
     'iterations: for iteration in 0..iterations {
         let data_row = (!data.is_empty()).then(|| iteration as usize % data.len());
@@ -152,21 +157,29 @@ pub async fn run_collection_impl(
         let preview = data_preview(&row);
         // Loaded once per iteration (script-local variables start empty): a step carries the
         // context forward and only refreshes what the finished step can have changed.
-        let mut context = execution_context_blocking(
+        let mut context = match execution_context_blocking(
             state,
             &workspace_id,
             &collection.id,
             input.environment_id.as_deref(),
         )
-        .await?;
+        .await
+        {
+            Ok(context) => context,
+            Err(error) => {
+                aborted = Some((0, iteration, data_row, preview, error));
+                break 'iterations;
+            }
+        };
         let mut refresh: Option<(bool, bool)> = None;
         let mut index = 0_usize;
 
         loop {
-            if index >= requests.len() || steps >= MAX_RUNNER_STEPS {
-                if steps >= MAX_RUNNER_STEPS {
-                    stopped = true;
-                }
+            if steps >= MAX_RUNNER_STEPS {
+                stopped = true;
+                break 'iterations;
+            }
+            if index >= requests.len() {
                 break;
             }
 
@@ -182,8 +195,13 @@ pub async fn run_collection_impl(
                 }
             }
 
-            if let Some((cookies, variables)) = refresh.take() {
-                refresh_run_context(state, &workspace_id, &mut context, cookies, variables).await?;
+            if let Some((cookies, variables)) = refresh.take()
+                && let Err(error) =
+                    refresh_run_context(state, &workspace_id, &mut context, cookies, variables)
+                        .await
+            {
+                aborted = Some((index, iteration, data_row, preview, error));
+                break 'iterations;
             }
             let request = requests[index].clone();
             // Script-local variables (`pm.variables`) live for one iteration: the context is
@@ -273,27 +291,11 @@ pub async fn run_collection_impl(
                 }
                 Err(error) => (
                     RunnerItem {
-                        request_id: request.id.as_str().to_owned(),
-                        request_name: request.name.clone(),
-                        method: request.method,
                         url: unsent_request_url(&context, &request),
                         history_entry_id: failure_history_id
                             .into_inner()
                             .unwrap_or_else(std::sync::PoisonError::into_inner),
-                        iteration,
-                        data_row,
-                        data_preview: preview.clone(),
-                        status_code: None,
-                        status_text: "Failed".into(),
-                        elapsed_ms: 0,
-                        attempt_count: 1,
-                        passed: false,
-                        error: Some(error.message().to_owned()),
-                        assertion_results: Vec::new(),
-                        script_tests: Vec::new(),
-                        console: Vec::new(),
-                        script_error: None,
-                        ai: None,
+                        ..unsent_item(&request, iteration, data_row, preview.clone(), &error)
                     },
                     None,
                     false,
@@ -328,6 +330,25 @@ pub async fn run_collection_impl(
                 None => index += 1,
             }
         }
+    }
+
+    if let Some((index, iteration, data_row, preview, error)) = aborted {
+        // Nothing ran yet: no history row to keep, the caller gets the error.
+        if items.is_empty() {
+            return Err(error);
+        }
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
+            "runner.context",
+            &format!("collection run {run_id} stopped: {error}"),
+        );
+        let item = unsent_item(&requests[index], iteration, data_row, preview, &error);
+        if live {
+            // The run ends here: whether the consumer is still there changes nothing.
+            let _ = events.emit(RunnerEvent::ItemCompleted { item: item.clone() });
+        }
+        items.push(item);
+        stopped = true;
     }
 
     let passed = items.iter().filter(|item| item.passed).count();
@@ -390,6 +411,38 @@ pub async fn run_collection_impl(
         );
     }
     Ok(result)
+}
+
+/// The failed row of `request` when it ended with `error` before anything was sent; its URL is
+/// the template.
+fn unsent_item(
+    request: &Request,
+    iteration: u32,
+    data_row: Option<u32>,
+    data_preview: Vec<(String, String)>,
+    error: &AppError,
+) -> RunnerItem {
+    RunnerItem {
+        request_id: request.id.as_str().to_owned(),
+        request_name: request.name.clone(),
+        method: request.method,
+        url: request.url.clone(),
+        history_entry_id: None,
+        iteration,
+        data_row,
+        data_preview,
+        status_code: None,
+        status_text: "Failed".into(),
+        elapsed_ms: 0,
+        attempt_count: 1,
+        passed: false,
+        error: Some(error.message().to_owned()),
+        assertion_results: Vec::new(),
+        script_tests: Vec::new(),
+        console: Vec::new(),
+        script_error: None,
+        ai: None,
+    }
 }
 
 /// The requests a run covers: `requests` (the collection's, in author order) narrowed to

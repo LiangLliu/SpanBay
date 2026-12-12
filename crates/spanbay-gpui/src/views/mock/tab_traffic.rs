@@ -17,6 +17,7 @@ use crate::ui::{
 };
 
 use super::state::{MockView, TrafficFilter};
+use crate::views::load_state::{load_error_panel, stale_banner};
 
 pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyElement {
     let p = palette(cx);
@@ -132,7 +133,22 @@ pub fn render_traffic_tab(view: &MockView, cx: &mut Context<MockView>) -> AnyEle
     const TRAFFIC_PAGE_SIZE: usize = 50;
     let (page_rows, clamped_page, _) = page_slice(&filtered, view.traffic_page, TRAFFIC_PAGE_SIZE);
     let mut rows_col = v_col().w_full().p(px(8.0)).gap(px(4.0));
-    if filtered.is_empty() {
+    if let Some(err) = view.logs_error.as_deref() {
+        let retry = cx.listener(|this, _, _, cx| {
+            if let Some(id) = this.selected_id.clone() {
+                this.attach_live_server(&id, cx);
+            }
+        });
+        rows_col = rows_col.child(if view.logs.is_empty() {
+            let title = Tr(view.lang).mock().tab_traffic_load_failed();
+            load_error_panel("mock-logs-error", title, err, retry, cx)
+        } else {
+            stale_banner("mock-logs-stale", err, retry, cx)
+        });
+    }
+    if filtered.is_empty() && view.logs_error.is_some() && view.logs.is_empty() {
+        // The error placeholder above replaces the empty traffic text.
+    } else if filtered.is_empty() {
         rows_col = rows_col.child(empty_inline(
             if running {
                 Tr(view.lang)

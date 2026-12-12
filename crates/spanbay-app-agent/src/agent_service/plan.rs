@@ -10,15 +10,17 @@
 //! carries the plan out with the user's localised text. Plan is stored on the chat
 //! (`agent_sessions.plan_mode`) and survives a relaunch; a sub-agent never inherits it.
 
-use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
+use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted, ContextRef};
 use spanbay_agent::agent::gate::{GateAnswer, GateKind, GatePayload, PlanDecision};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
+use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_model::agent::board::BoardDraft;
-use spanbay_model::agent::{AgentSessionPatch, HumanGateBody};
+use spanbay_model::agent::{AgentRunStatus, AgentSessionPatch, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
+use super::board_controls::agent_board_pause_impl;
 use super::board_scheduler::replace_and_start;
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
@@ -48,8 +50,8 @@ pub async fn agent_plan_set_impl(
 /// Approves the plan: answers the run's `Plan` gate when one is open and waits for that run to
 /// end, leaves Plan, applies `mode` (none: the mode the chat had, Full access returning as
 /// Approve reads) and starts the run that carries the plan out with `text` (the localised
-/// approval and the plan as edited; [`PLAN_APPROVED_TEXT`] when empty). A start that fails puts
-/// the chat back in Plan with its mode.
+/// approval and the plan as edited; [`PLAN_APPROVED_TEXT`] when empty) plus the composer's
+/// `skills` and `contexts`. A start that fails puts the chat back in Plan with its mode.
 ///
 /// # Errors
 /// [`AppError::Conflict`] when the chat is not in Plan, or a run is still writing the plan; the
@@ -59,6 +61,8 @@ pub async fn agent_plan_approve_impl(
     session_id: &str,
     text: Option<String>,
     mode: Option<ToolApproval>,
+    skills: Vec<String>,
+    contexts: Vec<ContextRef>,
 ) -> Result<AgentRunStarted, AppError> {
     let id = session_id.to_owned();
     // Refused before the waiting plan run is answered and ended.
@@ -93,6 +97,7 @@ pub async fn agent_plan_approve_impl(
             {
                 approved_board = board;
             }
+            // Before the answer: the plan run's end must not start the queue in our place.
             run.hand_over();
             let answer = GateAnswer::Plan {
                 decision: PlanDecision::Approve,
@@ -100,43 +105,82 @@ pub async fn agent_plan_approve_impl(
                 text: text.clone(),
             };
             if !state.agent.gates.deliver(&run.run_id, &gate_id, answer) {
+                run.take_back();
+                // The run may have completed meanwhile without starting its queue; a failed or
+                // stopped run never starts it (as `finish`).
+                if run.status() == AgentRunStatus::Completed {
+                    dispatch_next(state, session_id).await;
+                }
                 return Err(AppError::conflict("the plan no longer waits for approval"));
             }
             run.ended().await;
         }
         None => {}
     }
-    if next != previous {
-        set_mode(state, session_id, next).await?;
-    }
-    store_plan(state, session_id, false).await?;
-    let launch_text = match approved_board {
-        None => text,
-        Some(draft) => {
-            replace_and_start(state, session_id, draft).await?;
-            format!("{text}\n\n{BOARD_STARTED_TEXT}")
-        }
-    };
-    let started = agent_run_start_impl(
-        state,
-        AgentRunInput {
-            session_id: session_id.to_owned(),
-            text: launch_text,
-            // The run that carries the plan out keeps the composer's board switch.
-            board_mode: state.agent.board_mode(session_id),
-            ..AgentRunInput::default()
-        },
-    )
-    .await;
-    if started.is_err() {
-        // The chat is back in Plan with the mode it had; the queue the plan held goes on.
-        let _ = store_plan(state, session_id, true).await;
+    let mut board_started = false;
+    let started = async {
         if next != previous {
-            let _ = set_mode(state, session_id, previous).await;
+            set_mode(state, session_id, next).await?;
         }
-        dispatch_next(state, session_id).await;
+        store_plan(state, session_id, false).await?;
+        let launch_text = match approved_board {
+            None => text,
+            Some(draft) => {
+                replace_and_start(state, session_id, draft).await?;
+                board_started = true;
+                format!("{text}\n\n{BOARD_STARTED_TEXT}")
+            }
+        };
+        agent_run_start_impl(
+            state,
+            AgentRunInput {
+                session_id: session_id.to_owned(),
+                text: launch_text,
+                skills,
+                contexts,
+                // The run that carries the plan out keeps the composer's board switch.
+                board_mode: state.agent.board_mode(session_id),
+                ..AgentRunInput::default()
+            },
+        )
+        .await
+    }
+    .await;
+    if let Err(error) = &started {
+        let mode = (next != previous).then_some(previous);
+        restore(state, session_id, mode, board_started, error).await;
     }
     started
+}
+
+/// Puts a chat whose approved plan could not be carried out back in Plan with the mode it had,
+/// pauses the board the plan started (it waits for Resume) and lets the queue the plan held go on.
+async fn restore(
+    state: &AppState,
+    session_id: &str,
+    mode: Option<ToolApproval>,
+    board_started: bool,
+    error: &AppError,
+) {
+    let note = |what: &str, failure: &AppError| {
+        log_line(
+            LogLevel::Error,
+            "agent.plan",
+            &format!("approved plan of {session_id} did not start ({error}); {what}: {failure}"),
+        );
+    };
+    if board_started && let Err(failure) = agent_board_pause_impl(state, session_id).await {
+        note("could not pause its board", &failure);
+    }
+    if let Err(failure) = store_plan(state, session_id, true).await {
+        note("could not return to Plan", &failure);
+    }
+    if let Some(mode) = mode
+        && let Err(failure) = set_mode(state, session_id, mode).await
+    {
+        note("could not restore the mode", &failure);
+    }
+    dispatch_next(state, session_id).await;
 }
 
 async fn store_plan(state: &AppState, session_id: &str, on: bool) -> Result<(), AppError> {

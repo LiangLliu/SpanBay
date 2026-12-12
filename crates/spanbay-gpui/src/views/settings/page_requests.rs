@@ -7,7 +7,7 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Tone, UiIcon, alert_banner, btn_ghost, icon_xs, number_field, number_field_disabled,
-    select_dropdown, setting_row, settings_section, toggle_switch, v_col,
+    select_dropdown, setting_row, setting_row_with_error, settings_section, toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -38,16 +38,17 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
 
     let transport_rows = v_col()
         .w_full()
-        .child(setting_row(
+        .child(setting_row_with_error(
             s.page_requests_default_timeout(),
             None,
             Some(SharedString::from(
                 s.page_requests_inherited_by_new_requests_1(),
             )),
             number_field(&view.inputs.req_timeout_ms, Some("ms"), 128.0, cx),
+            view.inputs.error_for(&view.inputs.req_timeout_ms),
             cx,
         ))
-        .child(setting_row(
+        .child(setting_row_with_error(
             s.page_requests_transport_retries(),
             None,
             Some(SharedString::from(
@@ -59,6 +60,7 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                 128.0,
                 cx,
             ),
+            view.inputs.error_for(&view.inputs.req_retry_count),
             cx,
         ))
         .child(setting_row(
@@ -110,7 +112,7 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
             )),
             cx,
         ))
-        .child(setting_row(
+        .child(setting_row_with_error(
             s.page_requests_max_redirect_hops(),
             (!net.follow_redirects)
                 .then(|| SharedString::from(s.page_general_muted_by_setting_above())),
@@ -124,6 +126,7 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
                 !net.follow_redirects,
                 cx,
             ),
+            view.inputs.error_for(&view.inputs.req_max_redirects),
             cx,
         ))
         .child(setting_row(
@@ -143,13 +146,14 @@ pub fn render_requests(view: &SettingsView, cx: &mut Context<SettingsView>) -> g
             )),
             cx,
         ))
-        .child(setting_row(
+        .child(setting_row_with_error(
             s.page_requests_response_body_cap(),
             None,
             Some(SharedString::from(
                 s.page_requests_maximum_bytes_buffered_for_a(),
             )),
             number_field(&view.inputs.resp_body_cap_mib, Some("MiB"), 128.0, cx),
+            view.inputs.error_for(&view.inputs.resp_body_cap_mib),
             cx,
         ));
 

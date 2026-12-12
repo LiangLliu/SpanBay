@@ -144,7 +144,7 @@ pub fn render_workspace_popover(
                         pop_cx,
                         move |_, window, cx| {
                             shell_ref.update(cx, |s, cx| {
-                                s.switch_workspace(ws_id.clone(), cx);
+                                s.request_switch_workspace(ws_id.clone(), None, window, cx);
                             });
                             pop_handle.update(cx, |st, cx| st.dismiss(window, cx));
                         },

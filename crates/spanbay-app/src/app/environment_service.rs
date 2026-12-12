@@ -505,8 +505,7 @@ pub fn environment_duplicate_impl(
 }
 
 /// Deletes a workspace's environment and its secrets, holding the removed environment in
-/// memory so [`environment_restore_impl`] can undo it until the toast is dismissed
-/// ([`environment_undo_commit_impl`]) plus 1 s, and at most 60 s. An unknown id, or one owned by
+/// memory so [`environment_restore_impl`] can undo it for 60 s. An unknown id, or one owned by
 /// another workspace, is `NotFound` and leaves every row untouched.
 pub fn environment_delete_impl(
     state: &AppState,

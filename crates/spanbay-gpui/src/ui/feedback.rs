@@ -5,6 +5,8 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 
+use spanbay_desktop::state::ToastKind;
+
 use super::icons::{UiIcon, icon};
 use super::primitives::{Tone, btn_icon, h_row, v_col};
 use super::theme::{palette, to_hsla};
@@ -203,4 +205,48 @@ pub fn dismissible_banner(
         ),
         cx,
     )
+}
+
+/// App-wide queue of toasts raised by module views; the shell drains it via `observe_global`.
+#[derive(Default)]
+pub struct ToastQueue(std::cell::RefCell<Vec<(ToastKind, String)>>);
+
+impl gpui_kit::Global for ToastQueue {}
+
+/// Raises a shell toast from any view (success auto-dismisses, errors stay until dismissed).
+pub fn push_toast(kind: ToastKind, title: impl Into<String>, cx: &mut App) {
+    cx.default_global::<ToastQueue>()
+        .0
+        .borrow_mut()
+        .push((kind, title.into()));
+}
+
+/// Takes every queued toast without notifying global observers again.
+#[must_use]
+pub fn take_toasts(cx: &App) -> Vec<(ToastKind, String)> {
+    cx.try_global::<ToastQueue>()
+        .map(|q| std::mem::take(&mut *q.0.borrow_mut()))
+        .unwrap_or_default()
+}
+
+/// Copies `text` to the system clipboard and reports the outcome as a toast (design §6: success
+/// only once the write really completed). Returns whether the write succeeded.
+pub fn copy_with_feedback(text: &str, success: impl Into<String>, cx: &mut App) -> bool {
+    let ok = copy_text(text, cx);
+    if ok {
+        push_toast(ToastKind::Success, success, cx);
+    }
+    ok
+}
+
+/// Copies `text`, toasting only a failure; for controls that show success inline (check mark).
+pub fn copy_text(text: &str, cx: &mut App) -> bool {
+    match spanbay_desktop::services::clipboard::set_text(text) {
+        Ok(()) => true,
+        Err(err) => {
+            let msg = super::i18n::tr(cx).common().copy_failed(err.message());
+            push_toast(ToastKind::Error, msg, cx);
+            false
+        }
+    }
 }

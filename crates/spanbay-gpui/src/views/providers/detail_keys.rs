@@ -6,7 +6,6 @@ use spanbay_desktop::core::llm::{
     providers::Provider,
     records::{KeyRunState, ProviderKey},
 };
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary,
@@ -515,12 +514,9 @@ pub fn render_keys_card(
                         .child(
                             btn_ghost(("key-copy-sec", i), crate::ui::tr(cx).common().copy())
                                 .icon(icon_xs(UiIcon::Copy))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = clipboard::set_text(&copy_s);
-                                    this.status_msg = Some((
-                                        Tone::Success,
-                                        crate::ui::tr(cx).providers().prov_key_copied().into(),
-                                    ));
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    let msg = crate::ui::tr(cx).providers().prov_key_copied();
+                                    crate::ui::copy_with_feedback(&copy_s, msg, cx);
                                     cx.notify();
                                 })),
                         ),

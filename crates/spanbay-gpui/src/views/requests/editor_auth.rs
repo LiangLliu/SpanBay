@@ -1,7 +1,7 @@
 //! Request Auth editor: all 8 schemes, Inheritance preview, and OAuth 2.0 Token Card.
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::request_model_service::AuthSource;
+use spanbay_desktop::core::app::AuthSource;
 use spanbay_desktop::core::model::{ApiKeyLocation, AuthConfig, OAuth2ClientAuth, OAuth2GrantType};
 
 use crate::ui::{
@@ -180,8 +180,12 @@ pub fn render_auth_tab(
                     None,
                     tab_bar_segmented("apikey-loc-seg")
                         .selected_index(loc_idx)
-                        .child(tab_item("Header"))
-                        .child(tab_item("Query"))
+                        .child(tab_item(
+                            crate::ui::tr(cx).requests().editor_auth_loc_header(),
+                        ))
+                        .child(tab_item(
+                            crate::ui::tr(cx).requests().editor_auth_loc_query(),
+                        ))
                         .on_click(move |idx, _, cx| {
                             ent_l.update(cx, |this, cx| {
                                 if let Some(t) = this.active_req_mut()
@@ -221,9 +225,19 @@ pub fn render_auth_tab(
                     None,
                     tab_bar_segmented("oauth-grant-seg")
                         .selected_index(g_idx)
-                        .child(tab_item("Client Credentials"))
-                        .child(tab_item("Password"))
-                        .child(tab_item("Auth Code PKCE"))
+                        .child(tab_item(
+                            crate::ui::tr(cx)
+                                .requests()
+                                .editor_auth_grant_client_credentials(),
+                        ))
+                        .child(tab_item(
+                            crate::ui::tr(cx).requests().editor_auth_grant_password(),
+                        ))
+                        .child(tab_item(
+                            crate::ui::tr(cx)
+                                .requests()
+                                .editor_auth_grant_auth_code_pkce(),
+                        ))
                         .on_click(move |idx, _, cx| {
                             ent_g.update(cx, |this, cx| {
                                 if let Some(t) = this.active_req_mut()
@@ -288,8 +302,12 @@ pub fn render_auth_tab(
                     None,
                     tab_bar_segmented("oauth-ca-seg")
                         .selected_index(ca_idx)
-                        .child(tab_item("Body"))
-                        .child(tab_item("Basic Header"))
+                        .child(tab_item(
+                            crate::ui::tr(cx).requests().editor_auth_client_auth_body(),
+                        ))
+                        .child(tab_item(
+                            crate::ui::tr(cx).requests().editor_auth_client_auth_basic(),
+                        ))
                         .on_click(move |idx, _, cx| {
                             ent_ca.update(cx, |this, cx| {
                                 if let Some(t) = this.active_req_mut()

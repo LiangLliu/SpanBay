@@ -24,7 +24,7 @@ use spanbay_desktop::core::model::HttpMethod;
 use super::icons::{UiIcon, icon_sized, icon_xs};
 use super::menus::method_color;
 use super::primitives::{h_row, ime_escape_guarded, v_col};
-use super::theme::{mono_font_family, palette, to_hsla};
+use super::theme::{mono_font_family, palette, to_hsla, ui_px};
 use super::widgets::{StatusShape, status_indicator};
 
 /// Maximum viewport height of the trigger candidate list (8 visible 32px rows + headers).
@@ -241,7 +241,7 @@ pub fn inline_chip_element(
         .bg(bg)
         .border_color(border)
         .text_color(fg)
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .font_family(mono_font_family(cx));
 
     if kind == ChipVisualKind::Skill {
@@ -252,7 +252,7 @@ pub fn inline_chip_element(
         chip = chip.child(
             div()
                 .flex_shrink_0()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(method_color(method, cx))
                 .child(method.as_str()),
@@ -302,14 +302,14 @@ pub fn trigger_group_header(label: SharedString, count: usize, cx: &App) -> Div 
         .flex_shrink_0()
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(to_hsla(p.faint))
                 .child(label),
         )
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .font_weight(FontWeight::MEDIUM)
                 .font_family(mono_font_family(cx))
                 .text_color(to_hsla(p.faint))
@@ -333,7 +333,7 @@ pub fn trigger_loading_bar(label: SharedString, cx: &App) -> Div {
         .child(status_indicator(StatusShape::Run, cx))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .text_color(to_hsla(p.muted))
                 .truncate()
                 .child(label),
@@ -356,7 +356,7 @@ pub fn trigger_folder_crumb_bar(crumb: SharedString, hint: SharedString, cx: &Ap
         .border_color(to_hsla(p.line.composite_over(p.pane)))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .font_family(mono_font_family(cx))
                 .text_color(to_hsla(p.ink))
                 .truncate()
@@ -365,7 +365,7 @@ pub fn trigger_folder_crumb_bar(crumb: SharedString, hint: SharedString, cx: &Ap
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.faint))
                 .child(hint),
         )
@@ -407,7 +407,7 @@ pub fn trigger_category_crumb_bar(
                         .py(px(2.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(ui_px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(to_hsla(p.accent_ink))
                         .hover(move |s| s.bg(hover_bg))
@@ -417,7 +417,7 @@ pub fn trigger_category_crumb_bar(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
                         .truncate()
@@ -427,7 +427,7 @@ pub fn trigger_category_crumb_bar(
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.faint))
                 .child(hint),
         )
@@ -446,7 +446,7 @@ pub fn user_message_context_chip(glyph: UiIcon, label: SharedString, cx: &App) -
         .bg(to_hsla(p.pane))
         .border_1()
         .border_color(to_hsla(p.line_strong.composite_over(p.pane)))
-        .text_size(px(11.0))
+        .text_size(ui_px(11.0))
         .font_family(mono_font_family(cx))
         .text_color(to_hsla(p.ink_2))
         .child(
@@ -517,7 +517,7 @@ pub fn trigger_no_dir_banner(
                 .border_color(to_hsla(p.line_control.composite_over(p.surface)))
                 .flex()
                 .items_center()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(to_hsla(p.ink))
                 .hover(move |s| s.bg(btn_hover))
@@ -620,7 +620,7 @@ pub fn trigger_popup_row(
         name_col = name_col.child(
             div()
                 .flex_shrink_0()
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .font_family(mono_font_family(cx))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(method_color(method, cx))
@@ -649,7 +649,7 @@ pub fn trigger_popup_row(
     let mut sec_col = div()
         .flex_1()
         .min_w_0()
-        .text_size(px(11.5))
+        .text_size(ui_px(11.5))
         .text_color(to_hsla(p.faint))
         .truncate();
     if props.secondary_mono {
@@ -669,7 +669,7 @@ pub fn trigger_popup_row(
             .border_color(badge_border)
             .flex()
             .items_center()
-            .text_size(px(10.5))
+            .text_size(ui_px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(to_hsla(p.muted))
             .child(props.badge),
@@ -697,7 +697,7 @@ pub fn trigger_empty_state(title: SharedString, subtitle: SharedString, cx: &App
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.faint))
                 .child(subtitle),
         )
@@ -768,7 +768,7 @@ pub fn trigger_popup_frame(
             div()
                 .min_w_0()
                 .flex_1()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.faint))
                 .truncate()
                 .child(hint),
@@ -784,7 +784,7 @@ pub fn trigger_popup_frame(
                 .bg(to_hsla(p.warn_soft))
                 .border_1()
                 .border_color(to_hsla(p.warn_line.composite_over(p.warn_soft)))
-                .text_size(px(10.5))
+                .text_size(ui_px(10.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(to_hsla(p.warn))
                 .child(note),
@@ -846,7 +846,7 @@ pub fn chip_tooltip_overlay(
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(px(11.5))
+                .text_size(ui_px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .font_family(mono_font_family(cx))
                 .text_color(to_hsla(p.ink))
@@ -865,7 +865,7 @@ pub fn chip_tooltip_overlay(
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(color)
                 .child(meta),
         );

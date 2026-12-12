@@ -113,13 +113,11 @@ impl BenchView {
             |this, res, cx| {
                 match res {
                     Ok(_) => {
-                        this.flash = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_bench_options_saved()
-                                .into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).providers().prov_bench_options_saved(),
+                            cx,
+                        );
                     }
                     Err(err) => {
                         this.probe_options_error = Some(err.message().to_owned());
@@ -156,13 +154,11 @@ impl BenchView {
             |this, res, cx| {
                 match res {
                     Ok(_) => {
-                        this.flash = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_bench_options_saved()
-                                .into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).providers().prov_bench_options_saved(),
+                            cx,
+                        );
                     }
                     Err(err) => this.probe_options_error = Some(err.message().to_owned()),
                 }

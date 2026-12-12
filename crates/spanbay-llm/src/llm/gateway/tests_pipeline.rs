@@ -110,6 +110,56 @@ fn raw_client_body(protocol: Protocol, alias: &str, stream: bool) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn keys_of_one_model_limited_to_different_protocols_each_get_their_own_body() {
+    let h = Harness::start(|_| {});
+    let fake = Fake::start(|_, req| {
+        if req.path.ends_with("/messages") {
+            let error = json!({"type": "error", "error": {"type": "authentication_error", "message": "bad key"}});
+            Reply::Json(401, error)
+        } else {
+            Reply::Json(200, canned_json(CHAT, "up", &Canned::text(&["pong"])))
+        }
+    })
+    .await;
+    h.add_provider("p", fake.port, &[MSG, CHAT], &[], &["m"]);
+    for (position, (id, protocol)) in [("ka", MSG), ("kb", CHAT)].into_iter().enumerate() {
+        let key = crate::llm::records::ProviderKey {
+            id: id.into(),
+            provider_id: "p".into(),
+            name: id.into(),
+            enabled: true,
+            position: i64::try_from(position).unwrap(),
+            protocols: Some(vec![protocol]),
+            ..Default::default()
+        };
+        write(&h.db, |tx| {
+            store::save_key(tx, &key, Some(&format!("secret-{id}")), 1)
+        })
+        .unwrap();
+    }
+    h.llm.touch();
+    let r = send(&h, MSG, "p/m", &request_of(MSG, "p/m", false), false).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(text_of(&r, MSG), "pong");
+    let paths: Vec<String> = fake.requests().into_iter().map(|seen| seen.path).collect();
+    assert_eq!(paths, ["/v1/messages", "/v1/chat/completions"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_first_byte_budget_covers_the_headers_and_the_first_content() {
+    let h = Harness::start(|gateway| gateway.first_byte_timeout_s = 1);
+    let fake = Fake::start(|_, _| {
+        let mut steps = canned_sse(CHAT, "up", &Canned::text(&["pong"]));
+        steps.insert(0, super::tests::Step::Pause(Duration::from_millis(700)));
+        Reply::After(Duration::from_millis(700), Box::new(Reply::Sse(steps)))
+    })
+    .await;
+    h.add_provider("p", fake.port, &[CHAT], &["k"], &["m"]);
+    let r = send(&h, CHAT, "p/m", &request_of(CHAT, "p/m", true), true).await;
+    assert_ne!(r.status, 200, "{}", r.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn passthrough_is_byte_exact_and_re_encoded_answers_carry_requested_name() {
     let h = Harness::start(|_| {});
     let bearer = format!("Bearer {TOKEN}");

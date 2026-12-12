@@ -137,3 +137,46 @@ async fn transport_retries_reopen_files_respect_idempotency_and_skip_http_errors
         ) && conn_err.attempt_count() == 2
     );
 }
+
+/// The total limit spans every attempt: a GET to a server that never answers stops at the limit
+/// instead of granting each retry a fresh one (5 retries × 300 ms plus ~6 s of backoff).
+#[tokio::test]
+async fn the_total_limit_spans_every_retry() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming().take(8) {
+            held.push(stream);
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    });
+    let mut request = Request::new(
+        "r_total",
+        "ws_billing",
+        "Total",
+        format!("http://{addr}/slow"),
+    )
+    .unwrap();
+    request.network_options.timeout_ms = 5_000;
+    request.network_options.total_timeout_ms = Some(300);
+    request.network_options.retry_count = 5;
+
+    let started = std::time::Instant::now();
+    let error = execute_request(&request, None, ExecutorOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_millis(1_500),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(matches!(
+        error,
+        ExecutionError::Network {
+            cause: Some(spanbay_base::error::NetworkCause::Timeout),
+            ..
+        }
+    ));
+    assert_eq!(error.attempt_count(), 1);
+}

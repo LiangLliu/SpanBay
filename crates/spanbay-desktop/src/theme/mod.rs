@@ -196,6 +196,8 @@ pub struct ResolvedPalette {
     pub selected_row: RgbaColor,
     pub page_edge: RgbaColor,
     pub scrim: RgbaColor,
+    /// Inset top-edge highlight of raised overlay cards (dialogs).
+    pub overlay_highlight: RgbaColor,
 
     // Brand accent & focus
     pub accent: RgbaColor,
@@ -306,6 +308,7 @@ pub fn resolve_palette(palette: PaletteId, is_dark: bool) -> ResolvedPalette {
         selected_row: get("selected-row"),
         page_edge: get("page-edge"),
         scrim: get("scrim"),
+        overlay_highlight: get("overlay-highlight"),
         accent: get("accent"),
         accent_hover: get("accent-hover"),
         accent_mark: get("accent-mark"),

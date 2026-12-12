@@ -16,9 +16,7 @@ use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::WorkspaceId;
 use spanbay_desktop::core::model::models::{TlsCertificateId, TlsCertificateKind};
 use spanbay_desktop::i18n::Tr;
-use spanbay_desktop::services::{
-    FileFilter, FilePickerSpec, HostDialog as _, RfdDialog, SaveFileSpec,
-};
+use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
 
 use super::actions::row_to_input;
 use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
@@ -346,35 +344,37 @@ impl EnvironmentsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let path: Option<PathBuf> = RfdDialog.pick_file(&FilePickerSpec {
+        let spec = FilePickerSpec {
             title: None,
             filters: vec![FileFilter {
                 name: "JSON / cookies.txt".to_owned(),
                 extensions: vec!["json".to_owned(), "txt".to_owned()],
             }],
             starting_dir: None,
-        });
-        let ws_reload = ws_id.clone();
-        self.run_blocking_for_ws(
-            cx,
-            move |state| cookie_jar_import_open_file_from_path_impl(state, ws_id, path),
-            move |this, res, cx| {
-                match res {
-                    Ok(r) if r.opened => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .environments()
-                                .actions_resources_imported_cookie_s(r.imported_ids.len()),
-                        ));
-                        this.reload_cookies(ws_reload, cx);
+        };
+        crate::ui::prompt_pick_file(cx, spec, move |this, path: PathBuf, cx| {
+            let ws_reload = ws_id.clone();
+            this.run_blocking_for_ws(
+                cx,
+                move |state| cookie_jar_import_open_file_from_path_impl(state, ws_id, Some(path)),
+                move |this, res, cx| {
+                    match res {
+                        Ok(r) if r.opened => {
+                            this.status_msg = Some((
+                                Tone::Success,
+                                Tr(this.lang)
+                                    .environments()
+                                    .actions_resources_imported_cookie_s(r.imported_ids.len()),
+                            ));
+                            this.reload_cookies(ws_reload, cx);
+                        }
+                        Ok(_) => {}
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                     }
-                    Ok(_) => {}
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn export_cookies_file(&mut self, cx: &mut Context<Self>) {
@@ -383,7 +383,7 @@ impl EnvironmentsView {
         };
         let suggested = cookie_jar_export_save_suggested_filename(&ws_id)
             .unwrap_or_else(|_| "spanbay-cookie-jar.json".to_owned());
-        let path: Option<PathBuf> = RfdDialog.save_file(&SaveFileSpec {
+        let spec = SaveFileSpec {
             title: None,
             file_name: Some(suggested),
             filters: vec![FileFilter {
@@ -391,27 +391,29 @@ impl EnvironmentsView {
                 extensions: vec!["json".to_owned()],
             }],
             starting_dir: None,
-        });
-        self.run_blocking_for_ws(
-            cx,
-            move |state| cookie_jar_export_save_to_path_impl(state, ws_id, path),
-            |this, res, cx| {
-                match res {
-                    Ok(r) if r.saved => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .environments()
-                                .actions_resources_exported_cookie_jar()
-                                .to_owned(),
-                        ));
+        };
+        crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
+            this.run_blocking_for_ws(
+                cx,
+                move |state| cookie_jar_export_save_to_path_impl(state, ws_id, Some(path)),
+                |this, res, cx| {
+                    match res {
+                        Ok(r) if r.saved => {
+                            this.status_msg = Some((
+                                Tone::Success,
+                                Tr(this.lang)
+                                    .environments()
+                                    .actions_resources_exported_cookie_jar()
+                                    .to_owned(),
+                            ));
+                        }
+                        Ok(_) => {}
+                        Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                     }
-                    Ok(_) => {}
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
+                    cx.notify();
+                },
+            );
+        });
     }
 
     pub fn reload_certificates(&mut self, ws_id: String, cx: &mut Context<Self>) {

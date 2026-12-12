@@ -420,6 +420,7 @@ impl RequestsView {
             effective_auth_task: None,
             tab_session_versions: Default::default(),
             tab_session_write_lock: Default::default(),
+            tab_session_failed: false,
             response_tasks: BTreeMap::new(),
             snippet_task: None,
             compare_est_task: None,

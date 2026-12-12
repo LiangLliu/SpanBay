@@ -15,11 +15,10 @@ use gpui_kit::{
     RenderOnce, SharedString, Styled as _, Window, div, px, relative,
 };
 use spanbay_desktop::core::model::settings::IndentStyle;
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::icons::{UiIcon, icon_xs};
 use crate::ui::primitives::{Tone, badge, btn_ghost, h_row, ime_escape_guarded, v_col};
-use crate::ui::theme::{palette, to_hsla};
+use crate::ui::theme::{palette, to_hsla, ui_px};
 
 use super::config::{CodeEditorConfig, code_prefs_snapshot};
 use super::language::CodeLanguage;
@@ -326,8 +325,9 @@ impl RenderOnce for CodeEditorSurface {
                 right = right.child(
                     btn_ghost(copy_id, copy_lbl)
                         .icon(icon_xs(UiIcon::Copy))
-                        .on_click(move |_, _, _| {
-                            let _ = clipboard::set_text(&copy_text);
+                        .on_click(move |_, _, cx| {
+                            let msg = crate::ui::tr(cx).common().copied();
+                            crate::ui::copy_with_feedback(&copy_text, msg, cx);
                         }),
                 );
             }
@@ -425,7 +425,7 @@ impl RenderOnce for CodeEditorSurface {
                     .border_t_1()
                     .border_color(to_hsla(p.line.composite_over(p.pane)))
                     .font_family(effective_cfg.font_family)
-                    .text_size(px(11.0))
+                    .text_size(ui_px(11.0))
                     .text_color(to_hsla(p.muted))
                     .child(div().truncate().child(SharedString::from(left_status)))
                     .child(

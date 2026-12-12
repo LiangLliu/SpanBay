@@ -259,6 +259,21 @@ fn gc_keeps_rows_and_extra_and_deletes_the_rest() {
     assert!(store.exists(&kept.sha256) && store.exists(&extra_sha) && !store.exists(&stray.sha256));
 }
 
+#[cfg(unix)]
+#[test]
+fn gc_never_follows_a_symlinked_shard() {
+    let dir = TempDir::new();
+    let store = store(&dir, MIB);
+    store.put_blob(b"own").expect("put_blob");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let foreign = outside.join("a".repeat(64));
+    fs::write(&foreign, b"not ours").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.path().join("attachments").join("zz")).unwrap();
+    assert_eq!(store.gc(&HashSet::new(), &HashSet::new()).expect("gc"), 1);
+    assert!(foreign.exists());
+}
+
 #[test]
 fn remove_reports_whether_a_blob_existed_then_read_is_not_found() {
     let dir = TempDir::new();

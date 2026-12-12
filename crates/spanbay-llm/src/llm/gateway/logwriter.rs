@@ -720,7 +720,9 @@ impl Writer {
         self.capture_bytes_estimate = None;
         let limits = PruneLimits::default();
         if let Some(connection) = self.connection() {
-            let _ = write(connection, |tx| store::prune_log(tx, &limits, now_ms()));
+            let _ = write(connection, |tx| {
+                store::prune_log_unreported(tx, &limits, now_ms())
+            });
         }
     }
 

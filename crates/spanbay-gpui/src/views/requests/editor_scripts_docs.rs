@@ -140,7 +140,10 @@ pub fn render_scripts_tab(
         );
 
     if compat.is_some_and(|issues| issues.is_empty()) {
-        top = top.child(meta_pill("Boa sandbox", cx));
+        top = top.child(meta_pill(
+            crate::ui::tr(cx).requests().scripts_boa_sandbox(),
+            cx,
+        ));
     }
 
     let mut col = v_col().size_full().p(px(10.0)).gap(px(8.0)).child(top);

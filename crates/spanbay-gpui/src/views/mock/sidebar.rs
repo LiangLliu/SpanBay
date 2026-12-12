@@ -9,10 +9,11 @@ use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
-    ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline,
-    h_row, icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header,
-    search_input, status_indicator, to_hsla, v_col,
+    ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, btn_secondary,
+    empty_inline, empty_state_with_actions, h_row, icon_xs, list_row, master_pane, meta_pill,
+    palette, pane_footer, pane_header, search_input, status_indicator, to_hsla, v_col,
 };
+use crate::views::load_state::{load_error_panel, stale_banner};
 
 use super::state::MockView;
 
@@ -50,7 +51,7 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
                 })),
         )
         .child(
-            btn_primary("mock-new-btn", Tr(view.lang).mock().pane_new())
+            btn_secondary("mock-new-btn", Tr(view.lang).mock().pane_new())
                 .icon(icon_xs(UiIcon::Plus))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_create_server_modal(window, cx);
@@ -66,7 +67,12 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
     );
 
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
-    if filtered.is_empty() {
+    if let Some(err) = view.load.stale_error() {
+        list = list.child(stale_banner("mock-stale-retry", err, retry(cx), cx));
+    }
+    if filtered.is_empty() && !view.load.is_loaded() {
+        // First read running or failed: the detail pane shows the error, never "no servers".
+    } else if filtered.is_empty() {
         list = list.child(empty_inline(
             if view.servers.is_empty() {
                 Tr(view.lang).mock().sidebar_no_mock_servers_yet()
@@ -193,6 +199,55 @@ pub fn render_sidebar(view: &MockView, cx: &mut Context<MockView>) -> AnyElement
             .overflow_y_scrollbar()
             .child(list),
         Some(footer.into_any_element()),
+        cx,
+    )
+    .into_any_element()
+}
+
+fn retry(
+    cx: &mut Context<MockView>,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
+    cx.listener(|this, _, _, cx| {
+        if let Some(ws) = this.workspace_id.clone() {
+            this.reload(ws, cx);
+        }
+    })
+}
+
+/// Detail pane without a selected server: nothing during the first read, the read error with
+/// Retry, or the first-use empty state with New and Import.
+pub fn render_no_selection(view: &MockView, cx: &mut Context<MockView>) -> AnyElement {
+    let m = Tr(view.lang).mock();
+    if let Some(err) = view.load.first_load_error() {
+        return load_error_panel("mock-load-error", m.load_failed(), err, retry(cx), cx);
+    }
+    if !view.load.is_loaded() {
+        return div().into_any_element();
+    }
+    empty_state_with_actions(
+        UiIcon::Server,
+        m.mock_no_mock_server_selected(),
+        m.mock_run_local_loopback_http_crud(),
+        Some(
+            h_row()
+                .gap(px(8.0))
+                .child(
+                    btn_primary("mock-empty-new", m.mock_new_mock_server())
+                        .icon(icon_xs(UiIcon::Plus))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.focus_handle.focus(window, cx);
+                            this.open_create_server_modal(window, cx);
+                        })),
+                )
+                .child(
+                    btn_secondary("mock-empty-imp", m.empty_import())
+                        .icon(icon_xs(UiIcon::Upload))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_import_modal(window, cx);
+                        })),
+                )
+                .into_any_element(),
+        ),
         cx,
     )
     .into_any_element()

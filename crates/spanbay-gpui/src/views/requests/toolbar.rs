@@ -4,7 +4,6 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::model::ai_request::RequestMode;
 
 use crate::ui::{
     Anchor, ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_secondary,
@@ -13,7 +12,7 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewRequestKind, OpenTab, RequestsHandoff};
+use super::model::{ActiveModal, NewRequestKind, OpenTab, RequestType, RequestsHandoff};
 pub use super::toolbar_url::render_http_url_strip;
 use super::toolbar_url::render_variables_popover;
 
@@ -106,7 +105,6 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
     let Some(tab) = view.active_req() else {
         return div();
     };
-    let is_ai = tab.is_ai();
     let is_dirty = tab.dirty;
     let is_saved = tab.saved_request_id.is_some();
     let agent_touched = tab.draft.agent_touched_ms.is_some();
@@ -137,17 +135,14 @@ pub fn render_identity_strip(view: &RequestsView, cx: &mut Context<RequestsView>
 
     let ent_mode = cx.entity().clone();
     let mode_seg = tab_bar_segmented("req-mode-seg")
-        .selected_index(usize::from(is_ai))
+        .selected_index(RequestType::of(&tab.draft).index())
         .child(tab_item("HTTP"))
-        .child(tab_item("AI API"))
+        .child(tab_item("GraphQL"))
+        .child(tab_item(crate::ui::tr(cx).requests().new_menu_ai_api()))
         .on_click(move |idx, window, cx| {
-            let target = if *idx == 1 {
-                RequestMode::AiApi
-            } else {
-                RequestMode::Http
-            };
+            let target = RequestType::from_index(*idx);
             ent_mode.update(cx, |this, cx| {
-                this.switch_active_request_mode(target, window, cx);
+                this.switch_active_request_type(target, window, cx);
             });
         });
 

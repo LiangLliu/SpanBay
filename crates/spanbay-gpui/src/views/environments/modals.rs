@@ -8,9 +8,9 @@ use gpui_kit::{
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    Disableable as _, Tone, UiIcon, alert_banner, btn_danger, btn_primary, btn_secondary, checkbox,
+    Disableable as _, Tone, UiIcon, alert_banner, btn_primary, btn_secondary, checkbox,
     code_editor, h_row, icon_xs, modal_dialog, palette, setting_row, text_input, to_hsla,
-    toggle_switch, toned_modal_dialog, v_col,
+    toggle_switch, v_col,
 };
 
 use super::modals_resources::{
@@ -76,50 +76,6 @@ pub fn render_modal(
                 "env-create-modal",
                 Tr(view.lang).environments().environments_new_environment(),
                 460.0,
-                body,
-                footer,
-                window,
-                cx,
-                on_close,
-            )
-        }
-        EnvModal::DeleteEnv { id, name } => {
-            let id_go = id.clone();
-            let name_go = name.clone();
-            let body = div()
-                .text_sm()
-                .text_color(to_hsla(p.ink))
-                .child(
-                    Tr(view.lang)
-                        .environments()
-                        .modals_delete_environment_and_its_secrets(name),
-                )
-                .into_any_element();
-            let footer = h_row()
-                .gap(px(8.0))
-                .child(
-                    btn_secondary("env-del-cancel", Tr(view.lang).common().cancel()).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.active_modal = None;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(
-                    btn_danger(
-                        "env-del-confirm",
-                        Tr(view.lang).environments().modals_delete(),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.delete_env(id_go.clone(), name_go.clone(), cx);
-                    })),
-                )
-                .into_any_element();
-            toned_modal_dialog(
-                "env-delete-modal",
-                Tr(view.lang).environments().modals_delete_environment(),
-                Some(Tone::Danger),
-                430.0,
                 body,
                 footer,
                 window,

@@ -14,14 +14,14 @@ use spanbay_desktop::state::map_run_status;
 
 use crate::ui::{
     Anchor, Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_ghost,
-    btn_icon, btn_primary, btn_secondary, empty_inline, h_row, icon_xs, list_row, master_pane,
-    menu_item, palette, pane_header, popover, search_input, status_indicator, status_visual,
-    to_hsla, v_col,
+    btn_icon, btn_secondary, empty_inline, h_row, icon_xs, list_row, master_pane, menu_item,
+    palette, pane_header, popover, search_input, status_indicator, status_visual, to_hsla, v_col,
 };
 
 use crate::views::runs::status::{format_relative_age, format_tokens_compact};
 
 use super::ChatView;
+use super::metrics::format_money;
 use super::sidebar_board::{group_label, needs_you_flags, render_off_page_row, render_trash_list};
 use super::types::{ChatModal, ChatSidebarMode};
 
@@ -79,7 +79,7 @@ pub fn render_sidebar(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoE
                         })),
                 )
                 .child(
-                    btn_primary("chat-new", ch.inspector_new())
+                    btn_secondary("chat-new", ch.inspector_new())
                         .icon(icon_xs(UiIcon::MessageSquarePlus))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sidebar_mode = ChatSidebarMode::Time;
@@ -105,7 +105,7 @@ pub fn render_sidebar(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoE
         } else {
             b.cost_today
                 .iter()
-                .map(|c| format!("{} {:.3}", c.currency, c.cost_micro as f64 / 1_000_000.0))
+                .map(|c| format_money(c.cost_micro, &c.currency))
                 .collect::<Vec<_>>()
                 .join(" + ")
         };

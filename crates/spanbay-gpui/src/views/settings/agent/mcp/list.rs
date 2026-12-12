@@ -11,9 +11,9 @@ use spanbay_desktop::core::{
 use spanbay_desktop::state::{filter_mcp_servers, transport_summary};
 
 use crate::ui::{
-    Anchor, Tone, UiIcon, h_row, icon_px, inline_tag, mcp_btn_icon, mcp_btn_icon_text,
-    mcp_btn_primary, mcp_btn_primary_sm, palette, pill_search_input, pop_opt, popover,
-    text_tooltip, to_hsla, toggle_switch_md, v_col,
+    Anchor, BtnSize, ButtonSizeExt as _, Tone, UiIcon, btn_icon, btn_primary, h_row, icon_px,
+    inline_tag, palette, pill_search_input, pop_opt, popover, text_tooltip, to_hsla,
+    toggle_switch_md, v_col,
 };
 
 use super::McpSettingsView;
@@ -32,7 +32,7 @@ pub(super) fn render_list(
 
     let overflow_menu = popover("mcp-list-more-pop")
         .anchor(Anchor::TopRight)
-        .trigger(mcp_btn_icon_text("mcp-list-more-btn", "⋯", cx).tooltip(s.mcp_more()))
+        .trigger(btn_icon("mcp-list-more-btn", UiIcon::Ellipsis).tooltip(s.mcp_more()))
         .content(move |_, _, pop_cx| {
             let pop_s = crate::ui::tr(pop_cx).settings();
             let pop_h1 = pop_cx.entity().clone();
@@ -132,12 +132,13 @@ pub(super) fn render_list(
                 .gap(px(6.0))
                 .child(overflow_menu)
                 .child(
-                    mcp_btn_icon("mcp-list-refresh-btn", UiIcon::Refresh, cx)
+                    btn_icon("mcp-list-refresh-btn", UiIcon::Refresh)
                         .tooltip(c.refresh())
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
                 .child(
-                    mcp_btn_primary_sm("mcp-new-btn", s.mcp_btn_new())
+                    btn_primary("mcp-new-btn", s.mcp_btn_new())
+                        .sized(BtnSize::Sm)
                         .on_click(cx.listener(|this, _, window, cx| this.open_new(window, cx))),
                 ),
         );
@@ -181,7 +182,8 @@ pub(super) fn render_list(
                             .child(s.mcp_empty_text()),
                     )
                     .child(
-                        mcp_btn_primary("mcp-empty-new", s.mcp_btn_new())
+                        btn_primary("mcp-empty-new", s.mcp_btn_new())
+                            .sized(BtnSize::Md)
                             .on_click(cx.listener(|this, _, window, cx| this.open_new(window, cx))),
                     ),
             ),

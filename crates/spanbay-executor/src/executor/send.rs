@@ -91,9 +91,20 @@ pub async fn execute_request_with_scopes(
     scopes: VariableScopes,
     options: ExecutorOptions,
 ) -> Result<ExecutionResult, ExecutionError> {
+    // The total limit spans every attempt, redirect hop, OAuth token fetch and renewal, and the body
+    // (docs/architecture.md §6); a limit too large to add to the clock sets no deadline.
+    let deadline = request
+        .network_options
+        .total_timeout_ms
+        .filter(|ms| *ms > 0)
+        .and_then(|ms| tokio::time::Instant::now().checked_add(Duration::from_millis(ms)));
     let outcome = match request.protocol {
-        ProtocolKind::HttpRest => execute_http_rest_request(request, &scopes, &options).await,
-        ProtocolKind::Graphql => execute_graphql_request(request, &scopes, &options).await,
+        ProtocolKind::HttpRest => {
+            execute_http_rest_request(request, &scopes, &options, deadline).await
+        }
+        ProtocolKind::Graphql => {
+            execute_graphql_request(request, &scopes, &options, deadline).await
+        }
         _ => Err(ExecutionError::UnsupportedProtocol),
     };
     outcome.map_err(|error| match error {
@@ -108,9 +119,10 @@ async fn execute_http_rest_request(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
-    execute_with_retries(request, options, || {
-        execute_http_rest_request_once(request, scopes, options)
+    execute_with_retries(request, options, deadline, || {
+        execute_http_rest_request_once(request, scopes, options, deadline)
     })
     .await
 }
@@ -119,16 +131,20 @@ async fn execute_http_rest_request_once(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
-    let Some(token) = oauth2_token(request, scopes, options).await? else {
-        return send_once(request, scopes, options, BodyKind::HttpRest).await;
+    let kind = BodyKind::HttpRest;
+    let Some(token) =
+        within_deadline(request, deadline, oauth2_token(request, scopes, options)).await?
+    else {
+        return send_once(request, scopes, options, kind, deadline).await;
     };
-    let result = send_once(&token.apply(request), scopes, options, BodyKind::HttpRest).await?;
+    let result = send_once(&token.apply(request), scopes, options, kind, deadline).await?;
     // A refused token is dropped and the send retried once with a new one.
     if result.status_code == 401
-        && let Some(fresh) = token.renewed(options).await?
+        && let Some(fresh) = within_deadline(request, deadline, token.renewed(options)).await?
     {
-        return send_once(&fresh.apply(request), scopes, options, BodyKind::HttpRest).await;
+        return send_once(&fresh.apply(request), scopes, options, kind, deadline).await;
     }
     Ok(result)
 }
@@ -139,6 +155,7 @@ async fn send_once(
     scopes: &VariableScopes,
     options: &ExecutorOptions,
     body_kind: BodyKind,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
     let method = match body_kind {
         BodyKind::HttpRest => request_method(request.method),
@@ -150,20 +167,25 @@ async fn send_once(
         scopes,
         options,
         method.clone(),
-        url.clone(),
+        url,
         body_kind,
+        deadline,
     )
     .await?;
-    retry_with_digest_auth(request, scopes, options, method, url, body_kind, result).await
+    retry_with_digest_auth(
+        request, scopes, options, method, body_kind, result, deadline,
+    )
+    .await
 }
 
 async fn execute_graphql_request(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
-    execute_with_retries(request, options, || {
-        execute_graphql_request_once(request, scopes, options)
+    execute_with_retries(request, options, deadline, || {
+        execute_graphql_request_once(request, scopes, options, deadline)
     })
     .await
 }
@@ -172,19 +194,23 @@ async fn execute_graphql_request_once(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
     if request.method != HttpMethod::Post {
         return Err(ExecutionError::UnsupportedGraphqlMethod);
     }
 
-    let Some(token) = oauth2_token(request, scopes, options).await? else {
-        return send_once(request, scopes, options, BodyKind::Graphql).await;
+    let kind = BodyKind::Graphql;
+    let Some(token) =
+        within_deadline(request, deadline, oauth2_token(request, scopes, options)).await?
+    else {
+        return send_once(request, scopes, options, kind, deadline).await;
     };
-    let result = send_once(&token.apply(request), scopes, options, BodyKind::Graphql).await?;
+    let result = send_once(&token.apply(request), scopes, options, kind, deadline).await?;
     if result.status_code == 401
-        && let Some(fresh) = token.renewed(options).await?
+        && let Some(fresh) = within_deadline(request, deadline, token.renewed(options)).await?
     {
-        return send_once(&fresh.apply(request), scopes, options, BodyKind::Graphql).await;
+        return send_once(&fresh.apply(request), scopes, options, kind, deadline).await;
     }
     Ok(result)
 }
@@ -219,6 +245,8 @@ fn implicit_header_names(
 }
 
 /// Sends the request and follows redirects, capturing timing, trace, cookies and the final response.
+/// `deadline` is the whole execution's total limit (set by [`execute_request_with_scopes`]); the
+/// client's own timeouts are idle ones.
 pub(super) async fn send_with_redirects(
     request: &Request,
     scopes: &VariableScopes,
@@ -226,17 +254,14 @@ pub(super) async fn send_with_redirects(
     initial_method: Method,
     initial_url: Url,
     body_kind: BodyKind,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
     let started_at = Instant::now();
-    // The total limit spans every hop and the body (docs/architecture.md §6); the client's own
-    // timeouts are idle ones.
     let total_limit = request
         .network_options
         .total_timeout_ms
         .filter(|ms| *ms > 0)
         .map(Duration::from_millis);
-    // A limit too large to add to the clock sets no deadline.
-    let deadline = total_limit.and_then(|limit| tokio::time::Instant::now().checked_add(limit));
     let mut client = build_client_async(
         request,
         &options.certificates,
@@ -539,6 +564,27 @@ pub(super) async fn send_with_redirects(
             },
         });
     }
+}
+
+/// Awaits `future` (an OAuth token fetch) within the total `deadline`, if any; running out fails
+/// like a send that ran out.
+async fn within_deadline<T>(
+    request: &Request,
+    deadline: Option<tokio::time::Instant>,
+    future: impl Future<Output = Result<T, ExecutionError>>,
+) -> Result<T, ExecutionError> {
+    let Some(deadline) = deadline else {
+        return future.await;
+    };
+    tokio::time::timeout_at(deadline, future)
+        .await
+        .unwrap_or_else(|_| {
+            let limit = request
+                .network_options
+                .total_timeout_ms
+                .map(Duration::from_millis);
+            Err(total_timeout_error(limit))
+        })
 }
 
 /// The failure of an exchange whose total limit ran out before the final response's headers

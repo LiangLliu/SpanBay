@@ -94,13 +94,11 @@ impl ProviderConfigForm {
                 this.saving_pricing = false;
                 match res {
                     Ok(views) => {
-                        this.pricing_flash = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_pricing_saved_basis()
-                                .into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).providers().prov_pricing_saved_basis(),
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             p.provider_pricing = views
                                 .into_iter()
@@ -163,13 +161,11 @@ impl ProviderConfigForm {
                         this.view.provider.quirks.relay_pricing =
                             saved.provider.quirks.relay_pricing.clone();
                         this.view.provider.updated_at_ms = saved.provider.updated_at_ms;
-                        this.pricing_flash = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_pricing_saved_relay()
-                                .into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).providers().prov_pricing_saved_relay(),
+                            cx,
+                        );
                         parent.update(cx, |p, cx| {
                             if let Some(slot) = p
                                 .providers

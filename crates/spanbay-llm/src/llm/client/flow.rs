@@ -22,7 +22,7 @@ use crate::llm::failure::FailureKind;
 use crate::llm::health::Outcome;
 use crate::llm::hub::{HubEvent, HubFinish, HubRequest};
 use crate::llm::runtime::LlmRuntime;
-use crate::llm::upstream::{AttemptError, UpstreamStream, carries_content};
+use crate::llm::upstream::{AttemptError, UpstreamStream, carries_content, remaining_timeout};
 
 use super::attempts::{Run, Spent};
 use super::journal::{Ended, Journal};
@@ -392,7 +392,11 @@ async fn open_once(
         Ok(stream) => stream,
         Err(error) => return (Err(error), spent),
     };
-    match stream.prime(first_byte).await {
+    // One first-byte budget covers the headers and the first content.
+    match stream
+        .prime(remaining_timeout(timeout, spent.meta.started()))
+        .await
+    {
         Ok(buffered) => {
             let pending = buffered
                 .into_iter()

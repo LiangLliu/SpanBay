@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use spanbay_app::app::open_service::launch_confirmed;
+use spanbay_app::app::launch_confirmed;
 use spanbay_app_state::AppState;
 use spanbay_attachments::{ContentKind, sniff};
 use spanbay_base::crypto::sha256_hex;

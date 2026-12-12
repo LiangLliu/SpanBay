@@ -6,8 +6,8 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Tone, UiIcon, alert_banner, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs, number_field,
-    palette, setting_row, settings_section, settings_section_padded, text_input, to_hsla,
-    toggle_switch, v_col,
+    palette, setting_row, setting_row_with_error, settings_section, settings_section_padded,
+    text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::SettingsView;
@@ -19,7 +19,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
 
     let defaults_rows = v_col()
         .w_full()
-        .child(setting_row(
+        .child(setting_row_with_error(
             crate::ui::tr(cx)
                 .settings()
                 .page_mock_default_starting_port(),
@@ -34,9 +34,10 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                     .page_mock_first_port_tried_for_new(),
             )),
             number_field(&view.inputs.mock_first_port, None, 128.0, cx),
+            view.inputs.error_for(&view.inputs.mock_first_port),
             cx,
         ))
-        .child(setting_row(
+        .child(setting_row_with_error(
             crate::ui::tr(cx).settings().page_mock_default_latency(),
             None,
             Some(SharedString::from(
@@ -45,6 +46,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                     .page_mock_artificial_delay_added_before_responses(),
             )),
             number_field(&view.inputs.mock_latency_ms, Some("ms"), 128.0, cx),
+            view.inputs.error_for(&view.inputs.mock_latency_ms),
             cx,
         ))
         .child(setting_row(
@@ -68,7 +70,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
             )),
             cx,
         ))
-        .child(setting_row(
+        .child(setting_row_with_error(
             crate::ui::tr(cx)
                 .settings()
                 .page_mock_in_memory_log_capacity(),
@@ -84,6 +86,7 @@ pub fn render_mock(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_
                 128.0,
                 cx,
             ),
+            view.inputs.error_for(&view.inputs.mock_log_capacity),
             cx,
         ));
 

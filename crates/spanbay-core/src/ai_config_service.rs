@@ -14,7 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use spanbay_agent::agent::mcp::AgentMcpServerView;
-use spanbay_app::app::app_info_service::{SecretStoreState, secret_store_state};
+use spanbay_app::app::{SecretStoreState, secret_store_state};
 use spanbay_app_agent::agent_service::{
     AgentToolEntry, BlockedRule, agent_blocked_rules_impl, agent_mcp_last_seq,
     agent_mcp_server_list_impl, agent_permission_rule_list_impl, agent_skill_list_impl,

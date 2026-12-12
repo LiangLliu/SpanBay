@@ -86,6 +86,9 @@ pub struct LiveBoard {
     pub has_slot: bool,
     /// Running nodes by board task id; `None` while the node's run is being created.
     pub nodes: HashMap<String, Option<Arc<ActiveRun>>>,
+    /// Nodes the user stopped while their run was still being created: the run is cancelled as
+    /// soon as it exists.
+    pub stopping: HashSet<String>,
     /// Whether a running node waits for the user (the board shows `attention`).
     pub attention: bool,
 }

@@ -81,10 +81,10 @@ window.PD = window.PD || {};
       group: "请求与数据", title: "Mock 服务", changed: 0,
       html: () => [
         sec("Mock 服务默认值", [
-          row("默认起始端口", "新建 Mock 服务器优先尝试此端口（1024–65535，默认 3001，不能与 AI 网关端口相同）。", num("3001"), "AI 网关端口：4141"),
+          row("默认起始端口", "新建 Mock 服务优先尝试此端口（1024–65535，默认 3001，不能与 AI 网关端口相同）。", num("3001"), "AI 网关端口：4141"),
           row("默认模拟延迟", "新建 Mock 服务响应前附加的人工延迟（0–60,000 ms，默认 0 ms）。", num("0", "ms")),
           row("默认启用 CORS 响应头", "新建 Mock 服务自动允许跨域预检（OPTIONS）与常见响应头。", sw(true)),
-          row("内存请求日志容量", "每个运行中的 Mock 实例保留的最近请求记录条数（10–5,000，默认 200）。", num("200", "条")),
+          row("内存流量容量", "每个运行中的 Mock 服务保留的最近流量条数（10–5,000，默认 200）。", num("200", "条")),
         ].join("")),
       ].join(""),
     },
@@ -93,10 +93,10 @@ window.PD = window.PD || {};
       html: () => [
         sec("本地存储与维护", [
           row("数据目录", "备份会同时复制数据库与同目录的 0600 明文 .secrets 保险库副本（目标路径必须位于 SpanBay 数据目录之外）。", `<div class="row-center"><span class="tag mono">42.6 MB</span><button class="btn btn-sm" data-toast="已打开目录 ~/Library/Application Support/com.spanbay.desktop">打开目录</button></div>`, "仅这台电脑"),
-          row("对话附件", "清理对话附件文件，不影响对话文字与历史记录。", `<div class="row-center"><span class="tag mono">11.2 MB</span><button class="btn btn-sm" data-toast="已清理 11.2 MB 附件文件">清理全部附件…</button></div>`),
+          row("对话附件", "清理对话附件文件，不影响对话文字与历史。", `<div class="row-center"><span class="tag mono">11.2 MB</span><button class="btn btn-sm" data-toast="已清理 11.2 MB 附件文件">清理全部附件…</button></div>`),
         ].join(""), false),
         sec("历史、对话与用量保留期", [
-          row("每个工作区请求历史上限", "超出上限时自动淘汰最早的请求历史记录（10–100,000条，默认 2,000）。", num("2000", "条")),
+          row("每个工作区请求历史上限", "超出上限时自动淘汰最早的记录（10–100,000条，默认 2,000）。", num("2000", "条")),
           row("对话自动过期天数", "启动时及每日自动清理超过该天数未使用的对话；已置顶或运行中的对话始终保留。", `<button class="select-pill" data-toast="当前策略：90 天">90天 ▾</button>`),
           row("每日用量汇总保留期", "仅控制按天统计的 token 与费用汇总（单次调用日志固定保留最近 30天 / 5,000条）。当前占用约 148 KB。", `<div class="row-center" style="gap:6px"><button type="button" class="btn btn-sm btn-ghost" data-toast="已清理超出保留期的历史用量汇总">立即清理</button><button id="data-usage-ret-btn" type="button" class="select-pill" data-popover="usage-retention">1 年 ▾</button></div>`, "仅这台电脑"),
         ].join("")),

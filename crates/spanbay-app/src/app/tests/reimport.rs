@@ -109,6 +109,30 @@ fn update_keeps_ids_and_what_the_user_added_and_undo_puts_it_back() {
 }
 
 #[test]
+fn undo_of_an_import_refuses_once_the_collection_changed_after_it() {
+    let (state, _, list) = setup();
+    let result = postman_import_text_impl(&state, "ws_re".into(), V2.into(), Update).unwrap();
+    // The user edits the imported request before clicking Undo.
+    let mut edited = named(&state, "List orders");
+    edited.url = "https://shop.test/v2/orders".into();
+    state
+        .db()
+        .write(|tx| workspace::save_request(tx, &edited))
+        .unwrap();
+
+    let token = result.undo_token.unwrap();
+    let report = restore_deleted_impl(&state, "ws_re".into(), token).unwrap();
+    assert!(report.restored.is_empty(), "{:?}", report.restored);
+    assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+    // The edit stays and nothing the import added is deleted.
+    let kept = workspace::get_request(&state.db().conn().unwrap(), &ws(), &list.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.url, "https://shop.test/v2/orders");
+    named(&state, "Create");
+}
+
+#[test]
 fn replace_makes_the_collection_the_file_but_keeps_paired_ids() {
     let (state, collection_id, list) = setup();
     let result = postman_import_text_impl(&state, "ws_re".into(), V2.into(), Replace).unwrap();
@@ -145,6 +169,7 @@ fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_th
     let (token, replaced) = hold_update(
         &state,
         &ws(),
+        before.clone(),
         before,
         Vec::new(),
         Vec::new(),

@@ -26,8 +26,8 @@ use gpui_kit::{
 
 use super::icons::{UiIcon, icon_px, icon_sized, icon_xs};
 use super::menus::menu_option;
-use super::primitives::{Tone, h_row, ime_escape_guarded, kbd_chip, v_col};
-use super::theme::{mcp_focus_ring_color, palette, to_hsla};
+use super::primitives::{Tone, ghost_variant, h_row, ime_escape_guarded, kbd_chip, v_col};
+use super::theme::{mcp_focus_ring_color, palette, to_hsla, ui_px};
 
 /// Wraps the top-level shell view in `gpui-component`'s [`Root`] so native popovers, tooltips,
 /// sheets, dialogs, notifications, and cross-element text selection work window-wide.
@@ -318,7 +318,7 @@ pub fn pill_search_input(state: &Entity<InputState>, window: &Window, cx: &App) 
         .h(px(32.0))
         .px(px(12.0))
         .gap(px(7.0))
-        .text_size(px(12.0))
+        .text_size(ui_px(12.0))
         .line_height(relative(1.45))
         .rounded(px(999.0))
         .bg(to_hsla(p.surface))
@@ -382,7 +382,7 @@ pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
                     .rounded(px(6.0))
                     .flex()
                     .items_center()
-                    .text_size(px(12.0))
+                    .text_size(ui_px(12.0))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(disabled_fg)
                     .tooltip(text_tooltip(tip.clone()))
@@ -411,7 +411,7 @@ pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
                 .shadow_xs()
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(active_fg)
                         .child(label),
@@ -422,19 +422,18 @@ pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
             Button::new(SharedString::from(format!("{id_prefix}-{idx}")))
                 .ghost()
                 .group(grp)
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(transparent_black())
-                        .foreground(idle_fg)
-                        .hover(transparent_black())
-                        .active(transparent_black()),
-                )
+                .custom(ghost_variant(
+                    idle_fg,
+                    transparent_black(),
+                    transparent_black(),
+                    cx,
+                ))
                 .h(px(24.0))
                 .px(px(10.0))
                 .rounded(px(6.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ui_px(12.0))
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(idle_fg)
                         .group_hover(grp_ref, move |s| s.text_color(active_fg))
@@ -750,13 +749,7 @@ pub fn disclosure_row_btn(
     let fg = to_hsla(p.ink);
     Button::new(id)
         .ghost()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(transparent_black())
-                .foreground(fg)
-                .hover(hover_bg)
-                .active(hover_bg),
-        )
+        .custom(ghost_variant(fg, hover_bg, hover_bg, cx))
         .aria_expanded(expanded)
         .w_full()
         .h_auto()
@@ -802,13 +795,7 @@ pub fn titlebar_icon_btn(
         }));
     Button::new(id)
         .ghost()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(transparent_black())
-                .foreground(fg)
-                .hover(hover_bg)
-                .active(active_bg),
-        )
+        .custom(ghost_variant(fg, hover_bg, active_bg, cx))
         .size(px(28.0))
         .px(px(0.0))
         .py(px(0.0))
@@ -871,7 +858,7 @@ pub fn titlebar_pill_btn(
                 }))
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(ui_px(11.5))
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .max_w(px(136.0))
                         .truncate()
@@ -1095,7 +1082,7 @@ pub fn code_lines_preview(
                 .py(px(4.0))
                 .border_b_1()
                 .border_color(border)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(above)),
         );
@@ -1165,7 +1152,7 @@ pub fn code_lines_preview(
                 .py(px(4.0))
                 .border_t_1()
                 .border_color(border)
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(below)),
         );

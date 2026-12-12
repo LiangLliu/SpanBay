@@ -25,7 +25,7 @@ use gpui_kit::{
 use super::ChatView;
 use super::metrics::{format_cost_micro, format_duration_ms, stop_reason_label};
 use super::reasoning::message_has_reasoning;
-use super::types::ChatHandoff;
+use super::types::{ChatHandoff, ChatModal};
 impl ChatView {
     pub fn retry_message(&mut self, message_id: String, cx: &mut Context<Self>) {
         self.retry_message_with_undo(message_id, false, cx);
@@ -68,24 +68,53 @@ impl ChatView {
     ) {
         let sid = self.thread.session_id.clone();
         let text = self.modal_textarea.read(cx).value().trim().to_owned();
-        if sid.is_empty() || text.is_empty() {
+        let Some(ChatModal::EditMessage {
+            attachments,
+            submitting,
+            ..
+        }) = &mut self.active_modal
+        else {
+            return;
+        };
+        if *submitting || sid.is_empty() || text.is_empty() {
             return;
         }
-        self.active_modal = None;
-        self.context_breakdown = None;
+        *submitting = true;
+        let attachment_ids: Vec<String> = attachments.iter().map(|a| a.id.clone()).collect();
+        self.status_msg = None;
         let sid_check = sid.clone();
+        let mid_check = message_id.clone();
+        // The dialog stays open with the edited text until the core accepts the edit.
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_message_edit_impl(&state, &sid, &message_id, text, Vec::new(), undo_first)
+                agent_message_edit_impl(&state, &sid, &message_id, text, attachment_ids, undo_first)
                     .await
             },
             move |this, res, cx| {
+                // Still this message's dialog: it may submit again (or close below).
+                let open = match &mut this.active_modal {
+                    Some(ChatModal::EditMessage {
+                        message_id,
+                        submitting,
+                        ..
+                    }) if *message_id == mid_check => {
+                        *submitting = false;
+                        true
+                    }
+                    _ => false,
+                };
                 if this.thread.session_id != sid_check {
                     return;
                 }
-                if let Err(e) = res {
-                    this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                match res {
+                    Ok(_) => {
+                        if open {
+                            this.active_modal = None;
+                        }
+                        this.context_breakdown = None;
+                    }
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }
                 cx.notify();
             },
@@ -153,6 +182,11 @@ impl ChatView {
     /// Refreshes the lightweight board snapshot used for sidebar `Needs you` badges and today's
     /// token/cost footer.
     pub fn load_board(&mut self, cx: &mut Context<Self>) {
+        // One read at a time: dropping a running read would not stop its blocking work.
+        if self.tasks.board_task.is_some() {
+            self.tasks.board_dirty = true;
+            return;
+        }
         self.tasks.board_task = Some(spawn_blocking_into(
             cx,
             agent_board_impl,
@@ -162,8 +196,17 @@ impl ChatView {
                     this.board = Some(board);
                     cx.notify();
                 }
+                if std::mem::take(&mut this.tasks.board_dirty) {
+                    this.load_board(cx);
+                }
             },
         ));
+    }
+
+    /// One-off background tasks still in flight (headless tests count submissions with it).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_task_count(&self) -> usize {
+        self.pending_tasks.len()
     }
 
     /// No session-list or board load is in flight, so neither can overwrite `sessions`/`board`.

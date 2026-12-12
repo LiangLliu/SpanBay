@@ -538,9 +538,8 @@ fn resolve_template_inner(
         } else if strict {
             push_unique(&mut unresolved_keys, key.to_owned());
         } else {
-            output.push_str("{{");
-            output.push_str(key);
-            output.push_str("}}");
+            // Verbatim, spacing included, like the `global.` resolver.
+            output.push_str(&input[start..end + 2]);
         }
 
         cursor = end + 2;

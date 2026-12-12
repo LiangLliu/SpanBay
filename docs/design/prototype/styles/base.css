@@ -16,6 +16,10 @@ body {
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
+/* One focus ring for keyboard focus (design §2.5): solid accent-mark (≥3:1 on every surface),
+   drawn inside the element so clipping containers keep it. `--focus-ring` stays the soft halo
+   around focused inputs, whose solid accent border is the indicator. */
+:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 h1, h2, h3, h4, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }

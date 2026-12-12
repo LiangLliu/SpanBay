@@ -26,7 +26,8 @@ pub struct GpuiHostWindow {
 impl GpuiHostWindow {
     #[must_use]
     pub fn pair() -> (Arc<Self>, StreamReceiver<HostCommand>) {
-        let (commands, rx) = ChannelSink::pair();
+        // Subscribed once for the app's life and cannot resubscribe: never close on backlog.
+        let (commands, rx) = ChannelSink::unbounded_pair();
         let host = Arc::new(Self {
             focused: AtomicBool::new(true),
             commands,

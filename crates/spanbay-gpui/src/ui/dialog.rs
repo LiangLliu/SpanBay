@@ -2,17 +2,21 @@
 //! across SpanBay covers the entire window (sidebar + page card) cleanly without clipping or
 //! layout seams, and works both inside `Root` and standalone headless tests.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gpui_kit::component::{ElementExt as _, FocusTrapElement as _};
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathBuilder, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, canvas, deferred, div, hsla, point, px, transparent_black,
+    AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Global, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowId,
+    anchored, canvas, deferred, div, point, px, transparent_black,
 };
 use spanbay_desktop::shortcuts::contexts;
-use spanbay_desktop::theme::RgbaColor;
 
 use super::icons::UiIcon;
 use super::primitives::{Tone, btn_icon, h_row, v_col};
-use super::theme::{palette, to_hsla};
+use super::theme::{palette, to_hsla, ui_px};
 /// `base_width_px` (authored for a 1280px window) so dialogs scale naturally in fullscreen without
 /// bloating compact confirmations or cramping large wizards.
 #[must_use]
@@ -59,7 +63,16 @@ pub fn modal_dialog(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     toned_modal_dialog(
-        id, title, None, width_px, body, footer, window, cx, on_close,
+        id,
+        title,
+        None,
+        DialogFocus::Primary,
+        width_px,
+        body,
+        footer,
+        window,
+        cx,
+        on_close,
     )
 }
 
@@ -70,6 +83,7 @@ pub fn modal_dialog(
 pub fn modal_dialog_tracked(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
+    initial: DialogFocus,
     width_px: f32,
     body: AnyElement,
     footer: AnyElement,
@@ -83,6 +97,7 @@ pub fn modal_dialog_tracked(
         title.into(),
         None,
         None,
+        initial,
         false,
         width_px,
         body,
@@ -114,6 +129,7 @@ pub fn modal_dialog_with_subtitle_tracked(
         title.into(),
         Some(subtitle.into()),
         None,
+        DialogFocus::Primary,
         true,
         width_px,
         body,
@@ -197,13 +213,15 @@ fn dialog_title_dot(tone: Tone, cx: &App) -> Option<AnyElement> {
 }
 
 /// Renders a centered modal dialog with an optional semantic 3px top accent stripe and title
-/// status indicator (`.dialog-box.warn` / `.dialog-box.danger`).
+/// status indicator (`.dialog-box.warn` / `.dialog-box.danger`). `initial` is chosen by whether
+/// the action is risky, not by the tone (design §9.3).
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn toned_modal_dialog(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
     tone: Option<Tone>,
+    initial: DialogFocus,
     width_px: f32,
     body: AnyElement,
     footer: AnyElement,
@@ -216,6 +234,7 @@ pub fn toned_modal_dialog(
         title.into(),
         None,
         tone,
+        initial,
         false,
         width_px,
         body,
@@ -233,6 +252,7 @@ fn toned_modal_dialog_inner(
     title: SharedString,
     subtitle: Option<SharedString>,
     tone: Option<Tone>,
+    initial: DialogFocus,
     fixed_width: bool,
     width_px: f32,
     body: AnyElement,
@@ -276,7 +296,7 @@ fn toned_modal_dialog_inner(
             .min_w_0()
             .gap(px(8.0))
             .children(title_dot)
-            .child(title_text.text_size(px(15.0)))
+            .child(title_text.text_size(ui_px(15.0)))
             .into_any_element()
     } else {
         title_text.text_sm().into_any_element()
@@ -306,8 +326,8 @@ fn toned_modal_dialog_inner(
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_size(px(15.0))
-            .line_height(px(15.0))
+            .text_size(ui_px(15.0))
+            .line_height(ui_px(15.0))
             .text_color(close_fg)
             .hover(move |s| s.bg(close_hover_bg).text_color(close_hover_fg))
             .on_click(on_close_btn)
@@ -328,11 +348,7 @@ fn toned_modal_dialog_inner(
         .overflow_hidden()
         .bg(to_hsla(p.overlay));
     if toned {
-        let top_highlight = if p.is_dark {
-            hsla(0.0, 0.0, 1.0, 0.075)
-        } else {
-            hsla(0.0, 0.0, 1.0, 0.70)
-        };
+        let top_highlight = to_hsla(p.overlay_highlight);
         inner_box = inner_box.shadow(vec![
             BoxShadow::new(px(0.0), px(1.0), top_highlight)
                 .blur_radius(px(0.0))
@@ -340,87 +356,307 @@ fn toned_modal_dialog_inner(
                 .inset(),
         ]);
     }
-    let card_el = div()
-        .id(card_id)
-        .w(px(card_w))
-        .max_h(px(max_card_h))
-        .p(px(1.0))
-        .rounded(px(card_r))
-        .bg(to_hsla(p.line_strong.composite_over(p.overlay)))
-        .shadow_xl()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(
-            inner_box
-                .children(stripe_color.map(|col| {
-                    div()
-                        .w_full()
-                        .h(px(3.0))
-                        .flex_shrink_0()
-                        .rounded_t(px(inner_r))
-                        .bg(col)
-                }))
-                .child(
-                    h_row()
-                        .w_full()
-                        .flex_shrink_0()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .px(px(18.0))
-                        .py(px(if toned { 14.0 } else { 13.0 }))
-                        .bg(transparent_black())
-                        .border_b_1()
-                        .border_color(to_hsla(p.line.composite_over(p.overlay)))
-                        .child(title_el)
-                        .child(close_btn),
-                )
-                .child(
-                    v_col()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(18.0))
-                        .py(px(if toned { 16.0 } else { 18.0 }))
-                        .bg(to_hsla(p.overlay))
-                        .child(body),
-                )
-                .child(
-                    h_row()
-                        .w_full()
-                        .flex_shrink_0()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .px(px(18.0))
-                        .py(px(12.0))
-                        .rounded_b(px(inner_r))
-                        .bg(to_hsla(footer_surface))
-                        .border_t_1()
-                        .border_color(to_hsla(p.line.composite_over(footer_surface)))
-                        .child(footer),
-                ),
-        );
-    let mut backdrop = div()
-        .id(backdrop_id)
-        .key_context(contexts::APP_MODAL_OVERLAY)
-        .occlude()
-        .w(vp.width)
-        .h(vp.height)
-        .bg(if toned {
-            to_hsla(RgbaColor::rgba(10, 14, 22, 0.48))
-        } else {
-            to_hsla(p.scrim)
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(24.0))
-        .on_click(on_close)
-        .child(card_el);
-    if let Some(fh) = focus {
-        backdrop = backdrop.track_focus(fh);
+    let build = move |content: &FocusHandle| {
+        let card_el = div()
+            .id(card_id)
+            .w(px(card_w))
+            .max_h(px(max_card_h))
+            .p(px(1.0))
+            .rounded(px(card_r))
+            .bg(to_hsla(p.line_strong.composite_over(p.overlay)))
+            .shadow_xl()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                inner_box
+                    .children(stripe_color.map(|col| {
+                        div()
+                            .w_full()
+                            .h(px(3.0))
+                            .flex_shrink_0()
+                            .rounded_t(px(inner_r))
+                            .bg(col)
+                    }))
+                    .child(
+                        h_row()
+                            .w_full()
+                            .flex_shrink_0()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .px(px(18.0))
+                            .py(px(if toned { 14.0 } else { 13.0 }))
+                            .bg(transparent_black())
+                            .border_b_1()
+                            .border_color(to_hsla(p.line.composite_over(p.overlay)))
+                            .child(title_el)
+                            .child(close_btn),
+                    )
+                    .child(
+                        // The content (body and footer) is where the initial focus lands, so the
+                        // header's close button is never the "first" or "last" control.
+                        v_col()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .track_focus(content)
+                            .child(
+                                v_col()
+                                    .w_full()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .px(px(18.0))
+                                    .py(px(if toned { 16.0 } else { 18.0 }))
+                                    .bg(to_hsla(p.overlay))
+                                    .child(body),
+                            )
+                            .child(
+                                h_row()
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .justify_end()
+                                    .gap(px(8.0))
+                                    .px(px(18.0))
+                                    .py(px(12.0))
+                                    .rounded_b(px(inner_r))
+                                    .bg(to_hsla(footer_surface))
+                                    .border_t_1()
+                                    .border_color(to_hsla(p.line.composite_over(footer_surface)))
+                                    .child(footer),
+                            ),
+                    ),
+            );
+        div()
+            .id(backdrop_id)
+            .key_context(contexts::APP_MODAL_OVERLAY)
+            .occlude()
+            .w(vp.width)
+            .h(vp.height)
+            .bg(to_hsla(p.scrim))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
+            .on_click(on_close)
+            .child(card_el)
+    };
+    DialogLayer {
+        id: id_s,
+        backdrop: Box::new(build),
+        initial_scope: InitialScope::Content,
+        focus: focus.cloned(),
+        initial,
     }
-    deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))
-        .with_priority(10)
-        .into_any_element()
+    .into_any_element()
+}
+
+/// Where keyboard focus lands when a dialog opens (design §9.3). Footers put Cancel first and
+/// the primary action last, so `Cancel` is the first control and `Primary` the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogFocus {
+    /// Destructive / irreversible / risky confirmations: start on Cancel.
+    Cancel,
+    /// Ordinary dialogs: start on the primary action.
+    Primary,
+}
+
+/// Window-level layer of every modal: takes focus when it opens, keeps Tab/Shift-Tab inside via
+/// the Root focus trap (design §7), and gives focus back to the opener when it closes unless
+/// focus moved on. With several dialogs stacked only the topmost one claims focus.
+#[derive(IntoElement)]
+struct DialogLayer {
+    id: SharedString,
+    /// Builds the backdrop, given the handle to track on the dialog's content.
+    backdrop: BuildBackdrop,
+    /// Where the initial focus is searched.
+    initial_scope: InitialScope,
+    /// Caller-owned container handle; otherwise one is kept in keyed element state.
+    focus: Option<FocusHandle>,
+    initial: DialogFocus,
+}
+
+/// Builds a dialog's backdrop, given the handle to track on its content.
+type BuildBackdrop = Box<dyn FnOnce(&FocusHandle) -> Stateful<Div>>;
+
+/// Where a dialog's initial focus is searched.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InitialScope {
+    /// Body and footer only: the header's close button is no first or last control.
+    Content,
+    /// The whole dialog, header controls included.
+    Container,
+}
+
+/// Keyed per-dialog focus state; its release (dialog no longer rendered) restores the opener.
+struct DialogFocusState {
+    container: FocusHandle,
+    /// Tracked on the body and footer of a dialog with [`InitialScope::Content`].
+    content: FocusHandle,
+    /// The container the dialog was last drawn with: the caller's handle or `container`.
+    mounted: Rc<RefCell<Option<FocusHandle>>>,
+    /// Initial focus already happened; later re-entry follows the Tab direction instead.
+    opened: Rc<Cell<bool>>,
+}
+
+/// One dialog painted this frame, in paint order (last = topmost).
+struct DialogFocusRequest {
+    window: WindowId,
+    container: FocusHandle,
+    /// Where the initial focus goes: the content handle or the container.
+    initial: FocusHandle,
+    opened: Rc<Cell<bool>>,
+    first: bool,
+}
+
+/// Dialogs registered during the current frame; drained once after the frame is drawn.
+#[derive(Default)]
+struct DialogStack(RefCell<Vec<DialogFocusRequest>>);
+
+impl Global for DialogStack {}
+
+/// Runs after a frame with dialogs: only the topmost dialog may pull focus in, and only when
+/// focus is outside it (or parked on its container before its first focus).
+fn resolve_dialog_focus(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let top = cx.try_global::<DialogStack>().and_then(|stack| {
+        let mut list = stack.0.borrow_mut();
+        let mut top = None;
+        list.retain(|req| {
+            if req.window == id {
+                top = Some((
+                    req.container.clone(),
+                    req.initial.clone(),
+                    Rc::clone(&req.opened),
+                    req.first,
+                ));
+                false
+            } else {
+                true
+            }
+        });
+        top
+    });
+    let Some((container, initial, opened, first)) = top else {
+        return;
+    };
+    let inside = container.contains_focused(window, cx) && !container.is_focused(window);
+    if inside || (container.is_focused(window) && opened.get()) {
+        opened.set(true);
+        return;
+    }
+    if opened.get() {
+        // Focus left the open dialog: it comes back in from the Tab direction.
+        focus_into(&container, !window.modifiers().shift, window, cx);
+    } else {
+        focus_into(&initial, first, window, cx);
+        // Nothing to focus in the content: any control of the dialog will do.
+        if initial.is_focused(window) || !initial.contains_focused(window, cx) {
+            focus_into(&container, first, window, cx);
+        }
+    }
+    opened.set(true);
+}
+
+impl RenderOnce for DialogLayer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(
+            SharedString::from(format!("{}-focus", self.id)),
+            cx,
+            |window, cx| {
+                let opener = window.focused(cx);
+                let win = window.window_handle();
+                cx.on_release(move |state: &mut DialogFocusState, cx| {
+                    let Some(opener) = opener else {
+                        return;
+                    };
+                    // The handles focus may be parked on when the dialog goes: the container it
+                    // was drawn with (the caller's, when given) and its content.
+                    let parked = [state.mounted.borrow().clone(), Some(state.content.clone())];
+                    cx.defer(move |cx| {
+                        let _ = win.update(cx, |_, window, cx| {
+                            let current = window.focused(cx);
+                            if current.is_none() || parked.contains(&current) {
+                                opener.focus(window, cx);
+                            }
+                        });
+                    });
+                })
+                .detach();
+                DialogFocusState {
+                    container: cx.focus_handle(),
+                    content: cx.focus_handle(),
+                    mounted: Rc::default(),
+                    opened: Rc::default(),
+                }
+            },
+        );
+        let (keyed_container, content, mounted, opened) = {
+            let s = state.read(cx);
+            (
+                s.container.clone(),
+                s.content.clone(),
+                Rc::clone(&s.mounted),
+                Rc::clone(&s.opened),
+            )
+        };
+        let container = self.focus.unwrap_or(keyed_container);
+        *mounted.borrow_mut() = Some(container.clone());
+        let request_container = container.clone();
+        let initial_focus = match self.initial_scope {
+            InitialScope::Content => content.clone(),
+            InitialScope::Container => container.clone(),
+        };
+        let first = self.initial == DialogFocus::Cancel;
+        let trap_id = SharedString::from(format!("{}-trap", self.id));
+        let backdrop = (self.backdrop)(&content)
+            .on_prepaint(move |_, window, cx| {
+                if !cx.has_global::<DialogStack>() {
+                    cx.set_global(DialogStack::default());
+                }
+                let window_id = window.window_handle().window_id();
+                let stack = cx.global::<DialogStack>();
+                let schedule = !stack.0.borrow().iter().any(|r| r.window == window_id);
+                stack.0.borrow_mut().push(DialogFocusRequest {
+                    window: window_id,
+                    container: request_container,
+                    initial: initial_focus,
+                    opened,
+                    first,
+                });
+                // Resolved once per frame after drawing, when every dialog has registered and
+                // this frame's tab stops exist; no extra frames are scheduled.
+                if schedule {
+                    window.defer(cx, resolve_dialog_focus);
+                }
+            })
+            .tab_group()
+            .focus_trap(trap_id, &container);
+        deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop)).with_priority(10)
+    }
+}
+
+/// Moves focus to the first (or last) tab stop inside `container`; stays on the container when
+/// nothing inside is reachable.
+fn focus_into(container: &FocusHandle, first: bool, window: &mut Window, cx: &mut App) {
+    if container.contains_focused(window, cx) && !container.is_focused(window) {
+        return;
+    }
+    container.focus(window, cx);
+    let mut visited = Vec::new();
+    loop {
+        if first {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        if container.contains_focused(window, cx) && !container.is_focused(window) {
+            return;
+        }
+        let focused = window.focused(cx);
+        if visited.contains(&focused) {
+            container.focus(window, cx);
+            return;
+        }
+        visited.push(focused);
+    }
 }
 
 /// MCP confirmation card with borderless rounded fills and a clipped 3px accent stripe.
@@ -470,7 +706,7 @@ pub fn mcp_modal_dialog(
                 .children(dialog_title_dot(tone, cx))
                 .child(
                     div()
-                        .text_size(px(15.0))
+                        .text_size(ui_px(15.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
                         .truncate()
@@ -485,8 +721,8 @@ pub fn mcp_modal_dialog(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(15.0))
-                .line_height(px(15.0))
+                .text_size(ui_px(15.0))
+                .line_height(ui_px(15.0))
                 .text_color(close_fg)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .on_click(close)
@@ -552,30 +788,33 @@ pub fn mcp_modal_dialog(
         .rounded(px(14.0))
         .bg(border)
         .shadow_xl()
-        .text_size(px(13.0))
+        .text_size(ui_px(13.0))
         .font_weight(gpui_kit::FontWeight::NORMAL)
         .line_height(gpui_kit::relative(1.45))
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(inner)
         .child(stripe);
-    deferred(
-        anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .id(SharedString::from(format!("{id}-backdrop")))
-                .key_context(contexts::APP_MODAL_OVERLAY)
-                .occlude()
-                .w(vp.width)
-                .h(vp.height)
-                .bg(to_hsla(RgbaColor::rgba(10, 14, 22, 0.48)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.0))
-                .on_click(on_close)
-                .child(card),
-        ),
-    )
-    .with_priority(10)
+    let backdrop = div()
+        .id(SharedString::from(format!("{id}-backdrop")))
+        .key_context(contexts::APP_MODAL_OVERLAY)
+        .occlude()
+        .w(vp.width)
+        .h(vp.height)
+        .bg(to_hsla(p.scrim))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .on_click(on_close)
+        .child(card);
+    DialogLayer {
+        id,
+        backdrop: Box::new(move |_: &FocusHandle| backdrop),
+        initial_scope: InitialScope::Container,
+        focus: None,
+        // Both MCP dialogs confirm risky actions (run a stdio command, delete a server).
+        initial: DialogFocus::Cancel,
+    }
     .into_any_element()
 }
 
@@ -639,24 +878,27 @@ pub fn viewport_modal(
                 .child(footer),
         );
 
-    deferred(
-        anchored().position(point(px(0.0), px(0.0))).child(
-            div()
-                .id(backdrop_id)
-                .key_context(contexts::APP_MODAL_OVERLAY)
-                .occlude()
-                .w(vp.width)
-                .h(vp.height)
-                .bg(to_hsla(p.scrim))
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(16.0))
-                .on_click(on_close)
-                .child(card_el),
-        ),
-    )
-    .with_priority(10)
+    let backdrop = div()
+        .id(backdrop_id)
+        .key_context(contexts::APP_MODAL_OVERLAY)
+        .occlude()
+        .w(vp.width)
+        .h(vp.height)
+        .bg(to_hsla(p.scrim))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(16.0))
+        .on_click(on_close)
+        .child(card_el);
+    DialogLayer {
+        id: id_s,
+        backdrop: Box::new(move |_: &FocusHandle| backdrop),
+        initial_scope: InitialScope::Container,
+        focus: None,
+        // Full-canvas monitor: start on its first control.
+        initial: DialogFocus::Cancel,
+    }
     .into_any_element()
 }
 
@@ -714,5 +956,142 @@ mod tests {
         assert!(s_1728 > s_1280 && s_1728 >= 860.0);
         assert!((s_2560 - 920.0).abs() < 0.5);
         assert!((s_narrow - 536.0).abs() < 0.5);
+    }
+
+    #[cfg(feature = "test-support")]
+    mod focus {
+        use super::super::{DialogFocus, toned_modal_dialog};
+        use crate::bridge::CoreBridge;
+        use gpui_kit::{
+            AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement,
+            ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+            div,
+        };
+        use spanbay_desktop::runtime::DesktopRuntime;
+        use std::sync::Arc;
+
+        /// Up to two stacked dialogs, each with a Cancel-like first and Primary-like last stop.
+        struct Harness {
+            lower: [FocusHandle; 2],
+            upper: Option<[FocusHandle; 2]>,
+            lower_focus: DialogFocus,
+        }
+
+        fn stops(handles: &[FocusHandle; 2]) -> AnyElement {
+            div()
+                .child(div().track_focus(&handles[0]).size_4())
+                .child(div().track_focus(&handles[1]).size_4())
+                .into_any_element()
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let mut root = div().size_full().child(toned_modal_dialog(
+                    "lower",
+                    "Lower",
+                    None,
+                    self.lower_focus,
+                    400.0,
+                    stops(&self.lower),
+                    div().into_any_element(),
+                    window,
+                    cx,
+                    |_, _, _| {},
+                ));
+                if let Some(upper) = &self.upper {
+                    root = root.child(toned_modal_dialog(
+                        "upper",
+                        "Upper",
+                        None,
+                        DialogFocus::Cancel,
+                        400.0,
+                        stops(upper),
+                        div().into_any_element(),
+                        window,
+                        cx,
+                        |_, _, _| {},
+                    ));
+                }
+                root
+            }
+        }
+
+        fn setup(cx: &mut TestAppContext) -> Arc<DesktopRuntime> {
+            let rt = Arc::new(DesktopRuntime::open_in_memory().expect("memory runtime"));
+            cx.update(|cx| {
+                gpui_kit::init(cx);
+                cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+                crate::ui::apply_palette(
+                    spanbay_desktop::theme::PaletteId::Slate,
+                    false,
+                    &rt.state().settings().appearance,
+                    cx,
+                );
+            });
+            rt
+        }
+
+        fn frame(visual: &mut VisualTestContext) {
+            visual.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            visual.run_until_parked();
+        }
+
+        fn stop_handles(cx: &mut gpui_kit::App) -> [FocusHandle; 2] {
+            [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ]
+        }
+
+        #[gpui_kit::test]
+        fn initial_focus_follows_risk_not_tone(cx: &mut TestAppContext) {
+            let rt = setup(cx);
+            for (initial, expect) in [(DialogFocus::Cancel, 0), (DialogFocus::Primary, 1)] {
+                let (view, visual) = cx.add_window_view(|_, cx| Harness {
+                    lower: stop_handles(cx),
+                    upper: None,
+                    lower_focus: initial,
+                });
+                for _ in 0..3 {
+                    frame(visual);
+                }
+                visual.update(|window, cx| {
+                    let h = view.read(cx).lower[expect].clone();
+                    assert!(h.is_focused(window), "{initial:?} must focus stop {expect}");
+                });
+            }
+            rt.shutdown_blocking();
+        }
+
+        #[gpui_kit::test]
+        fn stacked_dialogs_do_not_fight_over_focus(cx: &mut TestAppContext) {
+            let rt = setup(cx);
+            let (view, visual) = cx.add_window_view(|_, cx| Harness {
+                lower: stop_handles(cx),
+                upper: None,
+                lower_focus: DialogFocus::Primary,
+            });
+            frame(visual);
+            view.update(visual, |h, cx| {
+                h.upper = Some(stop_handles(cx));
+                cx.notify();
+            });
+            for _ in 0..6 {
+                frame(visual);
+                visual.update(|window, cx| {
+                    let h = view.read(cx);
+                    let upper = h.upper.as_ref().expect("upper dialog");
+                    assert!(
+                        upper[0].is_focused(window),
+                        "only the topmost dialog owns focus, every frame"
+                    );
+                    assert!(!h.lower.iter().any(|l| l.is_focused(window)));
+                });
+            }
+            rt.shutdown_blocking();
+        }
     }
 }

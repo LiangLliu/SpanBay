@@ -101,9 +101,9 @@ pub(crate) fn values_at_least(
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     // Characters, not bytes: the redaction floor is a character count.
     rows.filter(|value| {
-        value
-            .as_ref()
-            .map_or(true, |value| value.chars().count() >= min_chars)
+        value.as_ref().map_or(true, |value| {
+            value.chars().take(min_chars).count() == min_chars
+        })
     })
     .collect::<Result<_, _>>()
     .map_err(Into::into)
@@ -111,38 +111,46 @@ pub(crate) fn values_at_least(
 
 /// Deletes transport secrets whose request, TLS certificate or workspace (OAuth 2.0 tokens)
 /// no longer exists, in the caller's transaction.
+///
+/// Matches use `GLOB` (case-sensitive, `_` literal) and compare whole refs against the live
+/// rows: a secret variable whose key ends in `.proxy_password` (`env.<id>.db.proxy_password`)
+/// matches the pattern too, so the refs of live secret variables are kept explicitly.
 pub fn prune_orphan_transport(tx: &Tx<'_>) -> Result<usize, StorageError> {
-    // `request.<id>.proxy_password`: the id starts at 9 = 1 + len("request.") and is
-    // len - 23 characters long, 23 = len("request.") + len(".proxy_password").
     let requests = tx.execute(
-        "DELETE FROM secrets WHERE secret_ref LIKE 'request.%.proxy_password'
-               AND substr(secret_ref, 9, length(secret_ref) - 23) NOT IN (SELECT id FROM requests)",
+        "DELETE FROM secrets WHERE secret_ref GLOB 'request.*.proxy_password'
+               AND secret_ref NOT IN (SELECT 'request.' || id || '.proxy_password' FROM requests)",
         [],
     )?;
     let certificates = tx.execute(
-        "DELETE FROM secrets WHERE secret_ref LIKE 'tls.%.%.passphrase'
+        "DELETE FROM secrets WHERE secret_ref GLOB 'tls.*.*.passphrase'
                AND secret_ref NOT IN (
                    SELECT 'tls.' || workspace_id || '.' || id || '.passphrase' FROM tls_certificates)",
         [],
     )?;
     // `oauth.<workspace>.<digest>.*`: kept while a workspace owns the prefix.
     let oauth = tx.execute(
-        "DELETE FROM secrets WHERE secret_ref LIKE 'oauth.%'
+        "DELETE FROM secrets WHERE secret_ref GLOB 'oauth.*'
                AND NOT EXISTS (
                    SELECT 1 FROM workspaces w
                    WHERE substr(secret_ref, 1, length(w.id) + 7) = 'oauth.' || w.id || '.')",
         [],
     )?;
-    // `profile.<id>.proxy_password`: 9 = 1 + len("profile."), 23 = len("profile.") + len(".proxy_password").
     let profiles = tx.execute(
-        "DELETE FROM secrets WHERE secret_ref LIKE 'profile.%.proxy_password'
-               AND substr(secret_ref, 9, length(secret_ref) - 23) NOT IN (SELECT id FROM global_profiles)",
+        "DELETE FROM secrets WHERE secret_ref GLOB 'profile.*.proxy_password'
+               AND secret_ref NOT IN (
+                   SELECT 'profile.' || id || '.proxy_password' FROM global_profiles
+                   UNION ALL
+                   SELECT 'profile.' || profile_id || '.' || key FROM global_profile_variables
+                   WHERE is_secret = 1)",
         [],
     )?;
-    // `env.<id>.proxy_password`: 5 = 1 + len("env."), 19 = len("env.") + len(".proxy_password").
     let environments = tx.execute(
-        "DELETE FROM secrets WHERE secret_ref LIKE 'env.%.proxy_password'
-               AND substr(secret_ref, 5, length(secret_ref) - 19) NOT IN (SELECT id FROM environments)",
+        "DELETE FROM secrets WHERE secret_ref GLOB 'env.*.proxy_password'
+               AND secret_ref NOT IN (
+                   SELECT 'env.' || id || '.proxy_password' FROM environments
+                   UNION ALL
+                   SELECT 'env.' || environment_id || '.' || key FROM environment_variables
+                   WHERE is_secret = 1)",
         [],
     )?;
     Ok(requests + certificates + oauth + profiles + environments)

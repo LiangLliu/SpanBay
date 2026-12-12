@@ -9,6 +9,7 @@ use spanbay_model::settings::limits::{
 };
 
 use crate::llm::store::captures::{prune_capture_age, prune_capture_bytes};
+use crate::sql::to_u64;
 use crate::{StorageError, Tx};
 
 const MS_PER_DAY: i64 = 86_400_000;
@@ -52,12 +53,9 @@ pub struct PruneReport {
     pub captures_deleted: u64,
 }
 
-/// Applies the retention limits in the caller's transaction: rows older than `max_days` and rows
-/// beyond
-/// the newest `max_rows` (each source keeping its newest `per_source_rows`) are deleted with their
-/// captures; then captures older than `max_capture_days` go, then the oldest ones until
-/// `max_capture_bytes` is respected (their rows stay with `has_capture = 0`). The daily rollup is
-/// never touched.
+/// Applies the retention limits in the caller's transaction and reports what went. It counts
+/// the captures before and after (two full-table counts), so only a caller that shows the
+/// report uses it; the log writer's periodic pass runs [`prune_log_unreported`].
 ///
 /// # Errors
 /// [`StorageError::Sqlite`] on SQLite failure.
@@ -66,6 +64,34 @@ pub fn prune_log(
     limits: &PruneLimits,
     now_ms: i64,
 ) -> Result<PruneReport, StorageError> {
+    let captures_before = capture_count(tx)?;
+    let rows_deleted = prune(tx, limits, now_ms)?;
+    // Counted as a difference: a cascade reports no changes of its own.
+    let captures_deleted = to_u64(captures_before.saturating_sub(capture_count(tx)?));
+    Ok(PruneReport {
+        rows_deleted,
+        captures_deleted,
+    })
+}
+
+/// [`prune_log`] without the report or its capture counts.
+///
+/// # Errors
+/// [`StorageError::Sqlite`] on SQLite failure.
+pub fn prune_log_unreported(
+    tx: &Tx<'_>,
+    limits: &PruneLimits,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    prune(tx, limits, now_ms).map(|_| ())
+}
+
+/// The retention pass: rows older than `max_days` and rows beyond the newest `max_rows` (each
+/// source keeping its newest `per_source_rows`) are deleted with their captures; then captures
+/// older than `max_capture_days` go, then the oldest ones until `max_capture_bytes` is respected
+/// (their rows stay with `has_capture = 0`). The daily rollup is never touched. Returns the log
+/// rows deleted.
+fn prune(tx: &Tx<'_>, limits: &PruneLimits, now_ms: i64) -> Result<u64, StorageError> {
     let cutoff = now_ms.saturating_sub(i64::from(limits.max_days).saturating_mul(MS_PER_DAY));
     let mut rows_deleted = tx
         .prepare_cached("DELETE FROM llm_request_log WHERE ts_ms < ?1")?
@@ -91,23 +117,26 @@ pub fn prune_log(
                 i64::from(limits.per_source_rows)
             ])?;
     }
-    // Not every tx enforces foreign keys, so the captures of deleted rows go
-    // explicitly; skip the anti-join scan when no log row was deleted.
-    let mut captures_deleted = if rows_deleted > 0 {
+    // Every SpanBay connection cascades the row deletes to their captures (`foreign_keys = ON`);
+    // this sweep covers a connection without foreign keys (an external tool). Skipped when no
+    // log row was deleted.
+    if rows_deleted > 0 {
         tx.prepare_cached(
             "DELETE FROM llm_debug_captures \
                      WHERE request_log_id NOT IN (SELECT id FROM llm_request_log)",
         )?
-        .execute([])? as u64
-    } else {
-        0
-    };
+        .execute([])?;
+    }
     let capture_cutoff =
         now_ms.saturating_sub(i64::from(limits.max_capture_days).saturating_mul(MS_PER_DAY));
-    captures_deleted += prune_capture_age(tx, capture_cutoff)?;
-    captures_deleted += prune_capture_bytes(tx, limits.max_capture_bytes)?;
-    Ok(PruneReport {
-        rows_deleted: rows_deleted as u64,
-        captures_deleted,
-    })
+    prune_capture_age(tx, capture_cutoff)?;
+    prune_capture_bytes(tx, limits.max_capture_bytes)?;
+    Ok(rows_deleted as u64)
+}
+
+/// How many captures are stored.
+fn capture_count(tx: &Tx<'_>) -> Result<i64, StorageError> {
+    Ok(tx
+        .prepare_cached("SELECT COUNT(*) FROM llm_debug_captures")?
+        .query_row([], |row| row.get(0))?)
 }

@@ -319,8 +319,14 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>, private: bool) -> i
     })();
     if result.is_err() {
         let _ = fs::remove_file(&staged);
+        return result;
     }
-    result
+    // The rename lives in the directory entry: sync it too, or a power cut can bring back the
+    // old file. Best effort: the new contents are already in place, so a failure here is no
+    // reason to report the write as failed.
+    #[cfg(unix)]
+    let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
+    Ok(())
 }
 
 /// The directory layout under the application data root (`0700` on Unix).

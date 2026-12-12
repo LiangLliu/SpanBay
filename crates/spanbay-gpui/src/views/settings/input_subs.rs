@@ -34,9 +34,10 @@ pub(super) fn subscribe_core_inputs(
                 let raw = ent.read(cx).value().to_string();
                 let current: u64 = ($cur)(this);
                 if raw.trim().parse::<u64>().ok() == Some(current) {
+                    this.clear_field_error(ent.entity_id(), cx);
                     return;
                 }
-                this.commit_u64(&raw, $min, $max, $sec, $patch, cx);
+                this.commit_u64(ent.entity_id(), &raw, $min, $max, $sec, $patch, cx);
             }));
         };
     }
@@ -77,9 +78,11 @@ pub(super) fn subscribe_core_inputs(
             let raw = ent.read(cx).value().to_string();
             let cur = (this.settings.data.response_body_cap_bytes / MIB).max(1);
             if raw.trim().parse::<u64>().ok() == Some(cur) {
+                this.clear_field_error(ent.entity_id(), cx);
                 return;
             }
             this.commit_mib(
+                ent.entity_id(),
                 &raw,
                 1,
                 64,
@@ -102,12 +105,12 @@ pub(super) fn subscribe_core_inputs(
             }
             let raw = ent.read(cx).value().trim().to_owned();
             if raw.is_empty() {
-                if is_enter {
-                    this.save_custom_proxy(cx);
-                }
+                // Records the inline "enter a proxy URL" error on Enter and on blur alike.
+                this.save_custom_proxy(cx);
                 return;
             }
             if raw == masked_custom_proxy(&this.settings.network.proxy_url) {
+                this.clear_field_error(ent.entity_id(), cx);
                 return;
             }
             this.save_custom_proxy(cx);
@@ -307,9 +310,11 @@ pub(super) fn subscribe_core_inputs(
             let raw = ent.read(cx).value().to_string();
             let cur = (u64::from(this.settings.advanced.console_max_message_bytes) / KIB).max(1);
             if raw.trim().parse::<u64>().ok() == Some(cur) {
+                this.clear_field_error(ent.entity_id(), cx);
                 return;
             }
             this.commit_kib(
+                ent.entity_id(),
                 &raw,
                 1,
                 4_096,
@@ -354,6 +359,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let keys = |list: &[&str]| Some(list.iter().map(|s| (*s).to_owned()).collect());
+        // Defaults replace every draft on the page, invalid ones included.
+        self.inputs.field_errors.clear();
         match section {
             SettingsSection::General => self.reset_section(CoreSection::General, cx),
             SettingsSection::Appearance => {

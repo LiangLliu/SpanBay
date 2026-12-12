@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use spanbay_core::{
     agent::attention::AgentAttention,
-    app::{AppState, agent_attention_subscribe_impl, settings_get_impl},
+    app::{AppState, agent_attention_subscribe_impl},
     logging::{LogLevel, log_line},
     model::events::Sequenced,
     model::settings::{GeneralSettings, NotifyWhenAway},
@@ -57,7 +57,7 @@ struct DockSink {
 impl DockSink {
     fn handle(&mut self, event: Sequenced<AgentAttention>) {
         let next = event.event;
-        let bounce_enabled = bounce_allowed(&settings_get_impl(&self.state).general);
+        let bounce_enabled = bounce_allowed(&self.state.settings().general);
         let dock_plan = plan(
             &next,
             self.previous.as_ref(),
@@ -78,8 +78,9 @@ impl DockSink {
 pub fn start_dock(runtime: &DesktopRuntime, window: Arc<dyn HostWindow>, dock: Arc<dyn HostDock>) {
     let state = runtime.state_cloned();
     runtime.spawn_async(async move {
-        let (channel, mut events) = crate::streams::channel_sink();
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, channel) {
+        let (channel, mut events) =
+            crate::streams::ChannelSink::<Sequenced<AgentAttention>>::unbounded_pair();
+        if let Err(error) = agent_attention_subscribe_impl(&state, None, Arc::new(channel)) {
             log_line(
                 LogLevel::Error,
                 "dock",

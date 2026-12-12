@@ -4,7 +4,6 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as
 use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::status::ProviderStatus;
 use spanbay_desktop::core::llm::wire::AuthStyle;
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, badge, btn_ghost, btn_icon, btn_primary, btn_secondary,
@@ -122,12 +121,9 @@ pub fn render_provider_detail(
                                         .child(SharedString::from(prov.base_url.clone())),
                                 )
                                 .child(btn_icon("prov-copy-url", UiIcon::Copy).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        let _ = clipboard::set_text(&copy_url);
-                                        this.status_msg = Some((
-                                            Tone::Success,
-                                            crate::ui::tr(cx).providers().prov_pane_copied().into(),
-                                        ));
+                                    cx.listener(move |_, _, _, cx| {
+                                        let msg = crate::ui::tr(cx).providers().prov_pane_copied();
+                                        crate::ui::copy_with_feedback(&copy_url, msg, cx);
                                         cx.notify();
                                     }),
                                 )),
@@ -216,7 +212,10 @@ pub fn render_provider_detail(
             let body: gpui_kit::AnyElement = if let Some(cfg) = &view.config_form {
                 cfg.clone().into_any_element()
             } else {
-                div().text_xs().child("Loading…").into_any_element()
+                div()
+                    .text_xs()
+                    .child(crate::ui::tr(cx).common().loading())
+                    .into_any_element()
             };
             div()
                 .flex_1()

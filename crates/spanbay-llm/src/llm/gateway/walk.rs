@@ -14,7 +14,6 @@ use spanbay_base::cancel::{CancelToken, until_cancelled};
 use crate::llm::client::HealthGuard;
 use crate::llm::client::retry_wait;
 use crate::llm::events::acquire_announcing;
-use crate::llm::failure::FailureKind;
 use crate::llm::health::{CircuitConfig, Outcome, Permit};
 use crate::llm::key_book::error_line;
 use crate::llm::router::{Plan, PlanError, Target};
@@ -22,7 +21,7 @@ use crate::llm::upstream::{AttemptError, UpstreamMeta};
 use crate::llm::wire::Protocol;
 use crate::llm::{
     failover::{AttemptPlan, Step, observe},
-    failure::{FailureScope, Verdict},
+    failure::Verdict,
 };
 
 use super::exchange::Sent;
@@ -58,6 +57,54 @@ pub(super) struct Refusal {
 pub(super) trait Gate: Send {
     /// `Some` when the target of group `group` must be skipped.
     fn refuse(&mut self, group: usize, target: &Target) -> Option<Refusal>;
+}
+
+/// What a gate prepared per group of the plan. The keys of one group may be limited to
+/// different protocols (relay groups, the user's key limits), so an entry serves only the targets
+/// whose endpoints speak the same protocols as the one it was made for.
+pub(super) struct PrepCache<T>(Vec<Vec<(Vec<Protocol>, T)>>);
+
+impl<T> PrepCache<T> {
+    /// An empty cache for a plan of `groups` groups.
+    pub(super) fn new(groups: usize) -> Self {
+        Self((0..groups).map(|_| Vec::new()).collect())
+    }
+
+    /// Where the entry of `group` made for targets that speak what `target` speaks is.
+    pub(super) fn position(&self, group: usize, target: &Target) -> Option<usize> {
+        self.0
+            .get(group)?
+            .iter()
+            .position(|(protocols, _)| speaks_same(protocols, target))
+    }
+
+    /// The entry at `at` of `group` (see [`PrepCache::position`]).
+    pub(super) fn at(&self, group: usize, at: usize) -> &T {
+        &self.0[group][at].1
+    }
+
+    /// Stores `value` for `group` and the protocols of `target` (none is stored yet), and
+    /// returns it.
+    pub(super) fn insert(&mut self, group: usize, target: &Target, value: T) -> &T {
+        let protocols = target.endpoints.iter().map(|e| e.protocol).collect();
+        let entries = &mut self.0[group];
+        entries.push((protocols, value));
+        &entries[entries.len() - 1].1
+    }
+
+    /// Forgets the entry of `group` for the protocols of `target`.
+    pub(super) fn forget(&mut self, group: usize, target: &Target) {
+        if let Some(entries) = self.0.get_mut(group) {
+            entries.retain(|(known, _)| !speaks_same(known, target));
+        }
+    }
+}
+
+fn speaks_same(protocols: &[Protocol], target: &Target) -> bool {
+    protocols
+        .iter()
+        .copied()
+        .eq(target.endpoints.iter().map(|endpoint| endpoint.protocol))
 }
 
 /// How a failed attempt ended the walk.
@@ -183,9 +230,7 @@ impl Walk {
             return Some(Stop::Fault(error));
         };
         let verdict = self.walk.failed(&observation, false);
-        let judged = observation.assess();
-        // A rate limit is about this model on the key; the key may still serve another model.
-        if judged.scope == FailureScope::Key && judged.kind != FailureKind::RateLimit {
+        if observation.assess().rejects_key() {
             self.rejected.insert(target.key_id.clone());
         }
         guard.fail(&observation, error_line(&error, &target.secret), retry);

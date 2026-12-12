@@ -8,7 +8,7 @@
 //! - [`streams`]: Tokio-scheduled delta coalescing and auto-disconnecting typed `EventSink`
 //!   channels covering every push stream exposed by `spanbay-core`;
 //! - [`services`]: OS host trait ports (`HostWindow`, `HostDock`, `HostDialog`) plus pure-Rust
-//!   service engines (`DockSink`, `NotifySink`, `tray`, `clipboard`, `dialog`);
+//!   services (`start_dock`, `start_notifications`, `tray`, `clipboard`, `dialog`, signals);
 //! - [`theme`]: OKLCH gamut-mapped color compiler loading `tokens/tokens.json` into 8 eye-care
 //!   [`theme::ResolvedPalette`] variants (4 palettes × light/dark);
 //! - [`i18n`]: compile-time embedded bilingual (`zh-CN` / `en`) catalogue with interpolation and

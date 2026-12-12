@@ -3,7 +3,7 @@
 use gpui_kit::{Context, Div, ParentElement as _, SharedString, Styled as _, div, px};
 
 use super::primitives::{btn_secondary, h_row};
-use super::theme::{palette, to_hsla};
+use super::theme::{palette, to_hsla, ui_px};
 use super::widgets::segmented_toggle;
 use super::{Disableable as _, tr};
 
@@ -164,7 +164,7 @@ pub fn pagination_bar<V: 'static>(
         .flex_wrap()
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .child(SharedString::from(summary_text)),
         )
@@ -243,7 +243,7 @@ pub fn cursor_pagination_bar<V: 'static>(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .truncate()
                 .child(SharedString::from(summary_text)),

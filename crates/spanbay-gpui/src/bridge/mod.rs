@@ -86,6 +86,50 @@ where
     })
 }
 
+/// A blocking core job whose UI callback is cancelled on drop and whose work is skipped if it was
+/// superseded before the blocking pool started it (e.g. rapid Pretty/Raw toggles on a large body).
+pub struct CancellableTask {
+    _task: Task<()>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for CancellableTask {
+    fn drop(&mut self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Like [`spawn_blocking_into`], but returns a [`CancellableTask`]; `on_done` only runs for work
+/// that actually executed.
+pub fn spawn_blocking_cancellable<V, T, Work, Done>(
+    cx: &mut Context<V>,
+    work: Work,
+    on_done: Done,
+) -> CancellableTask
+where
+    V: 'static,
+    T: Send + 'static,
+    Work: FnOnce(&AppState) -> T + Send + 'static,
+    Done: FnOnce(&mut V, T, &mut Context<V>) + 'static,
+{
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    let task = spawn_blocking_into(
+        cx,
+        move |state| (!flag.load(std::sync::atomic::Ordering::Relaxed)).then(|| work(state)),
+        move |view, out, cx| {
+            if let Some(value) = out {
+                on_done(view, value, cx);
+            }
+        },
+    );
+    CancellableTask {
+        _task: task,
+        cancelled,
+    }
+}
+
 /// Runs an async core future (`AppState -> Future<Output = T>`) on Tokio's multi-threaded runtime
 /// and delivers `T` onto `Entity<V>` on the GPUI foreground thread.
 pub fn spawn_async_into<V, F, T, Build, Done>(
@@ -142,6 +186,85 @@ where
             if !alive {
                 break;
             }
+        }
+    })
+}
+
+/// Delay before the first resubscribe after a long-lived stream closes; doubles up to the cap.
+const RESUBSCRIBE_MIN: std::time::Duration = std::time::Duration::from_millis(250);
+const RESUBSCRIBE_MAX: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Keeps a long-lived core stream alive: when it closes (producer gone, or the consumer fell
+/// [`spanbay_desktop::streams::STREAM_BACKLOG_MAX`] events behind) it resubscribes with
+/// exponential backoff and calls `on_resync` so the view re-reads its snapshot. Per-run streams
+/// that legitimately end use [`subscribe_stream_into`] instead.
+pub fn subscribe_stream_resilient<V, E, Sub, OnBatch, OnResync>(
+    cx: &mut Context<V>,
+    stream: &'static str,
+    max_batch: usize,
+    subscribe: Sub,
+    mut on_batch: OnBatch,
+    mut on_resync: OnResync,
+) -> Task<()>
+where
+    V: 'static,
+    E: Send + 'static,
+    Sub: Fn(
+            &AppState,
+            Arc<dyn spanbay_desktop::core::model::events::EventSink<E>>,
+        ) -> Result<u64, spanbay_desktop::core::error::AppError>
+        + 'static,
+    OnBatch: FnMut(&mut V, Vec<E>, &mut Context<V>) + 'static,
+    OnResync: FnMut(&mut V, &mut Context<V>) + 'static,
+{
+    let rt = runtime(cx);
+    cx.spawn(async move |this: WeakEntity<V>, cx| {
+        let handle = rt.tokio_handle();
+        let mut backoff = RESUBSCRIBE_MIN;
+        let mut first = true;
+        loop {
+            let (sink, mut rx) = spanbay_desktop::streams::channel_sink::<E>();
+            match subscribe(rt.state(), sink) {
+                Err(err) => log_line(
+                    LogLevel::Warn,
+                    "bridge",
+                    &format!("{stream} subscription failed: {}", err.message()),
+                ),
+                Ok(_) if !first => {
+                    if this.update(cx, |view, cx| on_resync(view, cx)).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+            }
+            first = false;
+            loop {
+                let guard = AbortOnDrop::new(handle.spawn(async move {
+                    let batch = rx.recv_batch(max_batch).await;
+                    (batch, rx)
+                }));
+                let Some((Some(batch), next_rx)) = guard.wait().await else {
+                    break;
+                };
+                rx = next_rx;
+                backoff = RESUBSCRIBE_MIN;
+                if this
+                    .update(cx, |view, cx| on_batch(view, batch, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            if this.upgrade().is_none() {
+                return;
+            }
+            log_line(
+                LogLevel::Info,
+                "bridge",
+                &format!("{stream} stream closed; resubscribing in {backoff:?}"),
+            );
+            cx.background_executor().timer(backoff).await;
+            backoff = (backoff * 2).min(RESUBSCRIBE_MAX);
         }
     })
 }

@@ -13,17 +13,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
-    div, px,
-};
+use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{RunningWork, app_running_work_impl};
+use spanbay_desktop::core::logging::{LogLevel, log_line};
+use spanbay_desktop::state::ToastKind;
 
 use crate::bridge::runtime;
-use crate::ui::{
-    ScrollableElement as _, StatusShape, WindowExt as _, btn_danger, btn_primary, btn_secondary,
-    h_row, modal_dialog, palette, section_heading, status_indicator, to_hsla, tr, v_col,
-};
+use crate::ui::{WindowExt as _, tr};
 use crate::views::requests::OpenTab;
 
 use super::AppShell;
@@ -40,19 +36,50 @@ pub enum UnsavedItem {
     AgentInstructions,
 }
 
-/// Snapshot of everything currently blocking a silent close/quit.
+/// A workspace switch waiting on the same confirmation as quitting (design §9.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSwitch {
+    pub workspace_id: String,
+    /// Saved request to open in Requests once the switch has happened.
+    pub open_request_id: Option<String>,
+}
+
+/// Snapshot of everything currently blocking a silent close/quit or workspace switch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuitConfirmState {
     pub unsaved_items: Vec<UnsavedItem>,
     pub running_work: RunningWork,
     pub gateway_port: Option<u16>,
+    /// `Some` when the dialog guards a workspace switch instead of quitting.
+    pub switch_to: Option<WorkspaceSwitch>,
 }
 
 impl QuitConfirmState {
+    /// Guards workspace switch `switch` (or a quit, for `None`). Agent instructions are global
+    /// settings: switching workspace does not touch them, so they are no blocker of a switch.
+    fn guarding(mut self, switch: Option<WorkspaceSwitch>) -> Self {
+        if switch.is_some() {
+            self.unsaved_items
+                .retain(|item| !matches!(item, UnsavedItem::AgentInstructions));
+        }
+        self.switch_to = switch;
+        self
+    }
+
     /// Returns `true` if any unsaved document or running task/service needs user confirmation.
+    /// A workspace switch only stops workspace-scoped runs; resident services keep running.
     #[must_use]
     pub fn has_blockers(&self) -> bool {
+        if self.switch_to.is_some() {
+            return !self.unsaved_items.is_empty() || self.has_workspace_runs();
+        }
         !self.unsaved_items.is_empty() || self.running_work.any()
+    }
+
+    /// Flow and collection runs are stopped by a workspace switch.
+    #[must_use]
+    pub fn has_workspace_runs(&self) -> bool {
+        self.running_work.flow_runs > 0 || self.running_work.collection_runs > 0
     }
 
     /// Returns `true` if active work (agent/subagent/process/flow/collection/benchmark runs)
@@ -70,7 +97,9 @@ impl QuitConfirmState {
     /// Returns `true` when quitting discards unsaved edits or aborts in-flight work (Danger tone).
     #[must_use]
     pub fn is_destructive(&self) -> bool {
-        !self.unsaved_items.is_empty() || self.has_active_tasks()
+        !self.unsaved_items.is_empty()
+            || self.has_active_tasks()
+            || (self.switch_to.is_some() && self.has_workspace_runs())
     }
 }
 
@@ -153,12 +182,16 @@ impl ModuleHost {
 
     /// Synchronously flushes auto-persisted drafts (Chat composer draft, Requests tab session)
     /// before the application terminates.
-    pub fn flush_drafts_for_quit<V: 'static>(&mut self, cx: &mut Context<V>) {
+    pub fn flush_drafts_for_quit<V: 'static>(
+        &mut self,
+        cx: &mut Context<V>,
+    ) -> Result<(), spanbay_desktop::core::error::AppError> {
         if let Some(chat_ent) = &self.chat {
             chat_ent.update(cx, |chat, cx| chat.flush_active_draft(cx));
         }
-        if let Some(req_ent) = &self.requests {
-            req_ent.update(cx, |req, cx| req.flush_tab_session_sync(cx));
+        match &self.requests {
+            Some(req_ent) => req_ent.update(cx, |req, cx| req.flush_tab_session_sync(cx)),
+            None => Ok(()),
         }
     }
 }
@@ -192,14 +225,92 @@ impl AppShell {
             unsaved_items,
             running_work,
             gateway_port,
+            switch_to: None,
+        }
+    }
+
+    /// Switches workspace after the quit-style check: unsaved documents and running flow/collection
+    /// runs open the confirmation dialog instead. Returns `true` when the switch happened now.
+    pub fn request_switch_workspace(
+        &mut self,
+        workspace_id: String,
+        open_request_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let switch = WorkspaceSwitch {
+            workspace_id,
+            open_request_id,
+        };
+        if self.state.active_workspace_id.as_deref() != Some(switch.workspace_id.as_str()) {
+            let state = self.collect_quit_state(cx).guarding(Some(switch.clone()));
+            if state.has_blockers() {
+                self.close_module_popovers(cx);
+                self.state.palette_open = false;
+                self.quit_confirm = Some(state);
+                cx.notify();
+                return false;
+            }
+        }
+        self.apply_workspace_switch(switch, window, cx);
+        true
+    }
+
+    fn apply_workspace_switch(
+        &mut self,
+        switch: WorkspaceSwitch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.active_workspace_id.as_deref() != Some(switch.workspace_id.as_str()) {
+            self.switch_workspace(switch.workspace_id.clone(), cx);
+        }
+        if let Some(request_id) = switch.open_request_id {
+            self.navigate(spanbay_desktop::state::NavModule::Requests, cx);
+            self.modules.open_saved_request_by_id(
+                Some(switch.workspace_id),
+                request_id,
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// Primary action of the confirmation dialog: quits, or performs the guarded workspace switch.
+    pub fn confirm_guard_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.quit_confirm.as_ref().and_then(|s| s.switch_to.clone()) {
+            Some(switch) => {
+                self.quit_confirm = None;
+                self.apply_workspace_switch(switch, window, cx);
+                cx.notify();
+            }
+            None => self.confirm_quit(cx),
         }
     }
 
     /// Flushes persistent drafts and local UI state prior to closing the window / exiting.
-    pub fn flush_before_quit(&mut self, cx: &mut Context<Self>) {
-        self.modules.flush_drafts_for_quit(cx);
+    ///
+    /// Returns `false` the first time request drafts fail to save: the quit is held back and an
+    /// error toast explains that quitting again discards them.
+    pub fn flush_before_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        let drafts = self.modules.flush_drafts_for_quit(cx);
         self.persist_local(cx);
         runtime(cx).flush_persistence();
+        let Err(err) = drafts else {
+            return true;
+        };
+        log_line(
+            LogLevel::Error,
+            "shell",
+            &format!("request drafts not saved before quit: {}", err.message()),
+        );
+        if self.quit_flush_warned {
+            return true;
+        }
+        self.quit_flush_warned = true;
+        let msg = tr(cx).shell().quit_drafts_failed(err.message());
+        self.push_toast_auto(ToastKind::Error, msg, None, cx);
+        false
     }
 
     /// Unified close/quit gate called from `on_window_should_close`, Linux CSD `TitleBar` close,
@@ -216,10 +327,14 @@ impl AppShell {
         if self.allow_close.load(Ordering::SeqCst) {
             return true;
         }
+        // A pending workspace-switch dialog is superseded by the quit check.
+        self.quit_confirm = None;
         let state = self.collect_quit_state(cx);
         if !state.has_blockers() {
             self.quit_confirm = None;
-            self.flush_before_quit(cx);
+            if !self.flush_before_quit(cx) {
+                return false;
+            }
             self.allow_close.store(true, Ordering::SeqCst);
             return true;
         }
@@ -285,11 +400,12 @@ impl AppShell {
 
     /// Keeps an open quit-confirmation modal synchronized when background work changes state.
     pub(crate) fn sync_open_quit_confirm(&mut self, cx: &mut Context<Self>) {
-        if self.quit_confirm.is_none() {
+        let Some(switch_to) = self.quit_confirm.as_ref().map(|s| s.switch_to.clone()) else {
             return;
-        }
-        let refreshed = self.collect_quit_state(cx);
-        if refreshed.has_blockers() {
+        };
+        let refreshed = self.collect_quit_state(cx).guarding(switch_to);
+        // A switch dialog stays open so the user's switch intent is never dropped silently.
+        if refreshed.has_blockers() || refreshed.switch_to.is_some() {
             self.quit_confirm = Some(refreshed);
         } else {
             self.quit_confirm = None;
@@ -310,7 +426,10 @@ impl AppShell {
     /// terminates the GPUI application (triggering `on_app_quit` -> `DesktopRuntime::shutdown_blocking`).
     pub fn confirm_quit(&mut self, cx: &mut Context<Self>) {
         self.quit_confirm = None;
-        self.flush_before_quit(cx);
+        if !self.flush_before_quit(cx) {
+            cx.notify();
+            return;
+        }
         self.allow_close.store(true, Ordering::SeqCst);
         cx.notify();
         cx.quit();
@@ -320,183 +439,8 @@ impl AppShell {
     /// flushes persistent drafts, arms `allow_close`, and quits the GPUI application cleanly
     /// without blocking on an interactive confirmation modal.
     pub(crate) fn terminate_from_host(&mut self, cx: &mut Context<Self>) {
+        // Signals must terminate even when drafts cannot be written.
+        self.quit_flush_warned = true;
         self.confirm_quit(cx);
     }
-}
-
-/// Renders the full-window close/quit confirmation modal when active.
-pub fn render_quit_confirm_modal(
-    shell: &AppShell,
-    window: &Window,
-    cx: &mut Context<AppShell>,
-) -> Option<AnyElement> {
-    let state = shell.quit_confirm.as_ref()?;
-    let p = palette(cx);
-    let t = tr(cx);
-    let sh = t.shell();
-    let c = t.common();
-
-    let destructive = state.is_destructive();
-    let title = if destructive {
-        sh.quit_title_danger()
-    } else {
-        sh.quit_title_services()
-    };
-    let description = if destructive {
-        sh.quit_desc_danger()
-    } else {
-        sh.quit_desc_services()
-    };
-
-    let mut body = v_col().w_full().gap(px(12.0)).overflow_y_scrollbar().child(
-        div()
-            .text_xs()
-            .text_color(to_hsla(p.ink_2))
-            .child(description),
-    );
-
-    if !state.unsaved_items.is_empty() {
-        let mut unsaved_list = v_col()
-            .w_full()
-            .gap(px(6.0))
-            .p(px(10.0))
-            .rounded(px(8.0))
-            .bg(to_hsla(p.sunken))
-            .border_1()
-            .border_color(to_hsla(p.line_strong.composite_over(p.sunken)))
-            .child(section_heading(sh.quit_section_unsaved(), cx));
-
-        for item in &state.unsaved_items {
-            let label = match item {
-                UnsavedItem::Environment(name) => sh.quit_unsaved_env(name),
-                UnsavedItem::Globals => sh.quit_unsaved_globals().to_owned(),
-                UnsavedItem::ContainerSettings(name) => sh.quit_unsaved_container(name),
-                UnsavedItem::Flow(name) => sh.quit_unsaved_flow(name),
-                UnsavedItem::MockServer(name) => sh.quit_unsaved_mock(name),
-                UnsavedItem::AgentInstructions => sh.quit_unsaved_instructions().to_owned(),
-            };
-            unsaved_list = unsaved_list.child(
-                h_row()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(status_indicator(StatusShape::Warn, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(to_hsla(p.ink))
-                            .truncate()
-                            .child(SharedString::from(label)),
-                    ),
-            );
-        }
-        body = body.child(unsaved_list);
-    }
-
-    if state.running_work.any() {
-        let rw = &state.running_work;
-        let mut rows: Vec<(StatusShape, String)> = Vec::new();
-        if rw.agent_runs > 0 {
-            rows.push((StatusShape::Bad, sh.quit_run_agent(rw.agent_runs)));
-        }
-        if rw.subagents > 0 {
-            rows.push((StatusShape::Bad, sh.quit_run_subagents(rw.subagents)));
-        }
-        if rw.background_processes > 0 {
-            rows.push((
-                StatusShape::Bad,
-                sh.quit_run_bg_procs(rw.background_processes),
-            ));
-        }
-        if rw.flow_runs > 0 {
-            rows.push((StatusShape::Warn, sh.quit_run_flows(rw.flow_runs)));
-        }
-        if rw.collection_runs > 0 {
-            rows.push((
-                StatusShape::Warn,
-                sh.quit_run_collections(rw.collection_runs),
-            ));
-        }
-        if rw.bench_runs > 0 {
-            rows.push((StatusShape::Warn, sh.quit_run_bench(rw.bench_runs)));
-        }
-        if rw.gateway_running {
-            let label = match state.gateway_port {
-                Some(port) => sh.quit_svc_gateway(port),
-                None => sh.quit_svc_gateway_no_port().to_owned(),
-            };
-            rows.push((StatusShape::Live, label));
-        }
-        if rw.mock_servers > 0 {
-            rows.push((StatusShape::Live, sh.quit_svc_mocks(rw.mock_servers)));
-        }
-        if rw.mcp_servers > 0 {
-            rows.push((StatusShape::Live, sh.quit_svc_mcp(rw.mcp_servers)));
-        }
-
-        let mut running_list = v_col()
-            .w_full()
-            .gap(px(6.0))
-            .p(px(10.0))
-            .rounded(px(8.0))
-            .bg(to_hsla(p.sunken))
-            .border_1()
-            .border_color(to_hsla(p.line_strong.composite_over(p.sunken)))
-            .child(section_heading(sh.quit_section_running(), cx));
-
-        for (shape, label) in rows {
-            running_list = running_list.child(
-                h_row()
-                    .w_full()
-                    .gap(px(8.0))
-                    .child(status_indicator(shape, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(to_hsla(p.ink))
-                            .truncate()
-                            .child(SharedString::from(label)),
-                    ),
-            );
-        }
-        body = body.child(running_list);
-    }
-
-    let confirm_btn = if destructive {
-        btn_danger("quit-confirm-ok", sh.quit_btn_stop_quit())
-    } else {
-        btn_primary("quit-confirm-ok", sh.quit_btn_quit_services())
-    }
-    .on_click(cx.listener(|this, _, _, cx| this.confirm_quit(cx)));
-
-    let footer = h_row()
-        .gap(px(8.0))
-        .child(
-            btn_secondary("quit-confirm-cancel", c.cancel()).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.dismiss_quit_confirm(cx);
-                },
-            )),
-        )
-        .child(confirm_btn)
-        .into_any_element();
-
-    let ent = cx.entity().clone();
-    Some(modal_dialog(
-        "quit-confirm-dialog",
-        title,
-        460.0,
-        body.into_any_element(),
-        footer,
-        window,
-        cx,
-        move |_, _, cx| {
-            ent.update(cx, |this, cx| {
-                this.dismiss_quit_confirm(cx);
-            });
-        },
-    ))
 }

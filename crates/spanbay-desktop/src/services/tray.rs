@@ -1,7 +1,7 @@
 //! UI-agnostic macOS menu-bar tray status snapshot and localized labels.
 
 use spanbay_core::{
-    app::{AppState, RunningWork, app_running_work_impl, settings_get_impl},
+    app::{AppState, RunningWork, app_running_work_impl},
     model::settings::Language,
 };
 
@@ -52,7 +52,7 @@ pub fn labels(language: Language) -> (&'static str, &'static str) {
 /// Reads the current tray status snapshot from `AppState`.
 #[must_use]
 pub fn snapshot(state: &AppState) -> TraySnapshot {
-    let language = crate::i18n::resolve_language(settings_get_impl(state).general.language);
+    let language = crate::i18n::resolve_language(state.settings().general.language);
     let work = app_running_work_impl(state);
     let port = work
         .gateway_running

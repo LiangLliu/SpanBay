@@ -24,8 +24,8 @@ use spanbay_desktop::state::RunError;
 use crate::ui::Tone;
 
 use super::ChatView;
-use super::actions::resolve_fallback_target;
 use super::composer_triggers_tokens::ComposerSubmitBackup;
+use super::support::resolve_fallback_target;
 use super::types::ChatSidebarMode;
 /// Validates `preferred_ws` / `preferred_env` against the live store so session creation and
 /// run start bind to the active SpanBay workspace (and only an environment that belongs to it)
@@ -201,7 +201,6 @@ impl ChatView {
         run_id: String,
         call_id: String,
         skipped: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let sid_check = self.thread.session_id.clone();
@@ -220,7 +219,7 @@ impl ChatView {
         } else {
             self.question_other_inputs
                 .get(&call_id)
-                .map(|inp| inp.read(cx).value().trim().to_owned())
+                .map(|q| q.input.read(cx).value().trim().to_owned())
                 .unwrap_or_default()
         };
         let other = (!other_raw.is_empty()).then_some(other_raw);
@@ -248,14 +247,8 @@ impl ChatView {
             cx.notify();
             return;
         }
-        self.question_draft_choices.remove(&call_id);
-        if is_first {
-            self.question_other_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
-        } else {
-            self.question_other_inputs.remove(&call_id);
-        }
         let cid_check = call_id.clone();
+        // Choices and the typed answer stay until the core takes the answer.
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_question_answer_impl(state, &run_id, &call_id, answer),
@@ -265,6 +258,12 @@ impl ChatView {
                 }
                 match res {
                     Ok(_) => {
+                        this.question_draft_choices.remove(&cid_check);
+                        this.question_other_inputs.remove(&cid_check);
+                        if is_first {
+                            // The shared field is cleared on the next render (it needs the window).
+                            this.tasks.question_reset = true;
+                        }
                         this.thread
                             .open_gates
                             .retain(|(_, g)| g.call_id != cid_check);
@@ -400,10 +399,13 @@ impl ChatView {
                 if this.thread.session_id != sid_check {
                     return;
                 }
-                if let Ok(q) = res {
-                    this.thread.queued_turns = q;
-                    this.thread.queue_paused = false;
-                    this.reconcile_editing_queue_id(cx);
+                match res {
+                    Ok(q) => {
+                        this.thread.queued_turns = q;
+                        this.thread.queue_paused = false;
+                        this.reconcile_editing_queue_id(cx);
+                    }
+                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }
                 cx.notify();
             },

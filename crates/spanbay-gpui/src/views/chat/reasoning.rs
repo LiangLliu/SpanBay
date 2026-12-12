@@ -16,12 +16,42 @@ use crate::ui::{
     status_indicator, streaming_markdown_view, to_hsla, v_col,
 };
 
+use super::ChatView;
 use super::metrics::format_duration_ms;
 
 /// Returns true if a message carries collapsible plaintext thinking (eligible for bulk toggle).
 #[must_use]
 pub fn message_has_reasoning(msg: &AgentMessage) -> bool {
     msg.role == AgentRole::Assistant && !extract_message_reasoning_parts(msg).0.is_empty()
+}
+
+/// Whether any message has reasoning and all of it is expanded; re-read only when the messages,
+/// the chat or a toggle changed (the header renders on every frame of a run).
+pub(super) fn reasoning_summary(view: &ChatView) -> (bool, bool) {
+    let key = (
+        view.thread.messages_version,
+        view.turn_inputs_version,
+        view.tasks.toggles_version,
+    );
+    if let Some((at, summary)) = view.tasks.reasoning_summary.get()
+        && at == key
+    {
+        return summary;
+    }
+    let mut any = false;
+    let all = view
+        .thread
+        .messages
+        .iter()
+        .filter(|m| message_has_reasoning(m))
+        .all(|m| {
+            any = true;
+            view.expanded_reasoning
+                .contains(&format!("reason-{}", m.id))
+        });
+    let summary = (any, any && all);
+    view.tasks.reasoning_summary.set(Some((key, summary)));
+    summary
 }
 
 /// Renders a single-line borderless sealed-reasoning row (`● 模型已思考（上游未返回明文摘要）`).

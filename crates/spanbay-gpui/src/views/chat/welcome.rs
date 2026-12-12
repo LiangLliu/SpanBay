@@ -5,11 +5,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use spanbay_desktop::core::model::agent::{AgentTarget, FileChangeStatus};
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
-    Disableable as _, ScrollableElement as _, Tone, UiIcon, app_icon, btn_danger, btn_ghost,
-    btn_icon, btn_primary, btn_secondary, h_row, icon_xs, palette, to_hsla, v_col,
+    Disableable as _, ScrollableElement as _, UiIcon, app_icon, btn_danger, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, h_row, icon_xs, palette, to_hsla, v_col,
 };
 
 use super::ChatView;
@@ -310,12 +309,8 @@ pub(super) fn render_tool_output_panel(
                             btn_ghost("chat-tout-copy", crate::ui::tr(cx).common().copy())
                                 .icon(icon_xs(UiIcon::Copy))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = clipboard::set_text(&content_cp);
-                                    this.status_msg = Some((
-                                        Tone::Success,
-                                        crate::ui::tr(cx).common().copied().into(),
-                                    ));
-                                    cx.notify();
+                                    let done = crate::ui::tr(cx).common().copied();
+                                    this.copy_to_clipboard(&content_cp, done, cx);
                                 })),
                         )
                         .children(has_more.then(|| {

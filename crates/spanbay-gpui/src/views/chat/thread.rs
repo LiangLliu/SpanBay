@@ -4,7 +4,6 @@
 use std::time::Instant;
 
 use spanbay_desktop::core::model::agent::{AgentMessage, SkillUndeliveredReason};
-use spanbay_desktop::services::clipboard;
 use spanbay_desktop::state::{
     AssistantTurnView, LiveToolCall, TranscriptDensity, TurnActivityItem,
     split_agent_message_display,
@@ -29,7 +28,7 @@ use super::metrics::{format_duration_ms, format_effort_short};
 use super::reasoning::{render_reasoning_block, render_sealed_reasoning_row};
 use super::run_topology_subagent::render_live_subagent_group;
 use super::trace::{render_explore_group, render_turn_tool_call};
-use super::types::ChatModal;
+use super::types::{ChatModal, EditAttachment};
 
 pub(super) fn render_pending_user_bubble(text: &str, cx: &gpui_kit::App) -> impl IntoElement {
     let p = palette(cx);
@@ -71,10 +70,7 @@ pub(super) fn render_user_message(
             btn_icon(SharedString::from(format!("u-cp-{}", msg.id)), UiIcon::Copy)
                 .tooltip(crate::ui::tr(cx).common().copy())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = clipboard::set_text(&txt_cp);
-                    this.status_msg =
-                        Some((Tone::Success, crate::ui::tr(cx).common().copied().into()));
-                    cx.notify();
+                    this.copy_to_clipboard(&txt_cp, crate::ui::tr(cx).common().copied(), cx);
                 })),
         )
         .children((idle && turn_start).then(|| {
@@ -87,8 +83,28 @@ pub(super) fn render_user_message(
                 this.modal_textarea.update(cx, |s, cx| {
                     s.set_value(txt_ed.clone(), window, cx);
                 });
+                // Attachments whose bytes were cleared cannot be sent again; they stay behind.
+                let attachments = this
+                    .thread
+                    .messages
+                    .iter()
+                    .find(|m| m.id == mid_ed)
+                    .map(|m| {
+                        m.attachments
+                            .iter()
+                            .filter(|a| !a.removed)
+                            .map(|a| EditAttachment {
+                                id: a.id.clone(),
+                                name: a.name.clone(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                this.status_msg = None;
                 this.active_modal = Some(ChatModal::EditMessage {
                     message_id: mid_ed.clone(),
+                    attachments,
+                    submitting: false,
                 });
                 cx.notify();
             }))
@@ -508,7 +524,7 @@ pub fn render_assistant_turn(
     body
 }
 
-fn context_kind_icon(kind: &str) -> UiIcon {
+pub(super) fn context_kind_icon(kind: &str) -> UiIcon {
     match kind {
         "file" => UiIcon::FileCode,
         "folder" => UiIcon::Folder,

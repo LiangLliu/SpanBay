@@ -1,7 +1,7 @@
 /* SpanBay Prototype — Overlays (Modals, Wizards, Drawers, Popovers, Console, Toasts) */
 
 .modal-scrim {
-  position: fixed; inset: 0; background: rgba(10, 14, 22, 0.45);
+  position: fixed; inset: 0; background: var(--scrim); /* palette-tinted scrim token */
   display: grid; place-items: start center; padding-top: 110px; z-index: 100;
 }
 .palette-dialog {
@@ -32,7 +32,7 @@
 
 /* Unified Interactive Overlays */
 .dialog-scrim {
-  position: fixed; inset: 0; background: rgba(10, 14, 22, 0.48);
+  position: fixed; inset: 0; background: var(--scrim);
   display: grid; place-items: center; padding: 24px; z-index: 120;
   animation: fadeIn 120ms ease-out;
 }
@@ -40,7 +40,7 @@
 .dialog-box {
   position: relative; width: 560px; max-width: 94vw; max-height: 84vh;
   border-radius: var(--r-xl); background: var(--bg-popover);
-  border: 1px solid var(--border-default); box-shadow: var(--shadow-pop), var(--highlight);
+  border: 1px solid var(--border-default); box-shadow: var(--shadow-pop), inset 0 1px 0 var(--overlay-highlight);
   display: flex; flex-direction: column; overflow: hidden;
   animation: popIn 140ms cubic-bezier(0.2, 0, 0, 1);
 }
@@ -78,7 +78,7 @@
 
 /* Slide-Over Right Drawer */
 .drawer-scrim {
-  position: fixed; inset: 0; background: rgba(10, 14, 22, 0.32);
+  position: fixed; inset: 0; background: var(--scrim);
   display: flex; justify-content: flex-end; z-index: 110;
   animation: fadeIn 120ms ease-out;
 }

@@ -153,6 +153,8 @@ pub struct SteerMessage {
     pub contexts: Vec<serde_json::Value>,
     /// Skills attached to it, written to the stored message's `meta.skills`.
     pub skills: Vec<String>,
+    /// The composer's board switch it was sent with, kept when an unconsumed steer is re-queued.
+    pub board_mode: spanbay_model::agent::board::BoardMode,
 }
 
 /// Steer queue guarded together with a closed flag so a steer cannot be pushed after run finish.
@@ -206,6 +208,8 @@ pub struct ActiveRun {
     handed_over: AtomicBool,
     /// The run is a run board's root: the parent of its node runs.
     board_root: AtomicBool,
+    /// The board task id a node run carries out.
+    board_node: Mutex<Option<String>>,
     /// When the run was created; an `Instant` does not run while the machine sleeps, so this
     /// measures awake time.
     started: Instant,
@@ -250,6 +254,7 @@ impl ActiveRun {
             ended: Notify::new(),
             handed_over: AtomicBool::new(false),
             board_root: AtomicBool::new(false),
+            board_node: Mutex::new(None),
             started: Instant::now(),
             approval_timed_out: AtomicBool::new(false),
             superseded: Mutex::new(HashSet::new()),
@@ -306,14 +311,14 @@ impl ActiveRun {
     ///
     /// # Errors
     /// Returns the unqueued [`SteerMessage`] when the run is no longer active or already closed.
-    pub fn try_push_steer(&self, message: SteerMessage) -> Result<(), SteerMessage> {
+    pub fn try_push_steer(&self, message: SteerMessage) -> Result<(), Box<SteerMessage>> {
         let summary = lock(&self.summary);
         if !summary.status.is_active() {
-            return Err(message);
+            return Err(Box::new(message));
         }
         let mut steer = lock(&self.steer);
         if steer.closed {
-            return Err(message);
+            return Err(Box::new(message));
         }
         steer.messages.push_back(message);
         drop(steer);
@@ -379,6 +384,11 @@ impl ActiveRun {
         self.handed_over.store(true, Ordering::SeqCst);
     }
 
+    /// Undoes [`ActiveRun::hand_over`] when the caller could not take the next run after all.
+    pub fn take_back(&self) {
+        self.handed_over.store(false, Ordering::SeqCst);
+    }
+
     /// Marks the run as a run board's root (before its node runs start).
     pub fn mark_board_root(&self) {
         self.board_root.store(true, Ordering::SeqCst);
@@ -388,6 +398,17 @@ impl ActiveRun {
     #[must_use]
     pub fn is_board_root(&self) -> bool {
         self.board_root.load(Ordering::SeqCst)
+    }
+
+    /// Marks the run as the run of board task `task_id` (before it is registered).
+    pub fn mark_board_node(&self, task_id: &str) {
+        *lock(&self.board_node) = Some(task_id.to_owned());
+    }
+
+    /// The board task id this node run carries out, if it is one.
+    #[must_use]
+    pub fn board_node(&self) -> Option<String> {
+        lock(&self.board_node).clone()
     }
 
     /// Whether [`ActiveRun::hand_over`] was called.
@@ -789,11 +810,50 @@ impl Drop for SlotGuard {
     }
 }
 
+/// A chat's queue dispatch in progress; dropping it lets the next dispatch of the chat begin.
+pub struct DispatchGuard {
+    dispatching: Arc<Mutex<HashMap<String, bool>>>,
+    session_id: String,
+    /// Set once [`DispatchGuard::again`] released the claim: a later claim is not ours to drop.
+    released: AtomicBool,
+}
+
+impl DispatchGuard {
+    /// Ends the pass: `true` (still held) when another dispatch was asked for meanwhile, so the
+    /// holder passes once more; otherwise the claim is released.
+    #[must_use]
+    pub fn again(&self) -> bool {
+        let mut dispatching = lock(&self.dispatching);
+        match dispatching.get_mut(&self.session_id) {
+            Some(again) if *again => {
+                *again = false;
+                true
+            }
+            _ => {
+                dispatching.remove(&self.session_id);
+                self.released.store(true, Ordering::SeqCst);
+                false
+            }
+        }
+    }
+}
+
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        if !self.released.load(Ordering::SeqCst) {
+            lock(&self.dispatching).remove(&self.session_id);
+        }
+    }
+}
+
 /// Every run of the app.
 pub struct RunRegistry {
     state: Mutex<State>,
     watchers_changed: watch::Sender<u64>,
     slots: Arc<Slots>,
+    /// Chats whose queue is being dispatched right now, and whether another dispatch was asked
+    /// for meanwhile.
+    dispatching: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl Default for RunRegistry {
@@ -802,6 +862,7 @@ impl Default for RunRegistry {
             state: Mutex::default(),
             watchers_changed: watch::channel(0).0,
             slots: Arc::default(),
+            dispatching: Arc::default(),
         }
     }
 }
@@ -1210,6 +1271,24 @@ impl RunRegistry {
     #[must_use]
     pub fn queue_paused(&self, session_id: &str) -> bool {
         self.state().paused.contains(session_id)
+    }
+
+    /// Claims the dispatch of `session_id`'s next queued message; `None` while another dispatch
+    /// of the chat holds it (which then passes once more, see [`DispatchGuard::again`]), so two
+    /// callers never pop two messages for one idle chat and no request is lost.
+    #[must_use]
+    pub fn try_begin_dispatch(&self, session_id: &str) -> Option<DispatchGuard> {
+        let mut dispatching = lock(&self.dispatching);
+        if let Some(again) = dispatching.get_mut(session_id) {
+            *again = true;
+            return None;
+        }
+        dispatching.insert(session_id.to_owned(), false);
+        Some(DispatchGuard {
+            dispatching: Arc::clone(&self.dispatching),
+            session_id: session_id.to_owned(),
+            released: AtomicBool::new(false),
+        })
     }
 
     /// Remembers that the ended top-level run `run_id` of `session_id` waits for the user to

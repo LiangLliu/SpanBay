@@ -10,9 +10,9 @@ use spanbay_desktop::core::app::AgentToolEntry;
 use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 
 use crate::ui::{
-    Disableable as _, PaginationBar, Tone, btn_danger_link, h_row, inline_tag, mcp_btn_primary_sm,
-    mcp_btn_warning_sm, mono_font_family, page_slice, pagination_bar, palette, text_tooltip,
-    to_hsla, toggle_switch_md, v_col,
+    BtnSize, ButtonSizeExt as _, Disableable as _, PaginationBar, Tone, btn_danger_link,
+    btn_primary, btn_warning, h_row, inline_tag, mono_font_family, page_slice, pagination_bar,
+    palette, text_tooltip, to_hsla, toggle_switch_md, v_col,
 };
 
 use super::McpSettingsView;
@@ -189,7 +189,8 @@ fn render_error_card(
             )
             .child(
                 div().flex_shrink_0().child(
-                    mcp_btn_primary_sm("mcp-detail-retry", s.mcp_btn_retry())
+                    btn_primary("mcp-detail-retry", s.mcp_btn_retry())
+                        .sized(BtnSize::Sm)
                         .disabled(testing)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.test_and_discover_tools(sid.clone(), cx);
@@ -322,13 +323,15 @@ fn render_tools_card(
                                 .child(format!("— {}", s.mcp_review_banner_hint())),
                         ),
                 )
-                .child(div().flex_shrink_0().child(
-                    mcp_btn_warning_sm("mcp-approve-tools-btn", s.mcp_btn_approve()).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.approve_server_tools(sid_approve.clone(), cx);
-                        }),
+                .child(
+                    div().flex_shrink_0().child(
+                        btn_warning("mcp-approve-tools-btn", s.mcp_btn_approve())
+                            .sized(BtnSize::Sm)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.approve_server_tools(sid_approve.clone(), cx);
+                            })),
                     ),
-                )),
+                ),
         );
     }
 

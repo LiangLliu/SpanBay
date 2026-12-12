@@ -41,7 +41,6 @@ use spanbay_desktop::core::model::settings::{
 };
 use spanbay_desktop::core::sync::SyncStatus;
 use spanbay_desktop::state::{SettingsGroup, SettingsSection};
-use spanbay_desktop::streams::channel_sink;
 use spanbay_desktop::theme::{
     AccentChoice, PaletteId, ResolvedPalette, SyntaxThemeId, ThemePreferences, format_hex_rgb,
     parse_hex_rgb, resolve_palette_with_accent,
@@ -49,7 +48,7 @@ use spanbay_desktop::theme::{
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_into};
+use crate::bridge::{TaskBag, runtime, spawn_blocking_into, subscribe_stream_resilient};
 use crate::ui::{
     CodeLanguage, EditorState, InputEvent, InputState, SliderEvent, Tone, UiIcon, btn_secondary,
     dismissible_banner, h_row, icon_xs, new_code_editor_state, palette, sample_for, to_hsla, v_col,
@@ -255,15 +254,21 @@ impl SettingsView {
 
         // Subscribe to core SettingsEvent stream so edits from Agent, Catalog, Command Palette,
         // or Sync Import keep every page and input synchronized.
-        let (set_sink, set_rx) = channel_sink::<SettingsEvent>();
-        let _ = settings_subscribe_impl(rt.state(), set_sink);
-        let settings_task = subscribe_stream_into(cx, set_rx, 8, |this, _, cx| {
+        let resync = |this: &mut Self, cx: &mut Context<Self>| {
             let latest = settings_get_impl(runtime(cx).state());
             if latest != this.settings {
                 this.apply_updated_settings(latest, cx);
                 cx.notify();
             }
-        });
+        };
+        let settings_task = subscribe_stream_resilient(
+            cx,
+            "settings page",
+            8,
+            settings_subscribe_impl,
+            move |this, _: Vec<SettingsEvent>, cx| resync(this, cx),
+            resync,
+        );
 
         let mut subscriptions = vec![
             preview_sub,
@@ -353,6 +358,7 @@ impl SettingsView {
         self.active = section;
         self.shortcut_recorder = None;
         self.routing_ui.field_errors.clear();
+        self.revert_invalid_fields(cx);
         if section == SettingsSection::About
             && let Some(about) = &self.about_view
         {
@@ -396,6 +402,7 @@ impl SettingsView {
         self.active = SettingsSection::Catalog;
         self.shortcut_recorder = None;
         self.routing_ui.field_errors.clear();
+        self.revert_invalid_fields(cx);
         if let Some(cat) = &self.catalog_view {
             self.pending_catalog_target = None;
             cat.update(cx, |v, cx| v.apply_target(tab, query, window, cx));

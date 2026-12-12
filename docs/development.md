@@ -70,7 +70,7 @@ SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接
 - UI 与核心同进程直调纯 Rust 类型，无跨语言 IPC 桥接。核心运行时线格式由 `crates/spanbay-core/tests/use_case_contract/` 守卫。
 - 设置注册表的样本冻结。智能体一类的新设置键在 `spanbay-model` 的设置校验里登记为补丁可指名的字段，默认值不序列化，机制见 [`architecture.md`](architecture.md) §13。
 - 跨语言与行为夹具在仓库根的 `fixtures/`，覆盖 JSON 与标记格式化、JSONPath、代码片段、网关请求、LLM 目录与预设、核心一致性。它们固定宽容的读法，例如重复键、原始数字、畸形片段，换库之前先跑这些夹具。
-- PRD 的 `#### Run limits (normative)` 表定义运行限制。改数字要同时改 PRD、`spanbay-agent` 的运行常量与智能体设置默认值；`cargo xtask docs` 对照表与常量，Rust 测试比较常量与默认值。
+- 运行限制以 [PRD](product/PRD.md) §6 的表为准，改数字前先读表后的维护规则。
 - 源码注释按 `docs/<文档>.md §N` 引用章节号，`cargo xtask docs` 会检查。重排章节时保留编号；要修正就只改注释，不改测试断言。
 
 ### 2.4 改动触发矩阵
@@ -163,7 +163,7 @@ cargo xtask bundle
 
 | 现象 | 先查 |
 | --- | --- |
-| 启动提示“SpanBay started with a new database” | schema 指纹不符：旧库、`.secrets` 与 `attachments` 已改名为 `.bak-<UTC 时间>`；全部改回原名，用创建它的构建打开 |
+| 启动提示“SpanBay started with a new database” | 指纹不符：库与伴随文件已改名为 `.bak-<UTC 时间>`，清单见 architecture.md §5.3；改回原名，用原构建打开 |
 | 启动拒绝打开数据库 | 旧库改名失败（权限或文件被占用）；手动把库和同名 `.secrets` 移出数据目录，或用 `SPANBAY_DATA_DIR` 换目录 |
 | 冒烟拒绝启动 | 已有 `spanbay` 进程；先退出它，不杀别人的进程 |
 | 启动提示“SpanBay is already running” | 同一数据目录已有一个 SpanBay 进程持有 `spanbay.lock`；切到它，或用 `SPANBAY_DATA_DIR` 指向别的目录再启动第二份 |

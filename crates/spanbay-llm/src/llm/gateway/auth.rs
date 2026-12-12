@@ -210,8 +210,9 @@ pub(super) async fn authorize(
     route: &super::handlers::Route,
 ) -> Option<Response<GatewayBody>> {
     let family = route.family();
-    // Extra allowed hosts require tokens whatever `require_token` says.
-    let require = context.llm.settings().ai.gateway.token_required();
+    // Extra allowed hosts and a LAN listener require tokens whatever `require_token` says: the
+    // listener may still serve the LAN for a moment after the settings turned LAN off.
+    let require = context.shared.lan || context.llm.settings().ai.gateway.token_required();
     let token = presented_token(parts);
     let outcome = match &token {
         PresentedToken::Missing => Ok(Err(Reason::Missing)),

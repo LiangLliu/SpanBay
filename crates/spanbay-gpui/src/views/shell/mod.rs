@@ -7,6 +7,7 @@ pub mod global_context;
 pub mod handoffs;
 pub mod module_host;
 pub mod palette;
+pub mod quit_dialog;
 pub mod quit_guard;
 mod running_work;
 pub mod shortcuts;
@@ -14,6 +15,7 @@ pub mod shortcuts_dispatch;
 pub mod shortcuts_overlay;
 pub mod sidebar;
 pub mod sidebar_popovers;
+mod streams;
 pub mod titlebar;
 
 use gpui_kit::{
@@ -22,12 +24,10 @@ use gpui_kit::{
     Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    GlobalContextSnapshotDto, ProxyTestDto, agent_attention_subscribe_impl, llm_subscribe_impl,
-    set_window_focused, settings_get_impl, settings_subscribe_impl, workspace_list_impl,
+    GlobalContextSnapshotDto, ProxyTestDto, set_window_focused, settings_get_impl,
+    workspace_list_impl,
 };
-use spanbay_desktop::core::llm::events::LlmEvent;
-use spanbay_desktop::core::model::events::Sequenced;
-use spanbay_desktop::core::model::settings::{Language, SidebarMode};
+use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::persistence::UiLocalState;
@@ -38,7 +38,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::app::actions::bind_keys_and_menus;
 use crate::bridge::{TaskBag, runtime, subscribe_stream_into};
 use crate::platform::{GpuiHostWindow, HostCommand};
 use crate::ui::{
@@ -80,6 +79,7 @@ pub struct AppShell {
     pub(crate) window_handle: AnyWindowHandle,
     pub(crate) allow_close: Arc<AtomicBool>,
     pub(crate) quit_confirm: Option<quit_guard::QuitConfirmState>,
+    quit_flush_warned: bool,
     last_ui_font_size: u8,
     _subscriptions: Vec<Subscription>,
     pub(crate) _stream_tasks: Vec<Task<()>>,
@@ -175,108 +175,7 @@ impl AppShell {
             },
         ));
 
-        // 3. Core AgentAttention stream.
-        let (attn_sink, attn_rx) =
-            channel_sink::<Sequenced<spanbay_desktop::core::agent::attention::AgentAttention>>();
-        let _ = agent_attention_subscribe_impl(rt.state(), None, attn_sink);
-        tasks.push(subscribe_stream_into(
-            cx,
-            attn_rx,
-            16,
-            |this, batches, cx| {
-                if let Some(last) = batches.into_iter().last() {
-                    this.state.attention = last.event;
-                    let approvals = this.state.attention.approvals.clone();
-                    this.workflow_modal
-                        .update(cx, |m, cx| m.set_approvals(approvals, cx));
-                    this.refresh_running_work(cx);
-                    cx.notify();
-                }
-            },
-        ));
-
-        // 3b. Run board changes: the Runs cards, the open board modal and the chat header.
-        tasks.push(Self::subscribe_board_events(cx));
-
-        // 4. Core LlmEvent stream so the Gateway port and the Providers health dot stay live.
-        let (llm_sink, llm_rx) = channel_sink::<Sequenced<LlmEvent>>();
-        let _ = llm_subscribe_impl(rt.state(), llm_sink, None);
-        tasks.push(subscribe_stream_into(
-            cx,
-            llm_rx,
-            16,
-            |this, batches, cx| {
-                let relevant = batches.iter().any(|seq| {
-                    matches!(
-                        seq.event,
-                        LlmEvent::GatewayStatus { .. }
-                            | LlmEvent::ProviderStatusChanged { .. }
-                            | LlmEvent::ProvidersChanged
-                            | LlmEvent::ClientsChanged
-                            | LlmEvent::Gap { .. }
-                    )
-                });
-                let envs_changed = batches.iter().any(|seq| {
-                    matches!(
-                        seq.event,
-                        LlmEvent::EnvironmentsChanged { .. } | LlmEvent::Gap { .. }
-                    )
-                });
-                let global_changed = batches.iter().any(|seq| {
-                    matches!(
-                        seq.event,
-                        LlmEvent::GlobalContextChanged { .. } | LlmEvent::Gap { .. }
-                    )
-                });
-                if relevant {
-                    this.refresh_running_work(cx);
-                    cx.notify();
-                }
-                if envs_changed || global_changed {
-                    this.on_live_context_event(envs_changed, global_changed, cx);
-                }
-            },
-        ));
-
-        // 5. Core SettingsEvent stream.
-        let (set_sink, set_rx) =
-            channel_sink::<spanbay_desktop::core::model::settings::SettingsEvent>();
-        let _ = settings_subscribe_impl(rt.state(), set_sink);
-        tasks.push(subscribe_stream_into(cx, set_rx, 8, |this, _, cx| {
-            let next = settings_get_impl(runtime(cx).state());
-            let prev_sidebar = this.state.settings.appearance.sidebar;
-            let prev_shortcuts = this.state.settings.shortcuts.overrides.clone();
-            let prev_lang = resolve_language(this.state.settings.general.language);
-            this.state.settings = next;
-            let next_lang = resolve_language(this.state.settings.general.language);
-            if next_lang != prev_lang {
-                apply_language(next_lang, cx);
-                cx.refresh_windows();
-            }
-            if this.state.settings.appearance.sidebar != prev_sidebar {
-                match this.state.settings.appearance.sidebar {
-                    SidebarMode::Expanded => {
-                        this.state.sidebar_collapsed = false;
-                        this.persist_local(cx);
-                    }
-                    SidebarMode::Rail => {
-                        this.state.sidebar_collapsed = true;
-                        this.persist_local(cx);
-                    }
-                    SidebarMode::Auto => {}
-                }
-            }
-            if this.state.settings.shortcuts.overrides != prev_shortcuts {
-                let overrides = this.state.settings.shortcuts.overrides.clone();
-                bind_keys_and_menus(&overrides, cx);
-                this.shortcuts_overlay
-                    .update(cx, |v, cx| v.sync_overrides(overrides, cx));
-                cx.refresh_windows();
-            }
-            this.sync_mounted_views_settings(cx);
-            this.reapply_theme(cx);
-            cx.notify();
-        }));
+        tasks.extend(Self::subscribe_core_streams(cx));
 
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -320,6 +219,11 @@ impl AppShell {
                 cx.notify();
             }
         });
+        let toast_sub = cx.observe_global::<crate::ui::ToastQueue>(|this, cx| {
+            for (kind, title) in crate::ui::take_toasts(cx) {
+                this.push_toast_auto(kind, title, None, cx);
+            }
+        });
 
         let initial_ui_font_size = state.settings.appearance.ui_font_size;
         let modules = ModuleHost::with_active_binding(
@@ -348,8 +252,11 @@ impl AppShell {
             window_handle: window.window_handle(),
             allow_close: Arc::new(AtomicBool::new(false)),
             quit_confirm: None,
+            quit_flush_warned: false,
             last_ui_font_size: initial_ui_font_size,
-            _subscriptions: vec![act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, wf_sub],
+            _subscriptions: vec![
+                act_sub, app_sub, pal_sub, sc_ov_sub, io_sub, wf_sub, toast_sub,
+            ],
             _stream_tasks: tasks,
             prov_status_task: None,
             running_work_task: None,
@@ -430,19 +337,6 @@ impl AppShell {
         self.modules.set_settings_section(section, cx);
         self.state.navigate(NavModule::Settings);
         self.persist_local(cx);
-        cx.notify();
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn close_overlays(&mut self, cx: &mut Context<Self>) {
-        self.state.palette_open = false;
-        self.state.shortcuts_overlay_open = false;
-        self.state.active_utility = None;
-        self.new_workspace_input = None;
-        self.new_workspace_sub = None;
-        if self.workflow_modal.read(cx).is_open() {
-            self.workflow_modal.update(cx, |m, cx| m.close(cx));
-        }
         cx.notify();
     }
 
@@ -580,7 +474,7 @@ impl Render for AppShell {
         if self.workflow_modal.read(cx).is_open() {
             root = root.child(self.workflow_modal.clone());
         }
-        if let Some(quit_modal) = quit_guard::render_quit_confirm_modal(self, window, cx) {
+        if let Some(quit_modal) = quit_dialog::render_quit_confirm_modal(self, window, cx) {
             root = root.child(quit_modal);
         }
         if let Some(toasts) = render_toast_stack(self, cx) {

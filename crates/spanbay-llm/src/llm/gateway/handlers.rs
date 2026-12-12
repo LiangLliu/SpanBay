@@ -246,6 +246,11 @@ impl Route {
 fn requested_model(route: &Route, json: &Value) -> Option<String> {
     let from_body = json.get("model").and_then(Value::as_str).map(str::to_owned);
     let model = match route {
+        // Gemini names the model in its URL; a body `model` does not override it.
+        Route::Chat {
+            protocol: Protocol::Gemini,
+            hint,
+        } => hint.model.clone().or(from_body),
         Route::Chat { hint, .. } => from_body.or_else(|| hint.model.clone()),
         Route::GeminiEmbed { model, .. } => Some(model.clone()),
         // `cachedContents` names its model in the body as `models/{model}`.
@@ -576,6 +581,17 @@ async fn forward(
         Route::GeminiCreate { model: None, .. } => routed.clone().or_else(|| asked.clone()),
         _ => routed.clone(),
     };
+    // A pinned follow-up calls the model that made the resource, whatever the body names: the
+    // client's scope must still allow that model.
+    if let Some((provider, _, model)) = &cache_pin
+        && context.identity().client().is_some()
+        && !scope_allows(context, &format!("{provider}/{model}")).await
+    {
+        let refusal = Refusal::ModelNotAllowed {
+            model: model.clone(),
+        };
+        return context.refuse(&refusal, route, Some(model), true);
+    }
     let (pin, pin_key) = match cache_pin {
         Some((provider, key, model)) => (Some((provider, model)), Some(key)),
         None => (None, None),

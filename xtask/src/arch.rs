@@ -4,14 +4,16 @@
 //! UI-agnostic Desktop Host (`crates/spanbay-desktop`), and thin GPUI Renderer
 //! (`crates/spanbay-gpui`):
 //!   1. Core crates never depend on `spanbay-desktop`, `spanbay-gpui`, `gpui*`, or `tauri*`.
-//!   2. `spanbay-desktop` never depends on `gpui*`, `tauri*`, or `objc2*`.
+//!   2. `spanbay-desktop` never depends on `gpui*`, `tauri*`, or `objc2*` directly (renamed
+//!      `package = "…"` entries included; `rfd` / `arboard` still pull `objc2` in on macOS).
 //!   3. Inside `spanbay-gpui/src/`: `gpui_kit::component` / `gpui_component` is quarantined
 //!      inside `src/ui/` (and `src/app/` bootstrap); `src/views/` never imports `gpui_kit::component`,
-//!      `spanbay_core::store`, or spawns `tokio::spawn` directly.
+//!      `spanbay_core::store`, uses any `tokio` path, or calls `.db()` / `.db_blocking()`.
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
 //!   5. `spanbay-app-state` (the composition root) and `spanbay-app-llm` never depend on the
 //!      request use-cases of `spanbay-app` (decisions.md D-391), nor the root on any use-case crate.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -36,34 +38,69 @@ const FORBIDDEN_USE_CASE_DEPS: &[(&str, &[&str])] = &[
     ("spanbay-app-llm", &["spanbay-app"]),
 ];
 
-fn dep_names(manifest_path: &Path) -> Result<Vec<String>, String> {
-    let raw = fs::read_to_string(manifest_path)
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let doc: DocumentMut = raw
+/// Root `[workspace.dependencies]` keys renamed with `package = "…"`, key -> real package.
+type Renames = BTreeMap<String, String>;
+
+const DEP_SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+fn parse_manifest(manifest_path: &Path) -> Result<DocumentMut, String> {
+    fs::read_to_string(manifest_path)
+        .map_err(|e| format!("{}: {e}", manifest_path.display()))?
         .parse()
-        .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let mut names = Vec::new();
-    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        if let Some(table) = doc.get(section).and_then(|v| v.as_table()) {
-            for (k, _) in table {
-                names.push(k.to_owned());
+        .map_err(|e| format!("{}: {e}", manifest_path.display()))
+}
+
+fn workspace_renames(doc: &DocumentMut) -> Renames {
+    let mut renames = Renames::new();
+    if let Some(table) = doc
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(|d| d.as_table_like())
+    {
+        for (key, item) in table.iter() {
+            if let Some(package) = item.get("package").and_then(|p| p.as_str()) {
+                renames.insert(key.to_owned(), package.to_owned());
             }
         }
     }
-    if let Some(targets) = doc.get("target").and_then(|v| v.as_table()) {
-        for (_, target_val) in targets {
-            if let Some(target_tbl) = target_val.as_table() {
-                for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
-                    if let Some(table) = target_tbl.get(section).and_then(|v| v.as_table()) {
-                        for (k, _) in table {
-                            names.push(k.to_owned());
-                        }
-                    }
+    renames
+}
+
+/// Every dependency key plus the real package behind a `package = "…"` rename (direct, or
+/// inherited through `workspace = true`), so `ui = { package = "gpui" }` cannot hide a crate.
+fn dep_names_in(doc: &DocumentMut, renames: &Renames) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut push_table = |table: &dyn toml_edit::TableLike| {
+        for (key, item) in table.iter() {
+            names.push(key.to_owned());
+            if let Some(package) = item.get("package").and_then(|p| p.as_str()) {
+                names.push(package.to_owned());
+            } else if item.get("workspace").and_then(|w| w.as_bool()) == Some(true)
+                && let Some(package) = renames.get(key)
+            {
+                names.push(package.clone());
+            }
+        }
+    };
+    for section in DEP_SECTIONS {
+        if let Some(table) = doc.get(section).and_then(|v| v.as_table_like()) {
+            push_table(table);
+        }
+    }
+    if let Some(targets) = doc.get("target").and_then(|v| v.as_table_like()) {
+        for (_, target_val) in targets.iter() {
+            for section in DEP_SECTIONS {
+                if let Some(table) = target_val.get(section).and_then(|v| v.as_table_like()) {
+                    push_table(table);
                 }
             }
         }
     }
-    Ok(names)
+    names
+}
+
+fn dep_names(manifest_path: &Path, renames: &Renames) -> Result<Vec<String>, String> {
+    Ok(dep_names_in(&parse_manifest(manifest_path)?, renames))
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -112,12 +149,16 @@ fn is_mod_decl(trimmed: &str) -> bool {
         .is_some_and(|(_, tail)| tail.trim_start().starts_with("mod "))
 }
 
-/// Returns the 0-based line index where the first `#[cfg(test)]` or `#[cfg(all(test, ...))]`
-/// attribute attached to a `mod` declaration begins.
+/// Returns the 0-based line index where the trailing inline test module begins: a column-0
+/// `#[cfg(test)]` / `#[cfg(all(test, ...))]` attribute on a column-0 `mod name {` whose body runs
+/// to the end of the file (every later line indented, then one closing `}`). An external
+/// `mod name;` or a test block followed by more items exempts nothing, so production code after
+/// it is still counted and scanned.
 fn test_module_start_line(content: &str) -> Option<usize> {
     let lines: Vec<&str> = content.lines().collect();
+    let last_code = lines.iter().rposition(|line| !line.trim().is_empty())?;
     for (idx, line) in lines.iter().enumerate() {
-        if !is_test_only_cfg(line.trim()) {
+        if line.starts_with(char::is_whitespace) || !is_test_only_cfg(line.trim()) {
             continue;
         }
         let mut cursor = idx + 1;
@@ -143,7 +184,14 @@ fn test_module_start_line(content: &str) -> Option<usize> {
                 continue;
             }
             if is_mod_decl(next) {
-                return Some(idx);
+                let decl = lines[cursor];
+                if !decl.starts_with(char::is_whitespace)
+                    && decl.trim_end().ends_with('{')
+                    && cursor < last_code
+                    && runs_to_end_of_file(&lines[cursor + 1..=last_code])
+                {
+                    return Some(idx);
+                }
             }
             break;
         }
@@ -151,7 +199,36 @@ fn test_module_start_line(content: &str) -> Option<usize> {
     None
 }
 
-fn code_lines_before_tests(content: &str) -> usize {
+/// The lines after `mod name {` hold only test modules up to the end of the file: column-0 lines
+/// are closing braces, comments, attributes, or `mod name {` right after a test-only `cfg`, and
+/// the last line closes a module.
+fn runs_to_end_of_file(body: &[&str]) -> bool {
+    if body.last().is_none_or(|last| last.trim_end() != "}") {
+        return false;
+    }
+    let mut test_cfg_pending = false;
+    for line in body {
+        if line.trim().is_empty() || line.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let trimmed = line.trim_end();
+        if trimmed == "}" || trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("#[") {
+            test_cfg_pending |= is_test_only_cfg(trimmed);
+            continue;
+        }
+        if test_cfg_pending && is_mod_decl(trimmed) && trimmed.ends_with('{') {
+            test_cfg_pending = false;
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+pub(crate) fn code_lines_before_tests(content: &str) -> usize {
     test_module_start_line(content).unwrap_or_else(|| content.lines().count())
 }
 
@@ -194,17 +271,26 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
                 "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_store`",
             ),
             (
-                "tokio::spawn",
-                "views must schedule async work through `crate::bridge` / `spanbay_desktop`",
-            ),
-            (
                 ".db()",
                 "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.db()` directly",
+            ),
+            (
+                ".db_blocking(",
+                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.db_blocking()` directly",
             ),
         ] {
             if trimmed.contains(needle) {
                 problems.push(format!("{}:{}: {reason}", rel.display(), idx + 1));
             }
+        }
+        // Any `tokio` path (`tokio::spawn`, `tokio::task::spawn`, `use tokio::{spawn}`, aliases):
+        // views schedule async work only through `crate::bridge` / `spanbay_desktop`.
+        if contains_ident_token(trimmed.split("//").next().unwrap_or(trimmed), "tokio") {
+            problems.push(format!(
+                "{}:{}: views must schedule async work through `crate::bridge` / `spanbay_desktop` instead of using `tokio` directly",
+                rel.display(),
+                idx + 1
+            ));
         }
     }
     check_core_store_brace_imports(rel, content, code_lines, problems);
@@ -285,13 +371,14 @@ fn check_crate_deps(
     crates_dir: &Path,
     crate_name: &str,
     forbidden_prefixes: &[&str],
+    renames: &Renames,
     problems: &mut Vec<String>,
 ) {
     let manifest = crates_dir.join(crate_name).join("Cargo.toml");
     if !manifest.exists() {
         return;
     }
-    match dep_names(&manifest) {
+    match dep_names(&manifest, renames) {
         Ok(deps) => {
             for dep in deps {
                 if forbidden_prefixes
@@ -313,10 +400,11 @@ fn check_exact_deps(
     crates_dir: &Path,
     crate_name: &str,
     forbidden: &[&str],
+    renames: &Renames,
     problems: &mut Vec<String>,
 ) {
     let manifest = crates_dir.join(crate_name).join("Cargo.toml");
-    match dep_names(&manifest) {
+    match dep_names(&manifest, renames) {
         Ok(deps) => {
             for dep in deps.iter().filter(|dep| forbidden.contains(&dep.as_str())) {
                 problems.push(format!(
@@ -333,6 +421,13 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     let mut problems = Vec::new();
     let crates_dir = root.join("crates");
     let mut checked_crates = 0usize;
+    let renames = match parse_manifest(&root.join("Cargo.toml")) {
+        Ok(doc) => workspace_renames(&doc),
+        Err(e) => {
+            problems.push(e);
+            Renames::new()
+        }
+    };
 
     if let Ok(entries) = fs::read_dir(&crates_dir) {
         for entry in entries.flatten() {
@@ -350,11 +445,18 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                         &crates_dir,
                         name,
                         &["gpui", "tauri", "objc2", "spanbay-gpui"],
+                        &renames,
                         &mut problems,
                     );
                 }
                 "spanbay-gpui" => {
-                    check_crate_deps(&crates_dir, name, &["tauri", "rusqlite"], &mut problems);
+                    check_crate_deps(
+                        &crates_dir,
+                        name,
+                        &["tauri", "rusqlite"],
+                        &renames,
+                        &mut problems,
+                    );
                 }
                 _ => {
                     // Core domain crates: completely UI-agnostic.
@@ -362,13 +464,14 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                         &crates_dir,
                         name,
                         &["spanbay-desktop", "spanbay-gpui", "gpui", "tauri"],
+                        &renames,
                         &mut problems,
                     );
                     if let Some((_, forbidden)) = FORBIDDEN_USE_CASE_DEPS
                         .iter()
                         .find(|(crate_name, _)| *crate_name == name)
                     {
-                        check_exact_deps(&crates_dir, name, forbidden, &mut problems);
+                        check_exact_deps(&crates_dir, name, forbidden, &renames, &mut problems);
                     }
                 }
             }
@@ -512,5 +615,65 @@ use spanbay_desktop::core::{app::history_restore_many_impl, app::RestoreOutcome}
             !problems.iter().any(|p| p.contains(":9:")),
             "expected line 9 Restore/restore not to trigger, got: {problems:?}"
         );
+    }
+
+    #[test]
+    fn an_external_or_mid_file_test_module_exempts_nothing_after_it() {
+        let external =
+            "#[cfg(test)]\nmod tests;\n\nfn prod(state: &AppState) {\n    let _ = state.db();\n}\n";
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/a.rs"), external, &mut problems);
+        assert_eq!(code_lines_before_tests(external), external.lines().count());
+        assert!(
+            problems.iter().any(|p| p.contains(":5:")),
+            "got: {problems:?}"
+        );
+
+        let mid = "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n\nfn prod(state: &AppState) {\n    let _ = state.db();\n}\n";
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/b.rs"), mid, &mut problems);
+        assert_eq!(code_lines_before_tests(mid), mid.lines().count());
+        assert!(
+            problems.iter().any(|p| p.contains(":7:")),
+            "got: {problems:?}"
+        );
+    }
+
+    #[test]
+    fn any_tokio_path_and_db_blocking_are_blocked_but_tokio_handle_is_not() {
+        let src = r#"use tokio::task::spawn as go;
+use tokio::{spawn};
+fn f(rt: &Runtime, cx: &App) {
+    let _ = runtime(cx).tokio_handle();
+    let _ = rt.state().db_blocking();
+}
+"#;
+        let mut problems = Vec::new();
+        check_view_source(Path::new("views/c.rs"), src, &mut problems);
+        for line in [":1:", ":2:", ":5:"] {
+            assert!(
+                problems.iter().any(|p| p.contains(line)),
+                "{line}: {problems:?}"
+            );
+        }
+        assert!(
+            !problems.iter().any(|p| p.contains(":4:")),
+            "got: {problems:?}"
+        );
+    }
+
+    #[test]
+    fn renamed_dependencies_report_the_real_package() {
+        let root: DocumentMut =
+            "[workspace.dependencies]\nkit = { version = \"1\", package = \"objc2-app-kit\" }\n"
+                .parse()
+                .unwrap();
+        let member: DocumentMut = "[dependencies]\nui = { version = \"1\", package = \"gpui\" }\nkit = { workspace = true }\n\n[target.'cfg(unix)'.dependencies]\nplain = \"1\"\n"
+            .parse()
+            .unwrap();
+        let names = dep_names_in(&member, &workspace_renames(&root));
+        for expected in ["ui", "gpui", "kit", "objc2-app-kit", "plain"] {
+            assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
+        }
     }
 }

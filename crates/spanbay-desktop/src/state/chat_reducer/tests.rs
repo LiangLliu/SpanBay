@@ -223,6 +223,43 @@ fn a_resync_without_a_live_run_ends_the_stale_run_and_drops_stale_buffered_delta
 }
 
 #[test]
+fn a_run_that_fails_while_the_snapshot_is_read_keeps_its_error_banner() {
+    let mut state = ChatThreadState::new("s1", "t");
+    state.apply_batch([
+        env(
+            1,
+            AgentEvent::RunStarted {
+                run: Box::new(run_summary("r1", AgentRunKind::Main)),
+            },
+        ),
+        env(2, text("a")),
+    ]);
+    assert!(apply(&mut state, env(4, text("d"))).needs_resync);
+    apply(
+        &mut state,
+        env(
+            5,
+            AgentEvent::Error {
+                run_id: "r1".into(),
+                error_kind: "Provider".into(),
+                message: "boom".into(),
+                failure: None,
+            },
+        ),
+    );
+
+    // The snapshot no longer shows r1 running: its buffered end still reaches the view.
+    let fx = state.finish_resync("t".into(), Vec::new(), None);
+    assert!(fx.finished);
+    assert_eq!(
+        state.last_error.as_ref().map(|e| e.message.as_str()),
+        Some("boom")
+    );
+    assert!(state.streaming_text.is_empty());
+    assert_eq!(state.last_seq("r1"), Some(u64::MAX));
+}
+
+#[test]
 fn event_and_reload_paths_build_the_same_approval_and_a_child_card_keeps_its_arguments() {
     let event = approval_event("r1", "c1", "{\"cmd\":\"rm a\"}");
     let mut live_state = ChatThreadState::new("s1", "t");

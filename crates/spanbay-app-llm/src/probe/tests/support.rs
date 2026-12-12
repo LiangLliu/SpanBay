@@ -28,6 +28,8 @@ pub(super) fn open_state() -> Arc<AppState> {
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::SeqCst)
     ));
+    // A recycled process id can find an earlier run's database (maybe of another schema).
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     let path: PathBuf = dir.join("spanbay.sqlite3");
     Arc::new(AppState::open(path).expect("state"))

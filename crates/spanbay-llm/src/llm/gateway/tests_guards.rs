@@ -78,6 +78,20 @@ async fn loopback_mode_accepts_only_loopback_names_with_no_port_or_the_bound_por
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_lan_listener_requires_a_token_until_it_is_rebound_on_loopback() {
+    let h = Harness::build(|gateway| gateway.serve_lan = true);
+    h.llm.gateway.pin_lan(mac_lan());
+    h.llm.gateway.start(&h.llm).unwrap();
+    // The settings already say loopback without tokens; the listener is not rebound yet.
+    h.set_gateway(|gateway| {
+        gateway.serve_lan = false;
+        gateway.require_token = false;
+    });
+    let r = h.send("GET", "/v1/models", &[], None).await;
+    assert_eq!(r.status, 401, "{}", r.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn lan_mode_adds_exactly_the_assigned_address_the_machine_names_and_the_extra_hosts() {
     let h = Harness::build(|gateway| {
         gateway.serve_lan = true;

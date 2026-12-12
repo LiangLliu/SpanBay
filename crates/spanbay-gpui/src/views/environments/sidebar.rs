@@ -11,7 +11,7 @@ use gpui_kit::{
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline, h_row,
+    ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_secondary, empty_inline, h_row,
     icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header, search_input,
     section_heading, to_hsla, v_col,
 };
@@ -50,7 +50,7 @@ pub fn render_env_sidebar(
                 })),
         )
         .child(
-            btn_primary("env-new-btn", ev.sidebar_new())
+            btn_secondary("env-new-btn", ev.sidebar_new())
                 .icon(icon_xs(UiIcon::Plus))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_create_env_modal(window, cx);

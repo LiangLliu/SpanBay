@@ -245,13 +245,15 @@ pub fn history_capacity(retention: usize) -> usize {
         .saturating_add(HISTORY_MOCK_RETENTION)
 }
 
-/// Rewrites `value` to `replacement` in the stored request definitions and sent requests of
-/// `workspace_id`'s history (the value became a secret, so earlier rows must stop carrying
-/// its plaintext) and returns how many rows changed. Values shorter than the redaction floor
-/// are left alone: they would match unrelated text. The JSON columns are parsed and only
-/// their string values are rewritten, so a match never breaks the JSON around it; a column
-/// that does not parse (a row synced or imported broken) gets the JSON-escaped value replaced
-/// in its raw text instead of failing the whole scrub.
+/// Rewrites `value` to `replacement` in every text column of `workspace_id`'s history that can
+/// carry it (the value became a secret, so earlier rows must stop carrying its plaintext) and
+/// returns how many rows changed: the request snapshot, sent request, response headers and call
+/// chain (JSON), the request and final URLs, the response body preview and the error message.
+/// Values shorter than the redaction floor are left alone: they would match unrelated text. The
+/// JSON columns are parsed and only their string values are rewritten, so a match never breaks
+/// the JSON around it; a column that does not parse (a row synced or imported broken) gets the
+/// JSON-escaped value replaced in its raw text instead of failing the whole scrub. Plain columns
+/// get the value replaced raw, JSON-escaped (a JSON body) and percent-encoded (a URL).
 pub fn scrub_history_value(
     tx: &Tx<'_>,
     workspace_id: &str,
@@ -265,50 +267,84 @@ pub fn scrub_history_value(
     let encoded = serde_json::to_string(value)?;
     let needle = &encoded[1..encoded.len() - 1];
     let encoded_replacement = serde_json::to_string(replacement)?;
+    let percent = spanbay_base::url_encode::encode_path_segment(value);
     let scrub = Scrub {
         value,
         replacement,
         needle,
         encoded_replacement: &encoded_replacement[1..encoded_replacement.len() - 1],
+        percent: &percent,
     };
+    // Each column is searched on its own (a NULL column matches nothing): no per-row haystack
+    // string is built.
     let rows: Vec<ScrubRow> = {
         let mut statement = tx.prepare_cached(
-            "SELECT id, request_snapshot_json, sent_request_json, request_url, final_url
-                 FROM execution_history
-                 WHERE workspace_id = ?1
-                   AND (instr(request_snapshot_json, ?2) > 0
-                        OR instr(sent_request_json, ?2) > 0
-                        OR instr(request_url, ?3) > 0
-                        OR instr(final_url, ?3) > 0)",
+            "SELECT id, request_snapshot_json, sent_request_json, response_headers_json,
+                    call_chain_json, request_url, final_url, response_body_preview, error_message
+             FROM execution_history
+             WHERE workspace_id = ?1
+               AND (instr(request_snapshot_json, ?2) > 0 OR instr(request_snapshot_json, ?3) > 0 OR instr(request_snapshot_json, ?4) > 0
+                 OR instr(sent_request_json, ?2) > 0 OR instr(sent_request_json, ?3) > 0 OR instr(sent_request_json, ?4) > 0
+                 OR instr(response_headers_json, ?2) > 0 OR instr(response_headers_json, ?3) > 0 OR instr(response_headers_json, ?4) > 0
+                 OR instr(call_chain_json, ?2) > 0 OR instr(call_chain_json, ?3) > 0 OR instr(call_chain_json, ?4) > 0
+                 OR instr(request_url, ?2) > 0 OR instr(request_url, ?3) > 0 OR instr(request_url, ?4) > 0
+                 OR instr(final_url, ?2) > 0 OR instr(final_url, ?3) > 0 OR instr(final_url, ?4) > 0
+                 OR instr(response_body_preview, ?2) > 0 OR instr(response_body_preview, ?3) > 0 OR instr(response_body_preview, ?4) > 0
+                 OR instr(error_message, ?2) > 0 OR instr(error_message, ?3) > 0 OR instr(error_message, ?4) > 0)",
         )?;
         statement
-            .query_map(params![workspace_id, needle, value], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+            .query_map(params![workspace_id, value, needle, percent], |row| {
+                Ok(ScrubRow {
+                    id: row.get(0)?,
+                    json: [row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?],
+                    request_url: row.get(5)?,
+                    final_url: row.get(6)?,
+                    body: row.get(7)?,
+                    error: row.get(8)?,
+                })
             })?
             .collect::<Result<_, _>>()?
     };
     let mut update = tx.prepare_cached(
         "UPDATE execution_history
-             SET request_snapshot_json = ?2, sent_request_json = ?3, request_url = ?4,
-                 final_url = ?5
+             SET request_snapshot_json = ?2, sent_request_json = ?3, response_headers_json = ?4,
+                 call_chain_json = ?5, request_url = ?6, final_url = ?7,
+                 response_body_preview = ?8, error_message = ?9
              WHERE id = ?1",
     )?;
-    for (id, snapshot, sent, request_url, final_url) in &rows {
+    let mut changed = 0;
+    for row in &rows {
+        let json = row
+            .json
+            .each_ref()
+            .map(|column| column.as_deref().map(|json| scrub.json(json)));
+        let request_url = scrub.text(&row.request_url);
+        let final_url = scrub.text(&row.final_url);
+        let body = scrub.text(&row.body);
+        let error = row.error.as_deref().map(|text| scrub.text(text));
+        if json == row.json
+            && request_url == row.request_url
+            && final_url == row.final_url
+            && body == row.body
+            && error == row.error
+        {
+            continue;
+        }
+        let [snapshot, sent, headers, chain] = json;
         update.execute(params![
-            id,
-            snapshot.as_deref().map(|json| scrub.json(json)),
-            sent.as_deref().map(|json| scrub.json(json)),
-            request_url.replace(value, replacement),
-            final_url.replace(value, replacement),
+            row.id,
+            snapshot,
+            sent,
+            headers,
+            chain,
+            request_url,
+            final_url,
+            body,
+            error
         ])?;
+        changed += 1;
     }
-    Ok(rows.len() as u64)
+    Ok(changed)
 }
 
 /// Prunes one workspace's rows of one source to its budget; a cheap row count first skips
@@ -350,8 +386,16 @@ fn prune_source(
     }
     Ok(())
 }
-/// The columns a scrub rewrites: id, request snapshot, sent request, request URL, final URL.
-type ScrubRow = (String, Option<String>, Option<String>, String, String);
+/// The columns a scrub rewrites.
+struct ScrubRow {
+    id: String,
+    /// Request snapshot, sent request, response headers and call chain.
+    json: [Option<String>; 4],
+    request_url: String,
+    final_url: String,
+    body: String,
+    error: Option<String>,
+}
 
 /// Rows of one workspace and source (served by the `workspace, source` index).
 fn source_rows(
@@ -381,50 +425,65 @@ fn evicted_runs(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// `json` with every occurrence of `value` inside its string values replaced by `replacement`.
-/// One value to rewrite in history rows, plain and as it appears inside a JSON string literal.
+/// One value to rewrite in history rows: plain, as it appears inside a JSON string literal
+/// (`needle`) and percent-encoded (`percent`).
 struct Scrub<'a> {
     value: &'a str,
     replacement: &'a str,
     needle: &'a str,
     encoded_replacement: &'a str,
+    percent: &'a str,
 }
 
 impl Scrub<'_> {
+    /// Plain `text` with the value replaced raw, JSON-escaped and percent-encoded.
+    fn text(&self, text: &str) -> String {
+        let mut out = text.replace(self.value, self.replacement);
+        for form in [self.needle, self.percent] {
+            if form != self.value && out.contains(form) {
+                out = out.replace(form, self.replacement);
+            }
+        }
+        out
+    }
+
     /// `json` with the value rewritten in its string values; raw text that does not parse gets
-    /// the JSON-escaped value replaced instead.
+    /// the JSON-escaped and percent-encoded value replaced instead. Text without the value is
+    /// returned as is (not re-serialized), so an unchanged column compares equal.
     fn json(&self, json: &str) -> String {
+        if !json.contains(self.needle) && !json.contains(self.percent) {
+            return json.to_owned();
+        }
+        let raw = || {
+            json.replace(self.needle, self.encoded_replacement)
+                .replace(self.percent, self.encoded_replacement)
+        };
         match serde_json::from_str::<serde_json::Value>(json) {
             Ok(mut node) => {
-                scrub_json_strings(&mut node, self.value, self.replacement);
-                serde_json::to_string(&node)
-                    .unwrap_or_else(|_| json.replace(self.needle, self.encoded_replacement))
+                self.strings(&mut node);
+                serde_json::to_string(&node).unwrap_or_else(|_| raw())
             }
-            Err(_) => json.replace(self.needle, self.encoded_replacement),
+            Err(_) => raw(),
         }
     }
-}
 
-fn scrub_json_strings(node: &mut serde_json::Value, value: &str, replacement: &str) {
-    fn walk(node: &mut serde_json::Value, value: &str, replacement: &str) {
+    /// Rewrites every string value under `node` with [`Scrub::text`].
+    fn strings(&self, node: &mut serde_json::Value) {
         match node {
-            serde_json::Value::String(text) if text.contains(value) => {
-                *text = text.replace(value, replacement);
-            }
+            serde_json::Value::String(text) => *text = self.text(text),
             serde_json::Value::Array(items) => {
                 for item in items {
-                    walk(item, value, replacement);
+                    self.strings(item);
                 }
             }
             serde_json::Value::Object(fields) => {
                 for field in fields.values_mut() {
-                    walk(field, value, replacement);
+                    self.strings(field);
                 }
             }
             _ => {}
         }
     }
-    walk(node, value, replacement);
 }
 
 /// Re-applies the live-row size limits to an entry the UI sent back: response body preview,

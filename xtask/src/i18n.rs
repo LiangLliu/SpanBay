@@ -296,15 +296,12 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Production source before the trailing test modules (same rule as `check-arch`), so a
+/// `#[cfg(test)]` item or an external `mod tests;` never exempts the code after it.
 fn non_test_prefix(content: &str) -> &str {
-    let mut offset = 0usize;
-    for line in content.split_inclusive('\n') {
-        if line.trim() == "#[cfg(test)]" {
-            return &content[..offset];
-        }
-        offset += line.len();
-    }
-    content
+    let keep = crate::arch::code_lines_before_tests(content);
+    let end = content.split_inclusive('\n').take(keep).map(str::len).sum();
+    &content[..end]
 }
 
 struct ScannedRust {
@@ -482,6 +479,16 @@ fn scan_rust_source(src: &str) -> ScannedRust {
     ScannedRust { code, strings }
 }
 
+/// English UI copy passed straight to a text sink in a view: a capitalised phrase of words, or
+/// one word with an ellipsis ("Loading…"). Kept narrow (no placeholders, single bare words, or
+/// `format!`) so example values, brand names, and identifiers do not trip it.
+fn english_ui_regex() -> Result<Regex, String> {
+    Regex::new(
+        r#"\.(?:child|label|tooltip|title)\(\s*"([A-Z][a-z]+(?: [A-Za-z][a-z]*)+(?:…|\.\.\.)?|[A-Z][a-z]+(?:…|\.\.\.))"\s*\)"#,
+    )
+    .map_err(|e| format!("internal regex error: {e}"))
+}
+
 fn contains_cjk(s: &str) -> bool {
     s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
 }
@@ -515,6 +522,7 @@ fn collect_source_usage_and_check_hardcoding(
         Regex::new(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\.\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
             .map_err(|e| format!("internal regex error: {e}"))?;
 
+    let english_ui_re = english_ui_regex()?;
     let forbidden_if_zh_re = Regex::new(
         r"\bif\s+!?\s*(?:self\.|view\.|this\.)?(?:zh|is_zh)\b|\bfn\s+(?:is_zh|label_zh|label_en|label_pair)\s*\(",
     )
@@ -566,6 +574,22 @@ fn collect_source_usage_and_check_hardcoding(
                 problems.push(format!(
                     "{rel_str}:{line_no}: raw CJK UI literal \"{preview}\" is forbidden in Rust source (move to `locales/`)"
                 ));
+            }
+        }
+
+        // Guard C: hardcoded English UI copy in views.
+        if rel_str.starts_with("crates/spanbay-gpui/src/views/") {
+            for (idx, line) in prod.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if let Some(cap) = english_ui_re.captures(line) {
+                    problems.push(format!(
+                        "{rel_str}:{}: hardcoded English UI literal \"{}\" is forbidden in views (move to `locales/`)",
+                        idx + 1,
+                        cap.get(1).map_or("", |m| m.as_str())
+                    ));
+                }
             }
         }
 
@@ -837,6 +861,35 @@ mod tests {
             count > 1000,
             "expected full bilingual catalogue, got {count}"
         );
+    }
+
+    #[test]
+    fn english_ui_guard_flags_copy_but_not_examples_brands_or_identifiers() {
+        let re = english_ui_regex().unwrap();
+        for hit in [
+            r#".child("Loading…")"#,
+            r#".label("Save request")"#,
+            r#".tooltip( "Copy to clipboard" )"#,
+        ] {
+            assert!(re.is_match(hit), "{hit}");
+        }
+        for miss in [
+            r#".child("SpanBay")"#,
+            r#".placeholder("Reply with the single word: pong")"#,
+            r#".child("my-mcp-server")"#,
+            r#".label(tr.save())"#,
+            r#".child(format!("Hello {name}"))"#,
+        ] {
+            assert!(!re.is_match(miss), "{miss}");
+        }
+    }
+
+    #[test]
+    fn a_cfg_test_item_does_not_exempt_the_code_after_it() {
+        let src = "#[cfg(test)]\nfn helper() {}\nfn prod() { let _ = \"x\"; }\n";
+        assert_eq!(non_test_prefix(src), src);
+        let trailing = "fn prod() {}\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n";
+        assert_eq!(non_test_prefix(trailing), "fn prod() {}\n");
     }
 
     #[test]

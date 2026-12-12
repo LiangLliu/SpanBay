@@ -432,7 +432,7 @@
 .cs-viewer-stage.actual svg { max-width: none; max-height: none; width: 1440px; height: 900px; }
 
 /* ── Approval card & Gates (Docked above composer) ── */
-.cs-appr:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.cs-appr:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: -2px; }
 .gate-card.tone-bad { border-color: var(--bad-border); }
 .gate-card.tone-bad::before { background: var(--bad); }
 .gate-card.tone-bad .gate-head { background: var(--bad-soft); border-color: var(--bad-border); }
@@ -911,3 +911,7 @@
 .ct-tip-sep {
   margin: 0 5px;
 }
+
+/* Error row inside a dialog (edit-and-resend refused): the dialog stays open with the edit kept. */
+.cs-dlg-err { padding: 6px 10px; border: 1px solid var(--bad-border); border-radius: var(--r-md); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-xs); }
+.cs-dlg-err[hidden] { display: none; }

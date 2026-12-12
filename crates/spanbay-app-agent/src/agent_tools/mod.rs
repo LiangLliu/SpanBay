@@ -13,7 +13,10 @@ pub mod subagent;
 pub mod todo;
 pub mod web;
 /// The application handle the context carries (always set by `RunHost::context`).
-#[allow(clippy::expect_used)] // the host is always set for these tools; a Result would ripple into every call site for a case that cannot happen
+#[expect(
+    clippy::expect_used,
+    reason = "the host is always set for these tools; a Result would ripple into every call site for a case that cannot happen"
+)]
 pub(crate) fn app_state<'a>(ctx: &'a ToolContext<'_>) -> &'a AppState {
     ctx.host
         .and_then(|host| host.downcast_ref::<AppState>())

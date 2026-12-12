@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 
 use spanbay_core::{
     app::{
-        AppState, collection_save_impl, folder_save_impl, request_model_service as model,
-        request_save_impl, workspace_create_impl,
+        AppState, AuthPreviewLocation, AuthSource, EffectiveAuth, collection_save_impl,
+        draft_normalize, folder_save_impl, request_effective_auth, request_save_impl,
+        workspace_create_impl,
     },
     error::AppError,
     model::{
@@ -112,7 +113,7 @@ fn mask_new_id(mut request: Value) -> Value {
 fn draft_normalize_matches_the_fixture() {
     for case in cases("draft_normalize") {
         let request: Request = serde_json::from_value(case["request"].clone()).unwrap();
-        let normalized = model::draft_normalize(request, &text(&case, "workspace_id")).unwrap();
+        let normalized = draft_normalize(request, &text(&case, "workspace_id")).unwrap();
         assert_eq!(
             mask_new_id(json!(normalized)),
             case["expected"],
@@ -126,11 +127,11 @@ fn draft_normalize_matches_the_fixture() {
 fn normalize_assigns_workspace_id_and_name() {
     let mut request = Request::new("req_1", "old", "Name", "{{baseUrl}}/path").unwrap();
     request.name = "  ".to_owned();
-    let normalized = model::draft_normalize(request, "new").unwrap();
+    let normalized = draft_normalize(request, "new").unwrap();
     assert_eq!(normalized.workspace_id.as_str(), "new");
     assert_eq!(normalized.name, "Untitled Request");
     assert!(matches!(
-        model::draft_normalize(normalized, ""),
+        draft_normalize(normalized, ""),
         Err(AppError::Validation { .. })
     ));
 }
@@ -145,8 +146,8 @@ fn bearer(token: &str) -> AuthConfig {
     }
 }
 
-fn effective(state: &AppState, input: Value) -> Result<model::EffectiveAuth, AppError> {
-    model::request_effective_auth(state, save(input))
+fn effective(state: &AppState, input: Value) -> Result<EffectiveAuth, AppError> {
+    request_effective_auth(state, save(input))
 }
 
 #[test]
@@ -183,7 +184,7 @@ fn effective_auth_walks_folders_then_collection() {
     assert_eq!(from_folder.config, bearer("literal-secret"));
     assert_eq!(
         from_folder.source,
-        model::AuthSource::Folder {
+        AuthSource::Folder {
             id: "root".into(),
             name: "root".into()
         }
@@ -198,7 +199,7 @@ fn effective_auth_walks_folders_then_collection() {
     let via_folder = effective(&state, ctx(None, Some("plain"), Value::Null)).unwrap();
     assert_eq!(
         via_folder.source,
-        model::AuthSource::Collection {
+        AuthSource::Collection {
             id: "col".into(),
             name: "API".into()
         }
@@ -214,7 +215,7 @@ fn effective_auth_walks_folders_then_collection() {
         ),
     )
     .unwrap();
-    assert_eq!(own.source, model::AuthSource::Request);
+    assert_eq!(own.source, AuthSource::Request);
     let preview = own.preview.unwrap();
     assert_eq!(
         (
@@ -222,7 +223,7 @@ fn effective_auth_walks_folders_then_collection() {
             preview.name.as_str(),
             preview.value.as_str()
         ),
-        (model::AuthPreviewLocation::Query, "api_key", "{{apiKey}}")
+        (AuthPreviewLocation::Query, "api_key", "{{apiKey}}")
     );
 
     let inherit_collection =
@@ -230,7 +231,7 @@ fn effective_auth_walks_folders_then_collection() {
     assert_eq!(inherit_collection.config, AuthConfig::None);
     assert_eq!(
         inherit_collection.source,
-        model::AuthSource::Collection {
+        AuthSource::Collection {
             id: "col_inherit".into(),
             name: "Plain".into()
         }
@@ -240,10 +241,10 @@ fn effective_auth_walks_folders_then_collection() {
     let orphan = effective(&state, ctx(None, None, Value::Null)).unwrap();
     assert_eq!(
         (orphan.config, orphan.source),
-        (AuthConfig::None, model::AuthSource::None)
+        (AuthConfig::None, AuthSource::None)
     );
     let missing = effective(&state, ctx(Some("gone"), Some("gone"), Value::Null)).unwrap();
-    assert_eq!(missing.source, model::AuthSource::None);
+    assert_eq!(missing.source, AuthSource::None);
 }
 
 #[test]
@@ -273,7 +274,7 @@ fn effective_auth_of_a_saved_request_uses_the_stored_request() {
     .unwrap();
     assert_eq!(
         resolved.source,
-        model::AuthSource::Collection {
+        AuthSource::Collection {
             id: "col".into(),
             name: "API".into()
         }

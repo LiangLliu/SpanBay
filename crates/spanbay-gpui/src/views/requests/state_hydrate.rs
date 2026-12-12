@@ -98,17 +98,27 @@ impl RequestsView {
                         .update(cx, |e, cx| e.set_value(gql_vars.to_owned(), window, cx));
                     self.binary_path_input
                         .update(cx, |i, cx| i.set_value(binary_path.to_owned(), window, cx));
-                    let response: SharedString =
-                        if let Some((_, text, _)) = &tab.http_jsonpath_result {
-                            text.clone().into()
-                        } else if let Some(formatted) = &tab.http_formatted_text {
-                            formatted.clone()
-                        } else if let Some(response) = &tab.last_http {
-                            response.body_text.clone().into()
-                        } else {
-                            crate::ui::tr(cx).requests().ph_resp_init().into()
-                        };
-                    let resp_hl = crate::ui::highlighter_for_format(tab.http_format);
+                    // A failed filter never replaced the editor text, so it must not on return.
+                    let filtered = tab
+                        .http_jsonpath_result
+                        .as_ref()
+                        .filter(|(ok, _, _)| *ok)
+                        .map(|(_, text, _)| text.clone());
+                    let response: SharedString = if let Some(text) = &filtered {
+                        text.clone()
+                    } else if let Some(formatted) = &tab.http_formatted_text {
+                        formatted.clone()
+                    } else if let Some(response) = &tab.last_http {
+                        response.body_text.clone().into()
+                    } else {
+                        crate::ui::tr(cx).requests().ph_resp_init().into()
+                    };
+                    let resp_hl = if filtered.is_some() && tab.http_jsonpath_query.starts_with('$')
+                    {
+                        "json"
+                    } else {
+                        crate::ui::highlighter_for_format(tab.http_format)
+                    };
                     let resp_wrap = tab.http_soft_wrap;
                     self.resp_filter_input.update(cx, |i, cx| {
                         i.set_value(tab.http_jsonpath_query.clone(), window, cx)

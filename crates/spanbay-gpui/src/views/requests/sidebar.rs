@@ -735,7 +735,7 @@ mod ui_tests {
         assert!(wait_for(visual, &|v| v.tabs.len() == 1));
         visual.update(|_, cx| {
             view.update(cx, |v, cx| {
-                v.flush_tab_session_sync(cx);
+                v.flush_tab_session_sync(cx).expect("flush tab session");
                 v.set_workspace(None, cx);
                 assert!(v.tabs.is_empty());
                 v.set_workspace(Some("ws-restore".into()), cx);
@@ -752,6 +752,65 @@ mod ui_tests {
                 Some(crate::views::requests::model::OpenTab::Request(t))
                     if t.saved_request_id.as_deref() == Some("req-restore")
             ));
+        });
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_request_from_another_workspace_hands_off_instead_of_switching(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::requests::model::RequestsHandoff;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        let here = Workspace::new("ws-here", "Here").unwrap();
+        let other = Workspace::new("ws-other", "Other").unwrap();
+        let req = Request::new("req-other", "ws-other", "Elsewhere", "https://e.test").unwrap();
+        {
+            let store = rt.state().db().conn().unwrap();
+            spanbay_desktop::core::store::write(&store, |tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &here)?;
+                spanbay_desktop::core::store::workspace::save_workspace(tx, &other)?;
+                spanbay_desktop::core::store::workspace::save_request(tx, &req)
+            })
+            .unwrap();
+        }
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) =
+            cx.add_window_view(|window, cx| RequestsView::new(Some("ws-here".into()), window, cx));
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.open_saved_request_by_id("req-other".into(), window, cx);
+            });
+        });
+        let mut handoff = None;
+        for _ in 0..80 {
+            visual.run_until_parked();
+            handoff = visual.update(|_, cx| view.read(cx).take_pending_handoff());
+            if handoff.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(
+            handoff,
+            Some(RequestsHandoff::OpenRequestInWorkspace { workspace_id, request_id })
+                if workspace_id == "ws-other" && request_id == "req-other"
+        ));
+        visual.update(|_, cx| {
+            let v = view.read(cx);
+            assert_eq!(
+                v.workspace_id.as_deref(),
+                Some("ws-here"),
+                "Requests must not switch workspace behind the shell's back"
+            );
+            assert!(v.tabs.iter().all(|t| t.tab_id() != "req-other"));
         });
         rt.shutdown_blocking();
     }

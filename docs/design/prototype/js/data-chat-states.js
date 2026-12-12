@@ -68,7 +68,7 @@ window.PD = window.PD || {};
       "undo.safe_only": "仅撤销安全文件 (1)", "undo.force_all": "强制覆盖还原全部 (2)",
 
       // Right Review Panel
-      "rv.title": "审查改动", "rv.scope_turn": "本轮", "rv.scope_all": "本对话",
+      "rv.title": "审查面板", "rv.scope_turn": "本轮", "rv.scope_all": "本对话",
       "rv.keep_all": "全部保留",
       "rv.net_diff": "本轮净改动", "rv.per_edit": "单次编辑 (2)",
       "rv.keep": "保留", "rv.undo": "撤销", "rv.revert_hunk": "撤销此块",
@@ -196,7 +196,7 @@ window.PD = window.PD || {};
       "met.ctx": "Peak context window", "met.speed": "TTFT / Speed", "met.cost": "Estimated turn cost",
 
       "chg.title": "{n} files edited", "chg.undone_title": "{n} files edited · Undone",
-      "chg.undo_turn": "Undo turn", "chg.review_btn": "Review ▸",
+      "chg.undo_turn": "Undo turn", "chg.review_btn": "Review changes ▸",
       "chg.st_pending": "Pending", "chg.st_kept": "Kept", "chg.st_undone": "Undone", "chg.st_conflict": "Conflict",
       "chg.kind_edit": "Edited",
       "chg.untracked_warn": "1 file changed outside file tools (Cargo.lock); automatic undo ignores shell changes.",
@@ -205,7 +205,7 @@ window.PD = window.PD || {};
       "undo.ignored": "Ignored (1 · bash/shell modification)",
       "undo.safe_only": "Undo safe files only (1)", "undo.force_all": "Force overwrite all (2)",
 
-      "rv.title": "Review changes", "rv.scope_turn": "Last turn", "rv.scope_all": "All turns",
+      "rv.title": "Review panel", "rv.scope_turn": "Last turn", "rv.scope_all": "All turns",
       "rv.keep_all": "Keep all",
       "rv.net_diff": "Net diff", "rv.per_edit": "Per edit (2)",
       "rv.keep": "Keep", "rv.undo": "Undo", "rv.revert_hunk": "Revert hunk",
@@ -513,7 +513,7 @@ window.PD = window.PD || {};
     });
   };
 
-  /** Post-Turn File Changes Summary Card (`2 个文件已更改 +24 −6 [撤销本轮修改] [审查变更 ▸]`). */
+  /** Post-Turn File Changes Summary Card (`2 个文件已更改 +24 −6 [撤销本轮修改] [审查改动 ▸]`). */
   const changesSummaryCard = ({ undone = false, showUndoCheck = false, fileStates = ["pending", "pending"] } = {}) => {
     const stTag = (st) => {
       if (undone || st === "undone") return tag(t("chg.st_undone"));

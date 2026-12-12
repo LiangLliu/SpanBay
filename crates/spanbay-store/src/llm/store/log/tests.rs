@@ -524,6 +524,18 @@ fn pruning_rows_deletes_their_captures_even_without_foreign_keys() {
 }
 
 #[test]
+fn pruning_rows_counts_the_captures_their_cascade_removed() {
+    let c = connection();
+    seed(&c, 5, Some(10), "x");
+    let limits = PruneLimits {
+        max_rows: 2,
+        ..no_prune_limits()
+    };
+    let report = crate::write(&c, |tx| prune_log(tx, &limits, 1_000)).unwrap();
+    assert_eq!((report.rows_deleted, report.captures_deleted), (3, 3));
+}
+
+#[test]
 fn pruning_never_touches_the_rollup() {
     let c = connection();
     let rollup = delta("2026-11-07", "p1", Some("timeout"));

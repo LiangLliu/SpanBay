@@ -3,7 +3,7 @@ use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
 use crate::ui::{
     Disableable as _, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs,
-    number_field, select_dropdown, setting_row, settings_section, v_col,
+    number_field, select_dropdown, setting_row, setting_row_with_error, settings_section, v_col,
 };
 
 use super::SettingsView;
@@ -64,7 +64,7 @@ pub(super) fn render_retention_section(
 
     let rows = v_col()
         .w_full()
-        .child(setting_row(
+        .child(setting_row_with_error(
             s.page_data_request_history_limit_per_workspace(),
             None,
             Some(SharedString::from(
@@ -76,6 +76,7 @@ pub(super) fn render_retention_section(
                 128.0,
                 cx,
             ),
+            view.inputs.error_for(&view.inputs.history_retention),
             cx,
         ))
         .child(setting_row(

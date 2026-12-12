@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use spanbay_core::app::validation_service::validate_mock_server;
+use spanbay_core::app::mock_server_issues;
 use spanbay_core::app::{
     environment_save_impl, history_get_impl, history_page_impl, history_restore_many_impl,
     mock_server_save_impl, workspace_create_impl,
@@ -130,7 +130,7 @@ fn mock_validation() {
                 .iter()
                 .for_each(|(path, value)| patch(&mut server, path, value));
             let server: MockServer = serde_json::from_value(server).unwrap();
-            let fields: Vec<String> = validate_mock_server(&server)
+            let fields: Vec<String> = mock_server_issues(&server)
                 .into_iter()
                 .map(|issue| issue.field)
                 .collect();

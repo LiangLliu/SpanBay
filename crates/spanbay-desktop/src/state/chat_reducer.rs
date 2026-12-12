@@ -11,8 +11,9 @@ use spanbay_core::model::agent::tools::{FileChangeKind, ToolResultView};
 use spanbay_core::model::agent::{
     AgentEnvelope, AgentEvent, AgentFailure, AgentMessage, AgentRole, AgentRunKind, AgentRunStatus,
     AgentRunSummary, AgentStopReason, AgentTarget, AgentTodoItem, ApprovalDecision, ApprovalScope,
-    CostShare, HumanGateDto, LiveApprovalRequest, LiveCostLimit, LiveRunSnapshot, LiveToolState,
-    OutputStream, QueuedTurn, SkillUndelivered, ToolCallStatus, ToolSource,
+    CANCELLED_ERROR_KIND, CostShare, HumanGateDto, LiveApprovalRequest, LiveCostLimit,
+    LiveRunSnapshot, LiveToolState, OutputStream, QueuedTurn, SkillUndelivered, ToolCallStatus,
+    ToolSource,
 };
 use spanbay_core::model::hub::{HubCitation, HubImage, HubPart, HubUsage};
 
@@ -598,10 +599,17 @@ impl ChatThreadState {
         // `u64::MAX` to drop stale pre-snapshot buffered deltas instead of replaying them as a
         // fresh active turn.
         let live_run_id = live.map(|l| l.run_id.as_str());
+        let mut ended: BTreeMap<String, u64> = BTreeMap::new();
         for (run_id, seq) in &mut self.last_seq_by_run {
             if live_run_id != Some(run_id.as_str()) {
+                if live.is_none() && *seq != u64::MAX {
+                    ended.insert(run_id.clone(), *seq);
+                }
                 *seq = u64::MAX;
             }
+        }
+        if !ended.is_empty() {
+            self.apply_buffered_ends(&ended, &mut fx);
         }
         if std::mem::take(&mut self.resync_overflowed) {
             // Stay open and discard post-overflow buffered envelopes: what was dropped before the
@@ -616,6 +624,30 @@ impl ChatThreadState {
             self.accept(envelope, &mut fx);
         }
         fx
+    }
+
+    /// A run that ended while the snapshot was read had its baseline sealed by `finish_resync`,
+    /// so its buffered `Done` / `Error` would replay as a duplicate and the stop reason or error
+    /// banner would be lost: apply those ends here, newer than the pre-seal baseline only.
+    fn apply_buffered_ends(&mut self, ended: &BTreeMap<String, u64>, fx: &mut BatchEffects) {
+        let buffered = std::mem::take(&mut self.resync_buffer);
+        for envelope in buffered {
+            let is_end = matches!(
+                envelope.event,
+                AgentEvent::Done { .. } | AgentEvent::Error { .. }
+            );
+            if is_end
+                && ended
+                    .get(&envelope.run_id)
+                    .is_some_and(|&seen| envelope.seq > seen)
+            {
+                fx.changed = true;
+                self.version = self.version.wrapping_add(1);
+                self.apply_event(&envelope.run_id, envelope.event, envelope.ts_ms, fx);
+            } else {
+                self.resync_buffer.push_back(envelope);
+            }
+        }
     }
 
     fn accept(&mut self, envelope: AgentEnvelope, fx: &mut BatchEffects) {
@@ -1115,7 +1147,7 @@ impl ChatThreadState {
                 failure,
             } => {
                 fx.finished = true;
-                let cancelled = error_kind == "Cancelled";
+                let cancelled = error_kind == CANCELLED_ERROR_KIND;
                 if let Some(run) = self.active_run.as_mut()
                     && run.run_id == run_id
                 {

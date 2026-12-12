@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 
 use crate::ui::{
-    Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row, modal_dialog_tracked,
-    palette, section_heading, text_input, to_hsla, v_col,
+    DialogFocus, Tone, alert_banner, btn_danger, btn_primary, btn_secondary, h_row,
+    modal_dialog_tracked, palette, section_heading, text_input, to_hsla, v_col,
 };
 
 use super::RequestsView;
@@ -307,6 +307,15 @@ pub fn render_active_modal(
 ) -> Option<AnyElement> {
     let modal = view.active_modal.clone()?;
     let p = palette(cx);
+    // Risky confirmations (production send, overwrite a concurrent edit) start on Cancel.
+    let initial = if matches!(
+        modal,
+        ActiveModal::ConfirmGuard { .. } | ActiveModal::StaleWriteConfirm { .. }
+    ) {
+        DialogFocus::Cancel
+    } else {
+        DialogFocus::Primary
+    };
 
     let (title, width, body, footer): (String, f32, AnyElement, gpui_kit::Div) = match modal {
         ActiveModal::CreateCollection => render_create_collection(view, cx),
@@ -387,13 +396,11 @@ pub fn render_active_modal(
                             "dirty-save",
                             crate::ui::tr(cx).requests().overlays_save_close(),
                         )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.active_modal = None;
-                                this.save_active_tab(false, window, cx);
-                                this.force_close_tab(&tid_save, window, cx);
-                            },
-                        )),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_modal = None;
+                            this.save_tab(&tid_save, false, true, cx);
+                            cx.notify();
+                        })),
                     ),
             )
         }
@@ -443,7 +450,11 @@ pub fn render_active_modal(
                 })),
             ),
         ),
-        ActiveModal::StaleWriteConfirm { tab_id: _, name } => (
+        ActiveModal::StaleWriteConfirm {
+            tab_id,
+            name,
+            close_after,
+        } => (
             crate::ui::tr(cx)
                 .requests()
                 .overlays_concurrent_edit_detected()
@@ -463,9 +474,10 @@ pub fn render_active_modal(
                     "stale-overwrite",
                     crate::ui::tr(cx).requests().overlays_overwrite(),
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.active_modal = None;
-                    this.save_active_tab(true, window, cx);
+                    this.save_tab(&tab_id, true, close_after, cx);
+                    cx.notify();
                 })),
             ),
         ),
@@ -482,6 +494,7 @@ pub fn render_active_modal(
     Some(modal_dialog_tracked(
         "req-modal",
         title,
+        initial,
         width,
         body,
         footer.into_any_element(),

@@ -15,7 +15,8 @@
 //! The cross-crate integration tests (`use_case_contract`, `rule_conformance`, `gateway_latency`,
 //! `system`) live in `tests/`. See `docs/architecture.md` §2–§3.
 
-pub mod ai_config_service;
+// Reached as `app::*` only: one path per item (D-391).
+mod ai_config_service;
 mod lifecycle;
 pub use lifecycle::{AppLifecycleExt, BootstrapReport};
 

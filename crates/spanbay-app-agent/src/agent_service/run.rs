@@ -31,6 +31,7 @@ use spanbay_base::id::prefixed_uuid;
 use spanbay_base::time;
 use spanbay_llm::llm::client::ChatTarget;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::{
     AgentEnvelope, AgentEvent, AgentMessage, AgentRole, AgentRunKind, AgentRunResult,
     AgentRunStatus, AgentRunSummary, AgentSession, AgentStopReason, AgentTarget, FileChange,
@@ -139,6 +140,8 @@ enum Turn {
         parts: Vec<HubPart>,
         skills: Vec<String>,
         contexts: Vec<MessageContextRef>,
+        /// The SpanBay workspace and environment to bind a chat that has none yet.
+        bind: Option<(String, Option<String>)>,
     },
     /// A message `prepare_edit` or `prepare_retry` already stored.
     Stored(Box<AgentMessage>),
@@ -237,7 +240,12 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                 parts,
                 skills,
                 contexts,
+                bind,
             } => {
+                // Only once the chat is known to take this turn.
+                if let Some((workspace_id, environment_id)) = &bind {
+                    bind_workspace(state, session_id, workspace_id, environment_id.as_deref())?;
+                }
                 let parts = background_exit_notes(state, session_id)
                     .into_iter()
                     .chain(parts)
@@ -306,14 +314,19 @@ fn cost_caps(settings: &spanbay_model::settings::Settings) -> Vec<CostCap> {
     .collect()
 }
 
-/// Registers the run and spawns its driver; returns the ids.
+/// Registers the run and spawns its driver; returns the ids. `board_mode` (the composer's board
+/// switch) applies once the run is registered, before it reads it.
 async fn launch(
     state: &AppState,
     session_id: &str,
     turn: Turn,
+    board_mode: Option<BoardMode>,
 ) -> Result<AgentRunStarted, AppError> {
     let id = session_id.to_owned();
     let begun = blocking(state, move |state| begin(state, &id, turn)).await??;
+    if let Some(mode) = board_mode {
+        state.agent.set_board_mode(session_id, mode);
+    }
     let started = AgentRunStarted {
         run_id: begun.run.run_id.clone(),
         session_id: session_id.to_owned(),
@@ -357,10 +370,7 @@ pub async fn agent_run_start_impl(
         context_use,
         board_mode,
     } = input;
-    // shortcut: the switch is per chat, not per queued turn; a turn queued behind a running one
-    // changes the running one's switch from its next step. Store it on the queue row if that matters.
-    state.agent.set_board_mode(&session_id, board_mode);
-    let (parts, context_meta) = {
+    let (parts, context_meta, bind) = {
         let (state, text, id) = (state.clone(), text, session_id.clone());
         blocking(&state.clone(), move |_| {
             // Refused before the binding and attachments are touched.
@@ -387,13 +397,8 @@ pub async fn agent_run_start_impl(
                 context_use,
             )?;
             parts.extend(ctx_parts);
-            bind_workspace(
-                &state,
-                &id,
-                workspace_id.as_deref(),
-                environment_id.as_deref(),
-            )?;
-            Ok::<_, AppError>((parts, ctx_meta))
+            let bind = workspace_id.map(|workspace| (workspace, environment_id));
+            Ok::<_, AppError>((parts, ctx_meta, bind))
         })
         .await??
     };
@@ -406,7 +411,9 @@ pub async fn agent_run_start_impl(
             parts,
             skills,
             contexts: context_meta,
+            bind,
         },
+        Some(board_mode),
     )
     .await
 }
@@ -417,12 +424,9 @@ pub async fn agent_run_start_impl(
 fn bind_workspace(
     state: &AppState,
     session_id: &str,
-    workspace_id: Option<&str>,
+    workspace_id: &str,
     environment_id: Option<&str>,
 ) -> Result<(), AppError> {
-    let Some(workspace_id) = workspace_id else {
-        return Ok(());
-    };
     state.db().write(|tx| -> Result<(), AppError> {
         if agent::session_spanbay_binding(tx, session_id)?.is_some() {
             return Ok(());
@@ -567,7 +571,7 @@ async fn launch_stored(
     user: AgentMessage,
 ) -> Result<AgentRunStarted, AppError> {
     super::board::session_seen(state, session_id).await;
-    launch(state, session_id, Turn::Stored(Box::new(user))).await
+    launch(state, session_id, Turn::Stored(Box::new(user)), None).await
 }
 
 /// Subscribes `sink` to a run's events or a chat's runs; see [`spanbay_agent::agent::registry`]. A chat
@@ -701,6 +705,7 @@ pub fn agent_run_steer_impl(
             context_meta,
             contexts: raw_contexts,
             skills,
+            board_mode: state.agent.board_mode(&run.session_id),
         })
         .is_err()
     {
@@ -769,63 +774,101 @@ pub async fn agent_queue_resume_impl(
     .await?
 }
 
-/// Starts the chat's next queued message unless the queue is paused or empty. A start that fails
-/// puts the message back and pauses the queue, so nothing is lost.
+/// Starts the chat's next queued message unless the queue is paused or empty or the chat is
+/// answering. A chat no model can answer keeps its message queued; a start that fails puts the
+/// message back. Both pause the queue, so nothing is lost. One dispatch of a chat runs at a time;
+/// a dispatch asked for meanwhile makes it pass once more.
 ///
 /// Boxed: a run's end starts the next run, and the box is what lets the compiler see that the
 /// recursive chain is `Send`.
 pub(super) fn dispatch_next(state: &AppState, session_id: &str) -> BoxFuture<'static, ()> {
     let (state, session_id) = (state.clone(), session_id.to_owned());
     Box::pin(async move {
-        if state.agent.runs.queue_paused(&session_id) {
+        let Some(claim) = state.agent.runs.try_begin_dispatch(&session_id) else {
             return;
-        }
-        let id = session_id.clone();
-        let popped = blocking(&state, move |state| {
-            state.db().write(|tx| agent::pop_queue_front(tx, &id))
-        })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
-        let Some(turn) = popped else { return };
-        let content = QueuedContent {
-            parts: turn.parts,
-            skills: turn.skills,
-            contexts: turn.contexts,
-            board_mode: turn.board_mode,
         };
-        // The turn runs with the board switch it was queued with.
-        state.agent.set_board_mode(&session_id, content.board_mode);
-        let (owner, sid, queued) = (state.clone(), session_id.clone(), content.clone());
-        let resolved = blocking(&state, move |_| {
-            let (ctx_parts, ctx_meta) = queued_context_parts(&owner, &sid, &queued)?;
-            let mut parts = queued.parts;
-            parts.extend(ctx_parts);
-            Ok::<_, AppError>((parts, ctx_meta))
-        })
-        .await
-        .and_then(|res| res);
-        let started = match resolved {
-            Ok((parts, contexts)) => {
-                let skills = content.skills.clone();
-                launch(
-                    &state,
-                    &session_id,
-                    Turn::New {
-                        parts,
-                        skills,
-                        contexts,
-                    },
-                )
-                .await
+        loop {
+            dispatch_once(&state, &session_id).await;
+            if !claim.again() {
+                break;
             }
-            Err(error) => Err(error),
-        };
-        if started.is_err() {
-            requeue_front(&state, &session_id, content).await;
         }
     })
+}
+
+/// One pass of [`dispatch_next`] under the chat's dispatch claim.
+async fn dispatch_once(state: &AppState, session_id: &str) {
+    if state.agent.runs.queue_paused(session_id)
+        || state.agent.runs.active_for_session(session_id).is_some()
+    {
+        return;
+    }
+    let id = session_id.to_owned();
+    let popped = blocking(state, move |state| -> Result<_, AppError> {
+        if agent::list_queue(&*state.db().conn()?, &id)?.is_empty() {
+            return Ok(None);
+        }
+        // Refused before the message leaves the queue.
+        ensure_model_usable(state, load_session(state, &id)?.target.as_ref())?;
+        Ok(state.db().write(|tx| agent::pop_queue_front(tx, &id))?)
+    })
+    .await
+    .and_then(|popped| popped);
+    let turn = match popped {
+        Ok(Some(turn)) => turn,
+        Ok(None) => return,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.queue",
+                &format!("the queue of {session_id} waits: {error}"),
+            );
+            state.agent.runs.pause_queue(session_id);
+            return;
+        }
+    };
+    let content = QueuedContent {
+        parts: turn.parts,
+        skills: turn.skills,
+        contexts: turn.contexts,
+        board_mode: turn.board_mode,
+    };
+    let (owner, sid, queued) = (state.clone(), session_id.to_owned(), content.clone());
+    let resolved = blocking(state, move |_| {
+        let (ctx_parts, ctx_meta) = queued_context_parts(&owner, &sid, &queued)?;
+        let mut parts = queued.parts;
+        parts.extend(ctx_parts);
+        Ok::<_, AppError>((parts, ctx_meta))
+    })
+    .await
+    .and_then(|res| res);
+    let started = match resolved {
+        Ok((parts, contexts)) => {
+            let skills = content.skills.clone();
+            // The turn runs with the board switch it was queued with.
+            launch(
+                state,
+                session_id,
+                Turn::New {
+                    parts,
+                    skills,
+                    contexts,
+                    bind: None,
+                },
+                Some(content.board_mode),
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = started {
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Warn,
+            "agent.queue",
+            &format!("a queued message of {session_id} did not start: {error}"),
+        );
+        requeue_front(state, session_id, content).await;
+    }
 }
 
 /// Expands the `ContextRef`s of a queued message against the session's bound workspace/folder,
@@ -883,12 +926,23 @@ pub(super) fn queued_parts(
 /// steer the run ended before taking, waits for the user instead of being lost or sent on its own.
 pub(super) async fn requeue_front(state: &AppState, session_id: &str, content: QueuedContent) {
     let id = session_id.to_owned();
-    let _ = blocking(state, move |state| {
+    let stored = blocking(state, move |state| {
         state
             .db()
             .write(|tx| agent::requeue_front(tx, &id, &content))
+            .map_err(AppError::from)
     })
-    .await;
+    .await
+    .and_then(|stored| stored);
+    if let Err(error) = stored {
+        spanbay_base::logging::log_line(
+            spanbay_base::logging::LogLevel::Error,
+            "agent.queue",
+            &format!(
+                "a message of {session_id}'s queue was lost: it could not be put back: {error}"
+            ),
+        );
+    }
     state.agent.runs.pause_queue(session_id);
 }
 
@@ -1122,7 +1176,7 @@ pub(super) async fn finish(
             AgentRunStatus::Cancelled,
             result.stop_reason.as_str(),
             Some((
-                "Cancelled".to_owned(),
+                spanbay_model::agent::CANCELLED_ERROR_KIND.to_owned(),
                 "Stopped at the cost limit".to_owned(),
             )),
         ),
@@ -1175,7 +1229,7 @@ pub(super) async fn finish(
                         parts: steer.parts,
                         skills: steer.skills,
                         contexts: steer.contexts,
-                        board_mode: spanbay_model::agent::board::BoardMode::Auto,
+                        board_mode: steer.board_mode,
                     };
                     agent::requeue_front(tx, &session_id, &content)?;
                 }

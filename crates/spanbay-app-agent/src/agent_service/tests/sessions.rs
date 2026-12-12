@@ -4,7 +4,7 @@
 use spanbay_llm::llm::hub::{HubCitation, HubDocument, HubDocumentSource, HubImage, HubUsage};
 use spanbay_model::agent::{
     AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSessionDetail, AgentSessionFilter,
-    AgentTodoItem, AgentTodoStatus, ReasoningEffort,
+    AgentTodoItem, AgentTodoStatus, MessageContextRef, ReasoningEffort,
 };
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, workspace, write};
@@ -419,6 +419,42 @@ fn edit_truncates_from_the_edited_message_and_validates_parts() {
         agent_message_prepare_edit_impl(&state, &made.id, "a2", text_part("x")),
         Err(AppError::Validation { .. })
     ));
+}
+
+#[test]
+fn edit_keeps_the_attached_contexts_and_replaces_only_the_written_text() {
+    let state = state();
+    let made = with_model(&state, &chat(&state, "With context"));
+    let block = "<context kind=\"file\" label=\"src/router.rs:10-20\">\nfn retry() {}\n</context>";
+    let reference = MessageContextRef {
+        kind: "file".to_owned(),
+        label: "src/router.rs:10-20".to_owned(),
+        id: None,
+    };
+    let mut original = message(&made.id, "u3", AgentRole::User, "Explain the retry bug", 5);
+    original.parts.push(HubPart::text(block));
+    original.meta.contexts = vec![reference.clone()];
+    append(&state, &original);
+
+    let edited = agent_message_prepare_edit_impl(
+        &state,
+        &made.id,
+        "u3",
+        text_part("Explain the retry bug in detail"),
+    )
+    .expect("edits");
+    assert_eq!(
+        edited.parts,
+        [
+            HubPart::text("Explain the retry bug in detail"),
+            HubPart::text(block)
+        ]
+    );
+    assert_eq!(edited.meta.contexts, [reference]);
+    assert_eq!(
+        edited.user_visible_text(),
+        "Explain the retry bug in detail"
+    );
 }
 
 #[test]

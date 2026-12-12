@@ -259,10 +259,13 @@ impl AttachmentStore {
         };
         let mut removed = 0;
         for shard in shards {
-            let shard = shard.map_err(io_error(&self.root))?.path();
-            if !shard.is_dir() {
+            let shard = shard.map_err(io_error(&self.root))?;
+            // `DirEntry::file_type` does not follow links: a symlinked "shard" pointing elsewhere
+            // must not have its hash-named files deleted.
+            if !shard.file_type().map_err(io_error(&self.root))?.is_dir() {
                 continue;
             }
+            let shard = shard.path();
             for blob in fs::read_dir(&shard).map_err(io_error(&shard))? {
                 let blob = blob.map_err(io_error(&shard))?.path();
                 let Some(name) = blob.file_name().and_then(|name| name.to_str()) else {

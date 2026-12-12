@@ -44,6 +44,6 @@
 
 ## 文档契约
 
-- PRD 的运行限制表由 `cargo xtask docs` 对照智能体运行常量，改数字要同时改代码。
+- 运行限制表的维护规则见 [`product/PRD.md`](product/PRD.md) §6。
 - `design/content-bible.md` 的虚构故事与样例数据作为设计参考与测试数据契约。
 - 源码注释按章节号引用文档，重排时保留编号。`cargo xtask docs` 对结构与文风均按零误差检查。

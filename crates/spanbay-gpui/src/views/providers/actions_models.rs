@@ -31,15 +31,16 @@ impl ProvidersView {
                 this.refreshing_models = false;
                 match res {
                     Ok(drift) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_models_models_refreshed_added_removed(
                                     drift.added.len(),
                                     drift.removed.len(),
                                 ),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -56,12 +57,13 @@ impl ProvidersView {
             move |this, res, cx| {
                 match res {
                     Ok(rep) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_models_added_new_model_s(rep.added.len()),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -170,12 +172,13 @@ impl ProvidersView {
             move |this, res, cx| {
                 match res {
                     Ok(u) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_models_undone_restored(u.restored.len()),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -212,12 +215,13 @@ impl ProvidersView {
                 match res {
                     Ok(()) => {
                         this.adding_model_open = false;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_models_added_model(mid),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),

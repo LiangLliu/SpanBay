@@ -31,6 +31,63 @@ fn raw_values(store: &Connection, table: &str) -> Vec<String> {
         .unwrap()
 }
 
+#[test]
+fn a_secret_variable_cannot_take_the_proxy_password_ref() {
+    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let ws = Workspace::new("ws", "W").unwrap();
+    write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
+    let mut env = environment_with("env_a", &ws, &[("token", "tok-1", true)]);
+    env.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".into();
+    write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
+
+    let mut reserved = env.clone();
+    reserved.variables[0] = EnvironmentVariable::masked("proxy_password", "tok-1").unwrap();
+    assert!(matches!(
+        write(&store, |tx| workspace::save_environment(tx, &reserved)),
+        Err(StorageError::Validation(_))
+    ));
+
+    // A secret variable saved under that name before it was reserved: renaming it must not
+    // delete the proxy password written in the same save.
+    store
+        .execute_batch(
+            "UPDATE environment_variables SET key = 'proxy_password' WHERE environment_id = 'env_a';
+             UPDATE secrets SET value_text = 'tok-1' WHERE secret_ref = 'env.env_a.proxy_password';",
+        )
+        .unwrap();
+    env.proxy_url = "http://u:proxy-pass-2@proxy.test:8080".into();
+    write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
+    let loaded = workspace::get_environment(&store, &ws.id, &env.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.proxy_url, "http://u:proxy-pass-2@proxy.test:8080");
+    assert_eq!(loaded.variables[0].value.as_deref(), Some("tok-1"));
+}
+
+#[test]
+fn a_masked_proxy_url_keeps_its_password_past_a_legacy_proxy_password_variable() {
+    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let ws = Workspace::new("ws", "W").unwrap();
+    write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
+    let mut env = environment_with("env_a", &ws, &[("token", "tok-1", true)]);
+    env.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".into();
+    write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
+    // Old data: the secret variable took the proxy password's name, and so its ref.
+    store
+        .execute_batch(
+            "UPDATE environment_variables SET key = 'proxy_password' WHERE environment_id = 'env_a';",
+        )
+        .unwrap();
+
+    // The editor saves the URL as it shows it: masked.
+    env.proxy_url = format!("http://u:{}@proxy.test:8080", spanbay_base::proxy_url::MASK);
+    write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
+    let loaded = workspace::get_environment(&store, &ws.id, &env.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.proxy_url, "http://u:proxy-pass-1@proxy.test:8080");
+}
+
 fn environment_with(
     id: &str,
     workspace: &Workspace,

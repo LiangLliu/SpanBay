@@ -14,13 +14,12 @@ use spanbay_desktop::core::llm::gateway::replay::ReplayMode;
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
-use spanbay_desktop::services::clipboard;
 
 use crate::bridge::{TaskBag, runtime};
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, WindowExt as _, alert_banner, badge, btn_danger,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, card, h_row, icon_xs, meta_pill, palette,
-    section_header, subtab_strip, tab_bar_underline, tab_item, to_hsla, v_col,
+    ScrollableElement as _, Tone, UiIcon, WindowExt as _, alert_banner, badge, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, card, h_row, icon_xs, meta_pill, palette, section_header,
+    subtab_strip, tab_bar_underline, tab_item, to_hsla, v_col,
 };
 use gpui_kit::{
     Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
@@ -184,14 +183,10 @@ impl CallDetailSheet {
             |this, res, cx| {
                 match res {
                     Ok(out) => {
-                        let _ = clipboard::set_text(&out.text);
-                        this.status_note = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .usage()
-                                .usage_call_drawer_copied_redacted_curl()
-                                .to_owned(),
-                        ));
+                        let msg = Tr(this.lang)
+                            .usage()
+                            .usage_call_drawer_copied_redacted_curl();
+                        crate::ui::copy_with_feedback(&out.text, msg, cx);
                     }
                     Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
                 }
@@ -212,14 +207,10 @@ impl CallDetailSheet {
             |this, res, cx| {
                 match res {
                     Ok(bundle) => {
-                        let _ = clipboard::set_text(&bundle);
-                        this.status_note = Some((
-                            Tone::Success,
-                            Tr(this.lang)
-                                .usage()
-                                .usage_call_drawer_copied_diagnostics_bundle()
-                                .to_owned(),
-                        ));
+                        let msg = Tr(this.lang)
+                            .usage()
+                            .usage_call_drawer_copied_diagnostics_bundle();
+                        crate::ui::copy_with_feedback(&bundle, msg, cx);
                     }
                     Err(e) => this.status_note = Some((Tone::Danger, e.message().to_owned())),
                 }
@@ -391,10 +382,11 @@ impl Render for CallDetailSheet {
                 .on_click(cx.listener(|this, _, _, cx| this.ask_agent(cx))),
             )
             .child(if self.replay_id.is_some() || self.replay_starting {
-                btn_danger(
+                btn_secondary(
                     "u-dr-stop-replay",
                     Tr(self.lang).usage().usage_call_drawer_stop_replay(),
                 )
+                .icon(icon_xs(UiIcon::Stop))
                 .on_click(cx.listener(|this, _, _, cx| this.stop_replay(cx)))
             } else {
                 btn_secondary("u-dr-replay", Tr(self.lang).usage().drawer_replay())

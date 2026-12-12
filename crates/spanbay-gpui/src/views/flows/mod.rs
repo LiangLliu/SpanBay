@@ -8,6 +8,7 @@
 //!   and a docked slide-out dual-mode `Node Inspector`.
 
 pub mod actions;
+pub mod actions_delete;
 pub mod actions_topology;
 pub mod graph;
 pub mod graph_cards;
@@ -37,10 +38,10 @@ use spanbay_desktop::state::{FlowViewMode, build_flow_graph_layout};
 
 use crate::bridge::runtime;
 use crate::ui::{
-    Anchor, InputEvent, InputState, StatusShape, Tone, UiIcon, badge, btn_primary,
-    dismissible_banner, empty_state_with_actions, h_resizable, h_row, icon_xs, menu_divider,
-    menu_option, meta_pill, palette, popover, popover_header, progress_bar, resizable_panel,
-    select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip, v_col,
+    Anchor, InputEvent, InputState, StatusShape, Tone, badge, dismissible_banner, h_resizable,
+    h_row, menu_divider, menu_option, meta_pill, palette, popover, popover_header, progress_bar,
+    resizable_panel, select_pill_with_dot, status_indicator, text_input, to_hsla, toolbar_strip,
+    v_col,
 };
 use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
@@ -187,6 +188,9 @@ impl FlowsView {
             new_flow_name_input,
             active_modal: None,
             status_msg: None,
+            load: Default::default(),
+            delete_undo: None,
+            delete_undo_timer: None,
             pending_sync: false,
             syncing: false,
             pending_handoff: Cell::new(None),
@@ -213,6 +217,9 @@ impl FlowsView {
         }
         self.flow_run_task = None;
         self.flow_stream_task = None;
+        self.load.reset();
+        self.delete_undo = None;
+        self.delete_undo_timer = None;
         self.running = false;
         self.running_flow_key = None;
         self.live_total = 0;
@@ -552,21 +559,11 @@ impl Render for FlowsView {
                         .child(SharedString::from(fl.footer_hint())),
                 )
         } else {
-            v_col().size_full().child(empty_state_with_actions(
-                UiIcon::Workflow,
-                fl.flows_no_flow_selected(),
-                fl.flows_create_multi_step_api_flows(),
-                Some(
-                    btn_primary("flow-empty-new", fl.flows_new_flow())
-                        .icon(icon_xs(UiIcon::Plus))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_create_flow_modal(window, cx);
-                        }))
-                        .into_any_element(),
-                ),
-                cx,
-            ))
+            v_col()
+                .size_full()
+                .child(sidebar::render_no_selection(self, cx))
         };
+        let right = sidebar::with_undo_banner(self, right, cx);
 
         div()
             .relative()

@@ -43,6 +43,7 @@ use crate::ui::{
     resizable_panel, subtab_strip, tab_bar_underline, tab_item, text_input, to_hsla, toolbar_strip,
     v_col,
 };
+use crate::views::load_state::load_error_panel;
 
 pub use state::EnvironmentsView;
 use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
@@ -265,6 +266,7 @@ impl EnvironmentsView {
             cert_pass_input,
             active_modal: None,
             status_msg: None,
+            load: Default::default(),
             pending_sync: false,
             syncing: false,
             dotenv_preview: None,
@@ -508,11 +510,7 @@ impl EnvironmentsView {
                             btn_icon("env-del-btn", UiIcon::Trash)
                                 .tooltip(ev.environments_delete_environment())
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_modal = Some(EnvModal::DeleteEnv {
-                                        id: env_id.clone(),
-                                        name: env_name.clone(),
-                                    });
-                                    cx.notify();
+                                    this.delete_env(env_id.clone(), env_name.clone(), cx);
                                 })),
                         ),
                 );
@@ -554,6 +552,20 @@ impl EnvironmentsView {
                 .child(header)
                 .child(subtab_strip(dtabs, None, cx))
                 .child(div().flex_1().min_h_0().w_full().child(detail_body))
+        } else if let Some(err) = self.load.first_load_error() {
+            v_col().size_full().child(load_error_panel(
+                "env-load-error",
+                ev.load_failed(),
+                err,
+                cx.listener(|this, _, _, cx| {
+                    if let Some(ws) = this.workspace_id.clone() {
+                        this.reload_environments(ws, cx);
+                    }
+                }),
+                cx,
+            ))
+        } else if !self.load.is_loaded() {
+            v_col().size_full()
         } else {
             v_col().size_full().child(empty_state_with_actions(
                 UiIcon::Layers,

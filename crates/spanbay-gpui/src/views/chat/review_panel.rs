@@ -7,7 +7,6 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, list, px,
 };
 use spanbay_desktop::core::model::agent::FileChangeStatus;
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
     Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
@@ -274,10 +273,7 @@ pub fn render_review_panel(view: &ChatView, cx: &mut Context<ChatView>) -> impl 
                     btn_icon("chat-rv-copy-path", UiIcon::Copy)
                         .tooltip(ch.trace_copy_path())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let _ = clipboard::set_text(&path_copy);
-                            this.status_msg =
-                                Some((Tone::Success, ch.trace_copied_path().to_owned()));
-                            cx.notify();
+                            this.copy_to_clipboard(&path_copy, ch.trace_copied_path(), cx);
                         })),
                 )
                 .children(has_ws_dir.then(|| {

@@ -2,7 +2,7 @@
 
 use crate::bridge::runtime;
 use crate::ui::Tone;
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, EntityId, Window};
 use spanbay_desktop::core::app::{
     network_proxy_test_impl, settings_get_impl, settings_reset_all_impl,
     settings_reset_section_impl, settings_undo_last_reset_impl, settings_update_impl,
@@ -19,7 +19,13 @@ const MIB: u64 = 1024 * KIB;
 impl SettingsView {
     pub fn set_flash(&mut self, tone: Tone, message: impl Into<String>, cx: &mut Context<Self>) {
         self.last_save_error = matches!(tone, Tone::Danger);
-        self.flash = Some((tone, message.into()));
+        // Success is transient feedback (toast); only lasting states stay as a page banner.
+        if tone == Tone::Success {
+            self.flash = None;
+            crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, message, cx);
+        } else {
+            self.flash = Some((tone, message.into()));
+        }
         cx.notify();
     }
 
@@ -185,8 +191,15 @@ impl SettingsView {
 
     // --------------------------------------------------------- numeric commits
 
+    /// Validates a numeric field. Errors stay inline under the field and keep the user's draft
+    /// (design §6 / §9.1); a valid value clears the error and is written.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a settings field commit carries its input, bounds, section, key and context"
+    )]
     pub fn commit_u64(
         &mut self,
+        input: EntityId,
         raw: &str,
         min: u64,
         max: u64,
@@ -194,29 +207,42 @@ impl SettingsView {
         patch_fn: impl FnOnce(u64) -> serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let Ok(val) = raw.trim().parse::<u64>() else {
-            self.pending_sync_inputs = true;
-            self.set_flash(
-                Tone::Danger,
-                crate::ui::tr(cx)
-                    .settings()
-                    .actions_core_enter_a_valid_integer(min, max),
-                cx,
-            );
-            return;
+        let s = crate::ui::tr(cx).settings();
+        let error = match raw.trim().parse::<u64>() {
+            Err(_) => Some(s.actions_core_enter_a_valid_integer(min, max)),
+            Ok(val) if val < min || val > max => {
+                Some(s.actions_core_value_out_of_range_must(min, max))
+            }
+            Ok(val) => {
+                self.inputs.field_errors.remove(&input);
+                self.patch_section(section, patch_fn(val), cx);
+                None
+            }
         };
-        if val < min || val > max {
-            self.pending_sync_inputs = true;
-            self.set_flash(
-                Tone::Danger,
-                crate::ui::tr(cx)
-                    .settings()
-                    .actions_core_value_out_of_range_must(min, max),
-                cx,
-            );
+        if let Some(err) = error {
+            self.inputs.field_errors.insert(input, err);
+            self.last_save_error = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn clear_field_error(&mut self, input: EntityId, cx: &mut Context<Self>) {
+        if self.inputs.field_errors.remove(&input).is_some() {
+            self.last_save_error = !self.inputs.field_errors.is_empty();
+            cx.notify();
+        }
+    }
+
+    /// Leaving a page drops its invalid drafts: inputs re-sync from stored settings and a toast
+    /// says so (design §9.1 field-type save).
+    pub(crate) fn revert_invalid_fields(&mut self, cx: &mut Context<Self>) {
+        if self.inputs.field_errors.is_empty() {
             return;
         }
-        self.patch_section(section, patch_fn(val), cx);
+        self.inputs.field_errors.clear();
+        self.pending_sync_inputs = true;
+        let msg = crate::ui::tr(cx).settings().field_reverted();
+        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Warning, msg, cx);
     }
 
     /// Validates a `Settings › Calls & Failover` numeric field and records errors inline on the row
@@ -279,8 +305,13 @@ impl SettingsView {
         self.patch_section(CoreSection::Ai, patch_fn(val), cx);
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a settings field commit carries its input, bounds, section, key and context"
+    )]
     pub fn commit_kib(
         &mut self,
+        input: EntityId,
         raw: &str,
         min_kib: u64,
         max_kib: u64,
@@ -289,6 +320,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.commit_u64(
+            input,
             raw,
             min_kib,
             max_kib,
@@ -298,8 +330,13 @@ impl SettingsView {
         );
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a settings field commit carries its input, bounds, section, key and context"
+    )]
     pub fn commit_mib(
         &mut self,
+        input: EntityId,
         raw: &str,
         min_mib: u64,
         max_mib: u64,
@@ -308,6 +345,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.commit_u64(
+            input,
             raw,
             min_mib,
             max_mib,
@@ -345,16 +383,18 @@ impl SettingsView {
 
     pub fn save_custom_proxy(&mut self, cx: &mut Context<Self>) {
         let raw = self.inputs.proxy_url.read(cx).value().trim().to_owned();
+        let id = self.inputs.proxy_url.entity_id();
         if raw.is_empty() {
-            self.set_flash(
-                Tone::Warning,
-                crate::ui::tr(cx)
-                    .settings()
-                    .actions_core_enter_a_proxy_url_e(),
-                cx,
-            );
+            // Custom mode needs a URL: keep the stored proxy and say so under the field.
+            let msg = crate::ui::tr(cx)
+                .settings()
+                .actions_core_enter_a_proxy_url_e();
+            self.inputs.field_errors.insert(id, msg.to_owned());
+            self.last_save_error = true;
+            cx.notify();
             return;
         }
+        self.inputs.field_errors.remove(&id);
         self.proxy_mode = ProxyModeChoice::Custom;
         self.patch_section(
             CoreSection::Network,

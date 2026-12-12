@@ -178,6 +178,10 @@ impl ChatView {
             self.pending_placeholder_reset = false;
             self.reset_composer_placeholder(window, cx);
         }
+        if std::mem::take(&mut self.tasks.question_reset) {
+            self.question_other_input
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
         if let Some(draft) = self.pending_draft_sync.take() {
             let content = draft.into_input_content();
             self.composer

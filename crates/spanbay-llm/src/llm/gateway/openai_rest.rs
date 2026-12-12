@@ -41,7 +41,7 @@ use super::passthrough::with_stream_usage;
 use super::pump::Pump;
 use super::reply::bytes_response;
 use super::server::{Context, GatewayBody, status_of};
-use super::walk::{Gate, Refusal, Spent, Stop, Walk};
+use super::walk::{Gate, PrepCache, Refusal, Spent, Stop, Walk};
 
 /// OpenAI chat protocol only: every OpenAI REST path hangs next to its chat endpoint.
 const OPENAI: &[Protocol] = &[Protocol::OpenaiChat];
@@ -255,28 +255,33 @@ struct Preparer<'a> {
     path: &'static str,
     stream: bool,
     capture: bool,
-    cache: Vec<Option<Option<Prepared>>>,
+    cache: PrepCache<Option<Prepared>>,
 }
 
 impl Preparer<'_> {
     fn prepared(&mut self, group: usize, target: &Target) -> Option<&Prepared> {
+        if let Some(at) = self.cache.position(group, target) {
+            return self.cache.at(group, at).as_ref();
+        }
+        let prepared = self.build(target);
+        self.cache.insert(group, target, prepared).as_ref()
+    }
+
+    fn build(&self, target: &Target) -> Option<Prepared> {
         let inbound = self.inbound;
-        let slot = self.cache[group].get_or_insert_with(|| {
-            let (_, url) = sibling_url(target, OPENAI, self.path)?;
-            let mut body = forwarded(inbound, &target.model);
-            let mut bounded = None;
-            // A streamed completion asks for the usage chunk, as a streamed chat passthrough does.
-            if self.stream
-                && self.path == "/completions"
-                && target.quirks.stream_usage != Some(false)
-                && let Some(edited) = with_stream_usage(&body, &inbound.json)
-            {
-                body = Bytes::from(edited);
-                bounded = self.capture.then(|| bound_body(&body));
-            }
-            Some(Prepared { url, body, bounded })
-        });
-        slot.as_ref()
+        let (_, url) = sibling_url(target, OPENAI, self.path)?;
+        let mut body = forwarded(inbound, &target.model);
+        let mut bounded = None;
+        // A streamed completion asks for the usage chunk, as a streamed chat passthrough does.
+        if self.stream
+            && self.path == "/completions"
+            && target.quirks.stream_usage != Some(false)
+            && let Some(edited) = with_stream_usage(&body, &inbound.json)
+        {
+            body = Bytes::from(edited);
+            bounded = self.capture.then(|| bound_body(&body));
+        }
+        Some(Prepared { url, body, bounded })
     }
 }
 
@@ -369,7 +374,7 @@ pub(super) async fn create(
         path,
         stream,
         capture: journal.capturing(),
-        cache: (0..plan.groups.len()).map(|_| None).collect(),
+        cache: PrepCache::new(plan.groups.len()),
     };
     let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();
@@ -441,7 +446,7 @@ pub(super) async fn create(
                     Ok(upstream) => {
                         let mut upstream = upstream.lenient();
                         upstream
-                            .prime(failover.first_byte)
+                            .prime(remaining_timeout(call.timeout, meta.started()))
                             .await
                             .map(|buffered| (upstream, buffered))
                     }
@@ -639,7 +644,7 @@ async fn stored(
     match bindings::send(context, &call, method, body, None).await {
         Ok(response) => {
             if *method == Method::DELETE {
-                context.shared.openai.remove(id);
+                context.shared.openai.remove(context, id);
             }
             bindings::relayed(response)
         }

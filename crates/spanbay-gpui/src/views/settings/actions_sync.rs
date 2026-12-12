@@ -8,7 +8,6 @@ use spanbay_desktop::core::app::{
 };
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::sync::SyncImportOptions;
-use spanbay_desktop::services::{HostDialog as _, RfdDialog};
 
 use crate::ui::Tone;
 
@@ -36,15 +35,14 @@ impl SettingsView {
         let title = crate::ui::tr(cx)
             .settings()
             .actions_sync_choose_local_sync_folder();
-        let Some(path) = RfdDialog.pick_folder(Some(title)) else {
-            return;
-        };
-        let dir = path.to_string_lossy().to_string();
-        self.patch_section(
-            CoreSection::Sync,
-            serde_json::json!({ "directory": dir }),
-            cx,
-        );
+        crate::ui::prompt_pick_folder(cx, Some(title.to_owned()), |this, path, cx| {
+            let dir = path.to_string_lossy().to_string();
+            this.patch_section(
+                CoreSection::Sync,
+                serde_json::json!({ "directory": dir }),
+                cx,
+            );
+        });
     }
 
     pub fn clear_sync_directory(&mut self, cx: &mut Context<Self>) {

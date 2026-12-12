@@ -3,7 +3,6 @@
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::llm::ai_run::{AiResultDto, AiRunStatus, CostNoteCode};
-use spanbay_desktop::services::clipboard;
 
 use crate::ui::{
     PayloadBlockOptions, ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge,
@@ -212,7 +211,11 @@ pub fn render_ai_response(
                     format!("{} ms", ai.total_ms),
                     cx,
                 ))
-                .child(kv_chip("Token", tok_str, cx))
+                .child(kv_chip(
+                    crate::ui::tr(cx).exchange().resp_ai_tokens(),
+                    tok_str,
+                    cx,
+                ))
                 .child(kv_chip(
                     crate::ui::tr(cx).exchange().resp_ai_cost(),
                     cost_str,
@@ -254,11 +257,8 @@ pub fn render_ai_response(
                         .tooltip(crate::ui::tr(cx).exchange().resp_ai_copy_reply())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(r) = this.active_req().and_then(|t| t.last_ai.as_ref()) {
-                                let _ = clipboard::set_text(&r.reply);
-                                this.status_msg = Some((
-                                    Tone::Success,
-                                    crate::ui::tr(cx).exchange().resp_ai_copied_reply().into(),
-                                ));
+                                let msg = crate::ui::tr(cx).exchange().resp_ai_copied_reply();
+                                crate::ui::copy_with_feedback(&r.reply, msg, cx);
                                 cx.notify();
                             }
                         })),

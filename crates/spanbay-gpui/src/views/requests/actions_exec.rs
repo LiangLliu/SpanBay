@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use gpui_kit::{Context, SharedString, Window};
 use spanbay_desktop::core::error::AppError;
-use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::response_viewer::{
     JsonPathFilterOutcomeDto, ResponseBodyFormat, detect_response_format,
@@ -21,14 +20,15 @@ use spanbay_desktop::core::{
     time,
 };
 use spanbay_desktop::i18n::Tr;
-use spanbay_desktop::services::{HostDialog as _, RfdDialog, SaveFileSpec};
+use spanbay_desktop::services::SaveFileSpec;
 use spanbay_desktop::state::palette::contains_case_insensitive;
 
-use crate::bridge::{runtime, spawn_blocking_into};
+use crate::bridge::{runtime, spawn_blocking_cancellable};
 use crate::ui::Tone;
 
 use super::RequestsView;
-use super::model::{ActiveModal, OpenTab, RequestFailureInfo};
+use super::exec_support::{ResponseBody, body_source_of, classify_error, this_status};
+use super::model::{ActiveModal, OpenTab};
 
 impl RequestsView {
     pub fn send_active_request(
@@ -172,7 +172,7 @@ impl RequestsView {
                                 }
                                 cx.notify();
                             };
-                        let task = spawn_blocking_into(cx, fmt_work, fmt_done);
+                        let task = spawn_blocking_cancellable(cx, fmt_work, fmt_done);
                         this.response_tasks.insert(tid, task);
                     }
                     Err(AppError::ConfirmationRequired { message, .. }) => {
@@ -214,9 +214,17 @@ impl RequestsView {
             filters: Vec::new(),
             starting_dir: None,
         };
-        if let Some(path) = RfdDialog.save_file(&spec) {
-            self.send_active_request(None, Some(path), window, cx);
-        }
+        let Some(tid) = self.active_tab_id.clone() else {
+            return;
+        };
+        crate::ui::prompt_save_file_in(window, cx, spec, move |this, path, window, cx| {
+            // Send the tab that asked for the file, even if the user switched meanwhile.
+            if this.tab_req_mut(&tid).is_none() {
+                return;
+            }
+            this.switch_to_tab(&tid, window, cx);
+            this.send_active_request(None, Some(path), window, cx);
+        });
     }
 
     /// Cancels any active HTTP, AI, Compare, or Collection Runner execution owned by `tab`.
@@ -282,26 +290,26 @@ impl RequestsView {
         tab.http_format = format;
         tab.http_pretty = pretty;
         tab.http_jsonpath_result = None;
-        let Some(resp) = tab.last_http.clone() else {
+        let Some(body) = tab.last_http.as_ref().map(ResponseBody::of) else {
             cx.notify();
             return;
         };
         let win = window.window_handle();
         let task_id = tid.clone();
-        let task = spawn_blocking_into(
+        let task = spawn_blocking_cancellable(
             cx,
             move |state| {
                 if !pretty {
-                    let raw = SharedString::from(raw_response_text(state, &resp));
-                    let cache = resp.body_handle.is_some().then(|| raw.clone());
+                    let raw = SharedString::from(body.raw_text(state));
+                    let cache = body.is_handle().then(|| raw.clone());
                     (raw, cache)
                 } else {
-                    match response_format_body_impl(state, body_source_of(&resp), format) {
+                    match response_format_body_impl(state, body.src.clone(), format) {
                         Ok(fmt) => {
                             let s = SharedString::from(fmt.text);
                             (s.clone(), Some(s))
                         }
-                        Err(_) => (SharedString::from(raw_response_text(state, &resp)), None),
+                        Err(_) => (SharedString::from(body.raw_text(state)), None),
                     }
                 }
             },
@@ -349,7 +357,7 @@ impl RequestsView {
             tab.http_jsonpath_result = None;
         }
         let cached_fmt = tab.http_formatted_text.clone();
-        let Some(resp) = tab.last_http.clone() else {
+        let Some(body) = tab.last_http.as_ref().map(ResponseBody::of) else {
             return;
         };
         self.response_tasks.remove(&tid);
@@ -361,9 +369,9 @@ impl RequestsView {
             }
             let win = window.window_handle();
             let task_id = tid.clone();
-            let task = spawn_blocking_into(
+            let task = spawn_blocking_cancellable(
                 cx,
-                move |state| SharedString::from(raw_response_text(state, &resp)),
+                move |state| SharedString::from(body.raw_text(state)),
                 move |this, text, cx| {
                     this.response_tasks.remove(&tid);
                     if this.active_tab_id.as_deref() == Some(tid.as_str()) {
@@ -380,25 +388,30 @@ impl RequestsView {
         let win = window.window_handle();
         let lang = crate::ui::active_language(cx);
         let task_id = tid.clone();
-        let task = spawn_blocking_into(
+        let task = spawn_blocking_cancellable(
             cx,
             move |state| {
                 if expr.starts_with('$') {
-                    match response_filter_jsonpath_impl(state, body_source_of(&resp), &expr) {
+                    match response_filter_jsonpath_impl(state, body.src, &expr) {
                         Ok(JsonPathFilterOutcomeDto::Filtered { text, mode }) => {
-                            (true, text, mode, true)
+                            (true, SharedString::from(text), mode, true)
                         }
                         Ok(JsonPathFilterOutcomeDto::Error { message }) => {
-                            (false, String::new(), message, false)
+                            (false, SharedString::default(), message, false)
                         }
-                        Err(err) => (false, String::new(), err.message().to_owned(), false),
+                        Err(err) => (
+                            false,
+                            SharedString::default(),
+                            err.message().to_owned(),
+                            false,
+                        ),
                     }
                 } else {
                     let source_owned;
                     let source: &str = match &cached_fmt {
                         Some(s) => s.as_ref(),
                         None => {
-                            source_owned = raw_response_text(state, &resp);
+                            source_owned = body.raw_text(state);
                             &source_owned
                         }
                     };
@@ -408,7 +421,7 @@ impl RequestsView {
                         .filter(|ln| contains_case_insensitive(ln, &q))
                         .collect();
                     let mode = Tr(lang).requests().act_lines_matched(matched.len());
-                    let out = matched.join("\n");
+                    let out = SharedString::from(matched.join("\n"));
                     (true, out, mode, false)
                 }
             },
@@ -438,7 +451,7 @@ impl RequestsView {
         let Some(tab) = self.active_req() else {
             return;
         };
-        let Some(resp) = tab.last_http.clone() else {
+        let Some(body) = tab.last_http.as_ref().map(ResponseBody::of) else {
             return;
         };
         let suggested = response_suggested_file_name(&tab.draft.name);
@@ -448,43 +461,45 @@ impl RequestsView {
             filters: Vec::new(),
             starting_dir: None,
         };
-        let Some(path) = RfdDialog.save_file(&spec) else {
-            return;
-        };
+        crate::ui::prompt_save_file(cx, spec, move |this, path, cx| {
+            this.save_response_body_to(body, path, cx);
+        });
+    }
+
+    fn save_response_body_to(&mut self, body: ResponseBody, path: PathBuf, cx: &mut Context<Self>) {
         self.run_blocking(
             cx,
             move |st| {
-                if let Some(handle) = &resp.body_handle {
-                    response_save_handle_to_path_impl(st, handle, Some(path))
-                } else if let Some(b64) = &resp.body_base64 {
-                    let cap = st.settings().data.response_body_cap();
-                    response_save_to_path_impl(
+                let cap = st.settings().data.response_body_cap();
+                match body.src {
+                    BodySource::Handle(handle) => {
+                        response_save_handle_to_path_impl(st, &handle, Some(path))
+                    }
+                    BodySource::Base64(b64) => response_save_to_path_impl(
                         st,
                         cap,
-                        b64.clone(),
+                        b64,
                         ResponseBodyEncoding::Base64,
                         Some(path),
-                    )
-                } else {
-                    let cap = st.settings().data.response_body_cap();
-                    response_save_to_path_impl(
+                    ),
+                    BodySource::Text(text) => response_save_to_path_impl(
                         st,
                         cap,
-                        resp.body_text.clone(),
+                        text,
                         ResponseBodyEncoding::Text,
                         Some(path),
-                    )
+                    ),
                 }
             },
             |this, res, cx| {
                 match res {
                     Ok(saved) if saved.saved => {
-                        this_status(
-                            this,
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .requests()
                                 .act_saved_to(saved.path.unwrap_or_default()),
+                            cx,
                         );
                     }
                     Ok(_) => {}
@@ -496,91 +511,6 @@ impl RequestsView {
     }
 
     // ── Binary / Multipart file pickers & validation ─────────────────────────
-}
-
-pub(super) fn this_status(view: &mut RequestsView, tone: Tone, msg: String) {
-    view.status_msg = Some((tone, msg));
-}
-
-pub(super) fn raw_response_text(
-    state: &spanbay_desktop::core::app::AppState,
-    resp: &ExecutionResult,
-) -> String {
-    if resp.body_handle.is_some() {
-        response_format_body_impl(state, body_source_of(resp), ResponseBodyFormat::Text)
-            .map(|f| f.text)
-            .unwrap_or_else(|_| resp.body_text.clone())
-    } else {
-        resp.body_text.clone()
-    }
-}
-
-pub(super) fn body_source_of(resp: &ExecutionResult) -> BodySource {
-    if let Some(handle) = &resp.body_handle {
-        BodySource::Handle(handle.clone())
-    } else if let Some(b64) = &resp.body_base64 {
-        BodySource::Base64(b64.clone())
-    } else {
-        BodySource::Text(resp.body_text.clone())
-    }
-}
-
-pub(super) fn classify_error(
-    err: &AppError,
-    lang: spanbay_desktop::core::model::settings::Language,
-) -> RequestFailureInfo {
-    let r = Tr(lang).requests();
-    match err {
-        AppError::Cancelled { bytes_received, .. } => RequestFailureInfo {
-            kind_label: r.act_cancelled_kind().into(),
-            message: match bytes_received {
-                Some(b) if *b > 0 => r.act_stopped_with_bytes(b),
-                _ => r.act_stopped_no_bytes().into(),
-            },
-            attempt_count: None,
-            connect_phase: None,
-            unresolved_keys: Vec::new(),
-            history_unsaved: false,
-            is_cancelled: true,
-        },
-        AppError::Validation {
-            message,
-            detail,
-            keys,
-        } => RequestFailureInfo {
-            kind_label: r.act_validation_kind().into(),
-            message: message.clone(),
-            attempt_count: None,
-            connect_phase: None,
-            unresolved_keys: keys.as_deref().cloned().unwrap_or_default(),
-            history_unsaved: detail.history_unsaved.unwrap_or(false),
-            is_cancelled: false,
-        },
-        AppError::Network {
-            message,
-            connect_phase,
-            attempt_count,
-            detail,
-            ..
-        } => RequestFailureInfo {
-            kind_label: r.act_network_kind().into(),
-            message: message.clone(),
-            attempt_count: *attempt_count,
-            connect_phase: *connect_phase,
-            unresolved_keys: Vec::new(),
-            history_unsaved: detail.history_unsaved.unwrap_or(false),
-            is_cancelled: false,
-        },
-        other => RequestFailureInfo {
-            kind_label: r.act_exec_fail_kind().into(),
-            message: other.message().to_owned(),
-            attempt_count: None,
-            connect_phase: None,
-            unresolved_keys: Vec::new(),
-            history_unsaved: false,
-            is_cancelled: false,
-        },
-    }
 }
 
 #[cfg(test)]
@@ -753,6 +683,57 @@ mod response_line_count_tests {
                     editor_line_count(&v.response_editor, cx)
                 );
             });
+        });
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn failed_filter_keeps_the_shown_body_when_the_tab_is_rehydrated(cx: &mut TestAppContext) {
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
+        rt.state()
+            .db()
+            .write(|tx| {
+                spanbay_desktop::core::store::workspace::save_workspace(
+                    tx,
+                    &Workspace::new("resp-filter-ws", "RespFilter").unwrap(),
+                )
+            })
+            .unwrap();
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(|window, cx| {
+            RequestsView::new(Some("resp-filter-ws".into()), window, cx)
+        });
+        for _ in 0..80 {
+            visual.run_until_parked();
+            if visual.update(|_, cx| view.read(cx).active_req().is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let formatted = "{\n  \"a\": 1\n}";
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                let Some(t) = v.active_req_mut() else {
+                    panic!("an open request tab");
+                };
+                t.last_http = Some(mock_json_response(r#"{"a":1}"#));
+                t.http_formatted_text = Some(formatted.into());
+                t.http_jsonpath_query = "$.a[".into();
+                t.http_jsonpath_result = Some((false, Default::default(), "bad path".into()));
+                v.hydrate_active_tab(window, cx);
+            });
+            let v = view.read(cx);
+            assert_eq!(
+                v.response_editor.read(cx).value().to_string(),
+                formatted,
+                "a failed filter never replaced the body, so re-hydrating must not blank it"
+            );
         });
         rt.shutdown_blocking();
     }

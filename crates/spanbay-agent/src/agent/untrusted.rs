@@ -19,7 +19,10 @@ use spanbay_base::id::random_bytes;
 /// The characters treated as hidden, except `\n` and `\t`: `\p{Cc}` is removed, the rest is
 /// written as `⟦U+XXXX⟧`.
 pub const HIDDEN_CLASS: &str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]";
-#[allow(clippy::expect_used)] // a constant pattern; the parity test compiles it
+#[expect(
+    clippy::expect_used,
+    reason = "a constant pattern; the parity test compiles it"
+)]
 static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"[{HIDDEN_CLASS}--[\n\t]]")).expect("HIDDEN_CLASS is a valid class")
 });

@@ -5,9 +5,8 @@ use spanbay_desktop::core::model::ai_request::{AI_PROTOCOLS, AiTarget};
 
 use crate::ui::{
     Anchor, Disableable as _, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, Popover,
-    UiIcon, btn_danger, btn_primary, btn_secondary, h_row, icon_xs, menu_option,
-    model_picker_popover, palette, popover, segmented_toggle, select_pill, text_input, to_hsla,
-    toolbar_strip, v_col,
+    UiIcon, btn_primary, btn_secondary, h_row, icon_xs, menu_option, model_picker_popover, palette,
+    popover, segmented_toggle, select_pill, text_input, to_hsla, toolbar_strip, v_col,
 };
 
 use super::RequestsView;
@@ -108,7 +107,7 @@ pub fn render_ai_url_strip(view: &RequestsView, cx: &mut Context<RequestsView>) 
     };
 
     let send_btn: gpui_kit::AnyElement = if sending {
-        btn_danger(
+        btn_secondary(
             "ai-stop-btn",
             crate::ui::tr(cx).requests().editor_ai_bar_stop_ai_run(),
         )

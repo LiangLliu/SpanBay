@@ -3,30 +3,35 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::sync::Arc;
+
 use serde_json::json;
 use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
+use spanbay_agent::agent::registry::ActiveRun;
 use spanbay_agent::agent::tools::board::{BOARD_CREATE, BOARD_PROPOSE_CHANGE, CAPS};
 use spanbay_agent::agent::tools::submit_plan::SUBMIT_PLAN;
 use spanbay_app_state::settings_update_impl;
+use spanbay_base::cancel::CancelToken;
 use spanbay_llm::llm::hub::{HubPart, text_of};
 use spanbay_model::agent::board::{
     Board, BoardDraft, BoardGate, BoardGateNode, BoardMode, BoardOrigin, BoardStatus,
     BoardTaskStatus,
 };
 use spanbay_model::agent::{
-    AgentEvent, AgentQuestionAnswer, AgentRunStatus, AgentSession, ApprovalDecision, ApprovalScope,
-    HumanGateBody, HumanGateDto,
+    AgentEvent, AgentQuestionAnswer, AgentRunKind, AgentRunStatus, AgentSession, ApprovalDecision,
+    ApprovalScope, HumanGateBody, HumanGateDto,
 };
 use spanbay_model::settings::{SettingsSection, ToolApproval};
 use spanbay_store::agent;
 
-use super::super::board_scheduler::{Step, live, plan};
+use super::super::board_scheduler::{Step, live, node_result, plan, record_node};
 use super::super::{
     agent_board_get_impl, agent_board_node_changes_impl, agent_board_node_retry_impl,
     agent_board_node_skip_impl, agent_board_node_stop_impl, agent_board_pause_impl,
     agent_board_resume_impl, agent_board_stop_impl, agent_plan_approve_impl, agent_plan_set_impl,
-    agent_question_answer_impl, agent_queue_add_impl, agent_run_start_impl, agent_run_steer_impl,
-    agent_run_stop_all_impl, agent_session_delete_impl, agent_session_delete_message_impl,
+    agent_question_answer_impl, agent_queue_add_impl, agent_queue_resume_impl,
+    agent_run_start_impl, agent_run_steer_impl, agent_run_stop_all_impl, agent_session_delete_impl,
+    agent_session_delete_message_impl,
 };
 use super::TempDir;
 use super::run::{
@@ -35,6 +40,7 @@ use super::run::{
 use super::upstream::{
     Recorded, Reply, call_answer, has_tool_result, is_subagent, last_user_text, offers, text_answer,
 };
+use crate::agent_tools::subagent::ChildEnd;
 
 fn node(key: &str, title: &str, deps: &[&str], writes: &[&str]) -> serde_json::Value {
     json!({"key": key, "title": title, "function": "researcher", "depends_on": deps, "writes": writes})
@@ -214,9 +220,16 @@ async fn an_approved_plan_builds_its_board_and_runs_it_with_upstream_outputs_han
     .await;
     // The draft is not a board before approval.
     assert!(board_of(&world, &session).is_none());
-    agent_plan_approve_impl(&world.state, &session.id, None, None)
-        .await
-        .unwrap();
+    agent_plan_approve_impl(
+        &world.state,
+        &session.id,
+        None,
+        None,
+        Vec::new(),
+        Vec::new(),
+    )
+    .await
+    .unwrap();
     wait_until("the board finishes", || {
         board_of(&world, &session).is_some_and(|board| board.status == BoardStatus::Done)
     })
@@ -1178,4 +1191,241 @@ async fn retrying_without_a_live_board_puts_orphaned_running_nodes_back_to_pendi
     approve(&world, &beta);
     let done = until_done(&world, &session).await;
     assert_eq!(status_of(&done, "b"), BoardTaskStatus::Done);
+}
+
+/// A one-stage board of researcher nodes written straight to the store, `paused`.
+fn paused_board(world: &World, session: &AgentSession, tasks: serde_json::Value) {
+    let draft: BoardDraft = serde_json::from_value(json!({
+        "title": "Ship", "origin": "auto", "stages": [{"title": "One", "tasks": tasks}]
+    }))
+    .unwrap();
+    let state = &world.state;
+    state
+        .db()
+        .write(|tx| agent::replace_board(tx, &session.id, &draft, CAPS, 1))
+        .unwrap();
+    state
+        .db()
+        .write(|tx| agent::set_board_status(tx, &session.id, BoardStatus::Paused, 1))
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_plan_whose_board_cannot_be_built_returns_the_chat_to_plan_with_its_mode() {
+    let world = world(board_planner);
+    let session = chat(&world, ToolApproval::AutoAll, None);
+    agent_plan_set_impl(&world.state, &session.id, true)
+        .await
+        .unwrap();
+    let seen = watch(&world, &session);
+    agent_run_start_impl(&world.state, input(&session, "plan it"))
+        .await
+        .unwrap();
+    wait_until("the plan gate", || {
+        events(&seen)
+            .iter()
+            .any(|e| matches!(e, AgentEvent::GateOpened { .. }))
+    })
+    .await;
+    world
+        .state
+        .db()
+        .conn()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_boards BEFORE INSERT ON agent_boards
+             BEGIN SELECT RAISE(ABORT, 'no boards'); END;",
+        )
+        .unwrap();
+
+    assert!(
+        agent_plan_approve_impl(
+            &world.state,
+            &session.id,
+            None,
+            None,
+            Vec::new(),
+            Vec::new()
+        )
+        .await
+        .is_err()
+    );
+    assert!(world.state.agent.plan_active(&session.id));
+    let stored = agent::get_agent_session(&world.state.db().conn().unwrap(), &session.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.permission_mode, ToolApproval::AutoAll);
+    assert!(board_of(&world, &session).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_model_is_gone_keeps_its_queued_message_and_its_board_paused() {
+    let world = world(|_, _| text_answer("never"));
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    paused_board(&world, &session, json!([node("a", "A", &[], &[])]));
+    spanbay_app_llm::llm_provider_delete_impl(&world.state, "fake").unwrap();
+    let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
+
+    world.state.agent.runs.pause_queue(&session.id);
+    let queued = agent_queue_add_impl(
+        &world.state,
+        &session.id,
+        vec![HubPart::text("queued")],
+        Vec::new(),
+        &[],
+        BoardMode::Auto,
+    )
+    .await
+    .unwrap();
+    let left = agent_queue_resume_impl(&world.state, &session.id)
+        .await
+        .unwrap();
+    // The very message stays: it never left the queue to be put back.
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, queued[0].id);
+    assert!(world.state.agent.runs.queue_paused(&session.id));
+
+    let refused = agent_board_resume_impl(&world.state, &session.id).await;
+    assert_eq!(refused.unwrap_err().code(), no_model);
+    assert_eq!(
+        board_of(&world, &session).unwrap().status,
+        BoardStatus::Paused
+    );
+    // Editing the paused board runs nothing, so it needs no model: Resume checks again.
+    let changed = super::super::board_scheduler::apply_change(
+        &world.state,
+        &session.id,
+        serde_json::from_value(json!({
+            "title": "Ship",
+            "stages": [{"title": "One", "tasks": [node("a", "A", &[], &[]), node("b", "B", &["a"], &[])]}]
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(changed.status, BoardStatus::Paused);
+    assert_eq!(changed.stages[0].tasks.len(), 2);
+    assert!(live(&world.state).get(&session.id).is_none());
+    assert!(world.upstream.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_a_busy_chat_leaves_its_board_switch_alone() {
+    let world = world(|_, _| text_answer("ok"));
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    let busy = ActiveRun::new(
+        crate::agent_service::run::initial_summary(
+            &session.id,
+            AgentRunKind::Main,
+            session.target.as_ref().unwrap(),
+        ),
+        CancelToken::new(),
+    );
+    world.state.agent.runs.register(&busy).unwrap();
+    let run = AgentRunInput {
+        board_mode: BoardMode::Build,
+        ..input(&session, "hello")
+    };
+    assert!(agent_run_start_impl(&world.state, run).await.is_err());
+    assert_eq!(
+        world.state.agent.board_mode(&session.id),
+        BoardMode::default()
+    );
+    world.state.agent.runs.discard(&busy.run_id);
+}
+
+#[test]
+fn a_node_still_draining_from_an_earlier_root_neither_starts_again_nor_frees_its_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let world = runtime.block_on(async { world(|_, _| text_answer("unused")) });
+    let state = &world.state;
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    paused_board(
+        &world,
+        &session,
+        json!([
+            node("a", "A", &[], &["x.rs"]),
+            node("b", "B", &[], &["x.rs"]),
+            node("c", "C", &[], &[])
+        ]),
+    );
+    state
+        .db()
+        .write(|tx| agent::set_board_status(tx, &session.id, BoardStatus::Running, 1))
+        .unwrap();
+    let a = task_id(&board_of(&world, &session).unwrap(), "a");
+    // A paused root's run of `a` that has not ended yet.
+    let old = ActiveRun::new(
+        crate::agent_service::run::initial_summary(
+            "as_old_node",
+            AgentRunKind::Subagent,
+            session.target.as_ref().unwrap(),
+        ),
+        CancelToken::new(),
+    );
+    old.mark_board_node(&a);
+    state.agent.runs.register_detached(&old);
+
+    assert!(plan(state, &session.id).unwrap().acquire.is_some());
+    live(state).get_mut(&session.id).unwrap().has_slot = true;
+    assert_eq!(keys(&plan(state, &session.id).unwrap()), ["c"]);
+}
+
+#[test]
+fn a_running_node_no_run_holds_fails_on_the_next_pass() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let world = runtime.block_on(async { world(|_, _| text_answer("unused")) });
+    let state = &world.state;
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    paused_board(&world, &session, json!([node("a", "A", &[], &[])]));
+    let a = task_id(&board_of(&world, &session).unwrap(), "a");
+    // Left `running` by a run whose result and failure could not be stored.
+    state
+        .db()
+        .write(|tx| {
+            agent::set_board_task_status(tx, &a, BoardTaskStatus::Running, 1)?;
+            agent::set_board_status(tx, &session.id, BoardStatus::Running, 1)
+        })
+        .unwrap();
+
+    plan(state, &session.id).unwrap();
+    assert_eq!(
+        status_of(&board_of(&world, &session).unwrap(), "a"),
+        BoardTaskStatus::Failed
+    );
+}
+
+#[test]
+fn a_node_result_that_cannot_be_stored_fails_the_node_with_the_reason() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let world = runtime.block_on(async { world(|_, _| text_answer("unused")) });
+    let state = &world.state;
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    paused_board(&world, &session, json!([node("a", "A", &[], &[])]));
+    state
+        .db()
+        .write(|tx| agent::set_board_status(tx, &session.id, BoardStatus::Running, 1))
+        .unwrap();
+    plan(state, &session.id).unwrap();
+    live(state).get_mut(&session.id).unwrap().has_slot = true;
+    assert_eq!(keys(&plan(state, &session.id).unwrap()), ["a"]);
+    let a = task_id(&board_of(&world, &session).unwrap(), "a");
+    let root = Arc::clone(&live(state).get(&session.id).unwrap().root);
+    state
+        .db()
+        .conn()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_done BEFORE UPDATE ON agent_board_tasks WHEN NEW.status = 'done'
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+
+    let result = node_result(ChildEnd::Completed, false, "report", "run");
+    assert!(record_node(state, &session.id, &root, &a, None, &result).is_err());
+    assert!(!live(state).get(&session.id).unwrap().nodes.contains_key(&a));
+    let board = board_of(&world, &session).unwrap();
+    assert_eq!(status_of(&board, "a"), BoardTaskStatus::Failed);
+    let error = board.stages[0].tasks[0].error.clone().unwrap_or_default();
+    assert!(error.contains("disk full"), "{error}");
 }

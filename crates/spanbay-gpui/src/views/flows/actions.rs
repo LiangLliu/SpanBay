@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::flow_service::flow_save_async_impl;
+use spanbay_desktop::core::app::flow_save_async_impl;
 use spanbay_desktop::core::app::{
-    environment_list_impl, execution_cancel_impl, flow_delete_impl, flow_list_impl, flow_run_impl,
+    environment_list_impl, execution_cancel_impl, flow_list_impl, flow_run_impl,
     flow_run_list_impl, flow_save_impl, request_list_impl, settings_get_impl,
 };
 use spanbay_desktop::core::error::AppError;
@@ -15,7 +15,7 @@ use spanbay_desktop::core::model::factories::{
     flow_duplicate, flow_step_duplicate, flow_step_new, flow_step_remove, flow_steps_reorder,
 };
 use spanbay_desktop::core::model::{HttpMethod, Request};
-use spanbay_desktop::core::{app::factory_service::flow_new, id::prefixed_uuid};
+use spanbay_desktop::core::{app::flow_new, id::prefixed_uuid};
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::streams::channel_sink;
@@ -75,8 +75,9 @@ impl FlowsView {
                         if let Some(fid) = this.selected_flow_id.clone() {
                             this.load_past_runs(fid, cx);
                         }
+                        this.load.succeeded();
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => this.load.failed(e.message()),
                 }
                 cx.notify();
             },
@@ -244,37 +245,6 @@ impl FlowsView {
                         if let Some(ws) = ws_reload {
                             this.reload(ws, cx);
                         }
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn delete_flow(&mut self, flow_id: String, cx: &mut Context<Self>) {
-        let Some(ws_id) = self.workspace_id.clone() else {
-            return;
-        };
-        let ws_reload = ws_id.clone();
-        let deleted_id = flow_id.clone();
-        self.run_blocking(
-            cx,
-            move |state| flow_delete_impl(state, ws_id, flow_id),
-            move |this, res, cx| {
-                this.active_modal = None;
-                match res {
-                    Ok(()) => {
-                        if this.selected_flow_id.as_deref() == Some(deleted_id.as_str()) {
-                            this.selected_flow_id = None;
-                            this.draft = None;
-                            this.dirty = false;
-                        }
-                        this.status_msg = Some((
-                            Tone::Success,
-                            Tr(this.lang).flows().actions_deleted_flow().to_owned(),
-                        ));
-                        this.reload(ws_reload, cx);
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
                 }

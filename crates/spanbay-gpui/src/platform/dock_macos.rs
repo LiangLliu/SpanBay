@@ -48,7 +48,7 @@ pub struct MacOsDock {
 impl MacOsDock {
     #[must_use]
     pub fn start(runtime: &Arc<DesktopRuntime>, cx: &mut App) -> Arc<Self> {
-        let (tx, mut rx) = ChannelSink::pair();
+        let (tx, mut rx) = ChannelSink::unbounded_pair();
         let handle = runtime.tokio_handle();
         cx.spawn(async move |_cx| {
             loop {

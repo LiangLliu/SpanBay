@@ -3,7 +3,7 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::snippet_service::request_code_snippet_impl;
+use spanbay_desktop::core::app::request_code_snippet_impl;
 use spanbay_desktop::core::app::{
     DefineVariableInput, OAuthTokenInput, VariableScope, environment_variable_define,
     oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
@@ -13,7 +13,7 @@ use spanbay_desktop::core::app::{
 use spanbay_desktop::core::model::models::RequestExample;
 use spanbay_desktop::core::model::{FormPart, KeyValue, Request, RequestBody};
 use spanbay_desktop::core::snippets::{SnippetLanguage, SnippetMode, SnippetOptions};
-use spanbay_desktop::services::{FilePickerSpec, HostDialog as _, RfdDialog, clipboard};
+use spanbay_desktop::services::FilePickerSpec;
 
 use super::RequestsView;
 use super::model::{ActiveModal, RequestsHandoff};
@@ -22,24 +22,31 @@ use crate::ui::{Tone, tr};
 
 impl RequestsView {
     pub fn pick_binary_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tid) = self.active_req().map(|t| t.tab_id.clone()) else {
+            return;
+        };
         let spec = FilePickerSpec {
             title: Some(crate::ui::tr(cx).requests().act_pick_binary_title().into()),
             ..Default::default()
         };
-        let Some(path) = RfdDialog.pick_file(&spec) else {
-            return;
-        };
-        let path_str = path.to_string_lossy().to_string();
-        self.binary_path_input
-            .update(cx, |i, cx| i.set_value(path_str.clone(), window, cx));
-        if let Some(tab) = self.active_req_mut() {
+        // The OS sheet is async: the result belongs to the tab that opened it.
+        crate::ui::prompt_pick_file_in(window, cx, spec, move |this, path, window, cx| {
+            let path_str = path.to_string_lossy().to_string();
+            let Some(tab) = this.tab_req_mut(&tid) else {
+                return;
+            };
             tab.draft.body = RequestBody::Binary {
-                file_path: path_str,
+                file_path: path_str.clone(),
                 content_type: None,
             };
             tab.recompute_dirty();
-        }
-        self.validate_binary_body_file(cx);
+            if this.active_tab_id.as_deref() == Some(tid.as_str()) {
+                this.binary_path_input
+                    .update(cx, |i, cx| i.set_value(path_str, window, cx));
+                this.validate_binary_body_file(cx);
+            }
+            cx.notify();
+        });
     }
 
     pub fn validate_binary_body_file(&mut self, cx: &mut Context<Self>) {
@@ -84,11 +91,16 @@ impl RequestsView {
             ),
             ..Default::default()
         };
-        if let Some(path) = RfdDialog.pick_file(&spec) {
+        let tid = self.active_tab_id.clone();
+        crate::ui::prompt_pick_file_in(window, cx, spec, move |this, path, window, cx| {
+            // The shared part-file input now edits another tab: drop the stale pick.
+            if this.active_tab_id != tid {
+                return;
+            }
             let s = path.to_string_lossy().to_string();
-            self.kv_file_input
+            this.kv_file_input
                 .update(cx, |i, cx| i.set_value(s, window, cx));
-        }
+        });
     }
 
     pub fn add_multipart_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,10 +192,11 @@ impl RequestsView {
                     match res {
                         Ok(info) => {
                             t.oauth_token_info = Some(info);
-                            this.status_msg = Some((
-                                Tone::Success,
-                                crate::ui::tr(cx).requests().act_oauth_fetched().into(),
-                            ));
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
+                                crate::ui::tr(cx).requests().act_oauth_fetched(),
+                                cx,
+                            );
                         }
                         Err(err) => {
                             this.status_msg = Some((Tone::Danger, err.message().to_owned()));
@@ -208,10 +221,11 @@ impl RequestsView {
                     && let Some(t) = this.tab_req_mut(&tid)
                 {
                     t.oauth_token_info = None;
-                    this.status_msg = Some((
-                        Tone::Success,
-                        crate::ui::tr(cx).requests().act_oauth_cleared().into(),
-                    ));
+                    crate::ui::push_toast(
+                        spanbay_desktop::state::ToastKind::Success,
+                        crate::ui::tr(cx).requests().act_oauth_cleared(),
+                        cx,
+                    );
                 }
                 cx.notify();
             },
@@ -233,10 +247,11 @@ impl RequestsView {
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).requests().act_oauth_saved_var().into(),
-                        ));
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).requests().act_oauth_saved_var(),
+                            cx,
+                        );
                         this.reload_resolved_vars(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -252,7 +267,7 @@ impl RequestsView {
         let Some(tab) = self.active_req_mut() else {
             return;
         };
-        let Some(resp) = tab.last_http.clone() else {
+        let Some(resp) = &tab.last_http else {
             return;
         };
         let (example, _) = RequestExample {
@@ -268,7 +283,7 @@ impl RequestsView {
                     description: None,
                 })
                 .collect(),
-            body: resp.body_text,
+            body: resp.body_text.clone(),
         }
         .capped();
         if tab.draft.examples.len() >= 20 {
@@ -276,10 +291,11 @@ impl RequestsView {
         }
         tab.draft.examples.push(example);
         tab.recompute_dirty();
-        self.status_msg = Some((
-            Tone::Success,
-            crate::ui::tr(cx).requests().act_added_example().into(),
-        ));
+        crate::ui::push_toast(
+            spanbay_desktop::state::ToastKind::Success,
+            crate::ui::tr(cx).requests().act_added_example(),
+            cx,
+        );
         cx.notify();
     }
 
@@ -353,10 +369,9 @@ impl RequestsView {
                 request_code_snippet_impl(state, &req_clone, SnippetLanguage::Curl, &opts)
                     .unwrap_or_else(|e| format!("# {}", e.message()))
             },
-            |this, code, cx| {
-                let _ = clipboard::set_text(&code);
-                let msg = tr(cx).requests().act_copied_curl().into();
-                this.status_msg = Some((Tone::Success, msg));
+            |_, code, cx| {
+                let msg = tr(cx).requests().act_copied_curl();
+                crate::ui::copy_with_feedback(&code, msg, cx);
                 cx.notify();
             },
         );
@@ -386,9 +401,8 @@ impl RequestsView {
             },
             |this, res, cx| match res {
                 Ok(Some(code)) => {
-                    let _ = clipboard::set_text(&code);
-                    this.status_msg =
-                        Some((Tone::Success, tr(cx).requests().act_copied_curl().into()));
+                    let msg = tr(cx).requests().act_copied_curl();
+                    crate::ui::copy_with_feedback(&code, msg, cx);
                     cx.notify();
                 }
                 Ok(None) => {}
@@ -512,13 +526,14 @@ impl RequestsView {
                 match res {
                     Ok(done) => {
                         this.active_modal = None;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx).requests().act_extracted_var(
                                 format!("{{{{{key_label}}}}}"),
                                 format!("{:?}", done.scope),
                             ),
-                        ));
+                            cx,
+                        );
                         this.reload_workspace_no_window(ws_id, cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),

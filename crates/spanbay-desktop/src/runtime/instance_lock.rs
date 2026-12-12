@@ -6,7 +6,8 @@
 //! runs in the process that owns the directory: a second process would otherwise treat the first
 //! one's live runs and child processes as a crash's leftovers and stop them. The operating system
 //! drops the lock when the process ends, a crash included, so a stale lock file never blocks a
-//! start.
+//! start. The lock is an advisory `flock`: reliable on local disks, while some network file
+//! systems (NFS, SMB) ignore or emulate it, so a data directory there is not protected.
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};

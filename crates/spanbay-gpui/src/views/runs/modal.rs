@@ -15,8 +15,9 @@ use spanbay_desktop::core::model::agent::FileChange;
 use spanbay_desktop::state::BoardViewState;
 
 use crate::ui::{
-    InputState, PayloadViewer, Tone, btn_danger, btn_secondary, empty_inline, h_resizable, h_row,
-    modal_dialog, palette, resizable_panel, to_hsla, viewport_modal,
+    DialogFocus, InputState, PayloadViewer, Tone, btn_danger, btn_secondary, empty_inline,
+    h_resizable, h_row, modal_dialog, palette, resizable_panel, to_hsla, toned_modal_dialog,
+    viewport_modal,
 };
 
 use super::board::{render_board_body, render_board_footer, render_board_header};
@@ -327,9 +328,11 @@ impl Render for WorkflowMonitorModal {
                         .on_click(cx.listener(|this, _, _, cx| this.stop_board(cx))),
                 )
                 .into_any_element();
-            root = root.child(modal_dialog(
+            root = root.child(toned_modal_dialog(
                 "wf-stop-modal",
                 ch.board_stop(),
+                Some(Tone::Danger),
+                DialogFocus::Cancel,
                 420.0,
                 body,
                 footer,

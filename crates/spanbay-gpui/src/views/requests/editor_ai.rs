@@ -75,7 +75,10 @@ pub fn render_ai_editor(view: &RequestsView, cx: &mut Context<RequestsView>) -> 
             .child(
                 h_row()
                     .justify_between()
-                    .child(section_heading("Wire JSON Payload", cx))
+                    .child(section_heading(
+                        crate::ui::tr(cx).requests().editor_ai_wire_json_payload(),
+                        cx,
+                    ))
                     .child(
                         h_row()
                             .gap(px(6.0))
@@ -285,10 +288,22 @@ fn render_ai_params_tab(
             None,
             tab_bar_segmented("ai-effort-seg")
                 .selected_index(eff_idx)
-                .child(tab_item("Auto"))
-                .child(tab_item("Low"))
-                .child(tab_item("Medium"))
-                .child(tab_item("High"))
+                .child(tab_item(crate::ui::tr(cx).requests().editor_network_auto()))
+                .child(tab_item(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .opt_ai_agent_default_effort_low(),
+                ))
+                .child(tab_item(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .opt_ai_agent_default_effort_medium(),
+                ))
+                .child(tab_item(
+                    crate::ui::tr(cx)
+                        .settings()
+                        .opt_ai_agent_default_effort_high(),
+                ))
                 .on_click(move |idx, window, cx| {
                     ent_e.update(cx, |this, cx| {
                         if let Some(t) = this.active_req_mut() {

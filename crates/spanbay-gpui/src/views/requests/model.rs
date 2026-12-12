@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use spanbay_desktop::core::model::ai_request::RequestMode;
-use spanbay_desktop::core::model::{AuthConfig, Folder, RequestBody, SidebarRequest};
+use spanbay_desktop::core::model::{
+    AuthConfig, Folder, HttpMethod, Request, RequestBody, SidebarRequest,
+};
 use spanbay_desktop::state::palette::contains_case_insensitive;
 
 pub use super::model_ai::*;
@@ -197,16 +199,18 @@ impl BodyKind {
         }
     }
 
+    /// Position in the body-type segments. GraphQL is not a segment: it is chosen with the
+    /// request type selector (HTTP / GraphQL / AI) and has its own query + variables editor.
     #[must_use]
-    pub const fn index(self) -> usize {
+    pub const fn index(self) -> Option<usize> {
         match self {
-            Self::None => 0,
-            Self::Json => 1,
-            Self::Raw => 2,
-            Self::Form => 3,
-            Self::Multipart => 4,
-            Self::Graphql => 5,
-            Self::Binary => 6,
+            Self::None => Some(0),
+            Self::Json => Some(1),
+            Self::Raw => Some(2),
+            Self::Form => Some(3),
+            Self::Multipart => Some(4),
+            Self::Binary => Some(5),
+            Self::Graphql => None,
         }
     }
 
@@ -217,9 +221,45 @@ impl BodyKind {
             2 => Self::Raw,
             3 => Self::Form,
             4 => Self::Multipart,
-            5 => Self::Graphql,
-            6 => Self::Binary,
+            5 => Self::Binary,
             _ => Self::None,
+        }
+    }
+}
+
+/// Request type picked in the identity strip; GraphQL is an HTTP request with a GraphQL body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestType {
+    Http,
+    Graphql,
+    Ai,
+}
+
+impl RequestType {
+    #[must_use]
+    pub const fn of(req: &spanbay_desktop::core::model::Request) -> Self {
+        match (&req.mode, &req.body) {
+            (RequestMode::AiApi, _) => Self::Ai,
+            (_, RequestBody::Graphql { .. }) => Self::Graphql,
+            _ => Self::Http,
+        }
+    }
+
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Http => 0,
+            Self::Graphql => 1,
+            Self::Ai => 2,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Graphql,
+            2 => Self::Ai,
+            _ => Self::Http,
         }
     }
 }
@@ -409,6 +449,242 @@ pub fn matches_sidebar_request(
     contains_case_insensitive(&req.name, query_lower)
         || contains_case_insensitive(&req.url, query_lower)
         || contains_case_insensitive(req.method.as_str(), query_lower)
+}
+
+/// GraphQL body for a request switched to GraphQL; a `{"query", "variables"}` JSON body carries
+/// over, anything else starts from an empty query.
+#[must_use]
+pub fn graphql_body_from(body: &RequestBody) -> RequestBody {
+    let parsed = match body {
+        RequestBody::Json { content } => serde_json::from_str::<serde_json::Value>(content).ok(),
+        _ => None,
+    };
+    let field = |key: &str| parsed.as_ref().and_then(|v| v.get(key));
+    let query = field("query")
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(|| "query {\n  \n}".to_owned(), str::to_owned);
+    let variables = field("variables")
+        .filter(|v| !v.is_null())
+        .and_then(|v| serde_json::to_string_pretty(v).ok())
+        .unwrap_or_else(|| "{}".to_owned());
+    let operation_name = field("operationName")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    RequestBody::Graphql {
+        query,
+        variables_json: Some(variables),
+        operation_name,
+    }
+}
+
+/// JSON body (`{"query", "variables", "operationName"?}`, the GraphQL-over-HTTP shape) for a
+/// GraphQL request switched to plain HTTP. Variables that are not valid JSON are kept as a string.
+#[must_use]
+pub fn json_body_from_graphql(
+    query: &str,
+    variables_json: Option<&str>,
+    operation_name: Option<&str>,
+) -> RequestBody {
+    let variables = match variables_json.map(str::trim).filter(|v| !v.is_empty()) {
+        None => serde_json::Value::Object(serde_json::Map::new()),
+        Some(raw) => {
+            serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()))
+        }
+    };
+    let mut doc = serde_json::json!({ "query": query, "variables": variables });
+    if let Some(name) = operation_name {
+        doc["operationName"] = serde_json::Value::String(name.to_owned());
+    }
+    RequestBody::Json {
+        content: serde_json::to_string_pretty(&doc).unwrap_or_default(),
+    }
+}
+
+/// The body the other mode had: the HTTP method and body a request had before it became
+/// GraphQL when GraphQL could not carry them, or (in HTTP mode) the GraphQL body it had, so
+/// edits made in either mode survive a switch back.
+pub type HttpBodyStash = Option<(HttpMethod, RequestBody)>;
+
+/// Whether an HTTP request converts to GraphQL and back without loss: a POSTed JSON object with
+/// exactly a string `query`, and optionally `variables` and a string `operationName`.
+fn carries_as_graphql(method: HttpMethod, body: &RequestBody) -> bool {
+    let RequestBody::Json { content } = body else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(doc)) = serde_json::from_str::<serde_json::Value>(content)
+    else {
+        return false;
+    };
+    method == HttpMethod::Post
+        && doc.get("query").is_some_and(serde_json::Value::is_string)
+        && doc
+            .get("operationName")
+            .is_none_or(|name| name.is_string() || name.is_null())
+        && doc
+            .keys()
+            .all(|key| matches!(key.as_str(), "query" | "variables" | "operationName"))
+}
+
+/// Converts `draft` for an HTTP ⇄ GraphQL switch; returns `false` when nothing changes.
+/// A body that converts without loss converts; any other is stashed and swapped back on the
+/// next switch, the GraphQL body (with its edits) taking its place in the stash.
+pub fn apply_graphql_switch(
+    draft: &mut Request,
+    stash: &mut HttpBodyStash,
+    to_graphql: bool,
+) -> bool {
+    if to_graphql {
+        if matches!(draft.body, RequestBody::Graphql { .. }) {
+            return false;
+        }
+        if carries_as_graphql(draft.method, &draft.body) {
+            draft.body = graphql_body_from(&draft.body);
+            *stash = None;
+            return true;
+        }
+        let body = match stash.take() {
+            Some((_, body @ RequestBody::Graphql { .. })) => body,
+            _ => graphql_body_from(&draft.body),
+        };
+        let old_body = std::mem::replace(&mut draft.body, body);
+        let old_method = std::mem::replace(&mut draft.method, HttpMethod::Post);
+        *stash = Some((old_method, old_body));
+        return true;
+    }
+    let RequestBody::Graphql {
+        query,
+        variables_json,
+        operation_name,
+    } = &draft.body
+    else {
+        return false;
+    };
+    match stash.take() {
+        Some((method, body)) if !matches!(body, RequestBody::Graphql { .. }) => {
+            draft.method = method;
+            let graphql = std::mem::replace(&mut draft.body, body);
+            *stash = Some((HttpMethod::Post, graphql));
+        }
+        _ => {
+            draft.body =
+                json_body_from_graphql(query, variables_json.as_deref(), operation_name.as_deref());
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod graphql_body_tests {
+    use spanbay_desktop::core::model::{HttpMethod, Request, RequestBody};
+
+    #[test]
+    fn switching_to_graphql_and_back_restores_a_body_graphql_cannot_carry() {
+        let mut req = Request::new("r", "ws", "R", "https://example.test").unwrap();
+        req.method = HttpMethod::Put;
+        let form = RequestBody::Binary {
+            file_path: "/tmp/keep.bin".to_owned(),
+            content_type: None,
+        };
+        req.body = form.clone();
+        let mut stash = None;
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, true));
+        assert!(matches!(req.body, RequestBody::Graphql { .. }));
+        assert_eq!(req.method, HttpMethod::Post);
+        if let RequestBody::Graphql { query, .. } = &mut req.body {
+            *query = "{ edited }".to_owned();
+        }
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, false));
+        assert_eq!(req.body, form);
+        assert_eq!(req.method, HttpMethod::Put);
+        // The query edited as GraphQL comes back on the next switch.
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, true));
+        assert!(matches!(&req.body, RequestBody::Graphql { query, .. } if query == "{ edited }"));
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, false));
+        assert_eq!(req.body, form);
+    }
+
+    #[test]
+    fn only_an_exact_graphql_shaped_body_converts_without_a_stash() {
+        let mut req = Request::new("r", "ws", "R", "https://example.test").unwrap();
+        req.method = HttpMethod::Post;
+        let extra = RequestBody::Json {
+            content: r#"{"query": "{ a }", "extensions": {"persisted": true}}"#.to_owned(),
+        };
+        req.body = extra.clone();
+        let mut stash = None;
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, true));
+        assert!(
+            stash.is_some(),
+            "a field GraphQL cannot carry stays in the stash"
+        );
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, false));
+        assert_eq!(req.body, extra);
+
+        req.body = RequestBody::Json {
+            content: r#"{"query": "{ a }", "operationName": "A"}"#.to_owned(),
+        };
+        stash = None;
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, true));
+        assert!(stash.is_none());
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, false));
+        let RequestBody::Json { content } = &req.body else {
+            panic!("expected a JSON body");
+        };
+        assert!(content.contains("\"operationName\": \"A\""), "{content}");
+    }
+
+    #[test]
+    fn a_graphql_shaped_json_body_converts_both_ways_without_a_stash() {
+        let mut req = Request::new("r", "ws", "R", "https://example.test").unwrap();
+        req.method = HttpMethod::Post;
+        req.body = super::json_body_from_graphql("{ a }", None, None);
+        let mut stash = None;
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, true));
+        assert!(stash.is_none());
+        if let RequestBody::Graphql { query, .. } = &mut req.body {
+            *query = "{ b }".to_owned();
+        }
+        assert!(super::apply_graphql_switch(&mut req, &mut stash, false));
+        let RequestBody::Json { content } = &req.body else {
+            panic!("expected a JSON body");
+        };
+        assert!(
+            content.contains("{ b }"),
+            "edits made as GraphQL carry back"
+        );
+    }
+
+    #[test]
+    fn http_graphql_round_trip_keeps_query_and_variables() {
+        let json = super::json_body_from_graphql("query Q { a }", Some(r#"{"id": 1}"#), None);
+        let RequestBody::Graphql {
+            query,
+            variables_json,
+            ..
+        } = super::graphql_body_from(&json)
+        else {
+            panic!("expected a GraphQL body");
+        };
+        assert_eq!(query, "query Q { a }");
+        let vars: serde_json::Value =
+            serde_json::from_str(&variables_json.unwrap_or_default()).unwrap();
+        assert_eq!(vars, serde_json::json!({ "id": 1 }));
+    }
+
+    #[test]
+    fn invalid_variables_survive_as_text_and_plain_bodies_get_a_template() {
+        let RequestBody::Json { content } =
+            super::json_body_from_graphql("{ a }", Some("{oops"), None)
+        else {
+            panic!("expected a JSON body");
+        };
+        assert!(content.contains("\"{oops\""));
+        let RequestBody::Graphql { query, .. } = super::graphql_body_from(&RequestBody::None)
+        else {
+            panic!("expected a GraphQL body");
+        };
+        assert!(query.starts_with("query"));
+    }
 }
 
 #[cfg(test)]

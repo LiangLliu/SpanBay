@@ -12,19 +12,19 @@ use spanbay_desktop::core::app::{
     workspace_list_impl,
 };
 use spanbay_desktop::core::model::agent::{
-    AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord, ReasoningEffort,
+    AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord,
 };
-use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::state::ChatThreadState;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 use super::ChatView;
-use super::actions::{load_model_options, resolve_fallback_target};
 use super::actions_extra::resolve_active_binding;
+use super::composer_triggers_tokens::draft_key;
+use super::support::{load_model_options, resolve_fallback_target};
+use super::types::SessionExtras;
 pub(super) use super::types::load_session_extras;
-use super::types::{ChatModal, SessionExtras};
 
 impl ChatView {
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
@@ -346,12 +346,20 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let prev_sid = self.thread.session_id.clone();
-        if !prev_sid.is_empty() && prev_sid != session_id {
+        if prev_sid != session_id {
             self.save_composer_draft_for(&prev_sid, cx);
+            let atts = std::mem::take(&mut self.pending_attachments);
+            if !atts.is_empty() {
+                self.stashed_attachments
+                    .insert(draft_key(&prev_sid).to_owned(), atts);
+            }
         }
 
         self.reset_session_view(session_id.clone(), around_message_id.clone(), cx);
         self.queue_load_draft_for(&session_id);
+        if let Some(atts) = self.stashed_attachments.remove(draft_key(&session_id)) {
+            self.pending_attachments = atts;
+        }
         self.snapshot_and_subscribe_page(
             AgentPageRequest {
                 around_message_id,
@@ -517,77 +525,6 @@ impl ChatView {
                 }
                 cx.notify();
             },
-        );
-    }
-
-    pub fn request_permission_mode(&mut self, mode: ToolApproval, cx: &mut Context<Self>) {
-        if mode == ToolApproval::AutoAll {
-            self.active_modal = Some(ChatModal::FullAccessConfirm {
-                acknowledged: false,
-            });
-            cx.notify();
-        } else {
-            self.set_permission_mode(mode, cx);
-        }
-    }
-
-    pub fn set_permission_mode(&mut self, mode: ToolApproval, cx: &mut Context<Self>) {
-        self.patch_session(
-            AgentSessionPatch {
-                permission_mode: Some(mode),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub fn set_reasoning_effort(
-        &mut self,
-        effort: Option<ReasoningEffort>,
-        cx: &mut Context<Self>,
-    ) {
-        self.patch_session(
-            AgentSessionPatch {
-                reasoning_effort: Some(effort),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub fn toggle_web_enabled(&mut self, cx: &mut Context<Self>) {
-        let next = !self.session.as_ref().is_some_and(|s| s.web_enabled);
-        self.patch_session(
-            AgentSessionPatch {
-                web_enabled: Some(next),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub fn toggle_pinned(&mut self, cx: &mut Context<Self>) {
-        let next = !self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.pinned_at_ms.is_some());
-        self.patch_session(
-            AgentSessionPatch {
-                pinned: Some(next),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-
-    pub fn save_instructions(&mut self, cx: &mut Context<Self>) {
-        let text = self.instructions_input.read(cx).value().trim().to_owned();
-        self.patch_session(
-            AgentSessionPatch {
-                instructions: Some(text),
-                ..AgentSessionPatch::default()
-            },
-            cx,
         );
     }
 }

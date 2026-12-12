@@ -8,7 +8,7 @@ use spanbay_desktop::state::{McpModal, McpStdioConfirmInfo};
 
 use super::McpSettingsView;
 use crate::ui::{
-    Tone, h_row, mcp_btn_danger, mcp_btn_ghost, mcp_btn_primary, mcp_modal_dialog,
+    BtnSize, ButtonSizeExt as _, Tone, btn_danger, btn_ghost, btn_primary, h_row, mcp_modal_dialog,
     mono_font_family, palette, to_hsla, v_col,
 };
 
@@ -91,13 +91,17 @@ fn render_stdio_modal(
 
     let footer = h_row()
         .gap(px(8.0))
-        .child(mcp_btn_ghost("mcp-stdio-cancel", c.cancel(), cx).on_click(on_close.clone()))
         .child(
-            mcp_btn_primary("mcp-stdio-allow", s.mcp_btn_allow_save()).on_click(cx.listener(
-                |this, _, window, cx| {
+            btn_ghost("mcp-stdio-cancel", c.cancel())
+                .sized(BtnSize::Md)
+                .on_click(on_close.clone()),
+        )
+        .child(
+            btn_primary("mcp-stdio-allow", s.mcp_btn_allow_save())
+                .sized(BtnSize::Md)
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.confirm_pending_stdio_save(window, cx);
-                },
-            )),
+                })),
         )
         .into_any_element();
 
@@ -135,13 +139,17 @@ fn render_delete_modal(
 
     let footer = h_row()
         .gap(px(8.0))
-        .child(mcp_btn_ghost("mcp-del-cancel", c.cancel(), cx).on_click(on_close.clone()))
         .child(
-            mcp_btn_danger("mcp-del-confirm", s.mcp_btn_delete()).on_click(cx.listener(
-                move |this, _, _, cx| {
+            btn_ghost("mcp-del-cancel", c.cancel())
+                .sized(BtnSize::Md)
+                .on_click(on_close.clone()),
+        )
+        .child(
+            btn_danger("mcp-del-confirm", s.mcp_btn_delete())
+                .sized(BtnSize::Md)
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.confirm_delete(server_id.clone(), cx);
-                },
-            )),
+                })),
         )
         .into_any_element();
 

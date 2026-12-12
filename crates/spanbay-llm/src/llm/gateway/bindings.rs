@@ -31,29 +31,32 @@ use super::server::{Context, GatewayBody};
 /// Resources remembered at once per protocol; the oldest is forgotten first.
 pub(super) const MAX_BINDINGS: usize = 4096;
 
-/// Which provider key made a resource, and for whom.
+/// Which provider key made a resource.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Binding {
     pub(super) provider_id: String,
     pub(super) key_id: String,
     pub(super) model: String,
-    /// The client that made it; `None` for an anonymous caller.
-    pub(super) client: Option<String>,
 }
 
-/// The resources this gateway made, by upstream name or id: at most [`MAX_BINDINGS`], oldest
-/// forgotten first.
+/// The client that made a resource (`None` for an anonymous caller) and its upstream name or id:
+/// two clients' resources never share an entry, even when their upstreams hand out the same id.
+type Owned = (Option<String>, String);
+
+/// The resources this gateway made, by client and upstream name or id: at most
+/// [`MAX_BINDINGS`], oldest forgotten first.
 #[derive(Debug, Default)]
 pub(super) struct Bindings {
-    inner: Mutex<(HashMap<String, Binding>, VecDeque<String>)>,
+    inner: Mutex<(HashMap<Owned, Binding>, VecDeque<Owned>)>,
 }
 
 impl Bindings {
-    fn insert(&self, name: String, binding: Binding) {
+    fn insert(&self, client: Option<String>, name: String, binding: Binding) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let (map, order) = &mut *guard;
-        if map.insert(name.clone(), binding).is_none() {
-            order.push_back(name);
+        let owned = (client, name);
+        if map.insert(owned.clone(), binding).is_none() {
+            order.push_back(owned);
             if order.len() > MAX_BINDINGS
                 && let Some(oldest) = order.pop_front()
             {
@@ -62,13 +65,18 @@ impl Bindings {
         }
     }
 
-    fn get(&self, name: &str, client: Option<&str>) -> Option<Binding> {
+    fn get(&self, client: Option<String>, name: &str) -> Option<Binding> {
         let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard
-            .0
-            .get(name)
-            .filter(|binding| binding.client.as_deref() == client)
-            .cloned()
+        guard.0.get(&(client, name.to_owned())).cloned()
+    }
+
+    fn forget(&self, client: Option<String>, name: &str) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let (map, order) = &mut *guard;
+        let owned = (client, name.to_owned());
+        if map.remove(&owned).is_some() {
+            order.retain(|known| *known != owned);
+        }
     }
 
     /// Records that `target` made resource `name` for the calling client.
@@ -77,24 +85,19 @@ impl Bindings {
             provider_id: target.provider_id.clone(),
             key_id: target.key_id.clone(),
             model: target.model.clone(),
-            client: caller(context),
         };
-        self.insert(name.to_owned(), binding);
+        self.insert(caller(context), name.to_owned(), binding);
     }
 
     /// The binding of `name` when the calling client made it; `None` for another client's, a
     /// forgotten one or one made before a restart.
     pub(super) fn lookup(&self, context: &Context, name: &str) -> Option<Binding> {
-        self.get(name, caller(context).as_deref())
+        self.get(caller(context), name)
     }
 
-    /// Forgets `name` (its resource was deleted upstream).
-    pub(super) fn remove(&self, name: &str) {
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let (map, order) = &mut *guard;
-        if map.remove(name).is_some() {
-            order.retain(|known| known != name);
-        }
+    /// Forgets the calling client's `name` (its resource was deleted upstream).
+    pub(super) fn remove(&self, context: &Context, name: &str) {
+        self.forget(caller(context), name);
     }
 }
 
@@ -257,29 +260,41 @@ pub(super) fn relayed(upstream: reqwest::Response) -> Response<GatewayBody> {
 mod tests {
     use super::*;
 
-    fn binding(client: Option<&str>) -> Binding {
+    fn binding(key_id: &str) -> Binding {
         Binding {
             provider_id: "p".into(),
-            key_id: "k".into(),
+            key_id: key_id.into(),
             model: "m".into(),
-            client: client.map(str::to_owned),
         }
+    }
+
+    fn client(id: &str) -> Option<String> {
+        Some(id.to_owned())
     }
 
     #[test]
     fn a_binding_answers_only_its_own_client_and_the_oldest_is_forgotten_first() {
         let bindings = Bindings::default();
-        bindings.insert("cachedContents/a".into(), binding(Some("cl_1")));
-        assert!(bindings.get("cachedContents/a", Some("cl_1")).is_some());
-        assert!(bindings.get("cachedContents/a", Some("cl_2")).is_none());
-        assert!(bindings.get("cachedContents/a", None).is_none());
+        bindings.insert(client("cl_1"), "cachedContents/a".into(), binding("k1"));
+        assert!(bindings.get(client("cl_1"), "cachedContents/a").is_some());
+        assert!(bindings.get(client("cl_2"), "cachedContents/a").is_none());
+        assert!(bindings.get(None, "cachedContents/a").is_none());
         for index in 0..MAX_BINDINGS {
-            bindings.insert(format!("batches/{index}"), binding(None));
+            bindings.insert(None, format!("batches/{index}"), binding("k"));
         }
-        assert!(bindings.get("cachedContents/a", Some("cl_1")).is_none());
-        assert!(bindings.get("batches/0", None).is_some());
-        bindings.remove("batches/0");
-        assert!(bindings.get("batches/0", None).is_none());
+        assert!(bindings.get(client("cl_1"), "cachedContents/a").is_none());
+        assert!(bindings.get(None, "batches/0").is_some());
+        bindings.forget(None, "batches/0");
+        assert!(bindings.get(None, "batches/0").is_none());
+    }
+
+    #[test]
+    fn the_same_id_from_two_clients_keeps_both_bindings() {
+        let bindings = Bindings::default();
+        bindings.insert(client("cl_1"), "file_1".into(), binding("k1"));
+        bindings.insert(client("cl_2"), "file_1".into(), binding("k2"));
+        assert_eq!(bindings.get(client("cl_1"), "file_1"), Some(binding("k1")));
+        assert_eq!(bindings.get(client("cl_2"), "file_1"), Some(binding("k2")));
     }
 
     #[test]

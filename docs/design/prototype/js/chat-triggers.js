@@ -37,7 +37,7 @@ window.PD = window.PD || {};
     { id: "new", icon: "plus", zh: "新建对话", en: "New chat", descZh: "开启空白对话并保留当前绑定", descEn: "Start a new chat keeping current bindings", aliases: ["new", "clear", "xinjian", "新建"] },
     { id: "compact", icon: "compact", zh: "压缩上下文", en: "Compact context", descZh: "压缩早期轮次以释放上下文窗口", descEn: "Compact earlier turns to free context window", aliases: ["compact", "compress", "yasuo", "压缩"] },
     { id: "plan", icon: "plan", zh: "计划", en: "Plan", descZh: "仅分析与规划方案，确认后再改文件", descEn: "Analyze and plan first before editing files", aliases: ["plan", "jihua", "计划"] },
-    { id: "open-review", icon: "review", zh: "打开审查", en: "Open review", descZh: "开关右侧改动审查面板", descEn: "Toggle right-side changes review panel", aliases: ["review", "diff", "shencha", "审查"] },
+    { id: "open-review", icon: "review", zh: "打开审查面板", en: "Open review panel", descZh: "开关右侧审查面板", descEn: "Toggle right-side changes review panel", aliases: ["review", "diff", "shencha", "审查"] },
     { id: "density", icon: "density", zh: "过程详略", en: "Trace detail", descZh: "轮换紧凑 / 常规 / 详细过程视图", descEn: "Cycle Compact, Normal and Verbose trace views", aliases: ["density", "verbose", "compact", "detail", "详略"] },
     { id: "clear-queue", icon: "trash", zh: "清空队列", en: "Clear queue", descZh: "移除全部待发消息", descEn: "Remove all pending messages", aliases: ["clear-queue", "queue", "qingkong", "队列"] },
   ];

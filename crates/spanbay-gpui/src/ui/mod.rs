@@ -10,6 +10,7 @@ pub mod dag_canvas;
 pub mod data;
 pub mod dialog;
 pub mod feedback;
+pub mod file_prompt;
 pub mod i18n;
 pub mod icons;
 pub mod layout;
@@ -64,11 +65,17 @@ pub use data::{
     table_header,
 };
 pub use dialog::{
-    mcp_modal_dialog, modal_dialog, modal_dialog_tracked, modal_dialog_with_subtitle_tracked,
-    responsive_modal_bounds, responsive_sheet_width, toned_modal_dialog, viewport_modal,
+    DialogFocus, mcp_modal_dialog, modal_dialog, modal_dialog_tracked,
+    modal_dialog_with_subtitle_tracked, responsive_modal_bounds, responsive_sheet_width,
+    toned_modal_dialog, viewport_modal,
 };
 pub use feedback::{
-    alert_banner, dismissible_banner, empty_inline, empty_state, empty_state_with_actions,
+    ToastQueue, alert_banner, copy_text, copy_with_feedback, dismissible_banner, empty_inline,
+    empty_state, empty_state_with_actions, push_toast, take_toasts,
+};
+pub use file_prompt::{
+    prompt_pick_file, prompt_pick_file_in, prompt_pick_folder, prompt_save_file,
+    prompt_save_file_in,
 };
 pub use i18n::{active_language, apply_language, tr};
 pub use icons::{UiIcon, app_icon, icon, icon_px, icon_xs};
@@ -94,15 +101,13 @@ pub use payload_viewer::{
     payload_format_picker,
 };
 pub use primitives::{
-    Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost, btn_icon, btn_primary,
-    btn_secondary, card, code_editor, editor_line_count, field_row, form_input,
-    form_input_readonly, form_input_with_prefix, form_select_trigger, h_row, inline_tag,
-    inline_tag_mono, kbd_chip, kbd_chip_accent, list_row, markdown_view, mcp_back_btn,
-    mcp_btn_danger, mcp_btn_ghost, mcp_btn_icon, mcp_btn_icon_text, mcp_btn_primary,
-    mcp_btn_primary_sm, mcp_btn_surface_sm, mcp_btn_warning_sm, mcp_disclosure_btn, method_badge,
-    method_badge_raw, multiline_input, secret_input, section_heading, streaming_markdown_view,
-    sync_editors_tab_size, text_input, text_input_mono, title_bar_options, toggle_switch,
-    toggle_switch_md, v_col,
+    BtnSize, ButtonSizeExt, Tone, app_title_bar, badge, btn_danger, btn_danger_link, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, btn_warning, card, code_editor, editor_line_count,
+    field_row, form_input, form_input_readonly, form_input_with_prefix, form_select_trigger, h_row,
+    inline_tag, inline_tag_mono, kbd_chip, kbd_chip_accent, list_nav_item, list_row, markdown_view,
+    mcp_back_btn, mcp_disclosure_btn, method_badge, method_badge_raw, multiline_input,
+    secret_input, section_heading, streaming_markdown_view, sync_editors_tab_size, text_input,
+    text_input_mono, title_bar_options, toggle_switch, toggle_switch_md, v_col,
 };
 pub use process_chrome::{
     lane_draw_spec, process_edge_label_pill, process_lane_header, process_segmented_waterfall_bar,

@@ -14,11 +14,12 @@ use super::support::*;
 use crate::app::{
     ExecuteDraftRequestInput, SaveCollectionInput, TlsCertificateDto, certificate_delete_impl,
     certificate_list_impl, certificate_save_impl, collection_save_impl, cookie_jar_list_impl,
-    execution_cancel_impl, flow_delete_impl, flow_list_impl, flow_run_impl, flow_save_impl,
-    mock_server_clear_logs_impl, mock_server_delete_impl, mock_server_import_mockoon_impl,
-    mock_server_list_impl, mock_server_logs_impl, mock_server_save_impl, mock_server_start_impl,
+    execution_cancel_impl, flow_delete_impl, flow_delete_with_undo_impl, flow_list_impl,
+    flow_run_impl, flow_save_impl, mock_server_clear_logs_impl, mock_server_delete_impl,
+    mock_server_delete_with_undo_impl, mock_server_import_mockoon_impl, mock_server_list_impl,
+    mock_server_logs_impl, mock_server_save_impl, mock_server_start_impl,
     mock_server_status_list_impl, mock_server_stop_impl, request_execute_draft_impl,
-    workspace_create_impl, workspace_delete_impl,
+    restore_deleted_impl, workspace_create_impl, workspace_delete_impl,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -173,8 +174,19 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
             .all(|log| log.method == "POST" && log.request_body.is_empty())
     );
 
-    let stopped = mock_server_stop_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
-    assert!(!stopped.running);
+    // A pane delete stops the listener and holds the server; Undo brings it back stopped.
+    let token =
+        mock_server_delete_with_undo_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    assert!(
+        mock_server_list_impl(&state, "ws_mock_cmd".into())
+            .unwrap()
+            .is_empty()
+    );
+    let report = restore_deleted_impl(&state, "ws_mock_cmd".into(), token).unwrap();
+    assert_eq!(report.restored, ["mock_cmd"]);
+    assert!(report.failed.is_empty());
+    let statuses = mock_server_status_list_impl(&state, "ws_mock_cmd".into()).unwrap();
+    assert!(statuses.iter().all(|status| !status.running));
     mock_server_delete_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
 
     let mockoon = serde_json::json!({
@@ -701,6 +713,21 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
         assert_eq!(row.source_id, "flow_cmd");
         assert_eq!(row.run_id.as_deref(), Some(result.run_id.as_str()));
     }
+
+    // A pane delete holds the flow with its run summaries; Undo brings both back.
+    let runs_before = workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd").unwrap();
+    assert!(!runs_before.is_empty());
+    let token =
+        flow_delete_with_undo_impl(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
+    assert!(
+        flow_list_impl(&state, "ws_flow_cmd".into())
+            .unwrap()
+            .is_empty()
+    );
+    let report = restore_deleted_impl(&state, "ws_flow_cmd".into(), token).unwrap();
+    assert_eq!(report.restored, ["flow_cmd"]);
+    let runs_after = workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd").unwrap();
+    assert_eq!(runs_after, runs_before);
 
     flow_delete_impl(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
     assert!(

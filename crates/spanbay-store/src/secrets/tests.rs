@@ -1,6 +1,9 @@
 //! The secret CRUD edges and the pruning of orphaned transport secrets.
 
-use spanbay_model::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
+use spanbay_model::models::{
+    Environment, EnvironmentVariable, GlobalProfile, TlsCertificate, TlsCertificateId,
+    TlsCertificateKind,
+};
 use spanbay_model::{Request, Workspace};
 
 use super::*;
@@ -81,6 +84,54 @@ fn pruning_drops_only_transport_secrets_whose_owner_is_gone() {
             "llm.p1.header.x",
             "oauth.ws.0123456789abcdef.refresh"
         ]
+    );
+}
+
+#[test]
+fn pruning_keeps_secret_variables_whose_key_ends_in_proxy_password() {
+    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let workspace = Workspace::new("ws", "Workspace").unwrap();
+    write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
+    let mut environment = Environment::new("env_a", "ws", "A").unwrap();
+    environment.variables =
+        vec![EnvironmentVariable::masked("db.proxy_password", "db-pass-1").unwrap()];
+    write(&store, |tx| workspace::save_environment(tx, &environment)).unwrap();
+    let mut profile = GlobalProfile::new("prof_a", "A").unwrap();
+    profile.variables =
+        vec![EnvironmentVariable::masked("x.proxy_password", "prof-pass-1").unwrap()];
+    write(&store, |tx| workspace::save_global_profile(tx, &profile)).unwrap();
+    write(&store, |tx| {
+        super::put(tx, "env.gone.proxy_password", "orphan", 1)
+    })
+    .unwrap();
+    // `_` is a literal, not a wildcard: this ref belongs to no pattern and stays.
+    write(&store, |tx| {
+        super::put(tx, "env.x.proxy-password", "other", 1)
+    })
+    .unwrap();
+
+    assert_eq!(write(&store, super::prune_orphan_transport).unwrap(), 1);
+    assert_eq!(
+        super::get(&store, "env.env_a.db.proxy_password")
+            .unwrap()
+            .as_deref(),
+        Some("db-pass-1")
+    );
+    assert_eq!(
+        super::get(&store, "profile.prof_a.x.proxy_password")
+            .unwrap()
+            .as_deref(),
+        Some("prof-pass-1")
+    );
+    assert!(
+        super::get(&store, "env.gone.proxy_password")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        super::get(&store, "env.x.proxy-password")
+            .unwrap()
+            .is_some()
     );
 }
 

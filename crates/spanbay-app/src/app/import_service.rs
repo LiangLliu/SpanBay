@@ -303,7 +303,7 @@ fn import_into_existing(
     let mut warnings = parsed.warnings;
     let file_requests = parsed.requests.len();
     let file_folders = parsed.folders.len();
-    let (before, plan) = {
+    let (before, after, plan) = {
         let store = state.db().conn()?;
         write(&store, |tx| -> Result<_, AppError> {
             let Some(before) = snapshot_collection(&store, workspace_id, &existing_id)? else {
@@ -341,7 +341,10 @@ fn import_into_existing(
                     ));
                 }
             }
-            Ok((before, plan))
+            // The collection as this import leaves it: its undo refuses once it changed.
+            let after = snapshot_collection(tx, workspace_id, &existing_id)?
+                .ok_or_else(|| AppError::not_found(format!("collection {existing} not found")))?;
+            Ok((before, after, plan))
         })?
     };
     let others: &[String] = if mode == MergeMode::Replace {
@@ -356,6 +359,7 @@ fn import_into_existing(
         state,
         workspace_id,
         before,
+        after,
         plan.added_folders.clone(),
         plan.added_requests.clone(),
         others,

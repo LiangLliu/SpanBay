@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
-use spanbay_app::app::secret_hosts::declared_hosts;
+use spanbay_app::app::declared_hosts;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::tools::ToolClass;

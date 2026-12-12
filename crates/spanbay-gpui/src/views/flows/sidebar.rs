@@ -8,10 +8,11 @@ use gpui_kit::{
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_icon, btn_primary, empty_inline,
-    h_row, icon_xs, list_row, master_pane, meta_pill, palette, pane_footer, pane_header,
-    search_input, status_indicator, to_hsla, v_col,
+    ScrollableElement as _, StatusShape, Tone, UiIcon, alert_banner, badge, btn_icon, btn_primary,
+    btn_secondary, empty_inline, empty_state_with_actions, h_row, icon_xs, list_row, master_pane,
+    meta_pill, palette, pane_footer, pane_header, search_input, status_indicator, to_hsla, v_col,
 };
+use crate::views::load_state::{load_error_panel, stale_banner};
 
 use super::state::FlowsView;
 
@@ -37,7 +38,7 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
     let header = pane_header(
         Tr(view.lang).flows().pane_title(),
         Some(
-            btn_primary("flow-new-btn", Tr(view.lang).flows().sidebar_new())
+            btn_secondary("flow-new-btn", Tr(view.lang).flows().sidebar_new())
                 .icon(icon_xs(UiIcon::Plus))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_create_flow_modal(window, cx);
@@ -49,7 +50,12 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
     );
 
     let mut list = v_col().w_full().p(px(8.0)).gap(px(4.0));
-    if filtered.is_empty() {
+    if let Some(err) = view.load.stale_error() {
+        list = list.child(stale_banner("flow-stale-retry", err, retry(cx), cx));
+    }
+    if filtered.is_empty() && !view.load.is_loaded() {
+        // First read running or failed: the detail pane shows the error, never "no flows".
+    } else if filtered.is_empty() {
         list = list.child(empty_inline(
             if view.entries.is_empty() {
                 Tr(view.lang).flows().sidebar_no_flows_yet()
@@ -181,4 +187,68 @@ pub fn render_sidebar(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyEleme
         cx,
     )
     .into_any_element()
+}
+
+fn retry(
+    cx: &mut Context<FlowsView>,
+) -> impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static {
+    cx.listener(|this, _, _, cx| {
+        if let Some(ws) = this.workspace_id.clone() {
+            this.reload(ws, cx);
+        }
+    })
+}
+
+/// Detail pane without a selected flow: nothing during the first read, the read error with
+/// Retry, or the first-use empty state.
+pub fn render_no_selection(view: &FlowsView, cx: &mut Context<FlowsView>) -> AnyElement {
+    let fl = Tr(view.lang).flows();
+    if let Some(err) = view.load.first_load_error() {
+        return load_error_panel("flow-load-error", fl.load_failed(), err, retry(cx), cx);
+    }
+    if !view.load.is_loaded() {
+        return div().into_any_element();
+    }
+    empty_state_with_actions(
+        UiIcon::Workflow,
+        fl.flows_no_flow_selected(),
+        fl.flows_create_multi_step_api_flows(),
+        Some(
+            btn_primary("flow-empty-new", fl.flows_new_flow())
+                .icon(icon_xs(UiIcon::Plus))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_create_flow_modal(window, cx);
+                }))
+                .into_any_element(),
+        ),
+        cx,
+    )
+    .into_any_element()
+}
+
+/// Puts the Undo banner of the last deleted flow above the detail pane.
+pub fn with_undo_banner(
+    view: &FlowsView,
+    detail: gpui_kit::Div,
+    cx: &mut Context<FlowsView>,
+) -> gpui_kit::Div {
+    let Some((_, name)) = &view.delete_undo else {
+        return detail;
+    };
+    v_col()
+        .size_full()
+        .child(
+            div().px(px(12.0)).pt(px(8.0)).child(alert_banner(
+                Tone::Warning,
+                crate::ui::tr(cx).flows().actions_deleted_flow_undo(name),
+                Some(
+                    btn_secondary("flow-undo-del", Tr(view.lang).common().undo())
+                        .icon(icon_xs(UiIcon::RotateCcw))
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_delete_flow(cx)))
+                        .into_any_element(),
+                ),
+                cx,
+            )),
+        )
+        .child(div().flex_1().min_h_0().child(detail))
 }

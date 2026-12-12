@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::icons::UiIcon;
 use super::primitives::{h_row, number_input_box, number_input_box_disabled, v_col};
-use super::theme::{is_compact, palette, to_hsla};
+use super::theme::{is_compact, palette, to_hsla, ui_px};
 use super::widgets::{StatusShape, status_indicator};
 use crate::ui::InputState;
 
@@ -119,7 +119,7 @@ pub fn section_header(title: impl Into<SharedString>, right: Option<AnyElement>,
         .border_color(to_hsla(p.line.composite_over(p.surface)))
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(ui_px(15.0))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(to_hsla(p.ink))
                 .child(title.into()),
@@ -138,7 +138,7 @@ pub fn meta_pill(text: impl Into<SharedString>, cx: &App) -> Div {
         .bg(to_hsla(p.sunken))
         .border_1()
         .border_color(to_hsla(p.line.composite_over(p.sunken)))
-        .text_size(px(10.5))
+        .text_size(ui_px(10.5))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(to_hsla(p.muted))
         .flex_shrink_0()
@@ -315,7 +315,7 @@ pub fn setting_row_with_error(
         .flex_wrap()
         .child(
             div()
-                .text_size(px(13.5))
+                .text_size(ui_px(13.5))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(to_hsla(p.ink))
                 .child(label.into()),
@@ -376,7 +376,7 @@ pub fn stacked_field(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(12.5))
+                .text_size(ui_px(12.5))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(to_hsla(p.ink))
                 .child(label.into()),

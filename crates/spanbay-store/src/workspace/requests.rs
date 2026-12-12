@@ -81,7 +81,7 @@ pub(super) fn save_request_imported(
 pub(super) fn has_any_request_proxy_secret(connection: &Connection) -> Result<bool, StorageError> {
     Ok(connection
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM secrets WHERE secret_ref LIKE 'request.%.proxy_password')",
+            "SELECT EXISTS(SELECT 1 FROM secrets WHERE secret_ref GLOB 'request.*.proxy_password')",
         )?
         .query_row([], |row| row.get(0))?)
 }
@@ -212,9 +212,7 @@ fn store_request_proxy_password(
         }) => {}
         _ if may_have_proxy_secret => {
             let reference = spanbay_model::credentials::request_secret(request.id.as_str());
-            if secrets::get(tx, &reference)?.is_some() {
-                secrets::delete(tx, &reference)?;
-            }
+            secrets::delete(tx, &reference)?;
         }
         _ => {}
     }

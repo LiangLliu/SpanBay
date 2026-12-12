@@ -32,6 +32,7 @@ pub mod editor_body;
 pub mod editor_http;
 pub mod editor_network;
 pub mod editor_scripts_docs;
+pub mod exec_support;
 pub mod model;
 pub mod model_ai;
 pub mod model_tabs;
@@ -217,7 +218,8 @@ pub struct RequestsView {
     pub(super) effective_auth_task: Option<Task<()>>,
     pub(super) tab_session_versions: HashMap<String, Arc<AtomicU64>>,
     pub(super) tab_session_write_lock: Arc<Mutex<()>>,
-    pub(super) response_tasks: BTreeMap<String, Task<()>>,
+    pub(super) tab_session_failed: bool,
+    pub(super) response_tasks: BTreeMap<String, crate::bridge::CancellableTask>,
     pub(super) snippet_task: Option<Task<()>>,
     pub(super) compare_est_task: Option<Task<()>>,
     pub(super) compare_stream_tasks: BTreeMap<String, Task<()>>,
@@ -231,6 +233,7 @@ impl RequestsView {
         if self.workspace_id == workspace_id {
             return;
         }
+        self.cancel_pending_open();
         self.snapshot_active_tab(cx);
         self.persist_tab_session(cx);
         self.reload_task = None;
@@ -369,6 +372,7 @@ impl RequestsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_open();
         self.snapshot_active_tab(cx);
         let tab_id = prefixed_uuid("tab-ext");
         let tab = RequestTabState::from_request(tab_id.clone(), req, false);

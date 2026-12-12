@@ -168,6 +168,11 @@ impl ClientQuotas {
             .unwrap_or_else(PoisonError::into_inner);
         let count = in_flight.entry(client.id.clone()).or_default();
         if *count >= max {
+            drop(in_flight);
+            // A refused request is not one of the minute's requests.
+            if limits.rpm.is_some() {
+                self.uncount_minute(&client.id);
+            }
             return Err(Refusal::ClientBusy);
         }
         *count += 1;
@@ -192,12 +197,21 @@ impl ClientQuotas {
             let wait = window.front().map_or(MINUTE, |oldest| {
                 MINUTE.saturating_sub(now.saturating_duration_since(*oldest))
             });
+            let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
             return Err(Refusal::ClientRate {
-                retry_after_s: wait.as_secs().max(1),
+                retry_after_s: wait_ms.div_ceil(1000).max(1),
             });
         }
         window.push_back(now);
         Ok(())
+    }
+
+    /// Takes back the request [`ClientQuotas::count_minute`] just counted.
+    fn uncount_minute(&self, client_id: &str) {
+        let mut minute = self.minute.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(window) = minute.get_mut(client_id) {
+            window.pop_back();
+        }
     }
 
     /// Reads the client's spend, reusing only a fresh reading for the same day and currency.

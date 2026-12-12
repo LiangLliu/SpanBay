@@ -2,13 +2,13 @@
 //! the chat's run rows: node and board states, node functions and model roles, elapsed time,
 //! token counts and relative ages.
 
-use gpui_kit::App;
+use gpui_kit::{App, Div, ParentElement as _, Styled as _, div, px};
 use spanbay_desktop::core::model::agent::board::{BoardCardGroup, BoardStatus, BoardTaskStatus};
 use spanbay_desktop::core::model::agent::{
     AgentModelRole, FileChangeStatus, NodeFunction, SubagentRole,
 };
 
-use crate::ui::{StatusShape, Tone};
+use crate::ui::{StatusShape, Tone, h_row, status_indicator, status_word_color};
 
 /// Shape and word tone of a node state; each of the eight has its own shape except skipped and
 /// cancelled, which share the stopped square (D-395).
@@ -43,18 +43,35 @@ pub fn board_task_label(status: BoardTaskStatus, cx: &App) -> &'static str {
     }
 }
 
-/// Localized word and tag tone of a board state.
+/// Shape, word tone and localized word of a board state (design §2.2: only warnings and
+/// failures are tinted; done reads in the secondary text color).
 #[must_use]
-pub fn board_status_meta(status: BoardStatus, cx: &App) -> (&'static str, Tone) {
+pub fn board_status_meta(status: BoardStatus, cx: &App) -> (StatusShape, Tone, &'static str) {
     let ch = crate::ui::tr(cx).chat();
     match status {
-        BoardStatus::Running => (ch.board_st_running(), Tone::Neutral),
-        BoardStatus::Paused => (ch.board_st_paused(), Tone::Neutral),
-        BoardStatus::Attention => (ch.board_st_attention(), Tone::Warning),
-        BoardStatus::Error => (ch.board_st_error(), Tone::Danger),
-        BoardStatus::Done => (ch.board_st_done(), Tone::Success),
-        BoardStatus::Interrupted => (ch.board_st_interrupted(), Tone::Warning),
+        BoardStatus::Running => (StatusShape::Run, Tone::Neutral, ch.board_st_running()),
+        BoardStatus::Paused => (StatusShape::Paused, Tone::Neutral, ch.board_st_paused()),
+        BoardStatus::Attention => (StatusShape::Warn, Tone::Warning, ch.board_st_attention()),
+        BoardStatus::Error => (StatusShape::Bad, Tone::Danger, ch.board_st_failed()),
+        BoardStatus::Done => (StatusShape::Ok, Tone::Neutral, ch.board_st_done()),
+        BoardStatus::Interrupted => (StatusShape::Warn, Tone::Warning, ch.board_st_interrupted()),
     }
+}
+
+/// Indicator plus word of a board state, drawn like `status_badge`.
+#[must_use]
+pub fn board_status_badge(status: BoardStatus, cx: &App) -> Div {
+    let (shape, tone, word) = board_status_meta(status, cx);
+    h_row()
+        .gap(px(5.0))
+        .flex_shrink_0()
+        .child(status_indicator(shape, cx))
+        .child(
+            div()
+                .text_xs()
+                .text_color(status_word_color(tone, cx))
+                .child(word),
+        )
 }
 
 /// Localized heading of a Runs module group.

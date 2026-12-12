@@ -574,7 +574,12 @@ mod gpui_integration {
         // 3. Edit Request Defaults, Mock, Routing, and Advanced fields and verify persistence.
         visual.update(|_window, cx| {
             view.update(cx, |v, cx| {
+                let timeout_id = v.inputs.req_timeout_ms.entity_id();
+                let latency_id = v.inputs.mock_latency_ms.entity_id();
+                let retries_id = v.inputs.gw_max_retries.entity_id();
+                let recursion_id = v.inputs.adv_recursion_limit.entity_id();
                 v.commit_u64(
+                    timeout_id,
                     "45000",
                     1,
                     3_600_000,
@@ -588,6 +593,7 @@ mod gpui_integration {
                     cx,
                 );
                 v.commit_u64(
+                    latency_id,
                     "125",
                     0,
                     60_000,
@@ -596,6 +602,7 @@ mod gpui_integration {
                     cx,
                 );
                 v.commit_u64(
+                    retries_id,
                     "6",
                     0,
                     10,
@@ -604,6 +611,7 @@ mod gpui_integration {
                     cx,
                 );
                 v.commit_u64(
+                    recursion_id,
                     "512",
                     16,
                     4_096,
@@ -642,10 +650,13 @@ mod gpui_integration {
             );
         }
 
-        // 4. Invalid numeric input surfaces error flash & error pill state cleanly.
+        // 4. Invalid numeric input stays inline under its field (no page banner), keeps the
+        //    draft, and leaving the page reverts it.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
+                let id = v.inputs.req_timeout_ms.entity_id();
                 v.commit_u64(
+                    id,
                     "not-a-number",
                     1,
                     100,
@@ -654,9 +665,23 @@ mod gpui_integration {
                     cx,
                 );
             });
-            assert!(view.read(cx).last_save_error);
-            assert!(view.read(cx).flash.is_some());
+            let v = view.read(cx);
+            assert!(v.last_save_error);
+            assert!(
+                v.flash.is_none(),
+                "validation errors never use the page banner"
+            );
+            assert!(v.inputs.error_for(&v.inputs.req_timeout_ms).is_some());
             window.refresh();
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| v.set_section(SettingsSection::Mock, cx));
+            let v = view.read(cx);
+            assert!(
+                v.inputs.field_errors.is_empty(),
+                "leaving the page reverts invalid drafts"
+            );
+            assert_eq!(v.settings.network.timeout_ms, 45_000);
         });
 
         // 5. Shortcut Key Recorder: reject conflicting & OS-reserved keys, accept unique custom key.
@@ -1147,12 +1172,43 @@ mod gpui_integration {
             window.refresh();
             assert!(view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
             let sid = view.read(cx).selected_id.clone().expect("selected server");
-            view.update(cx, |v, cx| v.delete_server(sid, cx));
+            // An unsaved draft can't be restored, so deleting it asks first.
+            view.update(cx, |v, cx| {
+                v.dirty = true;
+                v.request_delete_server(sid.clone(), "Billing stub".into(), cx);
+                assert!(matches!(
+                    v.active_modal,
+                    Some(MockModal::ConfirmDelete { dirty: true, .. })
+                ));
+                v.active_modal = None;
+                v.dirty = false;
+            });
+            view.update(cx, |v, cx| {
+                v.request_delete_server(sid, "Billing stub".into(), cx)
+            });
+            assert!(
+                view.read(cx).active_modal.is_none(),
+                "a restorable delete never confirms"
+            );
         });
         assert!(
             wait_for(visual, &|cx| view.read(cx).servers.is_empty()),
             "deleted mock server should be removed"
         );
+        // 5. The Undo banner brings the server back with its id; the list is never "empty".
+        visual.update(|window, cx| {
+            assert!(
+                view.read(cx).delete_undo.is_some(),
+                "delete must arm the Undo banner"
+            );
+            window.refresh();
+            view.update(cx, |v, cx| v.undo_delete_server(cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).servers.len() == 1),
+            "Undo restores the deleted mock server"
+        );
+        visual.update(|_, cx| assert!(view.read(cx).delete_undo.is_none()));
 
         rt.shutdown_blocking();
     }
@@ -1275,11 +1331,27 @@ mod gpui_integration {
             window.draw(cx).clear(cx);
             assert!(view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
             let fid = view.read(cx).selected_flow_id.clone().expect("flow id");
-            view.update(cx, |v, cx| v.delete_flow(fid, cx));
+            view.update(cx, |v, cx| v.delete_flow(fid, "Flow".into(), cx));
+            assert!(
+                view.read(cx).active_modal.is_none(),
+                "a restorable delete never confirms"
+            );
         });
         assert!(
             wait_for(visual, &|cx| view.read(cx).entries.is_empty()),
             "deleted flow should be removed"
+        );
+        visual.update(|window, cx| {
+            assert!(
+                view.read(cx).delete_undo.is_some(),
+                "delete must arm the Undo banner"
+            );
+            window.refresh();
+            view.update(cx, |v, cx| v.undo_delete_flow(cx));
+        });
+        assert!(
+            wait_for(visual, &|cx| view.read(cx).entries.len() == 1),
+            "Undo restores the deleted flow"
         );
 
         rt.shutdown_blocking();
@@ -2141,8 +2213,9 @@ mod gpui_integration {
                 requested_at_ms: 1_000,
             },
         );
-        // 1a. P1-10a: When ScopeApproval modal is open and focus is still on the approval card,
-        //     Esc dismisses the modal without denying the approval.
+        // 1a. P1-10a: The ScopeApproval modal opened from the focused approval card takes focus
+        //     (design §7), so Esc reaches the modal (AppShell's CloseOverlay closes it) and never
+        //     the card underneath: the approval is not denied.
         visual.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.thread.pending_approvals = vec![appr.clone()];
@@ -2155,19 +2228,30 @@ mod gpui_integration {
             });
             window.refresh();
         });
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(
+                !view.read(cx).approval_focus.is_focused(window),
+                "the open modal owns focus, not the approval card"
+            );
+        });
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
-        visual.read(|cx| {
+        visual.update(|_, cx| {
             let v = view.read(cx);
-            assert!(
-                v.active_modal.is_none(),
-                "Esc with modal open must close the modal"
-            );
             assert!(
                 v.last_approval_notice.is_none(),
                 "Esc with modal open must not deny the underlying approval card"
             );
             assert_eq!(v.thread.pending_approvals.len(), 1);
+        });
+        visual.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.dismiss_modal_if_open(cx);
+            });
         });
 
         // Register a live approval ticket in the core so `agent_approval_answer_impl` returns
@@ -2629,10 +2713,10 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn shell_palette_dynamic_entities_handoffs_and_utility_tabs(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::app::factory_service::{flow_new, mock_server_new};
         use spanbay_desktop::core::app::{
             SaveRequestInput, flow_save_impl, mock_server_save_impl, request_save_impl,
         };
+        use spanbay_desktop::core::app::{flow_new, mock_server_new};
         use spanbay_desktop::core::model::ai_request::RequestMode;
         use spanbay_desktop::core::model::{
             AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
@@ -5363,7 +5447,7 @@ mod gpui_integration {
 
     #[gpui_kit::test]
     fn flow_graph_step_click_and_drag_discrimination(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::app::factory_service::flow_new;
+        use spanbay_desktop::core::app::flow_new;
         use spanbay_desktop::core::model::factories::flow_step_new;
         use spanbay_desktop::state::FlowViewMode;
 
@@ -5477,7 +5561,7 @@ mod gpui_integration {
     ) {
         use std::sync::atomic::Ordering;
 
-        use spanbay_desktop::core::app::factory_service::mock_server_new;
+        use spanbay_desktop::core::app::mock_server_new;
         use spanbay_desktop::core::app::{mock_server_save_impl, mock_server_start_impl};
         use spanbay_desktop::core::model::settings::Language;
 
@@ -6019,6 +6103,104 @@ mod gpui_integration {
             wait_for(visual, &|cx| !env_view.read(cx).env_dirty),
             "save_active_draft (Cmd+S path) must persist dirty environment"
         );
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn workspace_switch_with_unsaved_edits_asks_first_and_confirm_switches(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let ws_a = workspace_create_impl(rt.state(), "ws-guard-a".into(), "Alpha".into())
+            .expect("ws alpha");
+        let ws_b =
+            workspace_create_impl(rt.state(), "ws-guard-b".into(), "Beta".into()).expect("ws beta");
+        let (a, b) = (ws_a.id.as_str().to_owned(), ws_b.id.as_str().to_owned());
+        let settings = settings_get_impl(rt.state());
+        let (host, rx) = GpuiHostWindow::pair();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let mut shell_slot = None;
+        let (_root, visual) = cx.add_window_view(|window, cx| {
+            let s = cx.new(|cx| AppShell::new(rx, host, window, cx));
+            shell_slot = Some(s.clone());
+            Root::new(s, window, cx)
+        });
+        let shell = shell_slot.expect("mounted AppShell");
+
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                s.switch_workspace(a.clone(), cx);
+                s.navigate(NavModule::Environments, cx);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+
+        // An unsaved environment draft blocks a silent switch; the draft and workspace stay.
+        visual.update(|window, cx| {
+            let switched = shell.update(cx, |s, cx| {
+                let env = s
+                    .modules
+                    .environments
+                    .clone()
+                    .expect("mounted EnvironmentsView");
+                env.update(cx, |e, _| {
+                    e.env_dirty = true;
+                    e.env_draft_name = "Draft".to_owned();
+                });
+                s.request_switch_workspace(b.clone(), None, window, cx)
+            });
+            assert!(
+                !switched,
+                "unsaved edits must not be discarded by a workspace switch"
+            );
+            let s = shell.read(cx);
+            assert_eq!(s.state.active_workspace_id.as_deref(), Some(a.as_str()));
+            let guard = s.quit_confirm.as_ref().expect("switch guard dialog");
+            assert_eq!(
+                guard.switch_to.as_ref().map(|w| w.workspace_id.as_str()),
+                Some(b.as_str())
+            );
+            assert!(guard.is_destructive());
+            assert!(
+                s.modules
+                    .environments
+                    .as_ref()
+                    .is_some_and(|e| e.read(cx).env_dirty)
+            );
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+
+        // Cancel changes nothing.
+        visual.update(|_, cx| {
+            assert!(shell.update(cx, |s, cx| s.dismiss_quit_confirm(cx)));
+            assert_eq!(
+                shell.read(cx).state.active_workspace_id.as_deref(),
+                Some(a.as_str())
+            );
+        });
+
+        // Confirming performs the switch and never arms quitting.
+        visual.update(|window, cx| {
+            shell.update(cx, |s, cx| {
+                assert!(!s.request_switch_workspace(b.clone(), None, window, cx));
+                s.confirm_guard_dialog(window, cx);
+            });
+            let s = shell.read(cx);
+            assert!(s.quit_confirm.is_none());
+            assert_eq!(s.state.active_workspace_id.as_deref(), Some(b.as_str()));
+            assert!(!s.allow_close_flag().load(Ordering::SeqCst));
+        });
 
         rt.shutdown_blocking();
     }
@@ -7013,6 +7195,8 @@ mod gpui_integration {
                     .update(cx, |s, cx| s.set_value(user_only, window, cx));
                 v.active_modal = Some(ChatModal::EditMessage {
                     message_id: msg.id.clone(),
+                    attachments: Vec::new(),
+                    submitting: false,
                 });
                 cx.notify();
             });
@@ -7864,6 +8048,329 @@ mod gpui_integration {
                 1,
                 "approve_plan rollback must preserve inline chips"
             );
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    /// Polls (advancing the clock and redrawing) until `pred` holds.
+    fn chat_wait_for(
+        visual: &mut gpui_kit::VisualTestContext,
+        pred: &dyn Fn(&gpui_kit::App) -> bool,
+    ) -> bool {
+        for _ in 0..150 {
+            visual
+                .background_executor
+                .advance_clock(std::time::Duration::from_millis(20));
+            visual.run_until_parked();
+            if visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                pred(cx)
+            }) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[gpui_kit::test]
+    fn chat_new_chat_draft_and_attachments_survive_switching_chats(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::{
+            AgentAttachment, AgentSessionInput, AttachmentKind,
+        };
+
+        use crate::views::chat::ChatView;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        let other = agent_session_create_impl(
+            rt.state(),
+            AgentSessionInput {
+                title: Some("Other".into()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .expect("create session");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        // The view opens the newest chat on load; start from the chat that has no session yet.
+        assert!(chat_wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == other.id)
+        }));
+        visual.update(|_, cx| view.update(cx, |v, cx| v.open_session(String::new(), cx)));
+        visual.run_until_parked();
+        let attachment = AgentAttachment {
+            id: "att-new".into(),
+            sha256: String::new(),
+            name: "notes.txt".into(),
+            media_type: "text/plain".into(),
+            size_bytes: 4,
+            kind: AttachmentKind::Text,
+            width: None,
+            height: None,
+            thumb_data_url: None,
+            lines: Some(1),
+            created_at_ms: 1,
+            removed: false,
+        };
+
+        // Write in the chat that has no session yet, then open another chat.
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value("unsent idea", window, cx));
+                v.pending_attachments = vec![attachment.clone()];
+                v.open_session(other.id.clone(), cx);
+            });
+        });
+        assert!(chat_wait_for(visual, &|cx| {
+            view.read(cx)
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == other.id)
+        }));
+        visual.update(|_, cx| {
+            let v = view.read(cx);
+            assert_eq!(v.drafts.get("__new__"), Some("unsent idea"));
+            assert_eq!(v.composer.read(cx).value().as_str(), "");
+            assert!(v.pending_attachments.is_empty());
+        });
+
+        // Back in the new chat, the text and the attachment are there again.
+        visual.update(|_, cx| view.update(cx, |v, cx| v.open_session(String::new(), cx)));
+        assert!(chat_wait_for(visual, &|cx| {
+            view.read(cx).composer.read(cx).value().as_str() == "unsent idea"
+        }));
+        visual.update(|_, cx| {
+            assert_eq!(view.read(cx).pending_attachments, vec![attachment.clone()]);
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_stop_while_the_new_chat_is_created_starts_no_run(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::{
+            AgentPageRequest, agent_session_get_impl, llm_model_save_impl, llm_provider_save_impl,
+        };
+        use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+        use spanbay_desktop::core::llm::{
+            providers::Provider,
+            records::{ModelSource, ProviderModel},
+        };
+
+        use crate::views::chat::ChatView;
+
+        cx.background_executor.allow_parking();
+        // Creating a chat with a model needs the gateway, which needs the on-disk database.
+        let data_dir = std::env::temp_dir().join(format!(
+            "spanbay-stop-new-chat-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let rt = Arc::new(DesktopRuntime::open_at(&data_dir).expect("disk runtime"));
+        let settings = settings_get_impl(rt.state());
+        // A usable model that is never reached: the chat can be created, a run would fail.
+        let provider = llm_provider_save_impl(
+            rt.state(),
+            Provider {
+                name: "Offline".to_owned(),
+                category: "local".to_owned(),
+                base_url: "http://127.0.0.1:9".to_owned(),
+                auth: AuthStyle::None,
+                endpoints: vec![ProviderEndpoint {
+                    protocol: Protocol::OpenaiChat,
+                    path_prefix: "/v1".to_owned(),
+                    auth: None,
+                    url_mode: Default::default(),
+                    enabled: true,
+                }],
+                ..Provider::default()
+            },
+        )
+        .expect("seed provider");
+        llm_model_save_impl(
+            rt.state(),
+            ProviderModel {
+                provider_id: provider.id.clone(),
+                model_id: "offline-1".to_owned(),
+                source: ModelSource::Manual,
+                enabled: true,
+                ..ProviderModel::default()
+            },
+        )
+        .expect("seed model");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        assert!(chat_wait_for(visual, &|cx| {
+            view.read(cx).available_models.iter().any(|m| m.enabled)
+        }));
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.composer
+                    .update(cx, |c, cx| c.set_value("do not run", window, cx));
+                v.send_message(window, cx);
+                assert!(v.is_submitting(), "the chat is being created");
+                v.stop_active_run(cx);
+                assert!(!v.is_run_active(), "Stop ends the pending turn at once");
+                assert!(v.pending_user_text.is_none());
+            });
+        });
+        assert!(
+            chat_wait_for(visual, &|cx| {
+                let v = view.read(cx);
+                !v.thread.session_id.is_empty()
+                    && v.composer.read(cx).value().as_str() == "do not run"
+            }),
+            "the created chat opens with the message back in the composer"
+        );
+        let sid = visual.update(|_, cx| view.read(cx).thread.session_id.clone());
+        let detail = agent_session_get_impl(rt.state(), &sid, AgentPageRequest::default())
+            .expect("created chat");
+        assert!(detail.messages.is_empty(), "no turn was sent");
+        assert!(rt.state().agent.runs.active_for_session(&sid).is_none());
+
+        rt.shutdown_blocking();
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[gpui_kit::test]
+    fn chat_refused_edit_keeps_the_dialog_text_and_kept_attachments(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::agent_session_create_impl;
+        use spanbay_desktop::core::model::agent::AgentSessionInput;
+
+        use crate::ui::Tone;
+        use crate::views::chat::{ChatModal, ChatView, EditAttachment};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        // No model: the core refuses the edit before touching the chat.
+        let sess = agent_session_create_impl(rt.state(), AgentSessionInput::default())
+            .expect("create session");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.update(|_, cx| view.update(cx, |v, cx| v.open_session(sess.id.clone(), cx)));
+        assert!(chat_wait_for(visual, &|cx| view.read(cx).session.is_some()));
+
+        let kept = EditAttachment {
+            id: "att-1".into(),
+            name: "a.png".into(),
+        };
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.modal_textarea
+                    .update(cx, |s, cx| s.set_value("edited text", window, cx));
+                // The user removed the second chip in the dialog.
+                v.active_modal = Some(ChatModal::EditMessage {
+                    message_id: "msg-1".into(),
+                    attachments: vec![kept.clone()],
+                    submitting: false,
+                });
+                let before = v.pending_task_count();
+                v.confirm_edit_message_with_undo("msg-1".into(), false, cx);
+                assert!(matches!(
+                    &v.active_modal,
+                    Some(ChatModal::EditMessage {
+                        submitting: true,
+                        ..
+                    })
+                ));
+                // A second click while the first edit is out sends nothing.
+                v.confirm_edit_message_with_undo("msg-1".into(), false, cx);
+                assert_eq!(v.pending_task_count(), before + 1, "one edit request");
+            });
+        });
+        assert!(chat_wait_for(visual, &|cx| {
+            view.read(cx)
+                .status_msg
+                .as_ref()
+                .is_some_and(|(tone, _)| *tone == Tone::Danger)
+        }));
+        visual.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(
+                matches!(
+                    &v.active_modal,
+                    Some(ChatModal::EditMessage { message_id, attachments, submitting: false })
+                        if message_id == "msg-1" && *attachments == vec![kept.clone()]
+                ),
+                "a refused edit keeps the dialog and its chips"
+            );
+            assert_eq!(v.modal_textarea.read(cx).value().as_str(), "edited text");
+        });
+
+        rt.shutdown_blocking();
+    }
+
+    #[gpui_kit::test]
+    fn chat_auto_model_label_names_the_model_a_new_chat_uses(cx: &mut TestAppContext) {
+        use spanbay_desktop::core::app::settings_update_impl;
+        use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+
+        use crate::views::chat::{ChatView, ModelOption};
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_update_impl(
+            rt.state(),
+            CoreSection::Ai,
+            &serde_json::json!({ "agent": { "default_target": {
+                "kind": "pinned", "provider_id": "p-b", "key_id": null, "model": "m-b"
+            } } }),
+        )
+        .expect("set default target");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        let idle = |cx: &gpui_kit::App| view.read(cx).catalog_and_board_idle();
+        assert!(chat_wait_for(visual, &idle));
+        let option = |provider: &str, model: &str| ModelOption {
+            provider_id: provider.into(),
+            provider_name: provider.into(),
+            model_id: model.into(),
+            enabled: true,
+            context_tokens: None,
+            reasoning: false,
+            tools: true,
+            vision: false,
+        };
+        visual.update(|_, cx| {
+            view.update(cx, |v, _| {
+                v.available_models = vec![option("p-a", "m-a"), option("p-b", "m-b")];
+            });
+            assert_eq!(
+                view.read(cx).auto_model_label(cx).as_deref(),
+                Some("p-b / m-b"),
+                "the label names the default target, not the first listed model"
+            );
+            view.update(cx, |v, _| v.available_models.clear());
+            assert_eq!(view.read(cx).auto_model_label(cx), None);
         });
 
         rt.shutdown_blocking();
@@ -10360,10 +10867,10 @@ mod gpui_integration {
     /// W3 Requests, Flows, Mock, Environments, Gateway, and Providers full-shell shortcut contracts.
     #[gpui_kit::test]
     fn shortcuts_w3_requests_and_modules_full_shell(cx: &mut TestAppContext) {
-        use spanbay_desktop::core::app::factory_service::{flow_new, mock_server_new};
         use spanbay_desktop::core::app::{
             SaveEnvironmentInput, environment_save_impl, flow_save_impl, mock_server_save_impl,
         };
+        use spanbay_desktop::core::app::{flow_new, mock_server_new};
         use spanbay_desktop::core::mock::routes::mock_server_add_route;
         use spanbay_desktop::core::model::HttpMethod;
         use spanbay_desktop::core::model::factories::{environment_new, flow_step_new};
@@ -11977,7 +12484,8 @@ mod gpui_integration {
             apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
         });
 
-        // 1. SettingsView › Request Defaults: invalid numeric value (> 64 MiB) flashes error and reverts input.
+        // 1. SettingsView › Request Defaults: an invalid numeric value (> 64 MiB) keeps the draft
+        // with an inline error; leaving the page reverts it to the stored value.
         let (set_view, set_vis) = cx.add_window_view(|window, cx| {
             SettingsView::new(
                 SettingsSection::Requests,
@@ -11992,7 +12500,9 @@ mod gpui_integration {
                 v.inputs
                     .resp_body_cap_mib
                     .update(cx, |i, cx| i.set_value("999", window, cx));
+                let input = v.inputs.resp_body_cap_mib.entity_id();
                 v.commit_mib(
+                    input,
                     "999",
                     1,
                     64,
@@ -12001,8 +12511,24 @@ mod gpui_integration {
                     cx,
                 );
                 assert!(v.last_save_error);
-                assert!(v.pending_sync_inputs);
+                assert!(v.inputs.field_errors.contains_key(&input));
             });
+            window.refresh();
+        });
+        set_vis.run_until_parked();
+        set_vis.update(|window, cx| {
+            assert_eq!(
+                set_view
+                    .read(cx)
+                    .inputs
+                    .resp_body_cap_mib
+                    .read(cx)
+                    .value()
+                    .as_str(),
+                "999",
+                "an invalid draft stays in the field next to its error"
+            );
+            set_view.update(cx, |v, cx| v.revert_invalid_fields(cx));
             window.refresh();
         });
         set_vis.run_until_parked();
@@ -12016,7 +12542,7 @@ mod gpui_integration {
                     .value()
                     .as_str(),
                 "64",
-                "invalid out-of-range input must revert to persisted value on refresh"
+                "leaving the page reverts the invalid draft to the persisted value"
             );
         });
 

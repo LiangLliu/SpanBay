@@ -13,10 +13,10 @@ use spanbay_desktop::state::{FlowGraphLayout, FlowViewMode};
 use super::state::{FlowModal, FlowsView};
 use crate::app::actions::label_with_shortcut;
 use crate::ui::{
-    Anchor, Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_danger,
-    btn_ghost, btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs,
-    kv_line, menu_option, meta_pill, modal_dialog, palette, popover, process_zoom_stepper,
-    segmented_toggle, select_pill, status_indicator, to_hsla, v_col,
+    Anchor, Disableable as _, ScrollableElement as _, StatusShape, Tone, UiIcon, badge, btn_ghost,
+    btn_icon, btn_primary, btn_secondary, choice_chip, empty_inline, h_row, icon_xs, kv_line,
+    menu_option, meta_pill, modal_dialog, palette, popover, process_zoom_stepper, segmented_toggle,
+    select_pill, status_indicator, to_hsla, v_col,
 };
 
 /// Compact history run switcher (`[‹] [#N · PASS ▾] [›]`) matching Agent's WorkflowMonitorModal.
@@ -451,8 +451,9 @@ pub fn render_flow_action_buttons(
     let fl = Tr(view.lang).flows();
     let save_lbl = Tr(view.lang).common().save();
     let save_tip = label_with_shortcut(save_lbl, "edit.save", cx);
+    // Run is the one primary (it saves first); Save and Stop stay secondary.
     let save_btn = if view.dirty {
-        btn_primary("flow-save-btn", save_lbl).icon(icon_xs(UiIcon::Check))
+        btn_secondary("flow-save-btn", save_lbl).icon(icon_xs(UiIcon::Check))
     } else {
         btn_secondary("flow-save-btn", Tr(view.lang).common().save_saved())
     };
@@ -473,7 +474,7 @@ pub fn render_flow_action_buttons(
                 .on_click(cx.listener(|this, _, _, cx| this.save_flow(cx))),
         )
         .child(if view.is_selected_flow_running() {
-            btn_danger("flow-run-btn", fl.flows_stop())
+            btn_secondary("flow-run-btn", fl.flows_stop())
                 .icon(icon_xs(UiIcon::Stop))
                 .tooltip(label_with_shortcut(fl.flows_stop(), "run.stop", cx))
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_run(cx)))
@@ -499,11 +500,7 @@ pub fn render_flow_action_buttons(
             btn_icon("flow-del-btn", UiIcon::Trash)
                 .tooltip(fl.head_delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.active_modal = Some(FlowModal::DeleteFlow {
-                        id: fid_del.clone(),
-                        name: fname_del.clone(),
-                    });
-                    cx.notify();
+                    this.request_delete_flow(fid_del.clone(), fname_del.clone(), cx);
                 })),
         )
 }

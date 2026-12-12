@@ -19,10 +19,12 @@ const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(5);
 ///
 /// A failure is retried only when the method is idempotent or the connection was never
 /// established; a cancelled run and a guard refusal (a policy decision, not a transport fault)
-/// are never retried.
+/// are never retried. No retry starts once its backoff would reach the request's total
+/// `deadline`, which spans every attempt.
 pub(super) async fn execute_with_retries<F, Fut>(
     request: &Request,
     options: &ExecutorOptions,
+    deadline: Option<tokio::time::Instant>,
     mut attempt: F,
 ) -> Result<ExecutionResult, ExecutionError>
 where
@@ -43,7 +45,10 @@ where
             }
             Err(error)
                 if attempt_count <= max_retries
-                    && is_retryable_execution_error(&error, idempotent) =>
+                    && is_retryable_execution_error(&error, idempotent)
+                    && deadline.is_none_or(|deadline| {
+                        tokio::time::Instant::now() + retry_backoff(attempt_count) < deadline
+                    }) =>
             {
                 await_or_cancel(options, sleep(retry_backoff(attempt_count))).await?;
             }

@@ -27,13 +27,13 @@ impl ProvidersView {
                 match res {
                     Ok(saved) => {
                         this.balance_refresh_min = saved.ai.providers.balance_refresh_min;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
-                                .prov_detail_side_bal_auto_saved()
-                                .into(),
-                        ));
+                                .prov_detail_side_bal_auto_saved(),
+                            cx,
+                        );
                     }
                     Err(err) => {
                         this.status_msg = Some((Tone::Danger, err.message().to_owned()));
@@ -61,13 +61,13 @@ impl ProvidersView {
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
-                                .prov_actions_provider_provider_updated()
-                                .into(),
-                        ));
+                                .prov_actions_provider_provider_updated(),
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -123,13 +123,13 @@ impl ProvidersView {
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
-                                .prov_actions_provider_marked_reviewed()
-                                .into(),
-                        ));
+                                .prov_actions_provider_marked_reviewed(),
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -197,12 +197,13 @@ impl ProvidersView {
                 match res {
                     Ok(k) => {
                         this.adding_key_open = false;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_provider_added_key(k.name),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -283,12 +284,13 @@ impl ProvidersView {
                 match res {
                     Ok(k) => {
                         this.editing_key_id = None;
-                        this.status_msg = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_actions_provider_updated_key(k.name),
-                        ));
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -336,13 +338,13 @@ impl ProvidersView {
                 llm_key_clear_cooldown_impl(state, &key_id);
             },
             move |this, (), cx| {
-                this.status_msg = Some((
-                    Tone::Success,
+                crate::ui::push_toast(
+                    spanbay_desktop::state::ToastKind::Success,
                     crate::ui::tr(cx)
                         .providers()
-                        .prov_actions_provider_cooldown_cleared()
-                        .into(),
-                ));
+                        .prov_actions_provider_cooldown_cleared(),
+                    cx,
+                );
                 this.reload_all(cx);
             },
         );
@@ -381,10 +383,7 @@ impl ProvidersView {
                 this.refreshing_balance = false;
                 match res {
                     Ok(_) => {
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).providers().prov_bal_refreshed().into(),
-                        ));
+                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, crate::ui::tr(cx).providers().prov_bal_refreshed(), cx);
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -409,13 +408,13 @@ impl ProvidersView {
                 }
             },
             move |this, (), cx| {
-                this.status_msg = Some((
-                    Tone::Success,
+                crate::ui::push_toast(
+                    spanbay_desktop::state::ToastKind::Success,
                     crate::ui::tr(cx)
                         .providers()
-                        .prov_actions_provider_provider_circuits_reset()
-                        .into(),
-                ));
+                        .prov_actions_provider_provider_circuits_reset(),
+                    cx,
+                );
                 this.reload_all(cx);
             },
         );

@@ -254,14 +254,16 @@ fn render_protocol_table(view: &GatewayView, cx: &mut Context<GatewayView>) -> g
                     .child(h_row().w(px(74.0)).flex_shrink_0().justify_end().child(
                         btn_secondary(("copy-gw-url", i), cm.copy()).on_click(cx.listener(
                             move |this, _, _, cx| {
-                                let _ = clipboard::set_text(&copy_url);
-                                this.status_msg = Some((
-                                    Tone::Success,
-                                    crate::ui::tr(cx)
-                                        .providers()
-                                        .prov_gateway_overview_url_copied()
-                                        .into(),
-                                ));
+                                this.status_msg = Some(match clipboard::set_text(&copy_url) {
+                                    Ok(()) => (
+                                        Tone::Success,
+                                        crate::ui::tr(cx)
+                                            .providers()
+                                            .prov_gateway_overview_url_copied()
+                                            .into(),
+                                    ),
+                                    Err(e) => (Tone::Danger, e.message().to_owned()),
+                                });
                                 cx.notify();
                             },
                         )),

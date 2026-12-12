@@ -66,7 +66,11 @@ impl RequestsView {
                         }
                         if same_ws {
                             let msg = tr(cx).requests().act_created_collection(&col.name);
-                            this.status_msg = Some((Tone::Success, msg));
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
+                                msg,
+                                cx,
+                            );
                             if !this.collections.iter().any(|c| c.id == col.id) {
                                 this.collections.push(col);
                                 this.sidebar_cache.borrow_mut().invalidate();
@@ -132,7 +136,11 @@ impl RequestsView {
                         }
                         if same_ws {
                             let msg = tr(cx).requests().act_created_folder(&f.name);
-                            this.status_msg = Some((Tone::Success, msg));
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
+                                msg,
+                                cx,
+                            );
                             if !this.folders.iter().any(|x| x.id == f.id) {
                                 this.folders.push(f);
                                 this.rebuild_tree_index();
@@ -193,7 +201,7 @@ impl RequestsView {
                 match res {
                     Ok(r) => {
                         let msg = tr(cx).requests().act_duplicated(&r.id);
-                        this.status_msg = Some((Tone::Success, msg));
+                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, msg, cx);
                         this.reload_workspace_no_window(ws_reload, cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -262,7 +270,7 @@ impl RequestsView {
                 match res {
                     Ok(_) => {
                         let msg = tr(cx).requests().act_undid_delete(&label);
-                        this.status_msg = Some((Tone::Success, msg));
+                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, msg, cx);
                         this.reload_workspace_no_window(ws_reload, cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -323,7 +331,11 @@ impl RequestsView {
                         if res.is_ok() {
                             this.active_modal = None;
                             let msg = tr(cx).requests().act_renamed(&trimmed);
-                            this.status_msg = Some((Tone::Success, msg));
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
+                                msg,
+                                cx,
+                            );
                             this.reload_workspace_no_window(ws_reload, cx);
                         }
                         cx.notify();
@@ -352,7 +364,11 @@ impl RequestsView {
                         if res.is_ok() {
                             this.active_modal = None;
                             let msg = tr(cx).requests().act_renamed(&trimmed);
-                            this.status_msg = Some((Tone::Success, msg));
+                            crate::ui::push_toast(
+                                spanbay_desktop::state::ToastKind::Success,
+                                msg,
+                                cx,
+                            );
                             this.reload_workspace_no_window(ws_reload, cx);
                         }
                         cx.notify();
@@ -380,7 +396,11 @@ impl RequestsView {
                                 this.upsert_sidebar_request(&saved);
                                 this.active_modal = None;
                                 let msg = tr(cx).requests().act_renamed(&trimmed);
-                                this.status_msg = Some((Tone::Success, msg));
+                                crate::ui::push_toast(
+                                    spanbay_desktop::state::ToastKind::Success,
+                                    msg,
+                                    cx,
+                                );
                                 this.reload_workspace_no_window(ws_reload, cx);
                             }
                             Ok(None) => {}
@@ -423,8 +443,8 @@ impl RequestsView {
                             this.upsert_sidebar_request(request);
                         }
                         this.active_modal = None;
-                        let msg = tr(cx).requests().act_moved_request().into();
-                        this.status_msg = Some((Tone::Success, msg));
+                        let msg = tr(cx).requests().act_moved_request();
+                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, msg, cx);
                         this.reload_workspace_no_window(ws_reload, cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),

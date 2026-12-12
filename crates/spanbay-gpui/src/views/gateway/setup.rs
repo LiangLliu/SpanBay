@@ -193,9 +193,16 @@ impl GatewayView {
     }
 
     fn copy_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let _ = clipboard::set_text(text);
-        let msg = crate::ui::tr(cx).providers().prov_gateway_setup_copied();
-        self.status_msg = Some((Tone::Success, msg.into()));
+        self.status_msg = Some(match clipboard::set_text(text) {
+            Ok(()) => (
+                Tone::Success,
+                crate::ui::tr(cx)
+                    .providers()
+                    .prov_gateway_setup_copied()
+                    .into(),
+            ),
+            Err(e) => (Tone::Danger, e.message().to_owned()),
+        });
         cx.notify();
     }
 }

@@ -253,10 +253,10 @@ pub fn render_dock(
     let no_model_configured = !view.has_usable_model();
     let active_model_label = match view.session.as_ref().and_then(|s| s.target.as_ref()) {
         Some(t) => view.format_target_label(t),
-        None => match view.available_models.first().filter(|m| m.enabled) {
-            Some(m) => ch.composer_auto(m.display_label()),
-            None => ch.composer_no_model().into(),
-        },
+        None => view.auto_model_label(cx).map_or_else(
+            || ch.composer_no_model().into(),
+            |label| ch.composer_auto(label),
+        ),
     };
 
     let mut composer_card = v_col()
@@ -332,6 +332,7 @@ pub fn render_dock(
                             SharedString::from(format!("chat-att-rm-{}", att.id)),
                             UiIcon::Close,
                         )
+                        .tooltip(ch.composer_remove_attachment())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.pending_attachments.retain(|a| a.id != aid);
                             cx.notify();
@@ -358,6 +359,7 @@ pub fn render_dock(
                             SharedString::from(format!("chat-dc-rm-{ix}")),
                             UiIcon::Close,
                         )
+                        .tooltip(ch.composer_remove_comment())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if ix < this.diff_comments.len() {
                                 this.diff_comments.remove(ix);
@@ -582,11 +584,14 @@ fn render_editable_queue_bar(view: &ChatView, cx: &mut Context<ChatView>) -> imp
                     })),
                 )
                 .child(
-                    btn_ghost(SharedString::from(format!("chat-q-rm-{}", q.id)), "")
-                        .icon(icon_xs(UiIcon::Close))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.queue_remove(qid_rm.clone(), cx);
-                        })),
+                    btn_icon(
+                        SharedString::from(format!("chat-q-rm-{}", q.id)),
+                        UiIcon::Close,
+                    )
+                    .tooltip(ch.queue_remove())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.queue_remove(qid_rm.clone(), cx);
+                    })),
                 ),
         );
     }

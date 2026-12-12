@@ -145,6 +145,9 @@ impl AboutSettingsView {
                         });
                     }));
                     cx.notify();
+                } else if let Err(err) = res {
+                    let msg = crate::ui::tr(cx).common().copy_failed(err.message());
+                    crate::ui::push_toast(spanbay_desktop::state::ToastKind::Error, msg, cx);
                 }
             },
         ));

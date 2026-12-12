@@ -253,6 +253,7 @@ pub async fn agent_queue_steer_impl(
             context_meta,
             contexts: content.contexts,
             skills: content.skills,
+            board_mode: content.board_mode,
         }))
     })
     .await??;
@@ -271,7 +272,7 @@ pub async fn agent_queue_steer_impl(
                 parts: steer.parts,
                 skills: steer.skills,
                 contexts: steer.contexts,
-                board_mode: BoardMode::Auto,
+                board_mode: steer.board_mode,
             };
             requeue_front(state, session_id, content).await;
             queue_changed(state, session_id);

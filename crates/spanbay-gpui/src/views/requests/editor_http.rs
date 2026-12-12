@@ -1,7 +1,7 @@
 //! HTTP Request Editor tabs: tab bar, Params (Path + Query), and Headers (inherited + explicit).
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::request_model_service::{AuthPreviewLocation, AuthSource};
+use spanbay_desktop::core::app::{AuthPreviewLocation, AuthSource};
 use spanbay_desktop::core::model::{KeyValue, RawLanguage, RequestBody};
 
 use crate::ui::{

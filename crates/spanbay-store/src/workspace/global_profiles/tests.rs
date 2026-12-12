@@ -12,6 +12,38 @@ use crate::llm::store::{
 use crate::{workspace, write};
 
 #[test]
+fn a_secret_profile_variable_cannot_be_named_proxy_password() {
+    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let mut profile = GlobalProfile::new("prof_a", "A").unwrap();
+    profile.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".to_owned();
+    profile.variables = vec![EnvironmentVariable::masked("proxy_password", "other-1").unwrap()];
+    assert!(matches!(
+        write(&store, |tx| workspace::save_global_profile(tx, &profile)),
+        Err(StorageError::Validation(_))
+    ));
+}
+
+#[test]
+fn a_masked_profile_proxy_url_keeps_its_password_past_a_legacy_proxy_password_variable() {
+    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let mut profile = GlobalProfile::new("prof_a", "A").unwrap();
+    profile.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".to_owned();
+    profile.variables = vec![EnvironmentVariable::masked("TOKEN", "tok-1").unwrap()];
+    write(&store, |tx| workspace::save_global_profile(tx, &profile)).unwrap();
+    // Old data: the secret variable took the proxy password's name, and so its ref.
+    store
+        .execute_batch(
+            "UPDATE global_profile_variables SET key = 'proxy_password' WHERE profile_id = 'prof_a';",
+        )
+        .unwrap();
+
+    profile.proxy_url = format!("http://u:{}@proxy.test:8080", spanbay_base::proxy_url::MASK);
+    write(&store, |tx| workspace::save_global_profile(tx, &profile)).unwrap();
+    let loaded = workspace::list_global_profiles(&store).unwrap();
+    assert_eq!(loaded[0].proxy_url, "http://u:proxy-pass-1@proxy.test:8080");
+}
+
+#[test]
 fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
     let store = Db::open_in_memory().unwrap().conn().unwrap();
     let mut vault_plain = EnvironmentVariable::plain("ORG_ID", "acme").unwrap();

@@ -1335,3 +1335,21 @@ fn live_acc_clears_subagent_cost_limit_when_subagent_resumes() {
     });
     assert!(active.live_snapshot().cost_limit.is_none());
 }
+
+#[test]
+fn a_chats_second_dispatch_makes_the_first_pass_again_and_never_frees_a_newer_claim() {
+    let registry = RunRegistry::new();
+    let first = registry.try_begin_dispatch("c").unwrap();
+    assert!(registry.try_begin_dispatch("c").is_none());
+    assert!(registry.try_begin_dispatch("other").is_some());
+    // Asked for while held: the holder passes once more and keeps the claim.
+    assert!(first.again());
+    assert!(registry.try_begin_dispatch("c").is_none());
+    assert!(first.again());
+    assert!(!first.again());
+    let next = registry.try_begin_dispatch("c").unwrap();
+    drop(first);
+    assert!(registry.try_begin_dispatch("c").is_none());
+    drop(next);
+    assert!(registry.try_begin_dispatch("c").is_some());
+}

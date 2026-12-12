@@ -753,15 +753,16 @@ fn digest_cnonce() -> String {
     crypto::hex_lower(&crypto::sha256(seed.as_bytes())[..8])
 }
 
-/// Answers a Digest 401 challenge exactly once with an authenticated retry.
+/// Answers a Digest 401 challenge exactly once with an authenticated retry, within the same
+/// total `deadline` as the first send.
 pub(super) async fn retry_with_digest_auth(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
     method: Method,
-    url: Url,
     body_kind: BodyKind,
     result: ExecutionResult,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
     if result.status_code != 401 {
         return Ok(result);
@@ -784,6 +785,7 @@ pub(super) async fn retry_with_digest_auth(
         return Ok(result);
     };
 
+    let url = request_url(request, scopes)?;
     let username = resolve_value(username, scopes)?;
     let password = resolve_value(password_ref.as_deref().unwrap_or_default(), scopes)?;
     let authorization = digest_authorization(
@@ -811,5 +813,8 @@ pub(super) async fn retry_with_digest_auth(
     });
     let retry_url = request_url(&retry, scopes)?;
 
-    send_with_redirects(&retry, scopes, options, method, retry_url, body_kind).await
+    send_with_redirects(
+        &retry, scopes, options, method, retry_url, body_kind, deadline,
+    )
+    .await
 }

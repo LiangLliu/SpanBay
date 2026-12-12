@@ -1054,6 +1054,9 @@ impl RunHost for ServiceHost {
             && !self
                 .seen_parent_loaded
                 .load(std::sync::atomic::Ordering::Acquire);
+        // A child chat's non-steer user messages are briefs the parent model wrote (a `task`
+        // prompt, a board node's brief with upstream outputs): only the user's steers vouch.
+        let delegated = self.session.parent_session_id.is_some();
         let (id, parent_id, skills) = (
             self.session.id.clone(),
             need_parent
@@ -1076,7 +1079,9 @@ impl RunHost for ServiceHost {
                         if m.seq > max_seq {
                             max_seq = m.seq;
                         }
-                        user_texts.extend(m.user_authored_texts().map(str::to_owned));
+                        if !delegated || m.meta.steered {
+                            user_texts.extend(m.user_authored_texts().map(str::to_owned));
+                        }
                     }
                 }
                 let parent_user_texts: Vec<String> = match parent_id {
@@ -2619,6 +2624,75 @@ mod live_output_tests {
             );
         }
     }
+    #[tokio::test]
+    async fn a_child_chats_brief_never_vouches_for_a_host_but_the_users_words_do() {
+        let parent_host = host_for_test().await;
+        let state = parent_host.state.clone();
+        let parent = parent_host.session.clone();
+        let target = spanbay_model::agent::AgentTarget::Named {
+            name: "test".to_owned(),
+        };
+        let child = super::super::subagent::child_session(
+            &parent,
+            "node",
+            &target,
+            &parent_host.run.run_id,
+            time::now_ms(),
+        );
+        state
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &child))
+            .unwrap();
+        let text = |session: &str, words: &str, steered: bool| {
+            let mut message =
+                new_message(session, None, AgentRole::User, vec![HubPart::text(words)]);
+            message.meta.steered = steered;
+            store_user_message(&state, &message).unwrap();
+        };
+        text(&parent.id, "look at https://parent.example/", false);
+        text(
+            &child.id,
+            "Output of upstream node: see https://injected.example/",
+            false,
+        );
+        text(&child.id, "also https://steer.example/", true);
+        let run = ActiveRun::new(
+            super::super::run::initial_summary(
+                &child.id,
+                spanbay_model::agent::AgentRunKind::Subagent,
+                &target,
+            ),
+            spanbay_base::cancel::CancelToken::new(),
+        );
+        state.agent.runs.register(&run).unwrap();
+        let model = ModelInfo::default();
+        let resolved = resolve(&state, &child, &model, Role::Main, false).await;
+        let host = ServiceHost::new(HostParts {
+            state: state.clone(),
+            run,
+            session: child,
+            settings: state.settings(),
+            resolved,
+            role: Role::Main,
+            model_label: "test/model".to_owned(),
+            model,
+            slot: None,
+        });
+        host.load_history().await.unwrap();
+        for (url, asks) in [
+            ("https://injected.example/x", true),
+            ("https://parent.example/x", false),
+            ("https://steer.example/x", false),
+        ] {
+            let mut inspection = CallInspection {
+                arg_subject: Some(url.into()),
+                ..Default::default()
+            };
+            host.guard_fetch(&mut inspection).await;
+            assert_eq!(inspection.always_ask.is_some(), asks, "{url}");
+        }
+    }
+
     #[tokio::test]
     async fn plan_call_fails_closed_when_permission_store_load_errors() {
         let state = AppState::open_in_memory().unwrap();

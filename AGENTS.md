@@ -55,8 +55,8 @@ cargo test -p spanbay-core --test use_case_contract --locked           # 跨 cra
 四层边界由 Cargo 依赖图和 CI 里的 `cargo xtask check-arch` 强制：
 
 1. Layer 0（资产与契约）：`tokens/tokens.json`（4 套 OKLCH 色系）、`locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
-2. Layer 1（业务核心）：`crates/` 下 18 个 crate，对外经 `crates/spanbay-core` 门面（跨 crate 的 `pub use` 只许出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，D-391），`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。SpanBay 不读写任何第三方客户端的配置文件，接入只给可复制的配置片段（D-392）。
-3. Layer 2（UI 无关桌面宿主）：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`，不得依赖 `gpui*`、`tauri*`、`objc2*`），负责 Tokio 运行时、启停与单实例锁、流合帧、OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化和无头 ViewModel/Reducer。
+2. Layer 1（业务核心）：`crates/` 下 18 个 crate，对外经 `crates/spanbay-core` 门面，`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。按约定（D-391），跨 crate 的 `pub use` 只出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，不受 xtask 检查。SpanBay 不读写任何第三方客户端的配置文件，接入只给可复制的配置片段（D-392）。
+3. Layer 2（UI 无关桌面宿主）：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`），负责 Tokio 运行时、启停与单实例锁、流合帧、OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化和无头 ViewModel/Reducer。它不得直接依赖 `gpui*`、`tauri*`、`objc2*`，`rfd`/`arboard` 间接引入的 `objc2` 不算。
 4. Layer 3（GPUI 渲染壳）：`crates/spanbay-gpui`（`#![forbid(unsafe_code)]`，产出二进制 `spanbay`）。只有 `src/ui/`（以及 `src/app/` 启动代码）能引入 `gpui_kit::component::*`；`src/views/**` 只经 `crate::ui::*` 和 `crate::bridge::*` 读 `spanbay-desktop` 状态、派发意图，单文件非测试代码 ≤ 600 行。
 
 ### Rust 工作区 DAG
@@ -81,7 +81,7 @@ model → response, base     response → (leaf)
 - 连接一律经 `Db::conn()` 借出 `DbConn`：文件库用空闲上限 8、借出不限的连接池，内存库只有单连接，归还时回滚遗留事务。新连接统一在 `db::configure` 里设 5 秒 `busy_timeout`、WAL 与 `secure_delete = FAST`，附着 `vault`，设语句缓存 64 并注册 `pd_unicode_casefold`。
 - 存储采用从头建立的单一基线（`db/schema.rs`）：新建库在单一事务中建出完整 schema，把基线 DDL（含 `vault` 列定义）的指纹 `CURRENT_SCHEMA_VERSION` 写进 `user_version`。指纹相同的库直接打开，不执行迁移，也不保留历史增量迁移步骤。
 - `Tx` 只能由 `spanbay_store::write`（`db/tx.rs`）创建：自动提交的连接上 `BEGIN IMMEDIATE`，已在事务内时用 savepoint 嵌套。`read` 在一个快照里读，快照里调用 `write` 返回 `WriteInReadTransaction`。
-- 指纹不同的非空库不打开：启动时连同 `.secrets`、日志文件与 `attachments` 目录改名为 `<文件>.bak-<UTC 时间>` 移到一旁，新建空库并通知备份位置（`Db::open_or_set_aside`）。
+- 指纹不同的非空库不打开：启动时连同 `.secrets`、两者的 `-wal`/`-shm`/`-journal` 与 `attachments` 目录改名为 `<文件>.bak-<UTC 时间>` 移到一旁，新建空库并通知备份位置（`Db::open_or_set_aside`）。
 - `AppState`（`spanbay-app-state`）、`LlmRuntime` 与 `SqliteSecretStore` 共用同一个 `Db`，用例的入口是 `AppState::db()` 和 `db_blocking()`（文件库在阻塞线程池借自己的连接）。用例只取一次连接并向下传；连接与事务不跨 `.await`（`write`/`read` 闭包同步，`DbConn` 受 clippy `await-holding-invalid-types` 拦截）。内存库同线程二次借用返回 `NestedBorrow`。
 - 没有进程内的全局写锁，写者在 SQLite 里排队：`VACUUM` 期间其他写者最多等 5 秒，超时报 `DatabaseBusy`。环境、Globals、集合、目录、请求、服务商与密钥的保存带上读到的版本，被别处先改过就报 `Conflict`（`stale_write`），不静默覆盖。
 - 门面是 `spanbay_core::store`；`StorageError` 是存储层唯一的错误类型，LLM 路径上的数据库错误消息带 `sqlite storage error:` 前缀。
@@ -95,11 +95,12 @@ model → response, base     response → (leaf)
 
 ### 由 `xtask` 强制的仓库规则
 
-- `cargo xtask check-arch`：验证 4 层 crate 依赖隔离；拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、`tokio::spawn` 或 `.db()`；视图文件非测试代码 ≤ 600 行。
-- `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，并拒绝虚假的加密或系统钥匙串说法。
+- `cargo xtask check-arch`：验证 4 层 crate 的直接依赖隔离，识别 `package = …` 改名。
+- `cargo xtask check-arch` 另拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、任何 `tokio` 路径、`.db()` 或 `.db_blocking()`；视图文件非测试代码 ≤ 600 行。
+- `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，拒绝虚假的加密或系统钥匙串说法，并拦截视图里硬编码的中文与英文文案。
 - `cargo xtask check-tokens`：`tokens/tokens.json` 中 4 套色系（8 变体）在 OKLCH 色域内、所有配对 WCAG 对比度 ≥ 4.5，且与原型 `tokens.css` 一致。
-- PRD 运行限制表：`docs/product/PRD.md` 的 `#### Run limits (normative)` 标题、英文行键、值单元格和表后锚点句不能移动或改写，`cargo xtask docs` 解析这张表并对照 `crates/spanbay-agent/src/agent/limits.rs` 的常量。改限制数字要同时改 PRD、`limits.rs` 常量、`AiAgentSettings::default()` 和测试。
-- 文档章节号：源码注释只引用 `docs/{design,development,architecture,product,decisions}.md` 的章节号与 `docs/decisions.md` 里的 `D-nnn`、`FE-R*`（§12）。重排章节时保留编号。
+- PRD 运行限制表：标题、英文行键、值单元格和表后锚点句不能移动或改写，维护规则见 `docs/product/PRD.md` §6。
+- 文档章节号：源码注释只引用 `docs/{design,development,architecture,product,decisions}.md` 的章节号与 `docs/decisions.md` 里的 `D-nnn` 与 §12 收录的旧编号。重排章节时保留编号。
 
 ### 平台与运行时
 

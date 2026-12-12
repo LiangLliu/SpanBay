@@ -195,10 +195,11 @@ impl OAuthTarget {
         let lifetime =
             Duration::from_secs(grant.expires_in.unwrap_or(300).saturating_sub(30).max(1));
         if let Ok(mut cache) = token_cache().lock() {
-            cache.insert(
-                cache_key,
-                (grant.access_token.clone(), Instant::now() + lifetime),
-            );
+            let now = Instant::now();
+            // Expired tokens leave memory here: nothing else reads them again, and every changed
+            // secret starts a new entry.
+            cache.retain(|_, (_, expires_at)| *expires_at > now);
+            cache.insert(cache_key, (grant.access_token.clone(), now + lifetime));
         }
         Ok(grant.access_token)
     }

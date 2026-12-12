@@ -118,8 +118,8 @@ impl BenchView {
                 match res {
                     Ok(summary) => {
                         this.run_id = Some(summary.run_id.clone());
-                        this.flash = Some((
-                            Tone::Success,
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
                                 .prov_bench_done_passed_failed_rate_limited(
@@ -127,7 +127,8 @@ impl BenchView {
                                     summary.failed,
                                     summary.rate_limited,
                                 ),
-                        ));
+                            cx,
+                        );
                         this.last_summary = Some(summary);
                         parent.update(cx, |p, cx| p.reload_all(cx));
                     }

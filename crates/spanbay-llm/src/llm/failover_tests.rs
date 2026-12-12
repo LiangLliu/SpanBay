@@ -1,6 +1,6 @@
 //! Tests of the failover rules: verdict fixtures, `Retry-After`, the attempt plan and timeouts.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -292,27 +292,6 @@ fn attempt_errors_map_to_observations() {
             spanbay_base::error::AppError::validation("x")
         ))
         .is_none()
-    );
-}
-
-#[test]
-fn retry_after_header_parses_seconds_and_dates() {
-    let now = UNIX_EPOCH + Duration::from_secs(784_111_777);
-    assert_eq!(parse_retry_after("2", now), Some(2000));
-    assert_eq!(parse_retry_after(" 0 ", now), Some(0));
-    assert_eq!(parse_retry_after("1.5", now), Some(1500));
-    assert_eq!(parse_retry_after("-3", now), None);
-    assert_eq!(parse_retry_after("soon", now), None);
-    assert_eq!(parse_retry_after("", now), None);
-    assert_eq!(parse_retry_after("inf", now), None);
-    // 784111777 is Sun, 06 Nov 1994 08:49:37 GMT.
-    assert_eq!(
-        parse_retry_after("Sun, 06 Nov 1994 08:49:40 GMT", now),
-        Some(3000)
-    );
-    assert_eq!(
-        parse_retry_after("Sun, 06 Nov 1994 08:00:00 GMT", now),
-        Some(0)
     );
 }
 

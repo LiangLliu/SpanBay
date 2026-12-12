@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as
 use gpui_kit::{App, Div, ElementId, ParentElement as _, SharedString, Styled as _, div, px};
 
 use super::primitives::{card, h_row, v_col};
-use super::theme::{is_compact, palette, to_hsla};
+use super::theme::{is_compact, palette, to_hsla, ui_px};
 
 /// Crisp selectable option chip (replaces ad-hoc `"● label"` / `"✓ label"` ghost buttons).
 ///
@@ -75,7 +75,7 @@ pub fn table_header(columns: &[(&str, Option<f32>)], cx: &App) -> Div {
         .border_color(to_hsla(p.line.composite_over(p.surface)));
     for &(label, width_opt) in columns {
         let mut cell = div()
-            .text_size(px(11.0))
+            .text_size(ui_px(11.0))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(to_hsla(p.muted))
             .truncate()
@@ -171,7 +171,7 @@ pub fn kpi_card(
     if let Some(sub) = subtitle {
         inner = inner.child(
             div()
-                .text_size(px(11.0))
+                .text_size(ui_px(11.0))
                 .text_color(to_hsla(p.muted))
                 .truncate()
                 .child(sub),

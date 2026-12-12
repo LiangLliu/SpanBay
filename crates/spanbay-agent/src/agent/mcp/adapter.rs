@@ -222,7 +222,10 @@ impl AgentTool for McpToolAdapter {
         })
     }
 
-    #[allow(clippy::expect_used)] // the run always supplies the runtime: the None arm cannot happen and a tool error would hide the bug
+    #[expect(
+        clippy::expect_used,
+        reason = "the run always supplies the runtime: the None arm cannot happen and a tool error would hide the bug"
+    )]
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
             let connection = match ctx
