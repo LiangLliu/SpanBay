@@ -1855,6 +1855,52 @@ mod gpui_integration {
         rt.shutdown_blocking();
     }
 
+    /// Without any usable model the composer does not send: the draft stays, no chat is created
+    /// and the localized hint shows where the composer reports status.
+    #[gpui_kit::test]
+    fn chat_without_a_usable_model_keeps_the_draft_and_shows_the_hint(cx: &mut TestAppContext) {
+        use crate::views::chat::ChatView;
+
+        cx.background_executor.allow_parking();
+        let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
+        let settings = settings_get_impl(rt.state());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(CoreBridge::new(Arc::clone(&rt)));
+            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+        });
+        let (view, visual) = cx.add_window_view(ChatView::new);
+        visual.run_until_parked();
+
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                assert!(v.available_models.is_empty());
+                v.composer
+                    .update(cx, |c, cx| c.set_value("hello", window, cx));
+                v.send_message(window, cx);
+            });
+            window.refresh();
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            let hint = crate::ui::tr(cx).chat().composer_no_model_hint();
+            let v = view.read(cx);
+            assert_eq!(v.composer.read(cx).value().as_ref(), "hello");
+            assert!(v.thread.session_id.is_empty() && !v.is_submitting());
+            assert_eq!(
+                v.status_msg.as_ref().map(|(_, msg)| msg.as_str()),
+                Some(hint)
+            );
+        });
+        assert!(
+            spanbay_desktop::core::app::agent_session_list_impl(rt.state(), None, None, None)
+                .expect("list chats")
+                .sessions
+                .is_empty()
+        );
+        rt.shutdown_blocking();
+    }
+
     /// B2 chat surfaces: structured approval card, cancelled run marker (no error banner), todo
     /// panel with a failed task, search hits, and Esc on the focused approval card denying it.
     #[gpui_kit::test]
@@ -7709,11 +7755,21 @@ mod gpui_integration {
                 .expect("valid chip")
         };
 
-        // 1. Submit on Session A (will fail because no provider/model is configured), immediately
-        //    switch to Session B before async dispatch completes.
+        // 1. Submit on Session A (the composer sees a model the store does not have, so the core
+        //    refuses the start), immediately switch to Session B before async dispatch completes.
         visual.update(|window, cx| {
             let content = make_chip_content("check timeout");
             view.update(cx, |v, cx| {
+                v.available_models = vec![crate::views::chat::ModelOption {
+                    provider_id: "ghost".into(),
+                    provider_name: "Ghost".into(),
+                    model_id: "ghost-1".into(),
+                    enabled: true,
+                    context_tokens: None,
+                    reasoning: false,
+                    tools: true,
+                    vision: false,
+                }];
                 v.composer
                     .update(cx, |c, cx| c.set_value(content, window, cx));
                 v.send_message(window, cx);

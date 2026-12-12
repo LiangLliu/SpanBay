@@ -23,6 +23,7 @@
     slashBtn: $("#chat-skills-btn"),
     chips: $("#chat-composer-chips"),
     editBanner: $("#chat-edit-banner"),
+    noModelHint: $("#chat-no-model-hint"),
     permBtn: $("#chat-perm-chip"),
     ctxSlot: $("#cs-ctx-slot"),
     modelBtn: $("#chat-model-label"),
@@ -670,6 +671,7 @@
         ["cannot", "上下文窗口 (can_compact = false)"],
         ["modes", "模型 + 推理强度 + 联网合一菜单"],
         ["search", "侧栏全文搜索命中"],
+        ["nomodel", "无可用模型：发送禁用 + 提示去服务商添加或启用"],
       ],
       sidebar: (v) => (v === "search" ? CS.searchSidebar("retry-after", false) : null),
       query: (v) => (v === "search" ? "retry-after" : ""),
@@ -922,6 +924,8 @@
   };
 
   // ── Render Composer Chips & Send Controls ─────────────────────────────────
+  // No usable model: send is disabled and the hint points to Providers (GPUI `chat-no-model-hint`).
+  const noModel = () => current?.id === "composer" && variant === "nomodel";
   function renderComposerExtras(s, v) {
     if (editingQueueIdx !== null && queueItems[editingQueueIdx]) {
       el.editBanner.hidden = false;
@@ -961,8 +965,12 @@
         <button class="btn btn-sm" data-cs="steer-send" title="立即引导当前轮 (${steerKey})">引导 ${steerKey}</button>
         <button class="btn btn-sm btn-danger" data-cs="stop-run" title="停止当前运行 (${stopKey})">■ ${t("run.stop")}</button>`;
     } else {
-      el.sendSlot.innerHTML = `<button class="send-circle" data-action="send-chat" title="发送 (↵)">↑</button>`;
+      el.sendSlot.innerHTML = noModel()
+        ? `<button class="send-circle" data-action="send-chat" disabled title="${t("composer.no_model_hint")}">↑</button>`
+        : `<button class="send-circle" data-action="send-chat" title="发送 (↵)">↑</button>`;
     }
+    el.noModelHint.hidden = !noModel();
+    el.noModelHint.textContent = noModel() ? t("composer.no_model_hint") : "";
     const ctxOpen = s.ctxOpen?.(v);
     const modelOpen = s.modelOpen?.(v);
     el.ctxSlot.innerHTML = `
@@ -1673,6 +1681,11 @@
         return;
       }
       const txt = el.composer.value.trim();
+      if (noModel()) {
+        e.preventDefault();
+        ov()?.toast(t("composer.no_model_hint"), { tone: "warn" });
+        return;
+      }
       if (txt || composerChips.length || el.composer.querySelector(".ct-chip")) {
         e.preventDefault();
         const isEn = CS.lang === "en";

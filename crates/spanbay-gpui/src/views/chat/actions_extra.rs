@@ -12,6 +12,7 @@ use spanbay_desktop::core::app::{
     agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
     agent_session_restore_impl, environment_list_impl, workspace_list_impl,
 };
+use spanbay_desktop::core::error::{AppError, ErrorCode};
 use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::agent::{
     AgentAttachment, AgentQuestionAnswer, AgentSessionFilter, AgentSessionInput, AgentSessionPatch,
@@ -534,5 +535,30 @@ impl ChatView {
                 }
             },
         );
+    }
+
+    /// Whether any enabled model can answer a chat; until one is, the composer does not send.
+    pub(super) fn has_usable_model(&self) -> bool {
+        self.available_models.iter().any(|m| m.enabled)
+    }
+
+    /// Refuses a send while no model is usable, with the hint where the composer shows status.
+    pub(super) fn refuse_without_model(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.has_usable_model() {
+            return false;
+        }
+        let hint = crate::ui::tr(cx).chat().composer_no_model_hint();
+        self.status_msg = Some((Tone::Warning, hint.to_owned()));
+        cx.notify();
+        true
+    }
+}
+
+/// The text of a refused turn start: the localized model hint for `NoModel`, else the core's.
+pub(super) fn start_error_text(err: &AppError, cx: &gpui_kit::App) -> String {
+    if err.code() == Some(ErrorCode::NoModel) {
+        crate::ui::tr(cx).chat().composer_no_model_hint().to_owned()
+    } else {
+        err.message().to_owned()
     }
 }

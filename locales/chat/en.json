@@ -138,6 +138,7 @@
   "chat.composer.attach_files": "Attach files",
   "chat.composer.auto": "Auto · {display_label}",
   "chat.composer.no_model": "No model",
+  "chat.composer.no_model_hint": "No model can answer this chat. Choose another model, or add or enable one under Providers.",
   "chat.composer.perm.ask": "Ask every time",
   "chat.composer.perm.full": "Full access",
   "chat.composer.plan": "Plan",

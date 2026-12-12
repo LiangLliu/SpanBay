@@ -193,6 +193,48 @@ pub(super) fn no_model() -> AppError {
         .coded(spanbay_base::error::ErrorCode::NoModel, None)
 }
 
+/// Refuses a turn no model can answer now: the chat has no model, or its model (a named one with
+/// the main fallback chain) plans to nothing routable — a deleted or disabled provider or model,
+/// or a provider without an enabled key. Only `NoTarget` passes: the router raises it solely
+/// when a routable provider's enabled keys all have an open circuit (they recover on their own).
+/// Blocking (a snapshot rebuild after a configuration write borrows its own connection): call it
+/// on the blocking pool while no connection is borrowed.
+pub(super) fn ensure_model_usable(
+    state: &AppState,
+    target: Option<&spanbay_model::agent::AgentTarget>,
+) -> Result<(), AppError> {
+    use spanbay_llm::llm::key_book::KeyBook;
+    use spanbay_llm::llm::router::{PlanError, RequestNeeds};
+    use spanbay_model::agent::AgentTarget;
+    let target = target.ok_or_else(no_model)?;
+    let snapshot = state.llm().snapshot_blocking()?;
+    let (needs, health, keys) = (RequestNeeds::default(), &state.llm().health, KeyBook::new());
+    let planned = match target {
+        AgentTarget::Named { name } => snapshot.plan_with_fallbacks(
+            name,
+            &state.settings().ai.agent.fallbacks.main,
+            &needs,
+            health,
+            &keys,
+        ),
+        AgentTarget::Pinned {
+            provider_id,
+            key_id,
+            model,
+        } => snapshot
+            .plan_pinned_explained(provider_id, key_id.as_deref(), model, &needs, health, &keys)
+            .map_err(|failure| failure.error),
+    };
+    match planned {
+        Ok(_) | Err(PlanError::NoTarget { .. }) => Ok(()),
+        Err(error) => Err(AppError::validation(format!(
+            "Choose another model for this chat: {}",
+            error.answer().message
+        ))
+        .coded(spanbay_base::error::ErrorCode::NoModel, None)),
+    }
+}
+
 /// The model of the newest chat that has one.
 fn newest_target(state: &AppState) -> Result<Option<spanbay_model::agent::AgentTarget>, AppError> {
     let page =
@@ -250,8 +292,8 @@ pub fn agent_session_create_impl(
         Some(target) => Some(target),
         None => newest_target(state)?,
     };
-    if target.is_none() && input.require_model == Some(true) {
-        return Err(no_model());
+    if input.require_model == Some(true) {
+        ensure_model_usable(state, target.as_ref())?;
     }
     let now = time::now_ms();
     let session = AgentSession {

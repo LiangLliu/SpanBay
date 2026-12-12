@@ -22,7 +22,7 @@ use spanbay_desktop::state::{ChatThreadState, RunError, provisional_run_summary}
 use crate::bridge::runtime;
 use crate::ui::Tone;
 
-use super::actions_extra::resolve_active_binding;
+use super::actions_extra::{resolve_active_binding, start_error_text};
 use super::composer_triggers_tokens::ComposerSubmitBackup;
 use super::types::LastApprovalNotice;
 use super::{ChatView, ModelOption, ProviderChatMeta};
@@ -76,10 +76,7 @@ pub(super) fn resolve_fallback_target(state: &AppState) -> Option<AgentTarget> {
         return Some(target);
     }
     let (opts, _) = load_model_options(state);
-    opts.iter()
-        .find(|m| m.enabled)
-        .or_else(|| opts.first())
-        .map(ModelOption::target)
+    opts.iter().find(|m| m.enabled).map(ModelOption::target)
 }
 
 impl ChatView {
@@ -100,6 +97,10 @@ impl ChatView {
         // Route to steer BEFORE consuming diff_comments so open plan/question gates receive them.
         if !self.thread.open_gates.is_empty() {
             self.steer_active_run(window, cx);
+            return;
+        }
+        // Queueing behind a running turn stays allowed: the core pauses the queue without a model.
+        if !(self.is_submitting() || self.is_run_active()) && self.refuse_without_model(cx) {
             return;
         }
         let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
@@ -164,6 +165,7 @@ impl ChatView {
                         state,
                         AgentSessionInput {
                             target,
+                            require_model: Some(true),
                             spanbay_workspace_id,
                             spanbay_environment_id,
                             ..AgentSessionInput::default()
@@ -218,7 +220,7 @@ impl ChatView {
                             this.tick_task = None;
                             this.pending_user_text = None;
                             this.restore_composer_backup(backup);
-                            let msg = err.message().to_owned();
+                            let msg = start_error_text(&err, cx);
                             this.thread.last_error = Some(RunError {
                                 message: msg.clone(),
                                 failure: None,
@@ -431,7 +433,7 @@ impl ChatView {
                         this.tick_task = None;
                         this.pending_user_text = None;
                         this.restore_composer_backup(backup);
-                        let msg = err.message().to_owned();
+                        let msg = start_error_text(&err, cx);
                         this.thread.last_error = Some(RunError {
                             message: msg.clone(),
                             failure: None,

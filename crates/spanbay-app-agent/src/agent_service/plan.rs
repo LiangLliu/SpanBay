@@ -22,7 +22,7 @@ use spanbay_store::agent;
 use super::board_scheduler::replace_and_start;
 use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
-use super::sessions::{agent_session_update_impl, load_session};
+use super::sessions::{agent_session_update_impl, ensure_model_usable, load_session};
 
 /// The first message of the run after Approve plan when the caller sent no text.
 pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
@@ -61,7 +61,12 @@ pub async fn agent_plan_approve_impl(
     mode: Option<ToolApproval>,
 ) -> Result<AgentRunStarted, AppError> {
     let id = session_id.to_owned();
-    let session = blocking(state, move |state| load_session(state, &id)).await??;
+    // Refused before the waiting plan run is answered and ended.
+    let session = blocking(state, move |state| {
+        let session = load_session(state, &id)?;
+        ensure_model_usable(state, session.target.as_ref()).map(|()| session)
+    })
+    .await??;
     if !state.agent.plan_active(session_id) {
         return Err(AppError::conflict("this chat is not in Plan mode"));
     }

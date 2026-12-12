@@ -463,6 +463,8 @@
   display: inline-grid; place-items: center; flex: none;
 }
 .send-circle:hover { background: var(--accent-hover); }
+.send-circle:disabled { opacity: .45; cursor: not-allowed; background: var(--accent); }
+.cs-no-model-hint { font-size: 11.5px; color: var(--warn); }
 
 /* ── Module 7: Providers & Unified Gateway Hero ──────────────────────────── */
 .gw-hero {

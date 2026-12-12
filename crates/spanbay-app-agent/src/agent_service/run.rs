@@ -45,8 +45,8 @@ use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, st
 use super::model_info::resolve_model;
 use super::resolve::{Resolved, resolve};
 use super::sessions::{
-    DEFAULT_TITLE, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl, ensure_ready,
-    load_session, validate_user_parts,
+    DEFAULT_TITLE, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
+    ensure_model_usable, ensure_ready, load_session, validate_user_parts,
 };
 use super::tools::Role;
 
@@ -219,6 +219,7 @@ pub(super) fn background_exit_line(
 /// written.
 fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppError> {
     let mut session = load_session(state, session_id)?;
+    ensure_model_usable(state, session.target.as_ref())?;
     let target = session
         .target
         .clone()
@@ -362,11 +363,10 @@ pub async fn agent_run_start_impl(
     let (parts, context_meta) = {
         let (state, text, id) = (state.clone(), text, session_id.clone());
         blocking(&state.clone(), move |_| {
-            let session = if contexts.is_empty() {
-                None
-            } else {
-                Some(load_session(&state, &id)?)
-            };
+            // Refused before the binding and attachments are touched.
+            let session = load_session(&state, &id)?;
+            ensure_model_usable(&state, session.target.as_ref())?;
+            let session = (!contexts.is_empty()).then_some(session);
             let workspace_dir = session.as_ref().and_then(|s| s.workspace_dir.as_deref());
             let bound_workspace_id = session
                 .as_ref()
@@ -512,6 +512,8 @@ pub async fn agent_message_edit_impl(
 ) -> Result<AgentRunStarted, AppError> {
     let (id, message, owner) = (session_id.to_owned(), message_id.to_owned(), state.clone());
     let user = blocking(state, move |state| {
+        // Refused before anything is undone or truncated.
+        ensure_model_usable(state, load_session(state, &id)?.target.as_ref())?;
         let parts = user_parts(state, &text, &attachment_ids)?;
         if undo_first {
             // A message that cannot be edited must not cost the user their file changes.
@@ -547,6 +549,7 @@ pub async fn agent_message_retry_impl(
 ) -> Result<AgentRunStarted, AppError> {
     let (id, message, owner) = (session_id.to_owned(), message_id.to_owned(), state.clone());
     let user = blocking(state, move |state| {
+        ensure_model_usable(state, load_session(state, &id)?.target.as_ref())?;
         if undo_first {
             undo_before_truncation(state, &id, &message)?;
         }

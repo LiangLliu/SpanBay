@@ -779,6 +779,97 @@ async fn retry_edit_and_manual_compaction_update_history() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_model_is_gone_refuses_every_turn_and_stores_nothing() {
+    let world = world(|_, _| text_answer("never"));
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    let pinned = agent_session_create_impl(
+        &world.state,
+        AgentSessionInput {
+            target: Some(AgentTarget::Pinned {
+                provider_id: "fake".into(),
+                key_id: None,
+                model: "fake-model-1".into(),
+            }),
+            ..AgentSessionInput::default()
+        },
+    )
+    .unwrap();
+    spanbay_app_llm::llm_provider_delete_impl(&world.state, "fake").unwrap();
+    let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
+
+    for one in [&session, &pinned] {
+        let refused = agent_run_start_impl(&world.state, input(one, "hello")).await;
+        assert_eq!(refused.unwrap_err().code(), no_model);
+        let queued = agent_queue_add_impl(
+            &world.state,
+            &one.id,
+            vec![HubPart::text("queued")],
+            Vec::new(),
+            &[],
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        // The queued message stays queued (paused) instead of starting a turn.
+        assert_eq!(queued.len(), 1);
+        assert!(messages_of(&world, one).is_empty());
+    }
+    let new_chat = agent_session_create_impl(
+        &world.state,
+        AgentSessionInput {
+            require_model: Some(true),
+            ..AgentSessionInput::default()
+        },
+    );
+    assert_eq!(new_chat.unwrap_err().code(), no_model);
+    assert!(world.upstream.requests().is_empty());
+    assert!(
+        agent::list_agent_runs(&world.state.db().conn().unwrap(), None, false, 50)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_zero_providers_a_named_default_target_cannot_start_a_turn() {
+    // File-backed: the LLM runtime (routing snapshot) refuses in-memory stores.
+    let dir = TempDir::new("zero-providers");
+    let state = super::attachments::disk_state(&dir);
+    settings_update_impl(
+        &state,
+        SettingsSection::Ai,
+        &json!({"agent": {"default_target": {"kind": "named", "name": ALIAS}}}),
+    )
+    .unwrap();
+    let chat = agent_session_create_impl(&state, AgentSessionInput::default()).unwrap();
+    assert_eq!(
+        chat.target,
+        Some(AgentTarget::Named {
+            name: ALIAS.to_owned()
+        })
+    );
+    let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
+
+    let refused = agent_run_start_impl(&state, input(&chat, "hello")).await;
+    assert_eq!(refused.unwrap_err().code(), no_model);
+    let new_chat = agent_session_create_impl(
+        &state,
+        AgentSessionInput {
+            require_model: Some(true),
+            ..AgentSessionInput::default()
+        },
+    );
+    assert_eq!(new_chat.unwrap_err().code(), no_model);
+    let stored = agent_session_get_impl(&state, &chat.id, AgentPageRequest::default()).unwrap();
+    assert!(stored.messages.is_empty());
+    assert!(
+        agent::list_agent_runs(&state.db().conn().unwrap(), None, false, 50)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
     fn assert_send<T: Send>(_: &T) {}
     let state = state();

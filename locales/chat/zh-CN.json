@@ -138,6 +138,7 @@
   "chat.composer.attach_files": "添加附件文件",
   "chat.composer.auto": "自动 · {display_label}",
   "chat.composer.no_model": "未配置模型",
+  "chat.composer.no_model_hint": "没有能回答此对话的模型。请换一个模型，或到「服务商」中添加或启用模型。",
   "chat.composer.perm.ask": "每次询问",
   "chat.composer.perm.full": "完全权限",
   "chat.composer.plan": "计划模式",

@@ -149,6 +149,7 @@ window.PD = window.PD || {};
       "composer.ph": "输入消息或编码任务… (↵ 发送 · @ 引用文件 · / 技能)",
       "composer.ph_run": "输入补充指令… (↵ 加入待发队列 · ⌘↵ 立即插队引导当前轮)",
       "composer.slash_btn": "/ 技能",
+      "composer.no_model_hint": "没有能回答此对话的模型。请换一个模型，或到「服务商」中添加或启用模型。",
       "head.nodir": "Billing · 未绑定目录 ▾",
     },
     en: {
@@ -278,6 +279,7 @@ window.PD = window.PD || {};
       "composer.ph": "Ask or describe a coding task… (↵ send · @ mention · / skills)",
       "composer.ph_run": "Type follow-up… (↵ queue for next turn · ⌘↵ steer current run immediately)",
       "composer.slash_btn": "/ Skills",
+      "composer.no_model_hint": "No model can answer this chat. Choose another model, or add or enable one under Providers.",
       "head.nodir": "Billing · No folder bound ▾",
     },
   };

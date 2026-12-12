@@ -10,8 +10,8 @@ use spanbay_desktop::core::agent::attachments::attachment_parts;
 use spanbay_desktop::core::app::agent_queue_update_impl;
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger, btn_ghost, btn_icon,
-    btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
+    Disableable as _, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
+    btn_ghost, btn_icon, btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
 };
 
 use super::ChatView;
@@ -250,14 +250,14 @@ pub fn render_dock(
         .as_ref()
         .map(|s| s.permission_mode)
         .unwrap_or_default();
-    let (active_model_label, no_model_configured) =
-        match view.session.as_ref().and_then(|s| s.target.as_ref()) {
-            Some(t) => (view.format_target_label(t), false),
-            None => match view.available_models.first() {
-                Some(m) => (ch.composer_auto(m.display_label()), false),
-                None => (ch.composer_no_model().into(), true),
-            },
-        };
+    let no_model_configured = !view.has_usable_model();
+    let active_model_label = match view.session.as_ref().and_then(|s| s.target.as_ref()) {
+        Some(t) => view.format_target_label(t),
+        None => match view.available_models.first().filter(|m| m.enabled) {
+            Some(m) => ch.composer_auto(m.display_label()),
+            None => ch.composer_no_model().into(),
+        },
+    };
 
     let mut composer_card = v_col()
         .w_full()
@@ -370,6 +370,16 @@ pub fn render_dock(
         composer_card = composer_card.child(chips);
     }
 
+    if no_model_configured {
+        composer_card = composer_card.child(
+            div()
+                .id("chat-no-model-hint")
+                .text_xs()
+                .text_color(to_hsla(p.warn))
+                .child(ch.composer_no_model_hint()),
+        );
+    }
+
     composer_card = composer_card
         .child(render_composer_textarea_with_triggers(view, cx))
         .child(
@@ -451,9 +461,14 @@ pub fn render_dock(
                                 .into_any_element()
                         } else {
                             round_icon_btn("chat-send", UiIcon::ArrowUp, Tone::Accent)
-                                .tooltip(ch.composer_send_enter(
-                                    crate::app::actions::format_live_key("enter", cx),
-                                ))
+                                .disabled(no_model_configured)
+                                .tooltip(if no_model_configured {
+                                    ch.composer_no_model_hint().to_owned()
+                                } else {
+                                    ch.composer_send_enter(crate::app::actions::format_live_key(
+                                        "enter", cx,
+                                    ))
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.send_message(window, cx);
                                 }))
