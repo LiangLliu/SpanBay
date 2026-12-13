@@ -4,14 +4,16 @@
 use std::collections::BTreeSet;
 
 use spanbay_agent::agent::runner::ModelInfo;
+use spanbay_agent::agent::tools::board::BOARD_FORCED_RULE;
 use spanbay_llm::llm::hub::text_of;
 use spanbay_model::Workspace;
-use spanbay_model::agent::AgentEvent;
+use spanbay_model::agent::board::BoardMode;
+use spanbay_model::agent::{AgentEvent, NodeFunction};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
 use super::super::agent_run_start_impl;
-use super::super::resolve::resolve;
+use super::super::resolve::{fingerprint, resolve};
 use super::super::tools::Role;
 use super::run::{chat, events, input, wait_terminal, watch, world};
 use super::upstream::{call_answer, has_tool_result, offers, text_answer};
@@ -77,6 +79,18 @@ async fn binding_a_workspace_brings_the_scoped_tools_and_its_name_into_the_next_
     assert!(!after.system.contains("Workspace: none"));
     // The step boundary notices the change and rebuilds the tool table.
     assert_ne!(before.fingerprint, after.fingerprint);
+    // Renaming the workspace changes the environment block, so the step boundary notices it too.
+    state
+        .db()
+        .write(|tx| {
+            workspace::rename_workspace(
+                tx,
+                &spanbay_model::WorkspaceId::new("ws_bound").unwrap(),
+                "Billing v2",
+            )
+        })
+        .unwrap();
+    assert_ne!(fingerprint(&state, &chat, false), after.fingerprint);
     // A deleted workspace reads as unbound again.
     state
         .db()
@@ -86,6 +100,30 @@ async fn binding_a_workspace_brings_the_scoped_tools_and_its_name_into_the_next_
         .unwrap();
     let gone = resolve(&state, &chat, &ModelInfo::default(), Role::Main, false).await;
     assert!(tool_names(&gone).is_disjoint(&scoped()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_and_board_texts_come_before_the_environment_which_stays_last() {
+    let state = state();
+    let chat = session(&state, "node");
+    let node = resolve(
+        &state,
+        &chat,
+        &ModelInfo::default(),
+        Role::Node(NodeFunction::Researcher),
+        false,
+    )
+    .await;
+    let researcher = NodeFunction::Researcher.template().prompt.unwrap();
+    let at = node.system.find(researcher).unwrap();
+    assert!(at < node.system.find("<environment>").unwrap());
+    assert!(node.system.ends_with("</environment>"), "{}", node.system);
+
+    state.agent.set_board_mode(&chat.id, BoardMode::Build);
+    let main = resolve(&state, &chat, &ModelInfo::default(), Role::Main, false).await;
+    let forced = main.system.find(BOARD_FORCED_RULE).unwrap();
+    assert!(forced < main.system.find("<environment>").unwrap());
+    assert!(main.system.ends_with("</environment>"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

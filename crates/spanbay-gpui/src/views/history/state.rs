@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{EnvironmentDto, UndoToken};
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistoryFilter, Request};
@@ -85,9 +86,11 @@ pub enum HistoryModal {
 #[derive(Debug, Clone)]
 pub enum HistoryHandoff {
     OpenInRequests(Box<Request>),
+    /// "Ask agent": open a chat with `prompt` and `context` as a context chip.
     AskAgent {
         title: String,
-        context_markdown: String,
+        prompt: &'static str,
+        context: ContextRef,
     },
 }
 

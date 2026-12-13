@@ -55,7 +55,13 @@ pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
     })
 }
 
-/// Decodes a client's request body; system and developer messages join into the system prompt.
+/// Decodes a client's request body; all `system` and `developer` messages join into
+/// [`HubRequest::system`].
+///
+/// Intentional cross-protocol loss: [`HubRole`] has no `System` or `Developer` variant, so
+/// mid-conversation `system` and `developer` messages are hoisted into the top-level prompt and
+/// lose their turn position (preserving system privilege instead of demoting them to `user`).
+/// Same-protocol gateway passthrough skips `decode_request` and keeps them in place.
 pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, AppError> {
     if !body.is_object() {
         return Err(AppError::validation("request body must be a JSON object"));

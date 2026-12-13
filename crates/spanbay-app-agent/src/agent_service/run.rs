@@ -270,6 +270,8 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
                 }
                 let mut message =
                     new_message(session_id, Some(&run.run_id), AgentRole::User, parts);
+                message.meta.skill_snapshots =
+                    super::skill_delivery::snapshot_for_session(state, &session, &skills);
                 message.meta.skills = skills;
                 message.meta.contexts = contexts;
                 store_user_message(state, &message)?

@@ -1,10 +1,25 @@
-//! Skill switches: the skills the user turned on or off (skills not listed are enabled).
+//! Skill switches (the skills the user turned on or off; skills not listed are enabled) and the
+//! skill text snapshots messages reference.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
 use crate::{StorageError, Tx};
+
+/// The hash of every skill text snapshot a stored message names (`meta.skill_snapshots`),
+/// including the messages of deleted chats not yet purged: the snapshots that must stay on disk.
+pub fn referenced_skill_snapshots(
+    connection: &Connection,
+) -> Result<HashSet<String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT DISTINCT json_extract(s.value, '$.sha256')
+         FROM agent_messages m, json_each(m.meta_json, '$.skill_snapshots') s
+         WHERE json_type(s.value, '$.sha256') = 'text'",
+    )?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    rows.collect::<Result<_, _>>().map_err(Into::into)
+}
 
 /// Skill names the user switched on or off (skills not listed are enabled).
 pub fn list_agent_skill_flags(

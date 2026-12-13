@@ -98,7 +98,10 @@ pub use sessions::{
     restore_session, save_agent_session, save_session_todos, set_session_plan_mode,
     soft_delete_session,
 };
-pub use skills::{delete_agent_skill_flag, list_agent_skill_flags, set_agent_skill_enabled};
+pub use skills::{
+    delete_agent_skill_flag, list_agent_skill_flags, referenced_skill_snapshots,
+    set_agent_skill_enabled,
+};
 pub use trust::{
     folder_trust_get, folder_trust_list, folder_trust_revoke, folder_trust_set, is_folder_trusted,
 };

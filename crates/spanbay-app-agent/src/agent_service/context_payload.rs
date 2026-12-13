@@ -38,7 +38,7 @@ use spanbay_agent::agent::tools::fs::{
     relative_display,
 };
 use spanbay_agent::agent::tools::fs_safe;
-use spanbay_agent::agent::untrusted::{envelope_tags, sanitize_untrusted};
+use spanbay_agent::agent::untrusted::{envelope_tags, escape_closing_tag, sanitize_untrusted};
 use spanbay_app_state::AppState;
 use spanbay_attachments::count_lines;
 use spanbay_base::error::AppError;
@@ -1157,7 +1157,7 @@ fn tagged(kind: &str, id: Option<&str>, label: &str, text: &str) -> String {
     let kind = sanitize_attr(kind);
     let label = sanitize_attr(label);
     let id = id.map_or_else(String::new, |id| format!(" id=\"{}\"", sanitize_attr(id)));
-    let text = text.replace("</context>", "<\\/context>");
+    let text = escape_closing_tag(text, "context");
     format!("<context kind=\"{kind}\"{id} label=\"{label}\">\n{text}</context>")
 }
 

@@ -2,6 +2,7 @@
 //! `ContainerSettingsTabState`, `OpenTab`) and modal specs for `RequestsView`.
 
 use gpui_kit::SharedString;
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::EffectiveAuth;
 use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::llm::ai_run::AiResultDto;
@@ -409,9 +410,11 @@ pub enum RequestsHandoff {
     OpenImportExport {
         export_collection_id: Option<String>,
     },
+    /// "Ask agent": open a chat with `prompt` and `context` as a context chip.
     AskAgent {
         title: String,
-        context_markdown: String,
+        prompt: &'static str,
+        context: ContextRef,
     },
 }
 

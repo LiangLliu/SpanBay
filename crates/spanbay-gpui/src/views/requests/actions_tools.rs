@@ -19,6 +19,7 @@ use super::RequestsView;
 use super::model::{ActiveModal, RequestsHandoff};
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{Tone, tr};
+use crate::views::chat::facts_context;
 
 impl RequestsView {
     pub fn pick_binary_body_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -303,25 +304,30 @@ impl RequestsView {
         let Some(tab) = self.active_req() else {
             return;
         };
-        let r = crate::ui::tr(cx).requests();
-        let mut ctx = r.act_ask_agent_http_intro(tab.draft.method.as_str(), &tab.draft.url);
+        let method = tab.draft.method.as_str();
+        let mut facts = vec![("request", format!("{method} {}", tab.draft.url))];
+        let mut exchange = None;
+        let mut outcome = String::new();
         if let Some(resp) = &tab.last_http {
-            let preview: String = resp.body_text.chars().take(1800).collect();
-            ctx.push_str(&r.act_ask_agent_http_resp(
-                resp.status_code,
-                &resp.status_text,
-                resp.elapsed_ms,
-                resp.body_size_bytes,
-                &resp.url,
-                &preview,
-            ));
+            outcome = resp.status_code.to_string();
+            facts.push(("status", format!("{outcome} {}", resp.status_text)));
+            facts.push(("final_url", resp.url.clone()));
+            let size = format!("{} ms, {} bytes", resp.elapsed_ms, resp.body_size_bytes);
+            facts.push(("timing", size));
+            // The core cuts the body to the "Ask agent" budget.
+            exchange = Some(resp.body_text.clone());
         } else if let Some(fail) = &tab.failure {
-            ctx.push_str(&r.act_ask_agent_fail(&fail.kind_label, &fail.message));
+            outcome.clone_from(&fail.kind_label);
+            facts.push(("failure", format!("{}: {}", fail.kind_label, fail.message)));
         }
+        let title = format!("Response: {method} {} {outcome}", tab.draft.name)
+            .trim_end()
+            .to_owned();
         self.emit_handoff(
             RequestsHandoff::AskAgent {
-                title: tab.draft.name.clone(),
-                context_markdown: ctx,
+                context: facts_context(&title, &facts, exchange),
+                title,
+                prompt: tr(cx).requests().act_ask_agent_http_intro(),
             },
             cx,
         );
@@ -331,25 +337,28 @@ impl RequestsView {
         let Some(tab) = self.active_req() else {
             return;
         };
-        let r = crate::ui::tr(cx).requests();
-        let mut ctx = r.act_ask_agent_ai_intro(&tab.draft.name);
+        let mut facts = vec![("request", tab.draft.name.clone())];
+        let mut exchange = None;
+        let mut title = format!("AI response: {}", tab.draft.name);
         if let Some(ai) = &tab.last_ai {
-            let reply: String = ai.reply.chars().take(1600).collect();
-            ctx.push_str(
-                &r.act_ask_agent_ai_detail(
-                    &ai.model,
-                    ai.status.label(),
-                    ai.http_status
-                        .map_or_else(|| "—".to_owned(), |code| code.to_string()),
-                    ai.total_ms,
-                    &reply,
-                ),
-            );
+            title = format!("AI response: {} {}", ai.model, ai.status.label());
+            facts.push(("model", ai.model.clone()));
+            facts.push(("status", ai.status.label().to_owned()));
+            let http = ai
+                .http_status
+                .map_or_else(|| "—".to_owned(), |c| c.to_string());
+            facts.push(("http_status", http));
+            facts.push(("elapsed", format!("{} ms", ai.total_ms)));
+            if let Some(message) = &ai.message {
+                facts.push(("message", message.clone()));
+            }
+            exchange = Some(ai.reply.clone());
         }
         self.emit_handoff(
             RequestsHandoff::AskAgent {
-                title: tab.draft.name.clone(),
-                context_markdown: ctx,
+                context: facts_context(&title, &facts, exchange),
+                title,
+                prompt: tr(cx).requests().act_ask_agent_ai_intro(),
             },
             cx,
         );

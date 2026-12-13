@@ -315,6 +315,7 @@ impl ChatView {
         self.review_undo_precheck = false;
         self.review_comment_target = None;
         self.diff_comments.clear();
+        self.handoff_context = None;
         self.editing_queue_id = None;
         self.triggers.editing_queue_preserved_contexts.clear();
         self.triggers.editing_queue_preserved_parts.clear();

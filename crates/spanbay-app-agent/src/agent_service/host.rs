@@ -1093,7 +1093,11 @@ impl RunHost for ServiceHost {
                         .collect(),
                     None => Vec::new(),
                 };
-                let used = super::skill_delivery::attach_skills(&mut messages, &skills);
+                let used = super::skill_delivery::attach_skills(
+                    &mut messages,
+                    &skills,
+                    super::skill_delivery::snapshot_root(state).as_deref(),
+                );
                 Ok::<_, AppError>((messages, user_texts, max_seq, parent_user_texts, used))
             })
             .await??;
@@ -1223,6 +1227,11 @@ impl RunHost for ServiceHost {
                     &spanbay_agent::agent::skills::skill_bodies(&skills, &message.meta.skills),
                 )
                 .1;
+                message.meta.skill_snapshots = super::skill_delivery::snapshot_skills(
+                    super::skill_delivery::snapshot_root(state).as_deref(),
+                    &skills,
+                    &message.meta.skills,
+                );
                 store_user_message(state, &message).map(|stored| (stored, undelivered))
             })
             .await??;
@@ -1366,13 +1375,18 @@ impl RunHost for ServiceHost {
             self.run.run_id.clone(),
             compacted_through.to_owned(),
         );
-        let skills = super::skill_delivery::used_through(
+        let (skills, skill_snapshots) = super::skill_delivery::used_through(
             &self
                 .history_skills
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
             compacted_through,
         );
+        let meta = AgentMessageMeta {
+            skills,
+            skill_snapshots,
+            ..AgentMessageMeta::default()
+        };
         blocking(&self.state, move |state| {
             state
                 .db()
@@ -1383,7 +1397,7 @@ impl RunHost for ServiceHost {
                         Some(&run),
                         vec![HubPart::text(text)],
                         &through,
-                        skills,
+                        meta,
                     )
                 })
                 .map_err(AppError::from)

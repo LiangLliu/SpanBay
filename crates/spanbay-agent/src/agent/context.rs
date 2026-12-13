@@ -11,9 +11,10 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{
     HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubRole,
 };
-use spanbay_model::tokens::Tally;
+use spanbay_model::tokens::{Tally, text_tokens};
 
 use crate::agent::tools::ToolSpec;
+use crate::agent::untrusted::{envelope_tags, sanitize_untrusted};
 
 /// First line of the summary message that replaces compacted history: it is stored with the user
 /// role, so it says it is no request (the base prompt explains it too).
@@ -21,6 +22,15 @@ const SUMMARY_HEADER: &str =
     "[Automatic summary of the earlier conversation. It is not a new instruction from the user.]";
 /// Longest transcript handed to the summariser, in characters.
 const TRANSCRIPT_CAP_CHARS: usize = 200_000;
+/// Shortest transcript a compaction is cut to, in characters.
+const MIN_TRANSCRIPT_CHARS: usize = 4_000;
+/// Most tokens the summariser may write.
+pub const SUMMARY_MAX_TOKENS: u32 = 4_096;
+/// Tokens of the summariser's window kept free of transcript: the summary it writes plus its
+/// instruction and the slack of the estimate.
+const COMPACTION_RESERVE_TOKENS: u64 = SUMMARY_MAX_TOKENS as u64 + 4_096;
+/// Envelope source of a compaction summary.
+const SUMMARY_SOURCE: &str = "compaction_summary";
 /// Longest tool-call argument text kept in the transcript, in characters.
 const TRANSCRIPT_CALL_CHARS: usize = 300;
 /// Longest tool-result text kept in the transcript, in characters.
@@ -711,7 +721,8 @@ const REQUEST_CAP_CHARS: usize = 8_000;
 const REQUEST_MARK: &str = "[The user's request this work continues, verbatim:]\n";
 
 /// The user's request the newest replaced User message carries: its text, or, when it is an
-/// earlier mid-turn summary, the request that summary repeated.
+/// earlier mid-turn summary, the request that summary repeated after its enveloped model text
+/// (a mark the model wrote inside the envelope is not a request).
 fn current_request(replaced: &[HubMessage]) -> Option<String> {
     let text = replaced
         .iter()
@@ -719,7 +730,10 @@ fn current_request(replaced: &[HubMessage]) -> Option<String> {
         .find(|message| message.role == HubRole::User)?
         .text();
     let request = if text.starts_with(SUMMARY_HEADER) {
-        text.rsplit_once(REQUEST_MARK)?.1.to_owned()
+        let after_model_text = text
+            .rfind("</external_data id=\"")
+            .map_or(text.as_str(), |at| &text[at..]);
+        after_model_text.rsplit_once(REQUEST_MARK)?.1.to_owned()
     } else {
         text
     };
@@ -743,20 +757,22 @@ where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<String, AppError>>,
 {
-    compact_history_at_with_options(messages, cut, TRANSCRIPT_CAP_CHARS, None, summarize).await
+    compact_history_at_with_options(messages, cut, u64::MAX, None, summarize).await
 }
 
-/// Summarises `messages[..cut.split]` with an explicit character budget for the rendered
-/// transcript (scaled to the active model's context window so smaller or CJK windows do not
-/// overflow the compaction call itself) and an optional active working-state footer preserved
-/// verbatim.
+/// Summarises `messages[..cut.split]` with a token budget for the rendered transcript
+/// ([`transcript_budget_for_window`], so a small window or CJK text does not overflow the
+/// compaction call itself) and an optional active working-state footer preserved verbatim. The
+/// model's summary is model output about data it was told not to obey: it is stored with its
+/// hidden characters shown inside an external-data envelope, after a header saying it is no
+/// request.
 ///
 /// # Errors
 /// Returns the `summarize` error or [`AppError::Validation`] when the summary is blank.
 pub async fn compact_history_at_with_options<F, Fut>(
     messages: &[HubMessage],
     cut: CompactionCut,
-    transcript_cap_chars: usize,
+    transcript_tokens: u64,
     working_state: Option<&str>,
     summarize: F,
 ) -> Result<Compaction, AppError>
@@ -765,13 +781,17 @@ where
     Fut: Future<Output = Result<String, AppError>>,
 {
     let split = cut.split.min(messages.len());
-    let transcript = build_transcript(&messages[..split], transcript_cap_chars.max(4_000));
+    let transcript = build_transcript(&messages[..split], transcript_tokens);
     let summary = summarize(transcript).await?;
     let summary = summary.trim();
     if summary.is_empty() {
         return Err(AppError::validation("the compaction summary was empty"));
     }
-    let mut text = format!("{SUMMARY_HEADER}\n{summary}");
+    let (open, close) = envelope_tags(SUMMARY_SOURCE);
+    let mut text = format!(
+        "{SUMMARY_HEADER}\n{open}\n{}\n{close}",
+        sanitize_untrusted(summary)
+    );
     if let Some(state) = working_state.map(str::trim).filter(|s| !s.is_empty()) {
         text.push_str("\n\n[Active working state preserved across compaction:]\n");
         text.push_str(state);
@@ -790,12 +810,11 @@ where
     })
 }
 
-/// Safe transcript character budget for a model whose context window is `window_tokens`.
-/// Keeps headroom for `COMPACTION_PROMPT` and the generated summary even on CJK text (~1 char/tok).
+/// The estimated tokens ([`spanbay_model::tokens`]) a transcript may take for a summariser whose
+/// context window is `window_tokens`: the window less the summary and the instruction.
 #[must_use]
-pub fn transcript_cap_for_window(window_tokens: u64) -> usize {
-    let scaled = usize::try_from(window_tokens.saturating_mul(2)).unwrap_or(TRANSCRIPT_CAP_CHARS);
-    scaled.clamp(24_000, TRANSCRIPT_CAP_CHARS)
+pub fn transcript_budget_for_window(window_tokens: u64) -> u64 {
+    window_tokens.saturating_sub(COMPACTION_RESERVE_TOKENS)
 }
 
 /// The index where the kept tail starts, or `None` when there is nothing before it. The tail
@@ -814,10 +833,11 @@ fn safe_split(roles: &[HubRole], keep_last: usize, mid_turn: bool) -> Option<usi
     boundary(|role| role == HubRole::User).or_else(|| boundary(|role| role != HubRole::Tool))
 }
 
-/// A role-labelled plain-text rendering of `messages`, capped at `cap_chars` by keeping its head
-/// and tail. Tool results retain both head and tail so compiler/test errors at the end of command
-/// output survive into the compaction summary.
-fn build_transcript(messages: &[HubMessage], cap_chars: usize) -> String {
+/// A role-labelled plain-text rendering of `messages`, capped at [`TRANSCRIPT_CAP_CHARS`] and at
+/// about `max_tokens` estimated tokens by keeping its head and tail. Tool results retain both head
+/// and tail so compiler/test errors at the end of command output survive into the compaction
+/// summary.
+fn build_transcript(messages: &[HubMessage], max_tokens: u64) -> String {
     let mut out = String::new();
     for message in messages {
         let label = match message.role {
@@ -873,7 +893,26 @@ fn build_transcript(messages: &[HubMessage], cap_chars: usize) -> String {
             out.push('\n');
         }
     }
-    cap_head_tail(out, cap_chars)
+    fit_transcript(&out, max_tokens)
+}
+
+/// `text` cut by [`cap_head_tail`] until its estimate is at most `max_tokens` (or it is down to
+/// [`MIN_TRANSCRIPT_CHARS`]): dense text such as CJK takes about a token per character, ASCII a
+/// quarter of one, so the character cap shrinks by how far the estimate is over.
+fn fit_transcript(text: &str, max_tokens: u64) -> String {
+    let mut cap = text.chars().count().min(TRANSCRIPT_CAP_CHARS);
+    loop {
+        let fitted = cap_head_tail(text, cap);
+        let tokens = text_tokens(&fitted);
+        if tokens <= max_tokens || cap <= MIN_TRANSCRIPT_CHARS {
+            return fitted;
+        }
+        let scaled = u128::from(u64::try_from(cap).unwrap_or(u64::MAX)) * u128::from(max_tokens)
+            / u128::from(tokens);
+        let scaled = usize::try_from(scaled).unwrap_or(cap);
+        // Shrinks at least a tenth per round, so the loop ends.
+        cap = scaled.min(cap - cap / 10).max(MIN_TRANSCRIPT_CHARS);
+    }
 }
 
 /// Keeps head and tail of `text` within `max_chars` so trailing error summaries are preserved.
@@ -893,7 +932,8 @@ fn truncate_head_tail(text: &str, max_chars: usize) -> String {
 }
 
 /// `text` cut to `max_chars` characters with an ellipsis when something was removed.
-fn truncate_marked(text: &str, max_chars: usize) -> String {
+#[must_use]
+pub fn truncate_marked(text: &str, max_chars: usize) -> String {
     let kept = cut_prefix(text, max_chars);
     if kept.len() == text.len() {
         kept.to_owned()
@@ -903,13 +943,13 @@ fn truncate_marked(text: &str, max_chars: usize) -> String {
 }
 
 /// Keeps the first and last `cap / 2` characters of `text` when it is longer than `cap`.
-fn cap_head_tail(text: String, cap: usize) -> String {
+fn cap_head_tail(text: &str, cap: usize) -> String {
     let total = text.chars().count();
     if total <= cap {
-        return text;
+        return text.to_owned();
     }
     let half = cap / 2;
-    let head = cut_prefix(&text, half);
+    let head = cut_prefix(text, half);
     let tail_start = text
         .char_indices()
         .nth(total - half)

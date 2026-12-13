@@ -635,5 +635,7 @@
   "chat.viewer.fit": "Fit",
   "chat.viewer.open_system": "Open in system app",
   "chat.welcome.how_can_spanbay_help": "How can SpanBay help?",
-  "chat.welcome.native_selectable_streaming_markdown_with": "Native selectable streaming Markdown with tool traces, inline diffs, and risk-gated approvals."
+  "chat.welcome.native_selectable_streaming_markdown_with": "Native selectable streaming Markdown with tool traces, inline diffs, and risk-gated approvals.",
+  "chat.composer.remove_context": "Remove context",
+  "chat.composer.handoff_context_tip": "Sent as context, not as your text: redacted, hidden characters revealed, marked as external data"
 }

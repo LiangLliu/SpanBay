@@ -635,5 +635,7 @@
   "chat.viewer.fit": "适应窗口",
   "chat.viewer.open_system": "用系统应用打开",
   "chat.welcome.how_can_spanbay_help": "有什么可以帮你？",
-  "chat.welcome.native_selectable_streaming_markdown_with": "原生流式 Markdown 划选复制，支持工具调用追踪、内联代码 Diff 预览与风险门控审批。"
+  "chat.welcome.native_selectable_streaming_markdown_with": "原生流式 Markdown 划选复制，支持工具调用追踪、内联代码 Diff 预览与风险门控审批。",
+  "chat.composer.remove_context": "移除上下文",
+  "chat.composer.handoff_context_tip": "作为上下文发送，不算你输入的文字：已脱敏、隐藏字符显形并标记为外部数据"
 }

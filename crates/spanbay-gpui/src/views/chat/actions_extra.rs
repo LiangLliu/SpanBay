@@ -348,6 +348,7 @@ impl ChatView {
             draft: draft_backup,
             attachments: atts,
             diff_comments: diff_comments_backup,
+            handoff: None,
         };
         self.close_trigger_popup(false, cx);
         self.plan_revising = false;

@@ -55,6 +55,30 @@ pub fn envelope_tags(source: &str) -> (String, String) {
     )
 }
 
+/// `text` with every closing tag of `tag` (`</tag`, in any ASCII case) written as `<\/tag`, so
+/// text placed inside a `<tag>` block cannot end it early. Borrows when there is none.
+#[must_use]
+pub fn escape_closing_tag<'a>(text: &'a str, tag: &str) -> Cow<'a, str> {
+    let mut out: Option<String> = None;
+    let mut copied = 0;
+    for (at, _) in text.match_indices("</") {
+        let name = text.get(at + 2..at + 2 + tag.len());
+        if name.is_some_and(|name| name.eq_ignore_ascii_case(tag)) {
+            let out = out.get_or_insert_with(|| String::with_capacity(text.len() + 8));
+            out.push_str(&text[copied..at]);
+            out.push_str("<\\/");
+            copied = at + 2;
+        }
+    }
+    match out {
+        None => Cow::Borrowed(text),
+        Some(mut out) => {
+            out.push_str(&text[copied..]);
+            Cow::Owned(out)
+        }
+    }
+}
+
 /// Parses an opening `<external_data source="..." id="<8-hex>">` tag line and returns its id.
 fn parse_opening_envelope_tag(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("<external_data source=\"")?;
@@ -160,6 +184,19 @@ pub fn strip_coded_error_prefix(text: &str) -> (Option<&str>, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_tags_are_escaped_in_any_case() {
+        assert!(matches!(
+            escape_closing_tag("plain <skill> text", "skill"),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            escape_closing_tag("a</skill>b</SKILL >c</Skill", "skill"),
+            "a<\\/skill>b<\\/SKILL >c<\\/Skill"
+        );
+        assert_eq!(escape_closing_tag("é</ski", "skill"), "é</ski");
+    }
 
     #[test]
     fn hidden_characters_are_removed_or_made_visible() {

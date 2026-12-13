@@ -8,7 +8,7 @@
 //! run. The run host carries the calls out: replacing an existing board and every change wait on
 //! the user's answer to a `Question` gate first. `submit_plan` takes the same `stages`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -20,7 +20,9 @@ use spanbay_model::agent::board::{
     BoardStageDraft, BoardStageStatus, BoardTask, BoardTaskDraft, validate_board_stages,
 };
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
-use spanbay_model::agent::{AgentModelRole, NodeFunction, QuestionOption, TaskNodeKind};
+use spanbay_model::agent::{
+    AgentModelRole, NODE_FUNCTIONS, NodeFunction, QuestionOption, TaskNodeKind,
+};
 
 use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
 use crate::agent::limits::{BOARD_NODES, BOARD_STAGES};
@@ -43,15 +45,33 @@ const MAX_WRITES: usize = 32;
 /// Longest declared path, in bytes.
 const MAX_PATH_BYTES: usize = 512;
 
+/// The wire names of the functions a node may have (those with a node prompt), in display order.
+fn node_function_names() -> Vec<&'static str> {
+    NODE_FUNCTIONS
+        .iter()
+        .filter(|template| template.prompt.is_some())
+        .map(|template| template.function.as_str())
+        .collect()
+}
+
 /// The rule the main agent's prompt carries while it may build a board.
-pub const BOARD_RULE: &str = "\
-Run board: when a task needs at least two stages, or at least three dependent steps, or work that \
-can run in parallel, build a board with board_create instead of a todo list: serial stages, \
-each with nodes (function researcher, implementer, reviewer, tester or docs) that depend only on \
-nodes of their own stage. Nodes run as separate sub-agents and receive their upstream outputs; \
-list in `writes` the files each node changes so nodes that share files run one at a time. A \
-simple task gets no board. While a board runs, a new request that changes it goes through \
-board_propose_change; only a brand-new task replaces the board with board_create.";
+pub static BOARD_RULE: LazyLock<String> = LazyLock::new(|| {
+    let names = node_function_names();
+    let functions = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => names.join(""),
+    };
+    format!(
+        "Run board: when a task needs at least two stages, or at least three dependent steps, or \
+         work that can run in parallel, build a board with board_create instead of a todo list: \
+         serial stages, each with nodes (function {functions}) that depend only on nodes of \
+         their own stage. Nodes run as separate sub-agents and receive their upstream outputs; \
+         list in `writes` the files each node changes so nodes that share files run one at a \
+         time. A simple task gets no board. While a board runs, a new request that changes it \
+         goes through board_propose_change; only a brand-new task replaces the board with \
+         board_create."
+    )
+});
 
 /// The extra rule when the user asked for a board this turn.
 pub const BOARD_FORCED_RULE: &str =
@@ -392,7 +412,7 @@ pub fn stages_schema() -> Value {
                             "key": {"type": "string", "description": "Unique short id; dependencies name it."},
                             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS},
                             "brief": {"type": "string", "maxLength": MAX_BRIEF_CHARS, "description": "Everything the node's sub-agent needs; it sees nothing of this chat."},
-                            "function": {"type": "string", "enum": ["researcher", "implementer", "reviewer", "tester", "docs"]},
+                            "function": {"type": "string", "enum": node_function_names()},
                             "model_role": {"type": "string", "enum": ["fast", "deep", "vision", "task", "image", "pdf", "small"]},
                             "kind": {"type": "string", "enum": ["explore", "implement", "verify", "gate"]},
                             "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Keys of nodes of the same stage that must finish first."},

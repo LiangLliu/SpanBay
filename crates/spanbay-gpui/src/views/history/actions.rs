@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{Context, WeakEntity, Window};
 
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
     HISTORY_EXPORT_FILE_NAME, HistoryExportScope, environment_list_impl,
     history_clear_filtered_impl, history_export_save_to_path_impl, history_get_impl,
@@ -530,35 +531,14 @@ impl HistoryView {
     }
 
     pub fn ask_agent(&mut self, entry: &ExecutionHistoryEntry, cx: &mut Context<Self>) {
-        let method = entry.method.as_str();
-        let status = if entry.status_code > 0 {
-            format!("{} {}", entry.status_code, entry.status_text)
-        } else {
-            entry
-                .error_kind
-                .clone()
-                .unwrap_or_else(|| "Transport Error".to_owned())
-        };
-        let preview: String = entry.response_body_preview.chars().take(1800).collect();
-        let h = Tr(self.lang).history();
-        let error_line = entry
-            .error_message
-            .as_deref()
-            .map(|m| h.ask_agent_error_line(m))
-            .unwrap_or_default();
-        let md = h.ask_agent_prompt(
-            method,
-            &entry.request_url,
-            &status,
-            entry.elapsed_ms,
-            entry.body_size_bytes,
-            format!("{:?}", entry.source),
-            error_line,
-            &preview,
-        );
+        // The core reads the stored entry itself and redacts, sanitizes and fences it.
         self.pending_handoff.set(Some(HistoryHandoff::AskAgent {
-            title: format!("{method} {}", entry.request_name),
-            context_markdown: md,
+            title: format!("{} {}", entry.method.as_str(), entry.request_name),
+            prompt: Tr(self.lang).history().ask_agent_prompt(),
+            context: ContextRef::History {
+                workspace_id: entry.workspace_id.as_str().to_owned(),
+                history_id: entry.id.as_str().to_owned(),
+            },
         }));
         cx.notify();
     }

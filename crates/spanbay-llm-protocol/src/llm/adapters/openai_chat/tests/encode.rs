@@ -463,3 +463,27 @@ fn history_may_call_a_tool_the_current_tool_table_no_longer_has() {
     assert_eq!(messages[2]["role"], "tool");
     assert_eq!(messages[2]["tool_call_id"], "t1");
 }
+
+#[test]
+fn developer_role_as_system_controls_system_message_role() {
+    let req = HubRequest {
+        system: Some("be brief".into()),
+        ..base()
+    };
+    for (flag, expected_role) in [
+        (None, "system"),
+        (Some(true), "system"),
+        (Some(false), "developer"),
+    ] {
+        let quirks = Quirks {
+            developer_role_as_system: flag,
+            ..Quirks::default()
+        };
+        let body = encode(&req, &quirks);
+        assert_eq!(
+            body["messages"][0],
+            json!({"role": expected_role, "content": "be brief"}),
+            "developer_role_as_system={flag:?}"
+        );
+    }
+}

@@ -189,6 +189,40 @@ fn pdf_extraction_sendable_validation_and_model_resolution() {
 }
 
 #[test]
+fn gc_drops_skill_snapshots_once_no_stored_message_names_them() {
+    use spanbay_agent::agent::skill_snapshots::{read_snapshot, write_snapshot};
+    use spanbay_model::agent::SkillSnapshotRef;
+
+    let dir = TempDir::new("skill-gc");
+    let state = disk_state(&dir);
+    let chat = session(&state, "chat");
+    let root = super::super::skill_delivery::snapshot_root(&state).expect("data folder");
+    let kept = write_snapshot(&root, "kept text").unwrap();
+    let stray = write_snapshot(&root, "stray text").unwrap();
+    let mut sent = message(&chat.id, "m1", AgentRole::User, "hi", 1);
+    sent.meta.skills = vec!["deploy".to_owned()];
+    sent.meta.skill_snapshots = vec![SkillSnapshotRef {
+        name: "deploy".to_owned(),
+        sha256: kept.clone(),
+    }];
+    append(&state, &sent);
+
+    agent_attachment_gc_impl(&state).expect("gc");
+    assert!(read_snapshot(&root, &kept).is_some());
+    assert!(read_snapshot(&root, &stray).is_none());
+    // A deleted chat can be restored, so its snapshots stay until it is purged.
+    agent_session_delete_impl(&state, &chat.id).expect("deletes");
+    agent_attachment_gc_impl(&state).expect("gc");
+    assert!(read_snapshot(&root, &kept).is_some());
+    state
+        .db()
+        .write(|tx| agent::purge_deleted_sessions(tx, i64::MAX))
+        .expect("purges");
+    agent_attachment_gc_impl(&state).expect("gc");
+    assert!(read_snapshot(&root, &kept).is_none());
+}
+
+#[test]
 fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
     let dir = TempDir::new("att-gc");
     let state = disk_state(&dir);

@@ -32,7 +32,8 @@ impl ChatView {
             self.save_edited_queued_turn(window, cx);
             return;
         }
-        let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
+        let (raw_text, skills, mut contexts, draft_backup) = self.extract_composer_payload(cx);
+        contexts.extend(self.handoff_context.as_ref().map(|h| h.reference.clone()));
         if raw_text.is_empty()
             && self.diff_comments.is_empty()
             && self.pending_attachments.is_empty()
@@ -56,6 +57,7 @@ impl ChatView {
             draft: draft_backup,
             attachments: atts_backup,
             diff_comments: diff_comments_backup,
+            handoff: self.handoff_context.take(),
         };
         self.close_trigger_popup(false, cx);
         if self.is_submitting() || self.is_run_active() {
@@ -225,6 +227,12 @@ impl ChatView {
         enable_plan: bool,
         cx: &mut Context<Self>,
     ) {
+        // A hand-off gets the larger "Ask agent" context budget.
+        let context_use = if backup.handoff.is_some() {
+            ContextUse::AskAgent
+        } else {
+            ContextUse::Mention
+        };
         let needs_model = self.session.as_ref().is_none_or(|s| s.target.is_none());
         let needs_binding = self
             .session
@@ -306,7 +314,7 @@ impl ChatView {
                     workspace_id: run_ws_id,
                     environment_id: run_env_id,
                     contexts,
-                    context_use: ContextUse::Mention,
+                    context_use,
                     board_mode,
                 };
                 let res = match plan_set {

@@ -221,6 +221,7 @@ impl ChatView {
                 draft: prior_draft,
                 attachments: prior_atts,
                 diff_comments: Vec::new(),
+                handoff: None,
             });
         } else {
             self.pending_attachments.clear();

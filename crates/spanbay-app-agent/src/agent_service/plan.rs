@@ -26,8 +26,9 @@ use super::host::blocking;
 use super::run::{agent_run_start_impl, dispatch_next};
 use super::sessions::{agent_session_update_impl, ensure_model_usable, load_session};
 
-/// The first message of the run after Approve plan when the caller sent no text.
-pub const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
+/// The first message of the run after Approve plan when the caller sent no text (the app sends
+/// its localised `chat.plan_approved_text`).
+const PLAN_APPROVED_TEXT: &str = "The plan is approved. Carry it out.";
 /// What the run after an approved plan with a board reads: the board does the work.
 const BOARD_STARTED_TEXT: &str = "[Run board] The approved plan's run board is running: its nodes run as separate sub-agents and their results appear on the board. Do not do the nodes yourself; reply in one or two sentences that the board is running.";
 

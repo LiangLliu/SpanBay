@@ -81,7 +81,7 @@ pub use context_payload::{
     FILE_INLINE_MAX_BYTES, MAX_CONTEXTS_PER_MESSAGE, MESSAGE_FILE_INLINE_BUDGET,
 };
 pub use open::{agent_attachment_open_impl, agent_image_open_impl};
-pub use plan::{PLAN_APPROVED_TEXT, agent_plan_approve_impl, agent_plan_set_impl};
+pub use plan::{agent_plan_approve_impl, agent_plan_set_impl};
 pub use policies::{
     BlockedRule, agent_blocked_rules_impl, agent_permission_rule_delete_impl,
     agent_permission_rule_list_impl, agent_tool_policy_list_impl, agent_tool_policy_set_impl,

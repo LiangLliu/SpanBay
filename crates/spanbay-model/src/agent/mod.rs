@@ -328,12 +328,26 @@ pub struct MessageContextRef {
     pub id: Option<String>,
 }
 
+/// The stored copy of one attached skill's text: the text is kept under its SHA-256 so the
+/// message reads the same text however the skill's file changes later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillSnapshotRef {
+    /// The skill's name (one of [`AgentMessageMeta::skills`]).
+    pub name: String,
+    /// Lower-case hex SHA-256 of the stored text.
+    pub sha256: String,
+}
+
 /// What a message carries besides its parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentMessageMeta {
     /// Skills the user attached to this message.
     pub skills: Vec<String>,
+    /// The stored texts of `skills` as they were when the message was sent; absent on older
+    /// messages and for a skill that could not be read then.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skill_snapshots: Vec<SkillSnapshotRef>,
     /// The message was a steer injected mid-run, not a new instruction: it is not a turn
     /// boundary.
     pub steered: bool,

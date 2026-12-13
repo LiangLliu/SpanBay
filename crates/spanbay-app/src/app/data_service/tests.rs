@@ -143,12 +143,22 @@ fn storage_usage_reports_each_part_of_the_data_folder() {
         [0_u8; 100],
     )
     .expect("log");
+    let snapshots = state
+        .data_dirs()
+        .expect("dirs")
+        .root
+        .join("skill-snapshots");
+    fs::create_dir_all(&snapshots).expect("snapshot dir");
+    fs::write(snapshots.join("snapshot"), [0_u8; 10]).expect("snapshot");
 
     let usage = storage_usage_impl(&state).expect("usage");
     assert_eq!(usage.attachments_count, 1);
     assert_eq!(usage.attachments_bytes, file.size_bytes);
     assert_eq!(usage.chats_count, 1);
-    assert_eq!(usage.chats_bytes, 2, "the message holds `[]`");
+    assert_eq!(
+        usage.chats_bytes, 12,
+        "the message holds `[]`, the skill snapshot 10 bytes"
+    );
     assert_eq!(usage.logs_bytes, 100);
     assert!(usage.database_bytes > 0);
     assert_eq!(usage.captured_bodies_count, 0);

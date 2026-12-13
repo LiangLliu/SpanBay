@@ -1482,6 +1482,8 @@
         else setEnvTab(t.dataset.envTab);
       }
       if (t.dataset.tabJump) { const [g, tb] = t.dataset.tabJump.split(":"); if (g && tb) setSubTab(g, tb); }
+      // "Ask agent": the response rides along as a context chip, never as composer text.
+      if (t.dataset.askAgent) window.PD.ChatFlow?.askAgent?.(t.dataset.askAgent);
       if (!cmdModal.hidden) toggleCmd(false);
       ov()?.closeDrawer();
       ov()?.closeAllPopovers?.();

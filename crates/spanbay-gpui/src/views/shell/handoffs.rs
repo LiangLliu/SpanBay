@@ -321,11 +321,12 @@ impl AppShell {
                 }
                 RequestsHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 } => {
                     self.navigate(NavModule::Chat, cx);
                     self.modules
-                        .handoff_to_chat(title, context_markdown, window, cx);
+                        .handoff_to_chat(title, prompt, context, window, cx);
                 }
             }
         }
@@ -370,11 +371,12 @@ impl AppShell {
                 }
                 HistoryHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 } => {
                     self.navigate(NavModule::Chat, cx);
                     self.modules
-                        .handoff_to_chat(title, context_markdown, window, cx);
+                        .handoff_to_chat(title, prompt, context, window, cx);
                 }
             }
         }
@@ -395,11 +397,12 @@ impl AppShell {
                 }
                 UsageHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 } => {
                     self.navigate(NavModule::Chat, cx);
                     self.modules
-                        .handoff_to_chat(title, context_markdown, window, cx);
+                        .handoff_to_chat(title, prompt, context, window, cx);
                 }
             }
         }
@@ -438,11 +441,12 @@ impl AppShell {
                 }
                 GatewayHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 } => {
                     self.navigate(NavModule::Chat, cx);
                     self.modules
-                        .handoff_to_chat(title, context_markdown, window, cx);
+                        .handoff_to_chat(title, prompt, context, window, cx);
                 }
             }
         }

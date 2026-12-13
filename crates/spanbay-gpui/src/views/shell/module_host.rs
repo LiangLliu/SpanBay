@@ -8,6 +8,7 @@ use std::cell::Cell;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, Subscription, Window,
 };
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::state::{NavModule, SettingsSection};
 use spanbay_desktop::theme::ThemePreferences;
@@ -495,18 +496,20 @@ impl ModuleHost {
         }
     }
 
-    /// Hands off sanitized context from Requests/History/Usage into a Chat draft (no auto-send).
+    /// Hands an object from Requests/History/Usage/Gateway to a Chat draft as a context chip (no
+    /// auto-send).
     pub fn handoff_to_chat<V: 'static>(
         &mut self,
         title: String,
-        context_markdown: String,
+        prompt: &str,
+        context: ContextRef,
         window: &mut Window,
         cx: &mut Context<V>,
     ) {
         self.pending_chat_session = None;
         let chat = self.ensure_chat(window, cx);
         chat.update(cx, |c, cx| {
-            c.accept_handoff_draft(title, context_markdown, window, cx);
+            c.accept_handoff(title, prompt, context, window, cx);
         });
     }
 
@@ -599,6 +602,7 @@ mod pending_chat_tests {
 
     use super::ModuleHost;
     use crate::bridge::CoreBridge;
+    use crate::views::chat::facts_context;
 
     struct HostHarness {
         host: ModuleHost,
@@ -638,8 +642,13 @@ mod pending_chat_tests {
         visual.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.host.open_chat_session("ses-old".into(), cx);
-                this.host
-                    .handoff_to_chat("Ask".into(), "ctx".into(), window, cx);
+                this.host.handoff_to_chat(
+                    "Ask".into(),
+                    "prompt",
+                    facts_context("Ask", &[], None),
+                    window,
+                    cx,
+                );
                 assert!(this.host.pending_chat_session.is_none());
                 let chat = this.host.chat.as_ref().expect("chat mounted");
                 assert!(

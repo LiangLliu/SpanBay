@@ -28,6 +28,7 @@ pub mod runner;
 pub mod runtime;
 pub mod search;
 pub mod secret_guard;
+pub mod skill_snapshots;
 pub mod skills;
 #[cfg(test)]
 pub(crate) mod test_dir;

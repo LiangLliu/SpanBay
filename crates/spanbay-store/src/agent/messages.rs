@@ -419,7 +419,8 @@ pub fn update_tool_result_parts(
 }
 
 /// Appends the summary that replaces history up to and including `compacted_through` (a
-/// message of the session) to the session and returns it. The summary row
+/// message of the session), with `meta` (the skills it attaches again), to the session and
+/// returns it. The summary row
 /// records the cut as its `compacted_through_seq`; the replaced rows stay stored for display
 /// and [`list_model_history`] skips them.
 pub fn append_compaction_summary(
@@ -428,7 +429,7 @@ pub fn append_compaction_summary(
     run_id: Option<&str>,
     parts: Vec<HubPart>,
     compacted_through: &str,
-    skills: Vec<String>,
+    meta: AgentMessageMeta,
 ) -> Result<AgentMessage, StorageError> {
     let Some(through_seq) = tx
         .query_row(
@@ -450,10 +451,7 @@ pub fn append_compaction_summary(
             AgentRole::Summary,
             parts,
             run_id.map(str::to_owned),
-            AgentMessageMeta {
-                skills,
-                ..AgentMessageMeta::default()
-            },
+            meta,
             now_ms(),
         ),
     )?;

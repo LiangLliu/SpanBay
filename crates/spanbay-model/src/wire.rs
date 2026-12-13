@@ -174,8 +174,8 @@ pub struct Quirks {
     /// (`None`: on up to 50 enabled models, off above; direct ids still resolve either way).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_in_models: Option<bool>,
-    /// Whether `developer`-role messages are sent as `system` (`None`: Auto, the codec's own rule
-    /// per provider and model).
+    /// Whether the system prompt on Chat Completions is sent with role `"system"` rather than
+    /// `"developer"` (`None`: follows preset, defaulting to `"system"`; `Some(false)` sends `"developer"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub developer_role_as_system: Option<bool>,
     /// Whether streams ask for token usage (`stream_options.include_usage` on chat); `None` is

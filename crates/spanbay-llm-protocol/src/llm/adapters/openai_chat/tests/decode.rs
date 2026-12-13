@@ -93,3 +93,30 @@ fn decoded_media_and_web_search_encode_again() {
         4
     );
 }
+
+#[test]
+fn mid_conversation_system_and_developer_messages_fold_into_top_system_prompt() {
+    let body = json!({
+        "model": "gpt-x",
+        "messages": [
+            {"role": "system", "content": "lead"},
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"},
+            {"role": "developer", "content": "mid dev"},
+            {"role": "system", "content": "mid sys"},
+            {"role": "user", "content": "next"},
+        ],
+    });
+    let req = OpenaiChat
+        .decode_request(&body, &InboundHint::default())
+        .unwrap();
+    assert_eq!(req.system.as_deref(), Some("lead\n\nmid dev\n\nmid sys"));
+    assert_eq!(
+        req.messages,
+        vec![
+            HubMessage::user("hi"),
+            HubMessage::assistant("hello"),
+            HubMessage::user("next"),
+        ]
+    );
+}

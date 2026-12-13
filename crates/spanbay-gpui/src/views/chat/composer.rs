@@ -27,6 +27,7 @@ use super::composer_triggers_ui::{
 use super::context_meter::render_context_meter;
 use super::gates_board::render_gate;
 use super::gates_extra::render_cost_pause;
+use super::handoff::render_handoff_chip;
 use super::todos::render_todo_panel;
 
 impl ChatView {
@@ -38,32 +39,6 @@ impl ChatView {
     ) {
         self.composer
             .update(cx, |c, cx| c.set_value(text, window, cx));
-        cx.notify();
-    }
-
-    pub fn accept_handoff_draft(
-        &mut self,
-        title: String,
-        context_markdown: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prev_sid = self.thread.session_id.clone();
-        if !prev_sid.is_empty() && (!self.thread.messages.is_empty() || self.is_run_active()) {
-            self.save_composer_draft_for(&prev_sid, cx);
-            self.reset_session_view(String::new(), None, cx);
-        }
-        self.pending_draft_sync = None;
-        self.editing_queue_id = None;
-        self.triggers.editing_queue_prior_draft = None;
-        self.triggers.pending_chip_meta_upgrade = false;
-        self.triggers.pending_synthetic_chip_fold = false;
-        self.composer
-            .update(cx, |c, cx| c.set_value(context_markdown, window, cx));
-        self.status_msg = Some((
-            Tone::Accent,
-            crate::ui::tr(cx).chat().act_context_attached(&title),
-        ));
         cx.notify();
     }
 
@@ -116,6 +91,7 @@ impl ChatView {
             draft: draft_backup,
             attachments: atts,
             diff_comments: diff_comments_backup,
+            handoff: None,
         };
         let sid_check = sid.clone();
         let qid_for_cb = qid.clone();
@@ -309,8 +285,14 @@ pub fn render_dock(
         );
     }
 
-    if !view.pending_attachments.is_empty() || !view.diff_comments.is_empty() {
-        let mut chips = h_row().gap(px(4.0)).flex_wrap();
+    if !view.pending_attachments.is_empty()
+        || !view.diff_comments.is_empty()
+        || view.handoff_context.is_some()
+    {
+        let mut chips = h_row()
+            .gap(px(4.0))
+            .flex_wrap()
+            .children(render_handoff_chip(view, cx));
         for att in &view.pending_attachments {
             let aid = att.id.clone();
             chips = chips.child(

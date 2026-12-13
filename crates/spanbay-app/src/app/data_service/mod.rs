@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::retention;
+use spanbay_agent::agent::{retention, skill_snapshots};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::services::clear_captured_bodies;
 use spanbay_store::workspace;
@@ -222,6 +222,7 @@ pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError>
         usage.attachments_bytes = dir_bytes(&dirs.attachments);
         usage.logs_bytes = dir_bytes(&dirs.logs);
         usage.chats_bytes += dir_bytes(&dirs.root.join("tool-output"));
+        usage.chats_bytes += dir_bytes(&dirs.root.join(skill_snapshots::SNAPSHOT_DIR));
     }
     Ok(usage)
 }

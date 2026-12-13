@@ -947,7 +947,7 @@
       el.chips.innerHTML = activeChips.map((c, idx) => {
         if (c.kind === "thumb") return frag.thumb(c.key);
         if (c.kind === "skill") return frag.chip(c.label, "", "accent", `data-cs="rm-chip" data-cs-idx="${idx}"`);
-        if (c.kind === "comment") return frag.chip(c.label, c.sub, "accent", `data-cs="rm-chip" data-cs-idx="${idx}"`);
+        if (c.kind === "comment" || c.kind === "context") return frag.chip(c.label, c.sub, "accent", `data-cs="rm-chip" data-cs-idx="${idx}"`);
         return frag.chip(c.label, c.sub, "", `data-cs="rm-chip" data-cs-idx="${idx}"`);
       }).join("");
     } else {
@@ -1741,6 +1741,16 @@
   // stays in the composer so nothing typed is lost.
   window.PD.ChatFlow = {
     isWelcome: () => current?.id === "welcome",
+    // "Ask agent" opens a new chat with a short prompt and the object as a removable context chip;
+    // the core redacts, sanitizes and fences it as external data when the message is sent.
+    askAgent(label) {
+      render("welcome");
+      const isEn = CS.lang === "en";
+      el.composer.value = isEn ? "Help me analyze the attached context." : "请帮我分析附带的上下文。";
+      composerChips = [{ kind: "context", label, sub: isEn ? "external data · redacted" : "外部数据 · 已脱敏" }];
+      renderComposerExtras(current, variant);
+      ov()?.toast(isEn ? `Context attached: ${label} (review and send)` : `已带入上下文：${label}（请确认后发送）`);
+    },
     startNewChat(text) {
       el.composer.value = text;
       el.sendSlot.innerHTML = `<span class="fs-xs text-muted">正在创建对话…</span>

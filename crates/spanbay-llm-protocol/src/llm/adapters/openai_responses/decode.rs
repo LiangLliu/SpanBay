@@ -182,8 +182,13 @@ pub(super) fn request(body: &Value, hint: &InboundHint) -> Result<HubRequest, Ap
     })
 }
 
-/// The messages of `input` (a string or an array of items); system and developer messages go to
-/// `system` instead.
+/// The messages of `input` (a string or an array of items); all `system` and `developer`
+/// messages join into [`HubRequest::system`] instead.
+///
+/// Intentional cross-protocol loss: [`HubRole`] has no `System` or `Developer` variant, so
+/// mid-conversation `system` and `developer` items are hoisted into the top-level prompt and
+/// lose their item position (preserving system privilege instead of demoting them to `user`).
+/// Same-protocol gateway passthrough does not decode to the hub and keeps them in place.
 fn decode_input(
     input: Option<&Value>,
     system: &mut Vec<String>,

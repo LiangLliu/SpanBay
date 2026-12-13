@@ -534,6 +534,15 @@ impl<H: RunHost> CallRun<'_, H> {
                 | ToolCallStatus::ApprovalTimedOut
         ) || (settled.status == ToolCallStatus::Cancelled
             && settled.started_ms.is_none());
+        // What the file tools and the shell read from a folder the user has not trusted is
+        // external data like a web page: its hidden characters are shown before it is cut or
+        // kept on disk, so pages read back with `read_output` show them too.
+        let folder_data = !settled.external
+            && FOLDER_DATA_TOOLS.contains(&call.name.as_str())
+            && self.host.folder_untrusted();
+        if folder_data {
+            settled.parts = sanitized_texts(std::mem::take(&mut settled.parts));
+        }
         let (parts, kept, withheld) = if skip_redact {
             let text = text_of(&settled.parts);
             let kept = Kept {
@@ -556,15 +565,8 @@ impl<H: RunHost> CallRun<'_, H> {
             )));
         }
         let observed = text_of(&parts);
-        // What the file tools and the shell read from a folder the user has not trusted is
-        // external data like a web page: it is enveloped with its hidden characters shown.
-        let folder_data = !settled.external
-            && FOLDER_DATA_TOOLS.contains(&call.name.as_str())
-            && self.host.folder_untrusted();
         // Wrapped once, here, and stored: later steps resend the same bytes (R3).
-        let parts = if folder_data {
-            envelope_parts(&call.name, sanitized_texts(parts))
-        } else if settled.external {
+        let parts = if folder_data || settled.external {
             envelope_parts(&call.name, parts)
         } else {
             parts

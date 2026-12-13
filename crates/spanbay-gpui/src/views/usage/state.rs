@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::core::llm::status::ProviderStatusDto;
 use spanbay_desktop::core::llm::usage::{
@@ -49,9 +50,11 @@ pub enum UsageHandoff {
         query: Option<String>,
     },
     OpenAiRequest(Box<ApiClientDraft>),
+    /// "Ask agent": open a chat with `prompt` and `context` as a context chip.
     AskAgent {
         title: String,
-        context_markdown: String,
+        prompt: &'static str,
+        context: ContextRef,
     },
 }
 

@@ -29,6 +29,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
     FallbackCandidate, GatewayOverviewDto, GatewayRule, ProviderModelView, ProviderView,
     RoutePreview, settings_get_impl,
@@ -92,9 +93,11 @@ pub enum GatewayHandoff {
     OpenUsageGateway,
     OpenSettings(SettingsSection),
     OpenAiRequest(Box<ApiClientDraft>),
+    /// "Ask agent": open a chat with `prompt` and `context` as a context chip.
     AskAgent {
         title: String,
-        context_markdown: String,
+        prompt: &'static str,
+        context: ContextRef,
     },
 }
 

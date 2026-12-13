@@ -162,8 +162,8 @@ fn unresolved(kind: &str) -> AppError {
     ))
 }
 
-/// The `messages` array: the system prompt (as `developer` when the provider asks for it),
-/// then each message.
+/// The `messages` array: the system prompt (`"developer"` only when `developer_role_as_system`
+/// is `Some(false)`, otherwise `"system"` including `None`), then each message.
 fn encode_messages(req: &HubRequest, quirks: &Quirks) -> Result<Vec<Value>, AppError> {
     let mut out = Vec::new();
     if let Some(system) = req.system.as_deref().filter(|s| !s.is_empty()) {

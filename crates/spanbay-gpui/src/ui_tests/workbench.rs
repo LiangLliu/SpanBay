@@ -309,6 +309,7 @@ fn flows_workbench_full_lifecycle(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn history_workbench_filters_undo_and_handoff(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::agent::dto::ContextRef;
     use spanbay_desktop::core::app::history_restore_many_impl;
     use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistorySource, Request};
 
@@ -367,9 +368,13 @@ fn history_workbench_filters_undo_and_handoff(cx: &mut TestAppContext) {
             Some(HistoryHandoff::OpenInRequests(_))
         ));
         view.update(cx, |v, cx| v.ask_agent(&active, cx));
+        // The entry is handed over by id for the core to read, never pasted as prompt text.
         assert!(matches!(
             view.read(cx).take_pending_handoff(),
-            Some(HistoryHandoff::AskAgent { .. })
+            Some(HistoryHandoff::AskAgent {
+                context: ContextRef::History { history_id, .. },
+                ..
+            }) if history_id == active.id.as_str()
         ));
     });
 

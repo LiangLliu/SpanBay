@@ -14,6 +14,7 @@ pub mod context_meter;
 pub mod gates;
 pub mod gates_board;
 pub mod gates_extra;
+pub mod handoff;
 pub mod live_turn;
 pub mod media;
 pub mod metrics;
@@ -67,6 +68,7 @@ use gpui_kit::{
     div, px,
 };
 
+pub use handoff::{HandoffContext, facts_context};
 pub use types::{
     ChatHandoff, ChatModal, ChatSidebarMode, DiffCommentChip, EditAttachment, ImageViewerSource,
     LastApprovalNotice, ModelOption, ProviderChatMeta, ReviewDiffMode, ReviewScope,
@@ -89,6 +91,7 @@ pub struct ChatView {
     pub review_comment_target: Option<(String, usize)>,
     pub review_comment_input: Entity<InputState>,
     pub diff_comments: Vec<DiffCommentChip>,
+    pub handoff_context: Option<HandoffContext>,
     pub editing_queue_id: Option<String>,
     pub sessions: Vec<AgentSessionSummary>,
     pub sessions_next_cursor: Option<String>,
@@ -343,6 +346,7 @@ impl ChatView {
             review_comment_target: None,
             review_comment_input,
             diff_comments: Vec::new(),
+            handoff_context: None,
             editing_queue_id: None,
             sessions: Vec::new(),
             sessions_next_cursor: None,

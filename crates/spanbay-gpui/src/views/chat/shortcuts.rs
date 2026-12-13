@@ -323,6 +323,7 @@ impl ChatView {
             draft: draft_backup,
             attachments: atts_backup,
             diff_comments: diff_comments_backup,
+            handoff: None,
         };
         let active_run_id = self
             .thread

@@ -190,6 +190,22 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
     assert_eq!(updated.reasoning_effort, None);
     assert!(updated.pinned_at_ms.is_some() && updated.archived_at_ms.is_some());
 
+    // Instructions the prompt would cut are refused instead of being cut silently.
+    let instructions = |text: String| AgentSessionPatch {
+        instructions: Some(text),
+        ..AgentSessionPatch::default()
+    };
+    assert!(matches!(
+        agent_session_update_impl(&state, &custom.id, instructions("é".repeat(2001))),
+        Err(AppError::Validation { .. })
+    ));
+    let longest = agent_session_update_impl(&state, &custom.id, instructions("é".repeat(2000)))
+        .expect("2,000 characters fit");
+    assert_eq!(
+        longest.instructions.map(|text| text.chars().count()),
+        Some(2000)
+    );
+
     // Duplicate todo IDs are rejected.
     assert!(matches!(
         agent_session_update_impl(

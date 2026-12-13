@@ -19,6 +19,8 @@ use spanbay_base::{error::AppError, yaml};
 use spanbay_model::agent::{SkillUndelivered, SkillUndeliveredReason};
 use spanbay_model::settings::Settings;
 
+use super::untrusted::{escape_closing_tag, sanitize_untrusted};
+
 const SKILL_FILE: &str = "SKILL.md";
 const MAX_SKILLS_PER_ROOT: usize = 200;
 const FRONTMATTER_READ_BYTES: u64 = 64 * 1024;
@@ -363,8 +365,9 @@ pub fn skills_prompt_section(skills: &[SkillInfo]) -> String {
     let mut lines = String::new();
     let mut omitted = Vec::new();
     for skill in skills {
-        let name = one_line(&skill.name);
-        let description: String = one_line(&skill.description)
+        // A skill folder may come from a cloned project: hidden characters are shown.
+        let name = one_line(&sanitize_untrusted(&skill.name));
+        let description: String = one_line(&sanitize_untrusted(&skill.description))
             .chars()
             .take(MAX_DESCRIPTION_CHARS)
             .collect();
@@ -439,6 +442,9 @@ pub fn render_skill_blocks(bodies: &[SkillBody]) -> (String, Vec<SkillUndelivere
                     && used + text.len() <= SKILLS_INLINE_TOTAL_BYTES =>
             {
                 used += text.len();
+                // The text cannot close its own block, and hidden characters are shown.
+                let text = sanitize_untrusted(text);
+                let text = escape_closing_tag(&text, "skill");
                 blocks.push(format!("<skill name=\"{label}\">\n{text}\n</skill>"));
                 continue;
             }

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_agent::agent::prompt::MAX_CHAT_INSTRUCTION_CHARS;
 use spanbay_app::app::ensure_workspace_exists;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
@@ -172,8 +173,20 @@ fn optional_workspace_dir(
 }
 
 /// The chat's own instructions: blank is `None` (the core's prompt alone).
-fn clean_instructions(text: Option<String>) -> Option<String> {
-    text.filter(|text| !text.trim().is_empty())
+///
+/// # Errors
+/// [`AppError::Validation`] when the trimmed text is longer than the prompt takes
+/// ([`MAX_CHAT_INSTRUCTION_CHARS`]), so none of it is cut silently.
+fn clean_instructions(text: Option<String>) -> Result<Option<String>, AppError> {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        return Ok(None);
+    };
+    if text.trim().chars().count() > MAX_CHAT_INSTRUCTION_CHARS {
+        return Err(AppError::validation(format!(
+            "Chat instructions can be at most {MAX_CHAT_INSTRUCTION_CHARS} characters"
+        )));
+    }
+    Ok(Some(text))
 }
 
 fn effort_from_setting(effort: ReasoningEffortOrAuto) -> Option<ReasoningEffort> {
@@ -329,7 +342,7 @@ pub fn agent_session_create_impl(
         spanbay_environment_id: input.spanbay_environment_id,
         spanbay_workspace_name: None,
         notice: None,
-        instructions: clean_instructions(input.instructions),
+        instructions: clean_instructions(input.instructions)?,
         created_at_ms: now,
         updated_at_ms: now,
     };
@@ -584,7 +597,7 @@ pub fn agent_session_update_impl(
         session.web_enabled = web;
     }
     if let Some(instructions) = patch.instructions {
-        session.instructions = clean_instructions(Some(instructions));
+        session.instructions = clean_instructions(Some(instructions))?;
     }
     if let Some(pinned) = patch.pinned {
         session.pinned_at_ms = pinned.then(|| session.pinned_at_ms.unwrap_or(now));
@@ -825,6 +838,7 @@ pub fn agent_message_prepare_edit_impl(
         parts.extend(context_parts(&old));
         let meta = AgentMessageMeta {
             skills: old.meta.skills,
+            skill_snapshots: old.meta.skill_snapshots,
             contexts: old.meta.contexts,
             ..AgentMessageMeta::default()
         };

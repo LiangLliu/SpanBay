@@ -268,6 +268,8 @@ pub fn agent_blob_read_impl(state: &AppState, sha256: &str) -> Result<Vec<u8>, A
 /// then every blob no remaining row and no file-change journal entry names; returns how many
 /// blobs were deleted. A file added but not yet sent is unreferenced too: run this when no
 /// composer holds pending attachments and no run is active (at startup, after a chat is deleted).
+/// The skill text snapshots no stored message names go too (a deleted chat's messages keep
+/// theirs until the chat is purged, so a restored chat still reads them).
 ///
 /// # Errors
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Io`] when deleting fails.
@@ -275,6 +277,10 @@ pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
     let store = store_for(state)?;
     if let Some(dirs) = state.data_dirs() {
         let _ = fs::remove_dir_all(dirs.tmp.join("open"));
+    }
+    if let Some(root) = super::skill_delivery::snapshot_root(state) {
+        let keep = agent::referenced_skill_snapshots(&*state.db().conn()?)?;
+        spanbay_agent::agent::skill_snapshots::gc(&root, &keep);
     }
     let _guard = blobs_lock();
     let orphan_ids: Vec<String> = agent::list_unreferenced_attachments(&*state.db().conn()?)?

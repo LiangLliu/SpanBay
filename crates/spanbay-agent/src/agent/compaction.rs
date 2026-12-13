@@ -13,8 +13,8 @@ use spanbay_llm::llm::hub::{HubMessage, text_of};
 use spanbay_model::agent::AgentEvent;
 
 use super::context::{
-    CompactionCut, compact_history_at_with_options, compaction_cut, compaction_request,
-    estimate_context_tokens, transcript_cap_for_window,
+    CompactionCut, SUMMARY_MAX_TOKENS, compact_history_at_with_options, compaction_cut,
+    compaction_request, estimate_context_tokens, transcript_budget_for_window,
 };
 use super::limits::UNKNOWN_WINDOW_TOKENS;
 use super::runner::{ChatBackend, HistoryEntry, RunHost, RunInput};
@@ -99,18 +99,18 @@ pub async fn compact_with_config<B: ChatBackend, H: RunHost>(
         ),
         None => (&input.target, input.model_label.clone(), window_tokens),
     };
-    let transcript_cap = transcript_cap_for_window(window_tokens);
+    let transcript_tokens = transcript_budget_for_window(window_tokens);
     let metered = std::sync::Mutex::new(None);
     let meta = super::runner::call_meta(host, None, true);
     let (label_ref, metered_ref, meta_ref) = (&label, &metered, &meta);
     let compaction = compact_history_at_with_options(
         &messages,
         cut,
-        transcript_cap,
+        transcript_tokens,
         working_state.as_deref(),
         |transcript| async move {
             let mut req = compaction_request(label_ref, &transcript);
-            req.max_tokens = Some(4_096);
+            req.max_tokens = Some(SUMMARY_MAX_TOKENS);
             backend
                 .complete(meta_ref, target, req, Some(cancel))
                 .await

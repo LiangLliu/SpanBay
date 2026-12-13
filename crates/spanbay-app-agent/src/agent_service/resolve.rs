@@ -48,6 +48,13 @@ const PLAN_TOOLS: [&str; 7] = [
     spanbay_agent::agent::tools::ask_user::ASK_USER,
 ];
 
+/// What a Plan run reads when the user switched the run board on for this turn.
+const PLAN_BOARD_BUILD: &str =
+    "The user asked for a run board this turn: include `board` in submit_plan.";
+/// What a Plan run reads when the user switched the run board off for this turn.
+const PLAN_BOARD_NONE: &str =
+    "The user turned the run board off this turn: submit the plan without `board`.";
+
 /// What the next model call is built from: when two fingerprints are equal, nothing needs
 /// resolving again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +65,8 @@ pub(super) struct Fingerprint {
     /// The chat is bound to a SpanBay workspace that still exists: the workspace tools are in
     /// the tool table. A deleted workspace flips it at the next step boundary.
     pub(super) bound: bool,
+    /// The bound workspace's name and environment (name, guarded) the environment block shows.
+    binding: Binding,
     web_enabled: bool,
     disabled_tools: Vec<String>,
     disabled_skills: Vec<String>,
@@ -78,6 +87,37 @@ impl Fingerprint {
     /// Whether the run's folder is trusted (false without a folder).
     pub(super) fn folder_trusted(&self) -> bool {
         self.trust.0
+    }
+}
+
+/// The bound SpanBay workspace's name and its environment with whether it is guarded.
+type Binding = (Option<String>, Option<(String, bool)>);
+
+/// The fingerprint of `session` from what the caller read: the folder's trust (trusted, digest),
+/// the SpanBay binding and the run's Plan and board switches.
+fn fingerprint_of(
+    session: &AgentSession,
+    settings: &spanbay_model::settings::Settings,
+    plan: bool,
+    trust: (bool, Option<String>),
+    binding: Binding,
+    board_mode: BoardMode,
+) -> Fingerprint {
+    let agent = &settings.ai.agent;
+    Fingerprint {
+        workspace_dir: session.workspace_dir.clone(),
+        mode: session.permission_mode,
+        plan,
+        bound: binding.0.is_some(),
+        binding,
+        web_enabled: session.web_enabled,
+        disabled_tools: session.disabled_tools.clone(),
+        disabled_skills: session.disabled_skills.clone(),
+        instructions: session.instructions.clone(),
+        trust,
+        roles: agent.role_models.clone(),
+        global_instructions: agent.global_instructions.clone(),
+        board_mode,
     }
 }
 
@@ -151,7 +191,7 @@ struct FolderFacts {
 
 /// The chat's SpanBay workspace name and its bound environment with whether it is guarded, for
 /// the environment block; nothing for an unbound chat or a deleted workspace. Blocking.
-fn spanbay_binding(state: &AppState, session_id: &str) -> (Option<String>, Option<(String, bool)>) {
+fn spanbay_binding(state: &AppState, session_id: &str) -> Binding {
     use spanbay_model::{EnvironmentId, WorkspaceId};
     let store = match state.db().conn() {
         Ok(store) => store,
@@ -223,7 +263,7 @@ async fn folder_facts(state: &AppState, session: &AgentSession) -> FolderFacts {
 }
 
 /// The enabled skills of a chat in `workspace`, its own switches applied. Blocking.
-fn chat_skills(
+pub(super) fn chat_skills(
     state: &AppState,
     settings: &spanbay_model::settings::Settings,
     workspace: Option<&Path>,
@@ -268,23 +308,14 @@ pub(super) fn undelivered_skills(
 pub(super) fn fingerprint(state: &AppState, session: &AgentSession, plan: bool) -> Fingerprint {
     let workspace = session.workspace_dir.as_deref().map(Path::new);
     let (trusted, instructions) = trusted_instructions(state, workspace);
-    let settings = state.settings();
-    let agent = &settings.ai.agent;
-    let bound = spanbay_binding(state, &session.id).0.is_some();
-    Fingerprint {
-        workspace_dir: session.workspace_dir.clone(),
-        mode: session.permission_mode,
+    fingerprint_of(
+        session,
+        &state.settings(),
         plan,
-        bound,
-        web_enabled: session.web_enabled,
-        disabled_tools: session.disabled_tools.clone(),
-        disabled_skills: session.disabled_skills.clone(),
-        instructions: session.instructions.clone(),
-        trust: (trusted, instructions.map(|(_, hash)| hash)),
-        roles: agent.role_models.clone(),
-        global_instructions: agent.global_instructions.clone(),
-        board_mode: state.agent.board_mode(&session.id),
-    }
+        (trusted, instructions.map(|(_, hash)| hash)),
+        spanbay_binding(state, &session.id),
+        state.agent.board_mode(&session.id),
+    )
 }
 
 /// Resolves the tools, prompt and folder of `session` for `role`.
@@ -307,11 +338,10 @@ pub(super) async fn resolve(
     // Read before the tools register: a chat without a SpanBay workspace is not offered the
     // tools that act on one.
     let session_id = session.id.clone();
-    let (spanbay_workspace, environment) =
-        blocking(state, move |state| spanbay_binding(state, &session_id))
-            .await
-            .unwrap_or_default();
-    let bound = spanbay_workspace.is_some();
+    let binding = blocking(state, move |state| spanbay_binding(state, &session_id))
+        .await
+        .unwrap_or_default();
+    let bound = binding.0.is_some();
     let tools = register_session_tools(state, session, model, &skills, role, connect, bound).await;
     let (registry, specs) = if plan {
         let mut kept = ToolRegistry::new();
@@ -354,30 +384,29 @@ pub(super) async fn resolve(
         String::new()
     };
     let settings = state.settings();
-    let roles = settings.ai.agent.role_models.clone();
     let roles_section = if role == Role::Main && tool_names.iter().any(|name| name == "task") {
-        roles_prompt_section(state, &roles).await
+        roles_prompt_section(state, &settings.ai.agent.role_models).await
     } else {
         String::new()
     };
-    let fingerprint = Fingerprint {
-        workspace_dir: session.workspace_dir.clone(),
-        mode: session.permission_mode,
-        plan,
-        bound,
-        web_enabled: session.web_enabled,
-        disabled_tools: session.disabled_tools.clone(),
-        disabled_skills: session.disabled_skills.clone(),
-        instructions: session.instructions.clone(),
-        trust: (trusted, instructions.as_ref().map(|(_, hash)| hash.clone())),
-        roles,
-        global_instructions: settings.ai.agent.global_instructions.clone(),
-        board_mode,
+    let node_prompt = match role {
+        Role::Node(function) => function.template().prompt,
+        Role::Main | Role::Subagent(_) => None,
     };
-    let mut system = build_system_prompt(&PromptInput {
+    let board_note = if plan {
+        // In Plan the switch shapes the plan's board draft instead (D-394).
+        match board_mode {
+            BoardMode::Build => Some(PLAN_BOARD_BUILD),
+            BoardMode::None => Some(PLAN_BOARD_NONE),
+            BoardMode::Auto => None,
+        }
+    } else {
+        (board_mode == BoardMode::Build && tool_names.iter().any(|name| name == BOARD_CREATE))
+            .then_some(BOARD_FORCED_RULE)
+    };
+    let system = build_system_prompt(&PromptInput {
         kind: role.prompt_kind(),
         os: std::env::consts::OS,
-        os_version: None,
         shell: shell.as_deref(),
         workspace_dir: workspace.as_deref(),
         git_branch: branch.as_deref(),
@@ -385,45 +414,31 @@ pub(super) async fn resolve(
         native_search: tools.native_web_search,
         mode: session.permission_mode,
         plan_mode: plan,
+        node_prompt,
+        board_note,
+        connecting: &tools.connecting,
         skills_section: &skills_section,
         roles_section: &roles_section,
         global_instructions: Some(&settings.ai.agent.global_instructions),
         chat_instructions: session.instructions.as_deref(),
         folder_trusted: trusted,
         project_instructions: instructions.as_ref().map(|(text, _)| text.as_str()),
-        spanbay_workspace: spanbay_workspace.as_deref(),
-        environment: environment
+        spanbay_workspace: binding.0.as_deref(),
+        environment: binding
+            .1
             .as_ref()
             .map(|(name, guarded)| (name.as_str(), *guarded)),
         today: &today,
         time_zone: Some(&time_zone),
     });
-    if let Role::Node(function) = role {
-        system.push_str("\n\n");
-        system.push_str(function.template().prompt);
-    }
-    if board_mode == BoardMode::Build && tool_names.iter().any(|name| name == BOARD_CREATE) {
-        system.push('\n');
-        system.push_str(BOARD_FORCED_RULE);
-    }
-    // In Plan the switch shapes the plan's board draft instead (D-394).
-    if plan {
-        match board_mode {
-            BoardMode::Build => system.push_str(
-                "\nThe user asked for a run board this turn: include `board` in submit_plan.",
-            ),
-            BoardMode::None => system.push_str(
-                "\nThe user turned the run board off this turn: submit the plan without `board`.",
-            ),
-            BoardMode::Auto => {}
-        }
-    }
-    // Changes from run to run, so it goes last.
-    for name in &tools.connecting {
-        system.push_str(&format!(
-            "\nMCP server {name} is still connecting; its tools are not available in this step."
-        ));
-    }
+    let fingerprint = fingerprint_of(
+        session,
+        &settings,
+        plan,
+        (trusted, instructions.as_ref().map(|(_, hash)| hash.clone())),
+        binding,
+        board_mode,
+    );
     Resolved {
         fingerprint,
         registry,

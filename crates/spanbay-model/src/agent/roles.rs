@@ -178,8 +178,9 @@ pub struct NodeFunctionTemplate {
     pub default_role: AgentModelRole,
     /// The tools it keeps.
     pub tools: ToolSubset,
-    /// The instruction the node's prompt opens with.
-    pub prompt: &'static str,
+    /// The instruction added to a node's system prompt; `None` for a function that is never a
+    /// node.
+    pub prompt: Option<&'static str>,
 }
 
 /// The node function templates, in display order.
@@ -188,41 +189,64 @@ pub const NODE_FUNCTIONS: [NodeFunctionTemplate; 6] = [
         function: NodeFunction::Planner,
         default_role: AgentModelRole::Deep,
         tools: ToolSubset::ReadOnly,
-        prompt: "Plan the work: split it into serial stages of dependent tasks and change nothing yourself.",
+        prompt: None,
     },
     NodeFunctionTemplate {
         function: NodeFunction::Researcher,
         default_role: AgentModelRole::Fast,
         tools: ToolSubset::ReadOnly,
-        prompt: "Investigate only: read and search, then report the facts you found with their sources.",
+        prompt: Some(
+            "Investigate only: read and search, then report the facts you found with their sources.",
+        ),
     },
     NodeFunctionTemplate {
         function: NodeFunction::Implementer,
         default_role: AgentModelRole::Task,
         tools: ToolSubset::All,
-        prompt: "Make the change the task describes, keep it to the files it names, and report what you changed.",
+        prompt: Some(
+            "Make the change the task describes, keep it to the files it names, and report what you changed.",
+        ),
     },
     NodeFunctionTemplate {
         function: NodeFunction::Reviewer,
         default_role: AgentModelRole::Deep,
         tools: ToolSubset::ReadOnly,
-        prompt: "Review the upstream changes and diffs without editing them, and list each problem with where it is.",
+        prompt: Some(
+            "Review the upstream changes and diffs without editing them, and list each problem with where it is.",
+        ),
     },
     NodeFunctionTemplate {
         function: NodeFunction::Tester,
         default_role: AgentModelRole::Task,
         tools: ToolSubset::NoFileWrites,
-        prompt: "Run the checks the task names without editing files, and report what passed and what failed.",
+        prompt: Some(
+            "Run the checks the task names without editing files, and report what passed and what failed.",
+        ),
     },
     NodeFunctionTemplate {
         function: NodeFunction::Docs,
         default_role: AgentModelRole::Fast,
         tools: ToolSubset::FileReadWrite,
-        prompt: "Write the documentation or change summary the task asks for, from the upstream outputs.",
+        prompt: Some(
+            "Write the documentation or change summary the task asks for, from the upstream outputs.",
+        ),
     },
 ];
 
 impl NodeFunction {
+    /// The function's wire name (its serde name).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Planner => "planner",
+            Self::Researcher => "researcher",
+            Self::Implementer => "implementer",
+            Self::Reviewer => "reviewer",
+            Self::Tester => "tester",
+            Self::Docs => "docs",
+        }
+    }
+
     /// The function's template.
     #[must_use]
     pub const fn template(self) -> &'static NodeFunctionTemplate {
@@ -284,6 +308,10 @@ mod tests {
         ];
         for template in NODE_FUNCTIONS {
             assert_eq!(template.function.template(), &template);
+            assert_eq!(
+                serde_json::to_value(template.function).unwrap(),
+                template.function.as_str()
+            );
             let kept = template
                 .function
                 .narrow(offered.to_vec(), |(_, class, read_only)| {

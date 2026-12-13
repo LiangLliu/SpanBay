@@ -24,6 +24,7 @@ use crate::ui::{
 };
 
 use super::ChatView;
+use super::handoff::HandoffContext;
 use super::types::DiffCommentChip;
 
 /// Draft key of the chat that has no session yet (the drafts store never evicts it).
@@ -73,6 +74,8 @@ pub struct ComposerSubmitBackup {
     pub draft: PendingComposerDraft,
     pub attachments: Vec<AgentAttachment>,
     pub diff_comments: Vec<DiffCommentChip>,
+    /// The "Ask agent" context the submit consumed.
+    pub handoff: Option<HandoffContext>,
 }
 
 /// Converts current `TextareaState` tokens into serializable [`PersistedDraftToken`] entries.
@@ -180,6 +183,9 @@ impl ChatView {
             let mut merged = backup.diff_comments;
             merged.append(&mut self.diff_comments);
             self.diff_comments = merged;
+        }
+        if self.handoff_context.is_none() {
+            self.handoff_context = backup.handoff;
         }
     }
 

@@ -78,7 +78,7 @@ fn partial_rows_model_history_compaction_and_turn_paging() {
             None,
             vec![HubPart::text("gist")],
             "a1b",
-            Vec::new(),
+            AgentMessageMeta::default(),
         )
     })
     .unwrap();
@@ -93,7 +93,7 @@ fn partial_rows_model_history_compaction_and_turn_paging() {
             None,
             vec![],
             "ghost",
-            Vec::new()
+            AgentMessageMeta::default()
         ))
         .is_err()
     );

@@ -965,3 +965,28 @@ fn image_detail_and_refusals_cross_the_hub() {
     );
     assert!(matches!(bad, Err(AppError::Validation { .. })));
 }
+
+#[test]
+fn mid_conversation_system_and_developer_items_fold_into_top_system_prompt() {
+    let req = decode_request(&json!({
+        "model": "m",
+        "instructions": "base",
+        "input": [
+            {"type": "message", "role": "user", "content": "hi"},
+            {"type": "message", "role": "assistant", "content": "hello"},
+            {"type": "message", "role": "developer", "content": "mid dev"},
+            {"type": "message", "role": "system", "content": "mid sys"},
+            {"type": "message", "role": "user", "content": "next"},
+        ],
+    }))
+    .unwrap();
+    assert_eq!(req.system.as_deref(), Some("base\n\nmid dev\n\nmid sys"));
+    assert_eq!(
+        req.messages,
+        vec![
+            HubMessage::user("hi"),
+            HubMessage::assistant("hello"),
+            HubMessage::user("next"),
+        ]
+    );
+}

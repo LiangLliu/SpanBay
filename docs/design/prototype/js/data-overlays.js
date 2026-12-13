@@ -756,7 +756,7 @@ Content-Type: application/json
       </div>
       <div class="row-center">
         <button class="btn btn-sm" data-nav-to="requests" data-sub-view="ai" data-action="close-drawer">在 AI 请求中打开</button>
-        <button class="btn btn-sm btn-primary" data-nav-to="chat" data-action="close-drawer">问智能体</button>
+        <button class="btn btn-sm btn-primary" data-nav-to="chat" data-ask-agent="Log row: 429 claude-sonnet-4.5" data-action="close-drawer">问智能体</button>
       </div>`,
   },
 };

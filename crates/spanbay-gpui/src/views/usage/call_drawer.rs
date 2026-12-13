@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
+use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
     AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
     llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
@@ -30,6 +31,7 @@ use super::call_drawer_tabs::{
     render_frames_section, render_overview_section, render_payloads_section, render_reply_section,
 };
 use super::state::{UsageHandoff, UsageView, source_label};
+use crate::views::chat::facts_context;
 use crate::views::gateway::{GatewayHandoff, GatewayView};
 
 /// Which module owns the open [`CallDetailSheet`] so replay, capture deletion, and
@@ -70,19 +72,27 @@ impl CallDetailHost {
         }
     }
 
-    fn ask_agent(&self, title: String, context_markdown: String, cx: &mut gpui_kit::App) {
+    fn ask_agent(
+        &self,
+        title: String,
+        prompt: &'static str,
+        context: ContextRef,
+        cx: &mut gpui_kit::App,
+    ) {
         match self {
             Self::Usage(ent) => ent.update(cx, |p, cx| {
                 p.pending_handoff.set(Some(UsageHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 }));
                 cx.notify();
             }),
             Self::Gateway(ent) => ent.update(cx, |g, cx| {
                 g.pending_handoff.set(Some(GatewayHandoff::AskAgent {
                     title,
-                    context_markdown,
+                    prompt,
+                    context,
                 }));
                 cx.notify();
             }),
@@ -266,41 +276,36 @@ impl CallDetailSheet {
     }
     fn ask_agent(&mut self, cx: &mut Context<Self>) {
         let e = &self.detail.entry;
-        let reply_preview = self
-            .detail
-            .merged_reply
-            .as_ref()
-            .map(|r| r.text.chars().take(1200).collect::<String>())
-            .unwrap_or_default();
-        let u = Tr(self.lang).usage();
-        let error_line = e
-            .error
-            .as_deref()
-            .map(|err| u.usage_drawer_ask_agent_error_line(err))
-            .unwrap_or_default();
-        let reply_block = if reply_preview.is_empty() {
-            String::new()
-        } else {
-            format!("\n```text\n{reply_preview}\n```")
-        };
-        let md = u.usage_drawer_ask_agent_prompt(
-            e.id,
-            &e.requested_model,
-            e.upstream_model.as_deref().unwrap_or("—"),
-            e.provider_name.as_deref().unwrap_or("—"),
-            e.status,
-            &e.outcome,
-            e.latency_ms,
-            e.ttft_ms
-                .map_or_else(|| "—".to_owned(), |ms| format!("{ms}ms")),
-            e.input_tokens.unwrap_or(0),
-            e.output_tokens.unwrap_or(0),
-            e.cached_tokens.unwrap_or(0),
-            error_line,
-            reply_block,
-        );
-        self.host
-            .ask_agent(format!("Log #{} · {}", e.id, e.requested_model), md, cx);
+        let dash = || "—".to_owned();
+        let mut facts = vec![
+            ("log_id", e.id.to_string()),
+            ("model", e.requested_model.clone()),
+            (
+                "upstream_model",
+                e.upstream_model.clone().unwrap_or_else(dash),
+            ),
+            ("provider", e.provider_name.clone().unwrap_or_else(dash)),
+            ("status", format!("{} ({})", e.status, e.outcome)),
+            ("latency", format!("{} ms", e.latency_ms)),
+            ("ttft", e.ttft_ms.map_or_else(dash, |ms| format!("{ms} ms"))),
+            (
+                "tokens",
+                format!(
+                    "in {} / out {} / cached {}",
+                    e.input_tokens.unwrap_or(0),
+                    e.output_tokens.unwrap_or(0),
+                    e.cached_tokens.unwrap_or(0)
+                ),
+            ),
+        ];
+        if let Some(err) = &e.error {
+            facts.push(("error", err.clone()));
+        }
+        let reply = self.detail.merged_reply.as_ref().map(|r| r.text.clone());
+        let title = format!("Log row: #{} {} {}", e.id, e.status, e.requested_model);
+        let prompt = Tr(self.lang).usage().usage_drawer_ask_agent_prompt();
+        let context = facts_context(&title, &facts, reply);
+        self.host.ask_agent(title, prompt, context, cx);
         self.pending_close = true;
         cx.notify();
     }

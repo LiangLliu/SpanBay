@@ -46,6 +46,7 @@ impl ChatView {
             draft: draft_backup,
             attachments: Vec::new(),
             diff_comments: Vec::new(),
+            handoff: None,
         };
         let mut text = crate::ui::tr(cx).chat().plan_approved_text().to_owned();
         if !note.is_empty() {
