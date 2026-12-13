@@ -1,8 +1,6 @@
 //! The log row, the capture, the history entry, the console line, cost, assertions and
 //! `pm.response.ai` of a run.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use serde_json::json;
 
 use spanbay_llm::llm::ai_run::{AiRunStatus, CostNoteCode};

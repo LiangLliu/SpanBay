@@ -1,7 +1,5 @@
 //! Runs of provider targets: every protocol, streaming and not, events, stop, limits, errors.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::time::{Duration, Instant};
 
 use serde_json::json;

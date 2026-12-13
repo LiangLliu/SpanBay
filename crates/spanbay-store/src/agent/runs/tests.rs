@@ -7,7 +7,7 @@ use crate::{agent, write};
 
 #[test]
 fn runs_lifecycle_filtering_and_restart_recovery() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| agent::save_agent_session(tx, &session("a", 1))).unwrap();
     write(&store, |tx| agent::save_agent_session(tx, &session("b", 1))).unwrap();
     assert!(
@@ -72,7 +72,7 @@ fn runs_lifecycle_filtering_and_restart_recovery() {
 
 #[test]
 fn restart_recovery_and_activity_queries_agree_for_all_run_statuses() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| agent::save_agent_session(tx, &session("s", 1))).unwrap();
     let statuses = [
         AgentRunStatus::Queued,

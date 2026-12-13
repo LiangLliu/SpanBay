@@ -211,3 +211,6 @@ pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> 
     }
     report
 }
+
+#[cfg(test)]
+mod tests;

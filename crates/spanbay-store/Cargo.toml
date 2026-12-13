@@ -23,6 +23,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
+tempfile.workspace = true
 
 [lib]
 doctest = false

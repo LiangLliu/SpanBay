@@ -375,5 +375,4 @@ impl KeyBook {
 }
 
 #[cfg(test)]
-#[path = "key_book_tests.rs"]
 mod tests;

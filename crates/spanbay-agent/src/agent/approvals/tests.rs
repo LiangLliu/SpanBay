@@ -1,7 +1,5 @@
 //! Approval tests: delivery, and the timeout rule driven by an injected gate (no sleeping).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -184,33 +182,42 @@ fn answers_are_keyed_by_run_and_call_and_never_shared() {
     assert!(approvals.has_pending("r2"));
 }
 
-#[tokio::test]
-async fn an_unwatched_run_times_out_after_the_configured_time() {
+/// Waits on one registered approval (`r`/`c`) with `watchers` subscribers on the chat while
+/// `script` drives the gate, and returns the outcome and the approvals.
+async fn wait_while(
+    watchers: usize,
+    script: impl AsyncFnOnce(&Approvals, &TestGate, &CancelToken),
+) -> (ApprovalOutcome, Approvals) {
     let approvals = Approvals::default();
     let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(0);
+    let gate = TestGate::new(watchers);
     let cancel = CancelToken::new();
     let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
         settle().await;
+        script(&approvals, &gate, &cancel).await;
+    });
+    (outcome, approvals)
+}
+
+#[tokio::test]
+async fn an_unwatched_run_times_out_after_the_configured_time() {
+    let (outcome, approvals) = wait_while(0, async |_, gate, _| {
         assert_eq!(gate.armed(), 1);
         assert_eq!(gate.timers.lock().unwrap()[0].0, TIMEOUT);
         gate.fire_all();
-    });
+    })
+    .await;
     assert_eq!(outcome, ApprovalOutcome::TimedOut);
     assert!(!approvals.has_pending("r"));
 }
 
 #[tokio::test]
 async fn a_watched_run_never_arms_a_clock_and_waits_for_the_user() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(1);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
+    let (outcome, _) = wait_while(1, async |approvals, gate, _| {
         assert_eq!(gate.armed(), 0, "no timer while the chat is open");
         assert!(approvals.deliver("r", "c", answer(ApprovalDecision::Deny)));
-    });
+    })
+    .await;
     assert_eq!(
         outcome,
         ApprovalOutcome::Answered(answer(ApprovalDecision::Deny))
@@ -219,12 +226,7 @@ async fn a_watched_run_never_arms_a_clock_and_waits_for_the_user() {
 
 #[tokio::test]
 async fn a_subscriber_appearing_cancels_the_running_clock() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(0);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
+    let (outcome, _) = wait_while(0, async |approvals, gate, _| {
         assert_eq!(gate.armed(), 1);
         gate.set_watchers(1);
         settle().await;
@@ -233,7 +235,8 @@ async fn a_subscriber_appearing_cancels_the_running_clock() {
         gate.fire_all();
         settle().await;
         assert!(approvals.deliver("r", "c", answer(ApprovalDecision::Allow)));
-    });
+    })
+    .await;
     assert_eq!(
         outcome,
         ApprovalOutcome::Answered(answer(ApprovalDecision::Allow))
@@ -242,62 +245,40 @@ async fn a_subscriber_appearing_cancels_the_running_clock() {
 
 #[tokio::test]
 async fn the_clock_restarts_from_zero_when_the_last_subscriber_leaves() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(1);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
+    let (outcome, _) = wait_while(1, async |_, gate, _| {
         assert_eq!(gate.armed(), 0);
         gate.set_watchers(0);
         settle().await;
         assert_eq!(gate.armed(), 1, "closing the chat starts the clock");
         gate.fire_all();
-    });
+    })
+    .await;
     assert_eq!(outcome, ApprovalOutcome::TimedOut);
 }
 
 #[tokio::test]
 async fn an_unrelated_change_does_not_restart_a_running_clock() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(0);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
+    let (outcome, _) = wait_while(0, async |_, gate, _| {
         // A subscriber elsewhere came and went: the count for this run is still zero.
         gate.set_watchers(0);
         settle().await;
         assert_eq!(gate.armed(), 1, "still the one timer");
         gate.fire_all();
-    });
+    })
+    .await;
     assert_eq!(outcome, ApprovalOutcome::TimedOut);
 }
 
 #[tokio::test]
 async fn cancelling_the_run_ends_the_wait() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(1);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
-        cancel.cancel();
-    });
+    let (outcome, approvals) = wait_while(1, async |_, _, cancel| cancel.cancel()).await;
     assert_eq!(outcome, ApprovalOutcome::Cancelled);
     assert!(!approvals.has_pending("r"));
 }
 
 #[tokio::test]
 async fn a_steer_message_supersedes_the_wait() {
-    let approvals = Approvals::default();
-    let ticket = approvals.register(summary("r", "c"), context()).unwrap();
-    let gate = TestGate::new(1);
-    let cancel = CancelToken::new();
-    let (outcome, ()) = tokio::join!(ticket.wait(&gate, &cancel, TIMEOUT), async {
-        settle().await;
-        gate.steer.notify_waiters();
-    });
+    let (outcome, _) = wait_while(1, async |_, gate, _| gate.steer.notify_waiters()).await;
     assert_eq!(outcome, ApprovalOutcome::Superseded);
 }
 

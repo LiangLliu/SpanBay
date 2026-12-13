@@ -388,7 +388,6 @@ fn capability_word(capability: Capability) -> &'static str {
 /// One provider model with the keys that may call it, in the order the key strategy gives.
 #[derive(Debug, Clone)]
 pub struct TargetGroup {
-    /// Provider id.
     pub provider_id: String,
     /// Provider display name.
     pub provider_name: String,
@@ -407,7 +406,6 @@ pub struct SkippedTarget {
     /// rate limit or rejection), `no vision`, `no document`, `no tools`, [`OUTSIDE_CLIENT_SCOPE`],
     /// or the reason the provider's extra headers cannot be sent.
     pub reason: String,
-    /// Provider id.
     pub provider_id: String,
     /// Provider display name.
     pub provider_name: String,
@@ -495,7 +493,6 @@ pub struct PlanAnswer {
     pub status: u16,
     /// The error `type` of the client's protocol (`not_found_error`, `overloaded_error`...).
     pub kind: &'static str,
-    /// The message.
     pub message: String,
     /// `Retry-After` in whole seconds.
     pub retry_after_s: Option<u64>,
@@ -1115,7 +1112,6 @@ impl RoutingSnapshot {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod from_wire_tests {
     use super::*;
     use crate::llm::adapters::{InboundHint, codec};

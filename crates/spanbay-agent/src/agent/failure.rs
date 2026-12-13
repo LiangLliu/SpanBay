@@ -78,7 +78,6 @@ pub fn error_kind_name(error: &AppError) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

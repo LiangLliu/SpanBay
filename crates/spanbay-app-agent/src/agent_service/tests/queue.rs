@@ -201,11 +201,8 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
     use crate::agent_service::{agent_session_update_impl, run::queued_parts};
 
     let state = state();
-    let dir = std::fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!("spanbay-qctx-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(temp.path()).unwrap();
     std::fs::write(dir.join("note.txt"), "queued file body\n").unwrap();
 
     let chat = session(&state, "QueueCtx");
@@ -273,7 +270,6 @@ fn queued_and_edited_turns_persist_and_resolve_contexts() {
         part,
         HubPart::Text { text, .. } if text.contains("<context kind=\"file\"") && text.contains("queued file body")
     )));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

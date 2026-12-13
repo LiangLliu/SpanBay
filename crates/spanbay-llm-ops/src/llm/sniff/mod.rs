@@ -31,9 +31,9 @@ mod types;
 mod url;
 
 #[cfg(test)]
-mod engine_tests;
-#[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod tests;
 
 pub use auth::AuthMemory;
 pub use cache::SniffReportCache;

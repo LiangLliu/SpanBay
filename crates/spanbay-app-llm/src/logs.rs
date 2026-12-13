@@ -540,3 +540,6 @@ pub fn llm_log_replay_impl(
 pub fn llm_log_replay_cancel_impl(state: &AppState, replay_id: &str) -> bool {
     state.cancellations.cancel(replay_id)
 }
+
+#[cfg(test)]
+mod tests;

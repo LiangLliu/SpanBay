@@ -1,8 +1,6 @@
 //! Data and sync use-cases against an on-disk state in a temp folder.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spanbay_base::error::AppError;
 use spanbay_base::time;
@@ -19,34 +17,14 @@ use spanbay_model::agent::{
 };
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, write};
+use tempfile::TempDir;
 
 use super::*;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "spanbay-data-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&path).expect("temp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn temp_dir() -> TempDir {
+    tempfile::tempdir().expect("temp dir")
 }
 
 fn disk_state(dir: &TempDir) -> AppState {
@@ -155,7 +133,7 @@ fn blob_exists(state: &AppState, sha: &str) -> bool {
 
 #[test]
 fn storage_usage_reports_each_part_of_the_data_folder() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let state = disk_state(&dir);
     session(&state, "s", 1, false);
     message(&state, "m", "s");
@@ -189,7 +167,7 @@ fn storage_usage_of_an_in_memory_state_has_no_files() {
 
 #[test]
 fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let state = disk_state(&dir);
     session(&state, "s", 1, false);
     message(&state, "m", "s");
@@ -240,7 +218,7 @@ fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
 
 #[test]
 fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let state = disk_state(&dir);
     let old = attach(&state, "old.txt", b"old");
     let new = attach(&state, "new.txt", b"new");
@@ -274,7 +252,7 @@ fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
 
 #[test]
 fn clearing_attachments_leaves_blobs_the_change_journal_uses() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let state = disk_state(&dir);
     let file = attach(&state, "a.txt", b"shared bytes");
     session(&state, "s", 1, false);
@@ -441,7 +419,7 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
 
 #[test]
 fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
-    let dir = TempDir::new();
+    let dir = temp_dir();
     let state = disk_state(&dir);
     let live = dir.path().join("spanbay.db");
     let refused = data_backup_impl(&state, &live).unwrap_err();
@@ -462,7 +440,7 @@ fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
         );
     }
 
-    let elsewhere = TempDir::new();
+    let elsewhere = temp_dir();
     let copy = data_backup_impl(&state, &elsewhere.path().join("backup.sqlite3")).unwrap();
     assert!(copy.path.ends_with("backup.sqlite3"));
     assert!(

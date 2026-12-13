@@ -1,7 +1,5 @@
-//! Pins the factory defaults and reorder/duplicate rules to `fixtures/factories-cases.json`
-//! (ids masked as `<new>`).
-
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
+//! Pins the reorder/duplicate/remove rules and the mock route helpers to
+//! `fixtures/factories-cases.json` (ids masked as `<new>`).
 
 use std::{collections::HashSet, fs, path::Path};
 
@@ -11,7 +9,7 @@ use serde_json::Value;
 use spanbay_core::{
     mock::routes::*,
     model::factories::*,
-    model::items::{Flow, FlowStep, MockRoute, MockServer, MockTransactionLog},
+    model::items::{FlowStep, MockRoute, MockServer, MockTransactionLog},
 };
 
 fn fixture() -> Value {
@@ -83,49 +81,6 @@ fn check(op: &str, mut run: impl FnMut(&Value) -> Value) {
         }
         assert_eq!(actual, expected, "{op}: {case}");
     }
-}
-
-fn flow_with_steps(count: u64) -> Flow {
-    serde_json::from_value(serde_json::json!({
-        "id": "flow_1", "workspace_id": "ws_a", "name": "Flow", "description": "",
-        "steps": (0..count).map(|i| serde_json::json!({
-            "id": format!("s{i}"), "name": "s", "request_id": "", "delay_ms": 0,
-            "continue_on_error": false, "position": i
-        })).collect::<Vec<_>>(),
-        "updated_at_ms": 0
-    }))
-    .unwrap()
-}
-
-#[test]
-fn assertion_defaults() {
-    let expected = fixture()["assertion_new"].as_object().unwrap().clone();
-    for (id, value) in &expected {
-        assert_eq!(json(&assertion_new(id).unwrap()), *value, "{id}");
-    }
-}
-
-#[test]
-fn entity_defaults() {
-    let position = |case: &Value| usize::try_from(case["position"].as_u64().unwrap()).unwrap();
-    check("mock_route_new", |c| {
-        json(&mock_route_new(c["kind"].as_str().unwrap(), position(c)).unwrap())
-    });
-    check("mock_response_new", |c| {
-        json(&mock_response_new(position(c)))
-    });
-    check("mock_callback_new", |c| {
-        json(&mock_callback_new(position(c)))
-    });
-    check("mock_rule_new", |c| json(&mock_rule_new(position(c))));
-    check("mock_bucket_new", |c| {
-        json(&mock_bucket_new(c["name"].as_str().unwrap()))
-    });
-    check("flow_step_new", |c| {
-        json(&flow_step_new(&flow_with_steps(
-            c["steps"].as_u64().unwrap(),
-        )))
-    });
 }
 
 #[test]

@@ -162,34 +162,94 @@ pub fn validate_extra_headers(headers: &BTreeMap<String, String>) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use spanbay_base::proxy_url::{mask, validate_proxy_url};
+    use super::*;
+
+    fn refused(result: Result<(), AppError>) -> String {
+        match result {
+            Err(AppError::Validation { message, .. }) => message,
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
 
     #[test]
-    fn proxy_urls_are_checked_and_never_echoed() {
+    fn base_urls_are_plain_http_hosts_off_link_local_and_metadata() {
+        for (bad, expect) in [
+            ("not a url", "not a valid URL"),
+            ("ftp://example.test", "http://"),
+            ("file:///etc/passwd", "http://"),
+            ("https://user:pw-secret@example.test", "credentials"),
+            ("https://user@example.test", "credentials"),
+            ("https://example.test/v1?key=abc-secret", "query"),
+            ("https://example.test/v1#frag", "fragment"),
+            // net_guard owns the full host table; one per family proves the wiring.
+            ("http://169.254.169.254/latest", "link-local"),
+            ("http://[fd00:ec2::254]/", "link-local"),
+            ("http://metadata.google.internal/v1", "link-local"),
+            ("http://2852039166/", "link-local"),
+        ] {
+            let message = refused(validate_base_url(bad));
+            assert!(message.contains(expect), "{bad}: {message}");
+            assert!(!message.contains("secret"), "{bad}: {message}");
+        }
+        for good in [
+            " http://127.0.0.1:8080/api ",
+            "http://192.168.1.20:11434",
+            "http://100.64.0.7:11434",
+            "http://ollama.lan:11434",
+            "http://[::1]:8080",
+        ] {
+            assert!(validate_base_url(good).is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn paths_must_be_relative_to_the_base_url() {
         for bad in [
-            "ftp://user:hunter2@h:1",
-            "http://",
-            "user:hunter2@h:1",
-            "socks4://u:hunter2@h",
+            "https://evil.test/models",
+            "//evil.test/models",
+            "/a b",
+            "/a#b",
+            "/a\\b",
         ] {
-            let error = validate_proxy_url(bad).unwrap_err();
-            assert!(!error.message().contains("hunter2"), "{bad}: {error}");
+            assert!(
+                refused(validate_relative_path("the models endpoint", bad))
+                    .contains("the models endpoint"),
+                "{bad}"
+            );
         }
-        assert!(validate_proxy_url("http://user:hunter2@h:1").is_ok());
-        for ok in [
+        for good in ["", "/v1", "/models?limit=5"] {
+            assert!(validate_relative_path("a path", good).is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn extra_headers_are_bounded_unreserved_and_never_echo_values() {
+        let one = |name: &str, value: &str| BTreeMap::from([(name.to_owned(), value.to_owned())]);
+        for name in [
+            "Host",
+            "content-length",
+            "Transfer-Encoding",
+            "connection",
+            "Authorization",
+            "X-Api-Key",
+            "x-goog-api-key",
+            "api-key",
+            "anthropic-version",
+            "bad name",
             "",
-            "http://h:1",
-            "https://h:1",
-            "socks5://h:1080",
-            "socks5h://h:1080",
         ] {
-            assert!(validate_proxy_url(ok).is_ok(), "{ok}");
+            refused(validate_extra_headers(&one(name, "v")));
         }
-        assert_eq!(
-            mask("http://user:hunter2@proxy.test:8080"),
-            "http://user:****@proxy.test:8080"
-        );
-        assert_eq!(mask("http://proxy.test:8080"), "http://proxy.test:8080");
-        assert_eq!(mask("user:hunter2@nonsense"), "user:****@nonsense");
+        let message = refused(validate_extra_headers(&one("x-beta", "top\nsecret")));
+        assert!(!message.contains("secret"), "{message}");
+        refused(validate_extra_headers(&one(
+            "x-beta",
+            &"v".repeat(MAX_HEADER_VALUE_BYTES + 1),
+        )));
+        let many = (0..=MAX_EXTRA_HEADERS)
+            .map(|index| (format!("x-h{index}"), "1".to_owned()))
+            .collect();
+        refused(validate_extra_headers(&many));
+        assert!(validate_extra_headers(&one("X-Beta", "1")).is_ok());
     }
 }

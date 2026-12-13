@@ -131,7 +131,6 @@ pub enum LatencySource {
 /// The wire form of a provider's status (`llm_provider_status_list`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderStatusDto {
-    /// Provider id.
     pub provider_id: String,
     /// The state.
     pub status: ProviderStatus,
@@ -207,7 +206,6 @@ pub struct PairHealth {
 /// Everything the status of one provider is computed from.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StatusInputs {
-    /// Provider id.
     pub provider_id: String,
     /// `provider.enabled`.
     pub enabled: bool,

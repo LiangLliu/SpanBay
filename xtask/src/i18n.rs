@@ -548,6 +548,7 @@ fn collect_source_usage_and_check_hardcoding(
         let rel = file.strip_prefix(root).unwrap_or(&file);
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         if rel_str.starts_with("crates/spanbay-desktop/src/i18n/")
+            || rel_str.starts_with("crates/spanbay-gpui/src/ui_tests/")
             || rel_str.ends_with("/ui_tests.rs")
         {
             continue;

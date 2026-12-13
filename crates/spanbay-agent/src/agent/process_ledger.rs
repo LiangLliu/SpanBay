@@ -225,5 +225,6 @@ pub fn clear_installed(key: &LedgerKey) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;

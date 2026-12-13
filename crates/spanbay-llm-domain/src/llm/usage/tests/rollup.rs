@@ -225,15 +225,13 @@ fn log_outcomes_read_unknown_text_as_a_failure() {
 
 #[test]
 fn an_outcome_s_text_is_its_serde_name_and_reads_back() {
-    for outcome in [
+    let all = [
         RequestOutcome::Success,
         RequestOutcome::Failure,
         RequestOutcome::Canceled,
-    ] {
-        assert_eq!(
-            serde_json::to_value(outcome).unwrap(),
-            serde_json::json!(outcome.as_str())
-        );
+    ];
+    spanbay_model::test_support::assert_serde_names(all, RequestOutcome::as_str);
+    for outcome in all {
         assert_eq!(RequestOutcome::from_log(outcome.as_str()), outcome);
     }
 }

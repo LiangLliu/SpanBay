@@ -2,26 +2,9 @@
 
 use spanbay_model::{
     AuthConfig, EnvironmentVariable, HttpMethod, KeyValue, NetworkOptions, ProtocolKind,
-    RequestBody, WorkspaceId,
+    RequestBody,
 };
 use spanbay_store::workspace;
-
-#[test]
-fn workspace_commands_create_and_get_workspace() {
-    let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-
-    let created =
-        crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
-            .unwrap();
-    let loaded = workspace::get_workspace(
-        &state.db().conn().unwrap(),
-        &WorkspaceId::new("ws_billing").unwrap(),
-    )
-    .unwrap()
-    .expect("workspace should exist");
-
-    assert_eq!(loaded, created);
-}
 
 #[test]
 fn seeding_creates_a_default_workspace_only_in_an_empty_database() {

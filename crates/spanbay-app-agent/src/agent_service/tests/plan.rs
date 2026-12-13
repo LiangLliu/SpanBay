@@ -2,8 +2,6 @@
 //! Plan, the plan gate in the live snapshot, approval with the user's text and mode, and the
 //! user's additions instead of an approval.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use spanbay_agent::agent::tools::submit_plan::{
     PLAN_APPROVED_RESULT, PLAN_REVISE_RESULT, SUBMIT_PLAN,
 };

@@ -78,10 +78,7 @@ pub struct AgentRunStarted {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentSubscribeTarget {
     /// One run: active, or finished within the last 10 minutes.
-    Run {
-        /// The run.
-        run_id: String,
-    },
+    Run { run_id: String },
     /// A chat: its current (or latest) run now, and every later run as it starts.
     Session {
         /// The chat.
@@ -396,14 +393,11 @@ pub struct ContextField {
 pub enum ContextRef {
     /// A saved request, as stored: variables unresolved.
     Request {
-        /// Its workspace.
         workspace_id: String,
-        /// The request.
         request_id: String,
     },
     /// A history entry: the request as sent, status, timing, headers, a response preview.
     History {
-        /// Its workspace.
         workspace_id: String,
         /// The entry.
         history_id: String,
@@ -420,7 +414,6 @@ pub enum ContextRef {
     },
     /// A probe result.
     Probe {
-        /// The provider.
         provider: String,
         /// The check (`Vision`).
         check: String,
@@ -433,11 +426,9 @@ pub enum ContextRef {
     Assertion {
         /// The assertion as written.
         assertion: String,
-        /// What it expected.
         expected: String,
         /// What it got.
         actual: String,
-        /// A summary of the response.
         response_summary: String,
     },
     /// A workspace file resolved relative to the chat's bound `workspace_dir`.
@@ -458,30 +449,21 @@ pub enum ContextRef {
     },
     /// A workspace environment: non-secret variables and redacted secret placeholders.
     Environment {
-        /// Its workspace.
         workspace_id: String,
-        /// The environment.
         environment_id: String,
     },
     /// A workspace flow: metadata and concise step summary.
     Flow {
-        /// Its workspace.
         workspace_id: String,
-        /// The flow.
         flow_id: String,
     },
     /// A workspace mock server: listener metadata and concise route summary.
     MockServer {
-        /// Its workspace.
         workspace_id: String,
-        /// The mock server.
         mock_server_id: String,
     },
     /// Another chat session: title and short recent turn summary.
-    ChatSession {
-        /// The session id.
-        session_id: String,
-    },
+    ChatSession { session_id: String },
 }
 
 /// A built payload: the chip's label and the tagged text the model receives.

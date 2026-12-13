@@ -13,7 +13,6 @@ pub struct PreviousCell {
     pub item: usize,
     /// The check.
     pub test: ProbeTest,
-    /// Its status.
     pub status: ProbeStatus,
     /// Why the cell was skipped, for a Skipped cell.
     pub skip: Option<SkipReason>,

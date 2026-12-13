@@ -1,8 +1,6 @@
 //! A fake OpenAI-compatible upstream on `127.0.0.1:0` and the provider setup that points a state
 //! at it, for the end-to-end run tests. One thread per connection; `Connection: close`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use serde_json::{Value, json};
 
 use spanbay_app::test_upstream::sse;

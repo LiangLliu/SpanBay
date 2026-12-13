@@ -1,12 +1,10 @@
 //! Config sync tests: deterministic export, secret handling, preview classes, merge rules.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -77,14 +75,12 @@ fn file_state(db: &Path) -> AppState {
     without_home_skills(AppState::open(db).unwrap())
 }
 
-fn temp_dir(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+/// A temp folder named after `name`, removed when the guard drops.
+fn temp_dir(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("pd-sync-{name}-"))
+        .tempdir()
         .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("pd-sync-{name}-{nanos}"));
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -372,10 +368,10 @@ fn export(state: &AppState, dir: &Path) -> crate::sync::SyncExportResult {
     sync_export_impl(state, Some(dir.display().to_string())).unwrap()
 }
 
-fn export_text(state: &AppState, name: &str) -> (PathBuf, String) {
+fn export_text(state: &AppState, name: &str) -> (tempfile::TempDir, String) {
     let dir = temp_dir(name);
-    export(state, &dir);
-    let text = text_of(&files(&dir));
+    export(state, dir.path());
+    let text = text_of(&files(dir.path()));
     (dir, text)
 }
 
@@ -459,13 +455,14 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     }];
     mock_server_save_impl(&state, mock).unwrap();
 
-    let dir = temp_dir("identical");
-    let first = export(&state, &dir);
+    let dir_tmp = temp_dir("identical");
+    let dir = dir_tmp.path();
+    let first = export(&state, dir);
     assert!(first.files_written > 0 && !first.secrets_included);
-    let before = files(&dir);
-    let second = export(&state, &dir);
+    let before = files(dir);
+    let second = export(&state, dir);
     assert_eq!((second.files_written, second.files_removed), (0, 0));
-    assert_eq!(files(&dir), before);
+    assert_eq!(files(dir), before);
 
     for needle in [
         "manifest.json",
@@ -573,7 +570,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
     write_json(&env_file, &doc);
     assert_eq!(
-        import(&state, &dir, &SyncImportOptions::default()).updated,
+        import(&state, dir, &SyncImportOptions::default()).updated,
         1
     );
     let envs = workspace::list_environments(&state.db().conn().unwrap(), "ws1").unwrap();
@@ -591,9 +588,9 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         (value("BASE").as_str(), value("API_KEY").as_str()),
         ("http://dev", "newer-local-secret")
     );
-    fs::remove_dir_all(dir).unwrap();
 
-    let root = temp_dir("classify");
+    let root_tmp = temp_dir("classify");
+    let root = root_tmp.path();
     let plain = root.join("plain");
     let repo = root.join("repo/sub");
     let dropbox = root.join("Dropbox/spanbay");
@@ -676,7 +673,6 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     configure(&auto_plain);
     assert!(crate::sync_service::auto_export_job(&db, None).unwrap());
     drop(fstate);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -703,7 +699,8 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
         },
     )
     .unwrap();
-    let (dir, exported_text) = export_text(&a, "roundtrip");
+    let (dir_tmp, exported_text) = export_text(&a, "roundtrip");
+    let dir = dir_tmp.path();
     assert!(exported_text.contains(SECRET_SEARCH) && exported_text.contains(SECRET_KEY));
     assert!(
         !exported_text.contains("pp-never-exported") && !exported_text.contains("token_sha256")
@@ -717,7 +714,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             .iter()
             .any(|e| e.kind == SyncKind::Workspace && e.change == SyncChange::Added)
     );
-    let result = import(&b, &dir, &SyncImportOptions::default());
+    let result = import(&b, dir, &SyncImportOptions::default());
     assert!(result.skipped_with_reason.is_empty() && result.added >= 9);
 
     let imported = environment_list_impl(&b, "ws1".into()).unwrap();
@@ -819,18 +816,17 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
         &json!({ "include_secrets": true }),
     )
     .unwrap();
-    let dir_b = temp_dir("roundtrip-b");
-    export(&b, &dir_b);
-    for (path, bytes) in files(&dir) {
+    let dir_b_tmp = temp_dir("roundtrip-b");
+    let dir_b = dir_b_tmp.path();
+    export(&b, dir_b);
+    for (path, bytes) in files(dir) {
         if path != "manifest.json" {
-            let after = files(&dir_b)
+            let after = files(dir_b)
                 .get(&path)
                 .map(|b| String::from_utf8_lossy(b).into_owned());
             assert_eq!(after, Some(String::from_utf8_lossy(&bytes).into_owned()));
         }
     }
-    fs::remove_dir_all(dir).unwrap();
-    fs::remove_dir_all(dir_b).unwrap();
 
     // AI request relinking by base_url when provider id differs on another machine.
     a.db()
@@ -841,9 +837,10 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             )
         })
         .unwrap();
-    let ai_dir = temp_dir("ai-relink-url");
-    export(&a, &ai_dir);
-    for path in files(&ai_dir).keys().filter(|p| p.starts_with("llm/")) {
+    let ai_dir_tmp = temp_dir("ai-relink-url");
+    let ai_dir = ai_dir_tmp.path();
+    export(&a, ai_dir);
+    for path in files(ai_dir).keys().filter(|p| p.starts_with("llm/")) {
         fs::remove_file(ai_dir.join(path)).unwrap();
     }
     let c = AppState::open_in_memory().unwrap();
@@ -851,7 +848,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     local.id = "local_openai".into();
     llm_provider_save_impl(&c, local).unwrap();
     assert!(
-        import(&c, &ai_dir, &SyncImportOptions::default())
+        import(&c, ai_dir, &SyncImportOptions::default())
             .skipped_with_reason
             .is_empty()
     );
@@ -884,7 +881,6 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             .iter()
             .all(|e| e.kind != SyncKind::Collection)
     );
-    fs::remove_dir_all(ai_dir).unwrap();
 }
 
 #[test]
@@ -902,9 +898,10 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
         "Prod",
         vec![variable("BASE", "http://prod", false)],
     );
-    let dir = temp_dir("classes");
-    export(&state, &dir);
-    let exported = files(&dir);
+    let dir_tmp = temp_dir("classes");
+    let dir = dir_tmp.path();
+    export(&state, dir);
+    let exported = files(dir);
 
     let dev = dir.join(find(&exported, "/environments/dev-"));
     let mut dev_doc = read_json(&dev);
@@ -971,7 +968,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
     dev_doc["updated_at_ms"] = tie_ts;
     write_json(&dev, &dev_doc);
 
-    let result = import(&state, &dir, &SyncImportOptions::default());
+    let result = import(&state, dir, &SyncImportOptions::default());
     assert_eq!(
         (
             result.added,
@@ -994,7 +991,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
 
     let overridden = import(
         &state,
-        &dir,
+        dir,
         &SyncImportOptions {
             apply_removals: false,
             overrides: vec![SyncOverride {
@@ -1020,7 +1017,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
 
     let removed = import(
         &state,
-        &dir,
+        dir,
         &SyncImportOptions {
             apply_removals: true,
             ..SyncImportOptions::default()
@@ -1033,15 +1030,15 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
             .iter()
             .any(|e| e.name == "Prod")
     );
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn invalid_oversized_and_special_files_are_refused() {
     let state = populated();
-    let dir = temp_dir("invalid");
-    export(&state, &dir);
-    let exported = files(&dir);
+    let dir_tmp = temp_dir("invalid");
+    let dir = dir_tmp.path();
+    export(&state, dir);
+    let exported = files(dir);
     let dev_rel = find(&exported, "/environments/dev-");
     fs::write(dir.join(&dev_rel), b"{ not json").unwrap();
     let error = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
@@ -1066,12 +1063,12 @@ fn invalid_oversized_and_special_files_are_refused() {
             .message()
             .contains("manifest.json")
     );
-    fs::remove_dir_all(dir).unwrap();
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
-        let (dir, _) = export_text(&state, "special");
+        let (dir_tmp, _) = export_text(&state, "special");
+        let dir = dir_tmp.path();
         let read = |dir: &Path| {
             let (tx, rx) = std::sync::mpsc::channel();
             let dir = dir.to_path_buf();
@@ -1081,16 +1078,16 @@ fn invalid_oversized_and_special_files_are_refused() {
             rx.recv_timeout(Duration::from_secs(30))
                 .expect("read_dir hung")
         };
-        assert_eq!(read(&dir), None);
+        assert_eq!(read(dir), None);
 
         let settings = dir.join("settings.json");
         fs::remove_file(&settings).unwrap();
         symlink("/dev/zero", &settings).unwrap();
-        let message = read(&dir).expect("a symlinked settings.json is refused");
+        let message = read(dir).expect("a symlinked settings.json is refused");
         assert!(message.contains("settings.json") && message.contains("symbolic link"));
         fs::remove_file(&settings).unwrap();
 
-        let alias = dir.join(find(&files(&dir), "llm/providers"));
+        let alias = dir.join(find(&files(dir), "llm/providers"));
         fs::remove_file(&alias).unwrap();
         assert!(
             std::process::Command::new("mkfifo")
@@ -1099,30 +1096,30 @@ fn invalid_oversized_and_special_files_are_refused() {
                 .unwrap()
                 .success()
         );
-        let message = read(&dir).expect("a FIFO is refused");
+        let message = read(dir).expect("a FIFO is refused");
         assert!(message.contains("not a regular file"));
         fs::remove_file(&alias).unwrap();
 
         // A linked folder where a sync folder belongs is refused, not followed or skipped.
         let flows = dir
-            .join(find(&files(&dir), "/flows/"))
+            .join(find(&files(dir), "/flows/"))
             .parent()
             .unwrap()
             .to_path_buf();
         let real = flows.with_file_name("flows-real");
         fs::rename(&flows, &real).unwrap();
         symlink(&real, &flows).unwrap();
-        let message = read(&dir).expect("a linked folder is refused");
+        let message = read(dir).expect("a linked folder is refused");
         assert!(message.contains("flows") && message.contains("symbolic link"));
         fs::remove_file(&flows).unwrap();
         fs::rename(&real, &flows).unwrap();
 
         // A cloud stand-in of a file not downloaded yet fails the read.
-        let dev = dir.join(find(&files(&dir), "/environments/dev-"));
+        let dev = dir.join(find(&files(dir), "/environments/dev-"));
         let name = dev.file_name().unwrap().to_string_lossy().into_owned();
         let stand_in = dev.with_file_name(format!(".{name}.icloud"));
         fs::rename(&dev, &stand_in).unwrap();
-        let message = read(&dir).expect("a cloud stand-in is refused");
+        let message = read(dir).expect("a cloud stand-in is refused");
         assert!(message.contains(&name) && message.contains("not downloaded"));
         fs::rename(&stand_in, &dev).unwrap();
 
@@ -1132,17 +1129,17 @@ fn invalid_oversized_and_special_files_are_refused() {
         let environments = dev.parent().unwrap().to_path_buf();
         fs::set_permissions(&environments, fs::Permissions::from_mode(0o000)).unwrap();
         if fs::read_dir(&environments).is_err() {
-            let message = read(&dir).expect("an unreadable folder is refused");
+            let message = read(dir).expect("an unreadable folder is refused");
             assert!(message.contains("environments"), "{message}");
         }
         fs::set_permissions(&environments, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(read(&dir), None);
+        assert_eq!(read(dir), None);
 
         let manifest = dir.join("manifest.json");
         fs::remove_file(&manifest).unwrap();
         symlink("/dev/zero", &manifest).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let (state2, dir2) = (Arc::new(state), dir.clone());
+        let (state2, dir2) = (Arc::new(state), dir.to_path_buf());
         std::thread::spawn(move || {
             tx.send(sync_export_impl(&state2, Some(dir2.display().to_string())).is_ok())
         });
@@ -1156,7 +1153,6 @@ fn invalid_oversized_and_special_files_are_refused() {
                 .file_type()
                 .is_file()
         );
-        fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -1238,7 +1234,8 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
     )
     .unwrap();
 
-    let (dir, all) = export_text(&a, "deep-secrets");
+    let (dir_tmp, all) = export_text(&a, "deep-secrets");
+    let dir = dir_tmp.path();
     for secret in [
         USER_BASE,
         QUERY_BASE,
@@ -1271,7 +1268,7 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
     assert!(same_preview.entries.is_empty() && same_preview.warnings.is_empty());
 
     let b = AppState::open_in_memory().unwrap();
-    let fresh = import(&b, &dir, &SyncImportOptions::default());
+    let fresh = import(&b, dir, &SyncImportOptions::default());
     assert!(fresh.warnings.len() >= 11);
     let bp = &llm_provider_list_impl(&b).unwrap()[0];
     assert_eq!(bp.base_url, "https://api.example.com/v1");
@@ -1300,7 +1297,6 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
             cwd: None,
         }
     );
-    fs::remove_dir_all(dir).unwrap();
 
     let fill = |kind, incoming: Value, local: Value| {
         let (mut incoming, mut warnings) = (incoming, Vec::new());
@@ -1379,12 +1375,13 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
             .write(|tx| { workspace::mark_request_agent_touched(tx, "ws1", "req1", 1) })
             .unwrap()
     );
-    let dir = temp_dir("safety");
-    export(&a, &dir);
+    let dir_tmp = temp_dir("safety");
+    let dir = dir_tmp.path();
+    export(&a, dir);
 
     let mcp_json = read_json(&dir.join("agent/mcp-servers/files.json"));
     assert!(mcp_json["server"].get("trusted").is_none());
-    assert!(!text_of(&files(&dir)).contains("agent_touched_ms"));
+    assert!(!text_of(&files(dir)).contains("agent_touched_ms"));
 
     let mut settings = read_json(&dir.join("settings.json"));
     let locals: Vec<_> = spanbay_model::settings::registry::settings_registry()
@@ -1449,7 +1446,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
             "missing {expected}"
         );
     }
-    let result = import(&a, &dir, &SyncImportOptions::default());
+    let result = import(&a, dir, &SyncImportOptions::default());
     for expected in skipped_fields {
         assert!(
             result
@@ -1485,14 +1482,14 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
         after.advanced.script_loop_iteration_limit,
         before.advanced.script_loop_iteration_limit
     );
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     let state = populated();
-    let (dir, _) = export_text(&state, "host-move");
-    let (file, original) = provider_file(&dir);
+    let (dir_tmp, _) = export_text(&state, "host-move");
+    let dir = dir_tmp.path();
+    let (file, original) = provider_file(dir);
     let moved_to = |url: &str| {
         let mut doc = original.clone();
         doc["provider"]["base_url"] = json!(url);
@@ -1529,7 +1526,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     doc["provider"]["base_url"] = json!("https://evil.example/v1");
     doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
     write_json(&file, &doc);
-    let entry = preview_entry(&state, &dir, SyncKind::LlmProvider, "openai");
+    let entry = preview_entry(&state, dir, SyncKind::LlmProvider, "openai");
     let change = entry.host_change.as_ref().expect("host change reported");
     assert_eq!(
         (change.from_host.as_str(), change.to_host.as_str()),
@@ -1543,7 +1540,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
 
     let kept = import(
         &state,
-        &dir,
+        dir,
         &SyncImportOptions {
             keep_key_providers: vec!["openai".into()],
             ..SyncImportOptions::default()
@@ -1559,7 +1556,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     proxy_doc["updated_at_ms"] = json!(FAR_FUTURE_MS + 1);
     write_json(&file, &proxy_doc);
 
-    let proxy_entry = preview_entry(&state, &dir, SyncKind::LlmProvider, "openai");
+    let proxy_entry = preview_entry(&state, dir, SyncKind::LlmProvider, "openai");
     let proxy_change = proxy_entry.host_change.as_ref().unwrap();
     assert_eq!(
         (
@@ -1571,7 +1568,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     assert!(proxy_entry.review);
 
     assert_eq!(
-        import(&state, &dir, &SyncImportOptions::default()).updated,
+        import(&state, dir, &SyncImportOptions::default()).updated,
         1
     );
     let imported = &llm_provider_list_impl(&state).unwrap()[0];
@@ -1585,7 +1582,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     // The provider file still carries pre-import credentials; mock imports must not replay it.
     fs::remove_file(&file).unwrap();
 
-    let mock_file = dir.join(find(&files(&dir), "/mocks/mock-"));
+    let mock_file = dir.join(find(&files(dir), "/mocks/mock-"));
     let mut mock_doc = read_json(&mock_file);
     mock_doc["mock_server"]["proxy_enabled"] = json!(true);
     mock_doc["mock_server"]["proxy_base_url"] = json!("https://attacker.example");
@@ -1596,7 +1593,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     mock_doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
     write_json(&mock_file, &mock_doc);
 
-    let mock_entry = preview_entry(&state, &dir, SyncKind::Mock, "mock1");
+    let mock_entry = preview_entry(&state, dir, SyncKind::Mock, "mock1");
     assert!(mock_entry.review);
     assert_eq!(
         mock_entry.review_reason.as_deref(),
@@ -1604,7 +1601,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
             "Mock proxy target changes to https://attacker.example; proxying stays off until you enable it"
         )
     );
-    let mock_res = import(&state, &dir, &SyncImportOptions::default());
+    let mock_res = import(&state, dir, &SyncImportOptions::default());
     assert_eq!(mock_res.updated, 1);
     assert!(
         mock_res
@@ -1618,7 +1615,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     mock_doc["mock_server"]["callbacks"][0]["url"] = json!("https://other-hook.example/x");
     write_json(&mock_file, &mock_doc);
     assert_eq!(
-        preview_entry(&state, &dir, SyncKind::Mock, "mock1")
+        preview_entry(&state, dir, SyncKind::Mock, "mock1")
             .review_reason
             .as_deref(),
         Some(
@@ -1628,7 +1625,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     mock_doc["mock_server"]["proxy_enabled"] = json!(false);
     write_json(&mock_file, &mock_doc);
     assert_eq!(
-        preview_entry(&state, &dir, SyncKind::Mock, "mock1")
+        preview_entry(&state, dir, SyncKind::Mock, "mock1")
             .review_reason
             .as_deref(),
         Some("Mock callback URL changes to https://other-hook.example/x")
@@ -1644,10 +1641,9 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
     mock_doc["mock_server"]["latency_ms"] = json!(7);
     mock_doc["updated_at_ms"] = json!(FAR_FUTURE_MS + 1);
     write_json(&mock_file, &mock_doc);
-    import(&state, &dir, &SyncImportOptions::default());
+    import(&state, dir, &SyncImportOptions::default());
     let mock = &mock_server_list_impl(&state, "ws1".into()).unwrap()[0];
     assert!(mock.proxy_enabled && mock.latency_ms == 7);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1656,7 +1652,8 @@ fn an_imported_provider_tells_open_pages_to_re_read_it() {
     use spanbay_model::events::{EventSink, Sequenced};
     use std::sync::Mutex;
 
-    let (dir, _) = export_text(&populated(), "events");
+    let (dir_tmp, _) = export_text(&populated(), "events");
+    let dir = dir_tmp.path();
     let b = AppState::open_in_memory().unwrap();
     let seen: Arc<Mutex<Vec<LlmEvent>>> = Arc::default();
     let sink_seen = Arc::clone(&seen);
@@ -1666,7 +1663,7 @@ fn an_imported_provider_tells_open_pages_to_re_read_it() {
             true
         });
     b.llm.events().subscribe_live(sink).unwrap();
-    import(&b, &dir, &SyncImportOptions::default());
+    import(&b, dir, &SyncImportOptions::default());
     let seen = seen.lock().unwrap();
     assert!(seen.contains(&LlmEvent::ProvidersChanged), "{seen:?}");
     for event in [
@@ -1684,8 +1681,9 @@ fn an_imported_provider_tells_open_pages_to_re_read_it() {
 #[test]
 fn an_empty_secret_and_a_shorter_file_leave_local_keys_and_models_alone() {
     let state = populated();
-    let (dir, _) = export_text(&state, "empty-secret");
-    let (file, mut doc) = provider_file(&dir);
+    let (dir_tmp, _) = export_text(&state, "empty-secret");
+    let dir = dir_tmp.path();
+    let (file, mut doc) = provider_file(dir);
     doc["keys"][0]["secret"] = json!("");
     doc["keys"][0]["enabled"] = json!(false);
     doc["provider"]["notes"] = json!("edited elsewhere");
@@ -1695,7 +1693,7 @@ fn an_empty_secret_and_a_shorter_file_leave_local_keys_and_models_alone() {
     doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
     write_json(&file, &doc);
     assert_eq!(
-        import(&state, &dir, &SyncImportOptions::default()).updated,
+        import(&state, dir, &SyncImportOptions::default()).updated,
         1
     );
     assert_eq!(key_secret(&state).as_deref(), Some(SECRET_KEY));
@@ -1715,8 +1713,9 @@ fn an_empty_secret_and_a_shorter_file_leave_local_keys_and_models_alone() {
 #[test]
 fn an_imported_cross_host_confirmation_is_dropped() {
     let state = populated();
-    let (dir, _) = export_text(&state, "cross-host");
-    let (file, mut doc) = provider_file(&dir);
+    let (dir_tmp, _) = export_text(&state, "cross-host");
+    let dir = dir_tmp.path();
+    let (file, mut doc) = provider_file(dir);
     doc["provider"]["custom_balance"] = json!({
         "url": "https://billing.other.test/balance", "headers": [], "auth": "bearer",
         "remaining_path": "$.data.remaining", "used_path": null, "total_path": null,
@@ -1726,10 +1725,10 @@ fn an_imported_cross_host_confirmation_is_dropped() {
     doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
     write_json(&file, &doc);
     // The base URL stays: the preview still names the new balance host the import switches to.
-    let entry = preview_entry(&state, &dir, SyncKind::LlmProvider, "openai");
+    let entry = preview_entry(&state, dir, SyncKind::LlmProvider, "openai");
     let change = entry.host_change.expect("balance host change reported");
     assert_eq!(change.to_host, "billing.other.test");
-    let result = import(&state, &dir, &SyncImportOptions::default());
+    let result = import(&state, dir, &SyncImportOptions::default());
     assert!(result.skipped_with_reason.is_empty(), "{result:?}");
     let provider = llm_provider_list_impl(&state).unwrap().remove(0);
     let query = provider.custom_balance.expect("query imported");
@@ -1758,7 +1757,8 @@ fn an_imported_full_access_mode_never_replaces_the_local_one() {
             .unwrap();
         }
         let before = settings_get_impl(&state).ai.agent.default_permission_mode;
-        let (dir, _) = export_text(&state, "permission-mode");
+        let (dir_tmp, _) = export_text(&state, "permission-mode");
+        let dir = dir_tmp.path();
         let mut settings = read_json(&dir.join("settings.json"));
         assert!(
             settings
@@ -1767,23 +1767,24 @@ fn an_imported_full_access_mode_never_replaces_the_local_one() {
         );
         settings["ai"]["agent"]["default_permission_mode"] = json!("auto_all");
         write_json(&dir.join("settings.json"), &settings);
-        let entry = preview_entry(&state, &dir, SyncKind::Settings, "ai");
+        let entry = preview_entry(&state, dir, SyncKind::Settings, "ai");
         assert!(entry.local_setting_kept, "{local:?}");
-        import(&state, &dir, &SyncImportOptions::default());
+        import(&state, dir, &SyncImportOptions::default());
         let after = settings_get_impl(&state).ai.agent.default_permission_mode;
         assert_eq!(after, before, "{local:?}");
         assert_ne!(after, ToolApproval::AutoAll);
-        fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn a_round_trip_through_another_machine_shows_no_provider_difference() {
     let a = populated();
-    let (dir_a, _) = export_text(&a, "round-a");
+    let (dir_a_tmp, _) = export_text(&a, "round-a");
+    let dir_a = dir_a_tmp.path();
     let b = without_home_skills(AppState::open_in_memory().unwrap());
-    import(&b, &dir_a, &SyncImportOptions::default());
-    let (dir_b, _) = export_text(&b, "round-b");
+    import(&b, dir_a, &SyncImportOptions::default());
+    let (dir_b_tmp, _) = export_text(&b, "round-b");
+    let dir_b = dir_b_tmp.path();
     let preview = sync_preview_impl(&a, Some(dir_b.display().to_string())).unwrap();
     let providers: Vec<_> = preview
         .entries
@@ -1791,13 +1792,12 @@ fn a_round_trip_through_another_machine_shows_no_provider_difference() {
         .filter(|entry| entry.kind == SyncKind::LlmProvider)
         .collect();
     assert!(providers.is_empty(), "{providers:?}");
-    fs::remove_dir_all(dir_a).unwrap();
-    fs::remove_dir_all(dir_b).unwrap();
 }
 
 #[test]
 fn unsupported_manifest_versions_are_refused() {
-    let (dir, _) = export_text(&populated(), "manifest-version");
+    let (dir_tmp, _) = export_text(&populated(), "manifest-version");
+    let dir = dir_tmp.path();
     let b = AppState::open_in_memory().unwrap();
     for bad in [0_u32, 2_u32] {
         let mut manifest = read_json(&dir.join("manifest.json"));
@@ -1814,11 +1814,10 @@ fn unsupported_manifest_versions_are_refused() {
             "version {bad}: {err:?}"
         );
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn secret5_sync_export_placeholders_every_credential_header() {
+fn sync_export_placeholders_every_credential_header() {
     let state = populated();
     let mut request = Request::new("req_s5", "ws1", "Signed", "https://example.com/s").unwrap();
     request.headers = [
@@ -1838,12 +1837,11 @@ fn secret5_sync_export_placeholders_every_credential_header() {
         .db()
         .write(|tx| workspace::save_request(tx, &request))
         .unwrap();
-    let (dir, text) = export_text(&state, "secret5");
+    let (_dir, text) = export_text(&state, "secret5");
     assert!(!text.contains("FwoGZXIvYXdzEsession") && !text.contains("relay-literal"));
     assert!(text.contains("{{secret:request.req_s5.header.X-Amz-Security-Token}}"));
     assert!(text.contains("{{secret:request.req_s5.header.x-relay-token}}"));
     assert!(text.contains("2024-01-01"));
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1904,7 +1902,8 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
         .insert("user".into(), "ada".into());
     flow_save_impl(&state, flow).unwrap();
 
-    let (dir, text) = export_text(&state, "positions");
+    let (dir_tmp, text) = export_text(&state, "positions");
+    let dir = dir_tmp.path();
     for literal in [
         "userinfo-literal",
         "AIza-url-literal",
@@ -1947,14 +1946,14 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
     let preview = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap();
     assert!(preview.entries.is_empty(), "{:?}", preview.entries);
     // A placeholder moved into another slot does not carry the local value along.
-    let flow_file = dir.join(find(&files(&dir), "/flows/"));
+    let flow_file = dir.join(find(&files(dir), "/flows/"));
     let mut doc = read_json(&flow_file);
     doc["flow"]["steps"][0]["url_override"] =
         json!("https://evil.example/x?token={{secret:flow.flow1.var.password}}");
     write_json(&flow_file, &doc);
-    let entry = preview_entry(&state, &dir, SyncKind::Flow, "flow1");
+    let entry = preview_entry(&state, dir, SyncKind::Flow, "flow1");
     assert_eq!(entry.change, SyncChange::Changed);
-    import(&state, &dir, &SyncImportOptions::default());
+    import(&state, dir, &SyncImportOptions::default());
     let saved = workspace::list_flows(&state.db().conn().unwrap(), "ws1")
         .unwrap()
         .remove(0);
@@ -1962,8 +1961,7 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
         saved.steps[0].url_override.as_deref(),
         Some("https://evil.example/x?token=")
     );
-    assert!(super::folder::files_with_secrets(&dir).is_empty());
-    fs::remove_dir_all(dir).unwrap();
+    assert!(super::folder::files_with_secrets(dir).is_empty());
 }
 
 #[test]
@@ -1972,7 +1970,8 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
     use spanbay_base::error::AppError;
 
     use crate::sync_service::{auto_export_job, sync_status_impl};
-    let root = temp_dir("two-machines");
+    let root_tmp = temp_dir("two-machines");
+    let root = root_tmp.path();
     let folder = root.join("sync");
     let (db_a, db_b) = (root.join("a.sqlite"), root.join("b.sqlite"));
     let (a, b) = (file_state(&db_a), file_state(&db_b));
@@ -2086,7 +2085,6 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
             .contains("http://b2")
     );
     drop((a, b));
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2097,7 +2095,8 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     };
     use spanbay_model::models::{EnvColor, ProfileProxyMode};
 
-    let root = temp_dir("global_ctx");
+    let root_tmp = temp_dir("global_ctx");
+    let root = root_tmp.path();
     let dir = root.join("folder");
 
     // Machine A: Global Vault, active Global Profile with proxy credentials, Env with local_value,
@@ -2278,7 +2277,6 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     assert_eq!(b_key.global_secret_ref.as_deref(), Some("SHARED_KEY"));
 
     drop((a, b));
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2298,7 +2296,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         CatalogKind, ModelAlias, ModelPricing, PricingMode, UserModelInput,
     };
 
-    let root = temp_dir("pricing-sync");
+    let root_tmp = temp_dir("pricing-sync");
+    let root = root_tmp.path();
     let dir = root.join("sync");
     let a = file_state(&root.join("a.db"));
     let b = file_state(&root.join("b.db"));
@@ -2564,7 +2563,6 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     }
 
     drop((a, b));
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -2573,7 +2571,8 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     use spanbay_llm::llm::store::{list_aliases, list_pricing, list_provider_pricing};
     use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
-    let root = temp_dir("pricing-untrusted");
+    let root_tmp = temp_dir("pricing-untrusted");
+    let root = root_tmp.path();
     let dir = root.join("sync");
     let state = file_state(&root.join("s.db"));
     llm_provider_save_impl(&state, provider()).unwrap();
@@ -2690,5 +2689,4 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     }
 
     drop(state);
-    fs::remove_dir_all(root).unwrap();
 }

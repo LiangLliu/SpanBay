@@ -816,22 +816,6 @@ impl Default for GatewayManager {
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
-#[cfg(test)]
-mod tests_anthropic;
-#[cfg(test)]
-mod tests_gemini;
-#[cfg(test)]
-mod tests_guards;
-#[cfg(test)]
-mod tests_lifecycle;
-#[cfg(test)]
-mod tests_openai;
-#[cfg(test)]
-mod tests_pipeline;
-#[cfg(test)]
-mod tests_protocol;
-#[cfg(test)]
-mod tests_systemone;
 
 #[cfg(test)]
 mod entropy_tests {

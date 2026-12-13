@@ -72,7 +72,7 @@ impl RunSettings {
 }
 
 /// Where a run keeps its results. The use-case layer implements it over `llm::store`, inside
-/// `with_db_blocking`.
+/// `AppState::db_blocking`.
 pub trait ProbePersist: Send + Sync {
     /// Stores a cell: its result (latest and history), the run's cell record and the measured
     /// capability.
@@ -95,7 +95,6 @@ pub trait ProbePersist: Send + Sync {
 pub enum ProbeRunEvent {
     /// A cell finished (or was skipped) and was stored.
     Cell {
-        /// The cell.
         cell: CellRecord,
         /// Cells finished so far.
         done: u32,

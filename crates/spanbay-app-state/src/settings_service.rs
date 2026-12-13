@@ -39,7 +39,7 @@ mod role_checks;
 pub use role_checks::{load_routing_facts, role_kind_of};
 
 #[cfg(test)]
-mod registry_tests;
+mod tests;
 
 /// Reads the stored settings and returns the hub. Called once while the state is built.
 pub(super) fn load_settings(

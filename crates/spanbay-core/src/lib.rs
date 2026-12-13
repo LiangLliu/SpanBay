@@ -12,8 +12,8 @@
 //!   the facade of the LLM crates (domain, ops, protocol and the LLM store modules). Each type has
 //!   one path: the module of its defining crate as re-exported here (D-391).
 //!
-//! The cross-crate integration tests (`use_case_contract`, `rule_conformance`, `gateway_latency`,
-//! `system`) live in `tests/`. See `docs/architecture.md` §2–§3.
+//! The cross-crate integration tests (`rule_conformance`, `gateway_latency`) live in `tests/`.
+//! See `docs/architecture.md` §2–§3.
 
 // Reached as `app::*` only: one path per item (D-391).
 mod ai_config_service;

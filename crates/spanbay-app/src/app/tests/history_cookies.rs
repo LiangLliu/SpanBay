@@ -158,7 +158,7 @@ fn cookie_jar_export_import_and_expiry_flags_obey_the_file_contract() {
     );
     assert!(!serde_json::to_string(&export).unwrap().contains("expired"));
 
-    let save_path = temp_path("cookie-jar-export-save.json");
+    let (_tmp, save_path) = temp_path("cookie-jar-export-save.json");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -218,9 +218,8 @@ fn cookie_jar_export_import_and_expiry_flags_obey_the_file_contract() {
     assert!(opened.opened && opened.imported_count == 3);
     assert_eq!(opened.workspace_id.as_str(), "ws_billing");
     assert_eq!(opened.path.as_deref(), Some(expected_path.as_str()));
-    let _ = fs::remove_file(&save_path);
 
-    let huge = temp_path("huge-cookie-jar-import.json");
+    let (_tmp, huge) = temp_path("huge-cookie-jar-import.json");
     fs::File::create(&huge)
         .unwrap()
         .set_len(crate::app::import_export_service::MAX_IMPORT_FILE_BYTES + 1)
@@ -230,7 +229,6 @@ fn cookie_jar_export_import_and_expiry_flags_obey_the_file_contract() {
             .unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }));
     assert!(error.message().contains("larger than"));
-    let _ = fs::remove_file(huge);
 }
 
 #[test]
@@ -852,7 +850,7 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
         spanbay_base::crypto::sha256_hex(&serde_json::to_vec(entries).unwrap()).as_str()
     );
 
-    let path = temp_path("streamed-history.har");
+    let (_tmp, path) = temp_path("streamed-history.har");
     let saved = history_export_save_to_path_impl(
         &state,
         "ws_har".into(),
@@ -904,5 +902,4 @@ fn history_export_har_takes_only_the_filtered_rows_masks_credentials_and_signs_t
         .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), b"keep existing file");
-    fs::remove_file(path).unwrap();
 }

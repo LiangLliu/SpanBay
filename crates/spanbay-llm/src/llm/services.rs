@@ -19,9 +19,7 @@ use crate::llm::{
 /// The probe run in progress (at most one: a later start waits in `probe_queue`).
 #[derive(Debug, Clone)]
 pub struct ActiveProbeRun {
-    /// Id of the run.
     pub run_id: String,
-    /// Cancels it.
     pub cancel: CancelToken,
 }
 

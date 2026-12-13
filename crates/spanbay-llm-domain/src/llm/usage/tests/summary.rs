@@ -62,14 +62,16 @@ fn fail(day: &str, src: &str, prov: &str, m: &str, kind: &str, count: u64) -> Fa
 
 #[test]
 fn usage_sources_parse_their_own_text() {
-    for src in [
-        UsageSource::Gateway,
-        UsageSource::Agent,
-        UsageSource::Probe,
-        UsageSource::Api,
-    ] {
-        assert_eq!(UsageSource::parse(src.as_str()), Some(src));
-    }
+    spanbay_model::test_support::assert_names_round_trip(
+        [
+            UsageSource::Gateway,
+            UsageSource::Agent,
+            UsageSource::Probe,
+            UsageSource::Api,
+        ],
+        UsageSource::as_str,
+        UsageSource::parse,
+    );
     assert_eq!(UsageSource::parse("chat"), None);
 }
 

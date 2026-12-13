@@ -90,9 +90,7 @@ pub enum Permit {
 /// Health figures of one pair, for display.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthSnapshot {
-    /// Key id.
     pub key_id: String,
-    /// Model id.
     pub model_id: String,
     /// Circuit state.
     pub state: CircuitState,

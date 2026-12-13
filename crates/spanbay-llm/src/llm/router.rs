@@ -50,13 +50,10 @@ const CHAT_PREFERENCE: [Protocol; 4] = [
 /// One concrete upstream attempt: a provider key calling a model.
 #[derive(Clone)]
 pub struct Target {
-    /// Provider id.
     pub provider_id: String,
     /// Provider display name.
     pub provider_name: String,
-    /// Key id.
     pub key_id: String,
-    /// The secret.
     pub secret: String,
     /// Host root.
     pub base_url: String,
@@ -798,5 +795,4 @@ impl RoutingSnapshot {
 }
 
 #[cfg(test)]
-#[path = "router_tests.rs"]
 mod tests;

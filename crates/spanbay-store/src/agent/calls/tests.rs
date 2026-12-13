@@ -43,7 +43,7 @@ fn tool_calls_upsert_in_first_seen_order_and_need_their_session() {
 
 #[test]
 fn a_partial_tool_call_write_keeps_the_audit_columns_and_a_later_value_wins() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| agent::save_agent_session(tx, &session("a", 1))).unwrap();
     let mut full = tool_call("a", "c1", "r1");
     full.decided_by = Some("forced:production".to_owned());
@@ -156,7 +156,7 @@ fn applying_rows_are_hidden_until_finished_and_a_turn_lists_its_runs_changes() {
 
 #[test]
 fn a_tool_policy_replaces_the_previous_one_and_its_key_is_validated() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
 
     let pol = |k: &str, p| AgentToolPolicy {
         tool_key: k.to_owned(),

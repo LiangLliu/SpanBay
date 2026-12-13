@@ -416,28 +416,7 @@ fn a_budget_generation_keeps_an_explicit_budget_next_to_an_effort() {
 
 #[test]
 fn history_may_call_a_tool_the_current_tool_table_no_longer_has() {
-    // A tool dropped from the table (a workspace tool of a chat that is no longer bound) stays
-    // in the older turns: the pair is encoded as written and only the declarations shrink.
-    let mut req = HubRequest::user_prompt("gemini-2.5-pro", "list my requests");
-    req.tools = vec![HubTool {
-        name: "run_probe".into(),
-        description: None,
-        parameters: json!({"type": "object"}),
-        strict: None,
-    }];
-    req.messages.push(HubMessage {
-        role: HubRole::Assistant,
-        content: vec![call("t1", "list_requests", "{}", None)],
-    });
-    req.messages.push(HubMessage {
-        role: HubRole::Tool,
-        content: vec![HubPart::ToolResult {
-            call_id: "t1".into(),
-            name: None,
-            content: vec![HubPart::text("not bound")],
-            is_error: true,
-        }],
-    });
+    let req = crate::llm::adapters::test_support::history_with_a_dropped_tool("gemini-2.5-pro");
     let body = encode(&req);
     let declarations = body["tools"][0]["functionDeclarations"].as_array().unwrap();
     assert_eq!(declarations.len(), 1);

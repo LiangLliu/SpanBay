@@ -36,10 +36,7 @@ pub enum CheckSet {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CheckSelection {
     /// One of the named sets.
-    Set {
-        /// The set.
-        set: CheckSet,
-    },
+    Set { set: CheckSet },
     /// An explicit list (Test key runs Connectivity, Auth and Models). [`ProbeTest::Context`] is
     /// ignored: it is an opt-in action with its own warning.
     Custom {
@@ -138,7 +135,6 @@ pub struct RowPlan {
 pub struct KeyPlan {
     /// Provider of the key.
     pub provider_id: String,
-    /// The key.
     pub key_id: String,
     /// Index of the first [`PlanItem`] of this key: its target carries the key.
     pub first_item: usize,

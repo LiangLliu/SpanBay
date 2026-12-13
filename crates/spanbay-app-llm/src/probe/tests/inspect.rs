@@ -9,7 +9,7 @@ use super::support::{empty_input, failing, open_state, run_ok, standard, upstrea
 use crate::{ProbeExportFilter, ProbeExportFormat, llm_probe_export_impl};
 #[tokio::test(flavor = "multi_thread")]
 async fn csv_and_json_exports_respect_filters_and_never_leak_secrets() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", failing("a2", 403)).await;
     let (summary, events) = run_ok(&state, standard(a.items(&["a1", "a2"]))).await;
 

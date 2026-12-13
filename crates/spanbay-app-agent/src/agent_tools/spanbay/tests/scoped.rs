@@ -1,5 +1,6 @@
 //! The set of tools that need a bound workspace is one list ([`WORKSPACE_SCOPED`]); this pins it
-//! to what the tools do, so a tool added later cannot be forgotten there.
+//! to what the tools do, so a tool added later cannot be forgotten there. A refused call, through
+//! `inspect` or straight through `call`, sends nothing and writes nothing.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +10,39 @@ use spanbay_agent::agent::tools::ToolRegistry;
 use spanbay_store::{agent, workspace};
 
 use super::super::{WORKSPACE_SCOPED, register};
-use super::support::{World, session};
+use super::support::{WS_A, World, session, text};
+
+/// The saved requests of the bound workspace, to prove a refused call wrote none.
+fn request_count(world: &World) -> usize {
+    workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
+        .unwrap()
+        .len()
+}
+
+/// Calls every scoped tool in `ctx` and asserts each result is an error saying `why`, with no
+/// request sent upstream and no request saved.
+async fn every_scoped_call_is_refused(
+    world: &World,
+    ctx: &spanbay_agent::agent::tools::ToolContext<'_>,
+    registry: &ToolRegistry,
+    why: &str,
+) {
+    let saved = request_count(world);
+    for name in WORKSPACE_SCOPED {
+        let out = registry
+            .get(name)
+            .unwrap()
+            .call(ctx, minimal_args(name))
+            .await;
+        assert!(
+            out.is_error && text(&out).contains(why),
+            "{name}: {}",
+            text(&out)
+        );
+    }
+    assert!(world.fake.requests().is_empty(), "nothing was sent");
+    assert_eq!(request_count(world), saved, "nothing was saved");
+}
 
 /// Arguments that pass a tool's own validation, so a failure can only be about the binding.
 fn minimal_args(name: &str) -> Value {
@@ -54,6 +87,7 @@ async fn exactly_the_scoped_tools_refuse_an_unbound_chat_as_not_bound() {
         .map(|name| (*name).to_owned())
         .collect();
     assert_eq!(unbound_failures, scoped);
+    every_scoped_call_is_refused(&world, &ctx, &registry, "not bound to a SpanBay workspace").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -63,10 +97,7 @@ async fn a_deleted_workspace_reads_workspace_deleted_not_not_bound() {
         .state
         .db()
         .write(|tx| {
-            workspace::delete_workspace(
-                tx,
-                &spanbay_model::WorkspaceId::new(super::support::WS_A).unwrap(),
-            )
+            workspace::delete_workspace(tx, &spanbay_model::WorkspaceId::new(WS_A).unwrap())
         })
         .unwrap();
     let registry = {
@@ -82,4 +113,6 @@ async fn a_deleted_workspace_reads_workspace_deleted_not_not_bound() {
             .starts_with("{\"error\":{\"code\":\"workspace_deleted\"}}\n"),
         "{error:?}"
     );
+    every_scoped_call_is_refused(&world, &world.ctx(), &registry, "bound to has been deleted")
+        .await;
 }

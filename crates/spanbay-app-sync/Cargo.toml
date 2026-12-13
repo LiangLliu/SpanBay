@@ -23,6 +23,7 @@ url.workspace = true
 
 [dev-dependencies]
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
+tempfile.workspace = true
 
 
 [lib]

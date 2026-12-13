@@ -246,8 +246,9 @@ pub const TEST_CA_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
 mod tests {
     use super::*;
 
-    fn write_pem(name: &str, contents: &[u8]) -> String {
-        let path = std::env::temp_dir().join(format!("pd-ca-{name}-{}.pem", std::process::id()));
+    /// Writes `contents` to `<dir>/<name>.pem` and returns the path as text.
+    fn write_pem(dir: &tempfile::TempDir, name: &str, contents: &[u8]) -> String {
+        let path = dir.path().join(format!("{name}.pem"));
         std::fs::write(&path, contents).unwrap();
         path.to_string_lossy().into_owned()
     }
@@ -255,25 +256,26 @@ mod tests {
     #[test]
     fn a_blank_path_is_no_bundle_and_a_good_file_yields_its_pem() {
         assert!(load_ca_pem("  ").unwrap().is_empty());
-        let path = write_pem("good", TEST_CA_PEM.as_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_pem(&dir, "good", TEST_CA_PEM.as_bytes());
         assert_eq!(load_ca_pem(&path).unwrap().as_ref(), TEST_CA_PEM.as_bytes());
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_changed_bundle_file_is_read_again() {
-        let path = write_pem("changing", TEST_CA_PEM.as_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_pem(&dir, "changing", TEST_CA_PEM.as_bytes());
         assert_eq!(load_ca_pem(&path).unwrap().len(), TEST_CA_PEM.len());
         let doubled = format!("{TEST_CA_PEM}\n{TEST_CA_PEM}");
         std::fs::write(&path, &doubled).unwrap();
         assert_eq!(load_ca_pem(&path).unwrap().len(), doubled.len());
-        let _ = std::fs::remove_file(&path);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_same_size_same_mtime_atomic_replacement_misses_the_cache() {
-        let path = write_pem("atomic", TEST_CA_PEM.as_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_pem(&dir, "atomic", TEST_CA_PEM.as_bytes());
         assert_eq!(load_ca_pem(&path).unwrap().len(), TEST_CA_PEM.len());
         let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
 
@@ -292,26 +294,25 @@ mod tests {
             load_ca_pem(&path).is_err(),
             "replaced file with identical length and mtime must not serve cached PEM"
         );
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_missing_empty_or_oversized_file_is_a_validation_error() {
-        let empty = write_pem("empty", b"no certificate here");
+        let dir = tempfile::tempdir().unwrap();
+        let empty = write_pem(&dir, "empty", b"no certificate here");
         for path in ["/nonexistent/pd-ca.pem".to_owned(), empty.clone()] {
             let error = load_ca_pem(&path).unwrap_err();
             assert!(matches!(error, AppError::Validation { .. }), "{path}");
             assert!(error.message().contains("ca_bundle_path"), "{path}");
         }
-        let _ = std::fs::remove_file(&empty);
 
         let oversized = write_pem(
+            &dir,
             "oversized",
             &vec![b'x'; usize::try_from(MAX_CA_BUNDLE_BYTES + 1).unwrap()],
         );
         let error = load_ca_pem(&oversized).unwrap_err();
         assert!(matches!(error, AppError::Validation { .. }));
         assert!(error.message().contains("8 MiB"));
-        let _ = std::fs::remove_file(&oversized);
     }
 }

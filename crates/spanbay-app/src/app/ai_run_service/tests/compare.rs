@@ -1,8 +1,6 @@
 //! "Run on N models": limits, skips, concurrency, stop, per-row log rows and history entries,
 //! the cost estimate, the export and Detect.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

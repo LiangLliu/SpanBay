@@ -2,8 +2,6 @@
 //! approvals, stop, steer, queue, concurrency, cost cap, edit/retry and compaction, plus the
 //! validations that need no model.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

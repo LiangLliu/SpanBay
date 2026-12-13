@@ -26,7 +26,6 @@ pub struct Offer {
 /// A price and the rule that gave it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Priced {
-    /// The price.
     pub price: Price,
     /// Why it applies.
     pub basis: PriceBasis,

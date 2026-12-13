@@ -6,6 +6,15 @@ use super::*;
 use crate::agent_target::AgentTarget;
 use crate::stored_setting::StoredSetting;
 
+/// A stored row of `section` at the current settings version.
+fn row(section: &str, value_json: impl Into<String>) -> StoredSetting {
+    StoredSetting {
+        section: section.to_owned(),
+        version: SETTINGS_VERSION,
+        value_json: value_json.into(),
+    }
+}
+
 fn message(error: AppError) -> String {
     assert!(matches!(error, AppError::Validation { .. }), "{error:?}");
     error.message().to_owned()
@@ -410,23 +419,22 @@ fn reset_of_the_ai_section_keeps_the_key_hints() {
 
 #[test]
 fn stored_rows_load_and_bad_rows_fall_back_to_defaults() {
-    let row = |section: &str, version: u32, value: &str| StoredSetting {
-        section: section.to_owned(),
+    let at = |section: &str, version: u32, value: &str| StoredSetting {
         version,
-        value_json: value.to_owned(),
+        ..row(section, value)
     };
     let settings = Settings::from_rows(&[
-        row(
+        at(
             "network",
             1,
             r#"{"timeout_ms": 1234, "future_field": true}"#,
         ),
-        row("mock", 1, r#"{"first_port": 1}"#),
-        row("data", 1, "not json"),
-        row("general", SETTINGS_VERSION + 1, r#"{"ui_font_size": 20}"#),
-        row("unknown_section", SETTINGS_VERSION, "{}"),
-        row("gateway", SETTINGS_VERSION, r#"{"port": 4999}"#),
-        row(
+        at("mock", 1, r#"{"first_port": 1}"#),
+        at("data", 1, "not json"),
+        at("general", SETTINGS_VERSION + 1, r#"{"ui_font_size": 20}"#),
+        at("unknown_section", SETTINGS_VERSION, "{}"),
+        at("gateway", SETTINGS_VERSION, r#"{"port": 4999}"#),
+        at(
             "ai",
             SETTINGS_VERSION,
             r#"{"gateway": {"port": 4999}, "future": 1}"#,
@@ -437,7 +445,7 @@ fn stored_rows_load_and_bad_rows_fall_back_to_defaults() {
     assert_eq!(settings.data, DataSettings::default());
     assert_eq!(settings.general, GeneralSettings::default());
     assert_eq!(settings.ai.gateway.port, 4999);
-    let invalid = Settings::from_rows(&[row(
+    let invalid = Settings::from_rows(&[at(
         "ai",
         SETTINGS_VERSION,
         r#"{"gateway": {"serve_lan": true, "require_token": false}}"#,
@@ -724,11 +732,6 @@ fn reset_keys_resets_skip_serializing_if_fields_and_agent_sections() {
 
 #[test]
 fn stored_rows_load_with_unknown_keys_ignored_and_appearance_independent() {
-    let row = |section: &str, value: &str| StoredSetting {
-        section: section.to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: value.to_owned(),
-    };
     let settings = Settings::from_rows(&[
         row(
             "ai",
@@ -763,25 +766,92 @@ fn stored_rows_load_with_unknown_keys_ignored_and_appearance_independent() {
     );
 }
 
+/// Stored rows are clamped into range (a row is never dropped for one value); patches are not:
+/// out of range is a validation error naming the field.
 #[test]
-fn a_stored_mock_log_capacity_is_clamped_not_dropped() {
-    let row = |value: &str| StoredSetting {
-        section: "mock".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: value.to_owned(),
-    };
-    let high = Settings::from_rows(&[row(r#"{"first_port": 3500, "log_capacity": 50000}"#)]);
-    assert_eq!(
-        (high.mock.first_port, high.mock.log_capacity),
-        (3500, 5_000)
-    );
-    let low = Settings::from_rows(&[row(r#"{"log_capacity": 1}"#)]);
-    assert_eq!(low.mock.log_capacity, 10);
-    // Updates are not clamped: out of range is an error.
-    let error = Settings::default()
-        .patched(SettingsSection::Mock, &json!({"log_capacity": 5_001}))
-        .unwrap_err();
-    assert!(message(error).contains("mock.log_capacity"));
+fn stored_values_are_clamped_and_out_of_range_patches_refused() {
+    type Read = fn(&Settings) -> u64;
+    let mock_log: Read = |s| u64::from(s.mock.log_capacity);
+    let timeout: Read = |s| u64::from(s.ai.agent.approval_timeout_s);
+    let subagents: Read = |s| u64::from(s.ai.agent.max_subagents);
+    let loads: [(&str, &str, Read, u64); 7] = [
+        ("mock", r#"{"log_capacity": 50000}"#, mock_log, 5_000),
+        ("mock", r#"{"log_capacity": 1}"#, mock_log, 10),
+        // Zero reads as the default, 600 s.
+        (
+            "ai",
+            r#"{"agent": {"approval_timeout_s": 0}}"#,
+            timeout,
+            600,
+        ),
+        (
+            "ai",
+            r#"{"agent": {"approval_timeout_s": 30}}"#,
+            timeout,
+            60,
+        ),
+        (
+            "ai",
+            r#"{"agent": {"approval_timeout_s": 86400}}"#,
+            timeout,
+            3600,
+        ),
+        (
+            "ai",
+            r#"{"agent": {"approval_timeout_s": 120}}"#,
+            timeout,
+            120,
+        ),
+        ("ai", r#"{"agent": {"max_subagents": 16}}"#, subagents, 8),
+    ];
+    for (section, stored, read, expected) in loads {
+        assert_eq!(
+            read(&Settings::from_rows(&[row(section, stored)])),
+            expected,
+            "{stored}"
+        );
+    }
+    // The other fields of a clamped row survive.
+    let kept = Settings::from_rows(&[
+        row("mock", r#"{"first_port": 3500, "log_capacity": 50000}"#),
+        row(
+            "ai",
+            r#"{"agent": {"approval_timeout_s": 0, "max_tool_iterations": 9}}"#,
+        ),
+    ]);
+    assert_eq!(kept.mock.first_port, 3500);
+    assert_eq!(kept.ai.agent.max_tool_iterations, 9);
+
+    for (section, patch, field) in [
+        (
+            SettingsSection::Mock,
+            json!({"log_capacity": 5_001}),
+            "mock.log_capacity",
+        ),
+        (
+            SettingsSection::Ai,
+            json!({"agent": {"approval_timeout_s": 0}}),
+            "ai.agent.approval_timeout_s",
+        ),
+        (
+            SettingsSection::Ai,
+            json!({"agent": {"approval_timeout_s": 59}}),
+            "ai.agent.approval_timeout_s",
+        ),
+        (
+            SettingsSection::Ai,
+            json!({"agent": {"approval_timeout_s": 3601}}),
+            "ai.agent.approval_timeout_s",
+        ),
+        (
+            SettingsSection::Ai,
+            json!({"agent": {"max_subagents": 9}}),
+            "ai.agent.max_subagents",
+        ),
+    ] {
+        let error = Settings::default().patched(section, &patch).unwrap_err();
+        assert!(message(error).contains(field), "{patch}");
+    }
 }
 
 #[test]
@@ -802,65 +872,13 @@ fn unknown_gateway_and_agent_keys_are_rejected_on_patch_and_ignored_on_load() {
         );
         assert!(error.contains("unknown setting ai."), "{removed}: {error}");
     }
-    let row = StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: r#"{"gateway": {"port": 4999, "log_max_rows": 100, "allowed_origins": ["x"]},
-                        "agent": {"shell_block_network": true, "max_tool_iterations": 9}}"#
-            .to_owned(),
-    };
-    let loaded = Settings::from_rows(&[row]);
+    let loaded = Settings::from_rows(&[row(
+        "ai",
+        r#"{"gateway": {"port": 4999, "log_max_rows": 100, "allowed_origins": ["x"]},
+                        "agent": {"shell_block_network": true, "max_tool_iterations": 9}}"#,
+    )]);
     assert_eq!(loaded.ai.gateway.port, 4999);
     assert_eq!(loaded.ai.agent.max_tool_iterations, 9);
-}
-
-#[test]
-fn a_stored_approval_timeout_of_zero_reads_as_600_and_out_of_range_values_are_clamped() {
-    let load = |value: &str| {
-        Settings::from_rows(&[StoredSetting {
-            section: "ai".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: format!(
-                r#"{{"agent": {{"approval_timeout_s": {value}, "max_tool_iterations": 9}}}}"#
-            ),
-        }])
-    };
-    for (stored, read) in [(0, 600), (30, 60), (86_400, 3600), (120, 120)] {
-        let settings = load(&stored.to_string());
-        assert_eq!(settings.ai.agent.approval_timeout_s, read, "{stored}");
-        assert_eq!(
-            settings.ai.agent.max_tool_iterations, 9,
-            "{stored} keeps the row"
-        );
-    }
-    // Updates are not normalised: 0 and out-of-range are errors.
-    for bad in [0, 59, 3601] {
-        let error = Settings::default()
-            .patched(
-                SettingsSection::Ai,
-                &json!({"agent": {"approval_timeout_s": bad}}),
-            )
-            .unwrap_err();
-        assert!(message(error).contains("ai.agent.approval_timeout_s"));
-    }
-}
-
-#[test]
-fn stored_sub_agent_values_above_the_prd_range_are_clamped() {
-    let settings = Settings::from_rows(&[StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: r#"{"agent": {"max_subagents": 16}}"#.to_owned(),
-    }]);
-    assert_eq!(settings.ai.agent.max_subagents, 8);
-    assert!(
-        Settings::default()
-            .patched(
-                SettingsSection::Ai,
-                &json!({ "agent": {"max_subagents": 9} })
-            )
-            .is_err()
-    );
 }
 
 #[test]
@@ -950,12 +968,14 @@ fn global_instructions_and_default_permission_mode_patch_persist_and_validate() 
     assert_eq!(settings.ai.agent.global_instructions, "Be brief.");
     assert_eq!(settings.ai.agent.default_permission_mode, ToolApproval::Ask);
     // The stored row round-trips.
-    let row = StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: settings.section_value(SettingsSection::Ai).to_string(),
-    };
-    assert_eq!(Settings::from_rows(&[row]).ai, settings.ai);
+    assert_eq!(
+        Settings::from_rows(&[row(
+            "ai",
+            settings.section_value(SettingsSection::Ai).to_string()
+        )])
+        .ai,
+        settings.ai
+    );
     // `null` and the empty string read as the defaults again.
     let cleared = settings
         .patched(
@@ -1000,12 +1020,10 @@ fn default_permission_mode_forbids_auto_all_and_normalizes_legacy_rows() {
             .unwrap_err(),
     );
     assert!(err.contains("ai.agent.default_permission_mode"), "{err}");
-    let loaded = Settings::from_rows(&[StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: r#"{"agent": {"default_permission_mode": "auto_all", "max_subagents": 4}}"#
-            .to_owned(),
-    }]);
+    let loaded = Settings::from_rows(&[row(
+        "ai",
+        r#"{"agent": {"default_permission_mode": "auto_all", "max_subagents": 4}}"#,
+    )]);
     assert_eq!(
         loaded.ai.agent.default_permission_mode,
         ToolApproval::AutoReadOnly
@@ -1080,12 +1098,14 @@ fn notify_when_away_patches_persist_and_the_default_is_left_out() {
         )
         .unwrap();
     assert_eq!(off.general.notify_when_away, NotifyWhenAway::Off);
-    let row = StoredSetting {
-        section: "general".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: off.section_value(SettingsSection::General).to_string(),
-    };
-    assert_eq!(Settings::from_rows(&[row]).general, off.general);
+    assert_eq!(
+        Settings::from_rows(&[row(
+            "general",
+            off.section_value(SettingsSection::General).to_string()
+        )])
+        .general,
+        off.general
+    );
     let error = message(
         Settings::default()
             .patched(
@@ -1117,12 +1137,14 @@ fn agent_fallbacks_patch_persist_and_validate() {
             .for_role(Some(crate::agent::SubagentRole::Fast))
             .is_empty()
     );
-    let row = StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: settings.section_value(SettingsSection::Ai).to_string(),
-    };
-    assert_eq!(Settings::from_rows(&[row]).ai, settings.ai);
+    assert_eq!(
+        Settings::from_rows(&[row(
+            "ai",
+            settings.section_value(SettingsSection::Ai).to_string()
+        )])
+        .ai,
+        settings.ai
+    );
 
     let six: Vec<String> = (0..6).map(|i| format!("p/m{i}")).collect();
     let error = message(patch(json!({"fast": six})).unwrap_err());
@@ -1165,13 +1187,13 @@ fn role_models_follow_base_roles_and_refuse_unknown_keys() {
     let error = message(patch(json!({"small": "nope"})).unwrap_err());
     assert!(error.contains("ai.agent.role_models.small"), "{error}");
     // A stored key a newer build wrote, or a null, is dropped instead of failing the section.
-    let row = StoredSetting {
-        section: "ai".to_owned(),
-        version: SETTINGS_VERSION,
-        value_json: r#"{"agent": {"role_models": {"fast": "p/f", "later": "p/x", "deep": null}}}"#
-            .to_owned(),
-    };
-    let loaded = Settings::from_rows(&[row]).ai.agent.role_models;
+    let loaded = Settings::from_rows(&[row(
+        "ai",
+        r#"{"agent": {"role_models": {"fast": "p/f", "later": "p/x", "deep": null}}}"#,
+    )])
+    .ai
+    .agent
+    .role_models;
     assert_eq!(loaded.configured(), [(AgentModelRole::Fast, "p/f")]);
 }
 
@@ -1237,26 +1259,22 @@ fn mock_extra_allowed_hosts_are_patchable_validated_and_omitted_while_empty() {
 #[test]
 fn persisted_rows_ignore_removed_settings_keys() {
     let settings = Settings::from_rows(&[
-        StoredSetting {
-            section: "general".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{"language": "en", "check_updates_on_launch": true}"#.to_owned(),
-        },
-        StoredSetting {
-            section: "appearance".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{"density": "compact", "reduce_motion": "on"}"#.to_owned(),
-        },
-        StoredSetting {
-            section: "editor".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{"tab_size": 4, "word_wrap": true, "editor_highlight_limit_bytes": 1024, "viewer_highlight_limit_bytes": 2048}"#.to_owned(),
-        },
-        StoredSetting {
-            section: "ai".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{"agent": {"max_subagents": 5, "image_max_edge_px": 1024, "sandbox_writes_to_workspace": false, "sandbox_auto_run": true}}"#.to_owned(),
-        },
+        row(
+            "general",
+            r#"{"language": "en", "check_updates_on_launch": true}"#,
+        ),
+        row(
+            "appearance",
+            r#"{"density": "compact", "reduce_motion": "on"}"#,
+        ),
+        row(
+            "editor",
+            r#"{"tab_size": 4, "word_wrap": true, "editor_highlight_limit_bytes": 1024, "viewer_highlight_limit_bytes": 2048}"#,
+        ),
+        row(
+            "ai",
+            r#"{"agent": {"max_subagents": 5, "image_max_edge_px": 1024, "sandbox_writes_to_workspace": false, "sandbox_auto_run": true}}"#,
+        ),
     ]);
     assert_eq!(settings.general.language, LanguagePreference::En);
     assert_eq!(settings.appearance.density, Density::Compact);
@@ -1270,15 +1288,7 @@ fn general_language_defaults_to_system_and_loads_legacy_values() {
         Settings::default().general.language,
         LanguagePreference::System
     );
-    let load = |raw: &str| {
-        Settings::from_rows(&[StoredSetting {
-            section: "general".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: raw.to_owned(),
-        }])
-        .general
-        .language
-    };
+    let load = |raw: &str| Settings::from_rows(&[row("general", raw)]).general.language;
     assert_eq!(load(r#"{}"#), LanguagePreference::System);
     assert_eq!(
         load(r#"{"language": "system"}"#),
@@ -1320,20 +1330,17 @@ fn disconnected_settings_subscribers_release_slots_without_a_change() {
 #[test]
 fn invalid_stored_extra_allowed_hosts_are_dropped_without_resetting_other_fields() {
     let settings = Settings::from_rows(&[
-        StoredSetting {
-            section: "mock".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{
+        row(
+            "mock",
+            r#"{
                 "first_port": 9123,
                 "default_latency_ms": 42,
                 "extra_allowed_hosts": ["[10.0.2.2]", "host.docker.internal", "[not-ipv6]"]
-            }"#
-            .to_owned(),
-        },
-        StoredSetting {
-            section: "ai".to_owned(),
-            version: SETTINGS_VERSION,
-            value_json: r#"{
+            }"#,
+        ),
+        row(
+            "ai",
+            r#"{
                 "gateway": {
                     "port": 14567,
                     "require_token": false,
@@ -1343,9 +1350,8 @@ fn invalid_stored_extra_allowed_hosts_are_dropped_without_resetting_other_fields
                     "max_subagents": 6,
                     "cost_cap_usd": 2.5
                 }
-            }"#
-            .to_owned(),
-        },
+            }"#,
+        ),
     ]);
     assert_eq!(settings.mock.first_port, 9123);
     assert_eq!(settings.mock.default_latency_ms, 42);

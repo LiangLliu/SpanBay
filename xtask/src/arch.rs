@@ -12,6 +12,9 @@
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
 //!   5. `spanbay-app-state` (the composition root) and `spanbay-app-llm` never depend on the
 //!      request use-cases of `spanbay-app` (decisions.md D-391), nor the root on any use-case crate.
+//!   6. Only `spanbay-store` depends on `rusqlite`.
+//!   7. No other crate's product code (outside test files and inline `#[cfg(test)]` modules)
+//!      carries SQL DDL: schema changes belong to `spanbay-store`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,6 +26,9 @@ use toml_edit::DocumentMut;
 use crate::{err_line, out_line};
 
 const MAX_VIEW_LINES: usize = 600;
+
+/// The one crate that owns SQLite: its driver and every schema statement.
+const STORE_CRATE: &str = "spanbay-store";
 
 /// Use-case crates each crate must not depend on (exact names; decisions.md D-391).
 const FORBIDDEN_USE_CASE_DEPS: &[(&str, &[&str])] = &[
@@ -417,6 +423,117 @@ fn check_exact_deps(
     }
 }
 
+fn check_exact_deps_named(
+    crates_dir: &Path,
+    crate_name: &str,
+    forbidden: &str,
+    renames: &Renames,
+    problems: &mut Vec<String>,
+) {
+    let manifest = crates_dir.join(crate_name).join("Cargo.toml");
+    match dep_names(&manifest, renames) {
+        Ok(deps) if deps.iter().any(|dep| dep == forbidden) => problems.push(format!(
+            "{}: forbidden dependency `{forbidden}` (only {STORE_CRATE} talks to SQLite)",
+            manifest.display()
+        )),
+        Ok(_) => {}
+        Err(e) => problems.push(e),
+    }
+}
+
+/// Test files by name: `tests.rs`, `test_*.rs`, `tests_*.rs`, `*_tests.rs`, `*_test.rs`, and
+/// anything under a `tests/`, `testing/` or `target/` directory.
+fn is_test_file(path: &Path) -> bool {
+    let in_test_dir = path.components().any(|part| {
+        matches!(
+            part.as_os_str().to_str(),
+            Some("tests" | "testing" | "target")
+        )
+    });
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    in_test_dir
+        || stem == "tests"
+        || stem.starts_with("test_")
+        || stem.starts_with("tests_")
+        || stem.ends_with("_tests")
+        || stem.ends_with("_test")
+}
+
+/// The lines of `source` outside inline `#[cfg(test)] mod name { … }` blocks (by brace depth),
+/// numbered from 1.
+fn product_lines(source: &str) -> Vec<(usize, &str)> {
+    let mut kept = Vec::new();
+    let (mut pending, mut depth) = (false, 0usize);
+    for (index, line) in source.lines().enumerate() {
+        let trimmed = line.trim();
+        if depth > 0 {
+            depth = (depth + line.matches('{').count()).saturating_sub(line.matches('}').count());
+            continue;
+        }
+        if trimmed == "#[cfg(test)]" {
+            pending = true;
+            continue;
+        }
+        if pending && trimmed.starts_with("#[") {
+            continue;
+        }
+        if std::mem::take(&mut pending) && trimmed.contains("mod ") && trimmed.ends_with('{') {
+            depth = 1;
+            continue;
+        }
+        kept.push((index + 1, line));
+    }
+    kept
+}
+
+/// `CREATE [TEMP|UNIQUE|VIRTUAL…] TABLE|INDEX|TRIGGER|VIEW`, `ALTER TABLE`, `DROP <kind>`.
+fn has_ddl(line: &str) -> bool {
+    const KINDS: [&str; 4] = ["TABLE", "INDEX", "TRIGGER", "VIEW"];
+    const MODIFIERS: [&str; 4] = ["TEMP", "TEMPORARY", "UNIQUE", "VIRTUAL"];
+    let words: Vec<String> = line
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect();
+    words.iter().enumerate().any(|(at, word)| {
+        let mut rest = words[at + 1..].iter().map(String::as_str);
+        match word.as_str() {
+            "CREATE" => rest
+                .find(|next| !MODIFIERS.contains(next))
+                .is_some_and(|kind| KINDS.contains(&kind)),
+            "ALTER" => rest.next() == Some("TABLE"),
+            "DROP" => rest.next().is_some_and(|kind| KINDS.contains(&kind)),
+            _ => false,
+        }
+    })
+}
+
+fn check_no_ddl(root: &Path, crate_dir: &Path, problems: &mut Vec<String>) {
+    let mut files = Vec::new();
+    collect_rs_files(&crate_dir.join("src"), &mut files);
+    for file in files
+        .iter()
+        .filter(|file| !is_test_file(file.strip_prefix(crate_dir).unwrap_or(file)))
+    {
+        let Ok(source) = fs::read_to_string(file) else {
+            continue;
+        };
+        for (number, line) in product_lines(&source) {
+            if has_ddl(line) {
+                let shown = file.strip_prefix(root).unwrap_or(file);
+                problems.push(format!(
+                    "{}:{number}: DDL outside {STORE_CRATE}: {}",
+                    shown.display(),
+                    line.trim()
+                ));
+            }
+        }
+    }
+}
+
 pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     let mut problems = Vec::new();
     let crates_dir = root.join("crates");
@@ -450,13 +567,7 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                     );
                 }
                 "spanbay-gpui" => {
-                    check_crate_deps(
-                        &crates_dir,
-                        name,
-                        &["tauri", "rusqlite"],
-                        &renames,
-                        &mut problems,
-                    );
+                    check_crate_deps(&crates_dir, name, &["tauri"], &renames, &mut problems);
                 }
                 _ => {
                     // Core domain crates: completely UI-agnostic.
@@ -474,6 +585,10 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                         check_exact_deps(&crates_dir, name, forbidden, &renames, &mut problems);
                     }
                 }
+            }
+            if name != STORE_CRATE {
+                check_exact_deps_named(&crates_dir, name, "rusqlite", &renames, &mut problems);
+                check_no_ddl(root, &path, &mut problems);
             }
         }
     }
@@ -533,6 +648,33 @@ mod tests {
     fn workspace_obeys_layer_isolation() {
         let n = check_all(&repo_root()).expect("workspace crates must obey layer isolation");
         assert!(n >= 20, "expected at least 20 workspace crates, got {n}");
+    }
+
+    #[test]
+    fn ddl_is_recognised_in_product_lines_only() {
+        for ddl in [
+            "CREATE TABLE t (v)",
+            "create unique index i on t(v)",
+            "CREATE TEMP VIEW v AS SELECT 1",
+            "\"ALTER TABLE t ADD c\"",
+            "DROP TRIGGER x",
+        ] {
+            assert!(has_ddl(ddl), "{ddl}");
+        }
+        for plain in [
+            "SELECT * FROM t",
+            "// we created the table earlier",
+            "DROP the request",
+            "let index = table.len();",
+        ] {
+            assert!(!has_ddl(plain), "{plain}");
+        }
+        let source = "fn a() {}\n#[cfg(test)]\nmod tests {\n    const X: &str = \"CREATE TABLE t (v)\";\n}\nfn b() {}\n";
+        let kept: Vec<usize> = product_lines(source).iter().map(|(n, _)| *n).collect();
+        assert_eq!(kept, [1, 6]);
+        assert!(is_test_file(Path::new("crates/x/src/a/tests.rs")));
+        assert!(is_test_file(Path::new("crates/x/src/a/tests/b.rs")));
+        assert!(!is_test_file(Path::new("crates/x/src/a/latest.rs")));
     }
 
     #[test]

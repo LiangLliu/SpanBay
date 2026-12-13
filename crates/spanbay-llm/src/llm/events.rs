@@ -35,18 +35,11 @@ pub enum LlmEvent {
     /// A provider was added, edited, removed or reordered.
     ProvidersChanged,
     /// A provider's keys changed.
-    KeysChanged {
-        /// The provider.
-        provider_id: String,
-    },
+    KeysChanged { provider_id: String },
     /// A provider's model list changed.
-    ModelsChanged {
-        /// The provider.
-        provider_id: String,
-    },
+    ModelsChanged { provider_id: String },
     /// A balance query finished.
     BalanceUpdated {
-        /// The provider.
         provider_id: String,
         /// The key the balance belongs to.
         key_id: String,
@@ -82,10 +75,7 @@ pub enum LlmEvent {
     /// catalog status and the price views.
     CatalogChanged,
     /// A provider's derived status (sniff, probe or balance outcome) changed.
-    ProviderStatusChanged {
-        /// The provider.
-        provider_id: String,
-    },
+    ProviderStatusChanged { provider_id: String },
     /// A gateway client changed: created, edited, rotated, revoked, deleted, connected, or its
     /// `last_used_ms`, "Verified" instant or today's request count moved (the last two at most
     /// every 5 s). Carries nothing: refetch `llm_gateway_client_list` and the overview.

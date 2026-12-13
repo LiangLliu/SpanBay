@@ -1,8 +1,6 @@
 //! Pins the request model helpers: `fixtures/url-sync-cases.json` for the pure URL sync
 //! functions, and in-memory app tests for drafts and effective auth.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test helpers
-
 use serde_json::{Value, json};
 
 use spanbay_core::{

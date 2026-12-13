@@ -408,6 +408,30 @@ mod tests {
     }
 
     #[test]
+    fn proxy_urls_are_checked_and_never_echoed() {
+        for bad in [
+            "ftp://user:hunter2@h:1",
+            "http://",
+            "user:hunter2@h:1",
+            "socks4://u:hunter2@h",
+        ] {
+            let error = validate_proxy_url(bad).unwrap_err();
+            assert!(matches!(error, AppError::Validation { .. }), "{bad}");
+            assert!(!error.message().contains("hunter2"), "{bad}: {error}");
+        }
+        for ok in [
+            "",
+            "http://user:hunter2@h:1",
+            "http://h:1",
+            "https://h:1",
+            "socks5://h:1080",
+            "socks5h://h:1080",
+        ] {
+            assert!(validate_proxy_url(ok).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
     fn query_and_fragment_at_signs_without_a_password_are_untouched() {
         for url in [
             "http://proxy.example:8080?notify=alice@example.org",

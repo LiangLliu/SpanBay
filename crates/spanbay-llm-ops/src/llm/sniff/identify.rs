@@ -142,7 +142,6 @@ pub(super) struct Identity {
     pub accepted: bool,
     /// Whether a response of the host carried a signal for the accepted winner.
     pub confirmed: bool,
-    /// The label.
     pub label: IdentityLabel,
     /// Brand text from the family's field; `None` when the host has to be used.
     pub brand: Option<String>,

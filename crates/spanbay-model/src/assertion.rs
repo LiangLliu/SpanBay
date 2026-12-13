@@ -34,8 +34,6 @@ pub struct AiResultView<'a> {
     pub error: Option<&'a str>,
     /// Milliseconds from Send to the first token.
     pub ttft_ms: Option<u64>,
-    /// Input tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
 }

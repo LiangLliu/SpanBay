@@ -22,7 +22,7 @@ fn interrupt(state: &AppState, run_id: &str, dropped: &[&str]) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn interrupted_runs_recover_and_resume_remaining_cells() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let (first, _) = run_ok(&state, quick(a.items(&["a1", "a2"]))).await;
     interrupt(&state, &first.run_id, &["stream"]);

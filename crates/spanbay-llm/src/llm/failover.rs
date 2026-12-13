@@ -441,5 +441,4 @@ impl AttemptPlan {
 }
 
 #[cfg(test)]
-#[path = "failover_tests.rs"]
 mod tests;

@@ -1,8 +1,6 @@
 //! Shared test helpers: an app state over a temp database, fake upstreams registered as
 //! providers with one key, run inputs and an event collector.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use spanbay_app_state::AppState;
@@ -19,20 +17,12 @@ use crate::{
     llm_key_save_guarded_impl, llm_probe_run_impl, llm_provider_save_impl,
 };
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-/// A fresh app state over a database file of its own, shared so a run can be spawned.
-pub(super) fn open_state() -> Arc<AppState> {
-    let dir = std::env::temp_dir().join(format!(
-        "pd-probe-uc-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::SeqCst)
-    ));
-    // A recycled process id can find an earlier run's database (maybe of another schema).
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let path: PathBuf = dir.join("spanbay.sqlite3");
-    Arc::new(AppState::open(path).expect("state"))
+/// A fresh app state over a database file of its own, shared so a run can be spawned; the
+/// folder goes when the returned guard drops.
+pub(super) fn open_state() -> (tempfile::TempDir, Arc<AppState>) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = AppState::open(dir.path().join("spanbay.sqlite3")).expect("state");
+    (dir, Arc::new(state))
 }
 
 /// A fake upstream registered as a provider with one enabled key.

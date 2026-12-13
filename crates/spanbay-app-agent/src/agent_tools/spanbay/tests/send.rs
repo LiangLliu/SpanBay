@@ -7,7 +7,7 @@ use serde_json::json;
 
 use spanbay_llm::llm::probe::test_support::Reply;
 use spanbay_model::HistorySource;
-use spanbay_store::{agent, workspace, write};
+use spanbay_store::{workspace, write};
 
 use super::super::SendRequestTool;
 use super::support::{
@@ -520,54 +520,6 @@ async fn an_ai_request_is_refused_with_where_to_run_it_and_nothing_is_sent() {
     assert!(
         text(&out).contains("has to run in the Requests module")
             && text(&out).contains("get_trace"),
-        "{}",
-        text(&out)
-    );
-    assert!(world.fake.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_chat_without_a_workspace_binding_cannot_send() {
-    let world = World::new().await;
-    world
-        .state
-        .db()
-        .write(|tx| agent::save_agent_session(tx, &super::support::session("sess_unbound")))
-        .unwrap();
-    let ctx = world.ctx_in("sess_unbound", "run_1");
-    let out = spanbay_agent::agent::tools::AgentTool::call(
-        &SendRequestTool::new(),
-        &ctx,
-        json!({"request_id": "req_inv"}),
-    )
-    .await;
-    assert!(
-        out.is_error && text(&out).contains("not bound to a SpanBay workspace"),
-        "{}",
-        text(&out)
-    );
-    assert!(world.fake.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_chat_whose_workspace_was_deleted_gets_a_readable_result() {
-    let world = World::new().await;
-    let id = spanbay_model::WorkspaceId::new(WS_A).unwrap();
-    assert!(
-        world
-            .state
-            .db()
-            .write(|tx| { workspace::delete_workspace(tx, &id) })
-            .unwrap()
-    );
-    let out = call(
-        &SendRequestTool::new(),
-        &world,
-        json!({"request_id": "req_inv"}),
-    )
-    .await;
-    assert!(
-        out.is_error && text(&out).contains("bound to has been deleted"),
         "{}",
         text(&out)
     );

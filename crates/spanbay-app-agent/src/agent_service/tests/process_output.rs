@@ -1,10 +1,7 @@
 //! Background processes (`agent_process_list` / `agent_process_kill`) and the paged read of a
 //! call's full output (`agent_tool_output_read`).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::process::Stdio;
-use std::time::Duration;
 
 use tokio::process::Command;
 
@@ -13,6 +10,7 @@ use spanbay_model::agent::AgentToolCallRecord;
 use spanbay_store::agent;
 
 use super::super::{agent_process_kill_impl, agent_process_list_impl, agent_tool_output_read_impl};
+use super::run::wait_until;
 use super::*;
 
 fn sleeping() -> impl FnOnce() -> std::io::Result<tokio::process::Child> + use<> {
@@ -34,16 +32,6 @@ fn alive(pid: u32) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
-}
-
-async fn eventually(mut check: impl FnMut() -> bool) {
-    for _ in 0..500 {
-        if check() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("condition not reached in 5 s");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -71,8 +59,8 @@ async fn processes_are_listed_per_chat_and_killed_by_id() {
     assert!(alive(pid));
 
     assert!(agent_process_kill_impl(&state, &mine.id).unwrap());
-    eventually(|| !alive(pid)).await;
-    eventually(|| {
+    wait_until("the process is gone", || !alive(pid)).await;
+    wait_until("the listing updates", || {
         agent_process_list_impl(&state, Some(&one.id)).unwrap()[0].state == ProcessState::Killed
     })
     .await;
@@ -82,7 +70,7 @@ async fn processes_are_listed_per_chat_and_killed_by_id() {
     let error = agent_process_kill_impl(&state, "proc_missing").unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
     assert!(agent_process_kill_impl(&state, &other.id).unwrap());
-    eventually(|| !alive(other.pid.unwrap())).await;
+    wait_until("the other process is gone", || !alive(other.pid.unwrap())).await;
 }
 
 // ----------------------------------------------------------------------------- tool output

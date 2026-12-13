@@ -622,3 +622,5 @@ fn openapi_mock_routes_take_examples_and_schemas_and_reject_other_documents() {
         Err(ImportError::UnsupportedDocument { .. })
     ));
 }
+
+mod migration;

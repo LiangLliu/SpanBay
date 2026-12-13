@@ -186,7 +186,6 @@ const fn is_complete(value: &bool) -> bool {
 /// A key whose model list could not be read (`KeyListFailureDto`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyListFailure {
-    /// The key.
     pub key_id: String,
     /// One line in words; never the key.
     pub message: String,

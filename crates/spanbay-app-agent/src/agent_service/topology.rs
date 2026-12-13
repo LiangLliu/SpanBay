@@ -1086,7 +1086,7 @@ fn tool_wave_span(tools: &[TopologyToolStep]) -> (Option<i64>, Option<i64>) {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 mod tests {
     use spanbay_llm::llm::hub::HubUsage;
     use spanbay_model::agent::{AgentRunKind, AgentSessionInput, AgentTarget};

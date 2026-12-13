@@ -53,7 +53,6 @@ pub struct GatewayDiag {
     pub lan: bool,
     /// How many extra Host names are allowed (a count, never the names).
     pub allowed_hosts: u32,
-    /// The capture policy.
     pub capture_policy: CaptureMode,
     /// Seconds since the gateway started.
     pub uptime_s: Option<u64>,
@@ -78,9 +77,7 @@ pub struct ProviderDiag {
     pub name: String,
     /// Protocols the provider speaks.
     pub protocols: Vec<String>,
-    /// Enabled keys.
     pub enabled_keys: u32,
-    /// Enabled models.
     pub enabled_models: u32,
     /// Latest probe status word.
     pub probe_status: Option<String>,
@@ -146,7 +143,6 @@ pub struct RowDiag {
     pub client_name: Option<String>,
     /// Matched alias.
     pub alias: Option<String>,
-    /// Requested model.
     pub requested_model: String,
     /// Served model.
     pub upstream_model: Option<String>,
@@ -170,11 +166,9 @@ pub struct RowDiag {
     pub ttft_ms: Option<u64>,
     /// Prompt tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
     /// Cost in millionths.
     pub cost_micro: Option<i64>,
-    /// Cost currency.
     pub cost_currency: Option<String>,
     /// Failure kind word.
     pub failure_kind: Option<String>,
@@ -191,7 +185,6 @@ pub struct DiagnosticsInput {
     pub app: AppDiag,
     /// Gateway state.
     pub gateway: GatewayDiag,
-    /// Providers.
     pub providers: Vec<ProviderDiag>,
     /// Gateway rules: the fallback chain of each requested model.
     pub fallbacks: Vec<FallbackDiag>,

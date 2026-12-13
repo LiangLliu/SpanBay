@@ -4,7 +4,6 @@ use spanbay_model::models::COOKIE_MAX_BYTES;
 use spanbay_model::{CookieJarEntry, CookieJarEntryId, Request, Workspace, WorkspaceId};
 
 use super::COOKIE_JAR_MAX_ROWS;
-use crate::Db;
 use crate::{workspace, write};
 
 fn cookie_on(workspace_id: &str, name: &str, value: &str, stamp: usize) -> CookieJarEntry {
@@ -28,7 +27,7 @@ fn cookie_on(workspace_id: &str, name: &str, value: &str, stamp: usize) -> Cooki
 
 #[test]
 fn cookie_jar_round_trips_upserts_and_updates_fields_in_place() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_billing", "Billing APIs").unwrap();
     let request = Request::new(
         "req_cookie_source",
@@ -167,7 +166,7 @@ fn cookie_jar_round_trips_upserts_and_updates_fields_in_place() {
 
 #[test]
 fn cookie_jar_import_delete_restore_and_workspace_isolation() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let owner = Workspace::new("ws_owner", "Owner").unwrap();
     let other = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &owner)).unwrap();
@@ -265,7 +264,7 @@ fn cookie_jar_import_delete_restore_and_workspace_isolation() {
 
 #[test]
 fn cookie_jar_expiry_pruning_and_batch_caps() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_cap", "Cap").unwrap();
     let other = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
@@ -349,11 +348,7 @@ fn cookie_jar_expiry_pruning_and_batch_caps() {
 
 #[test]
 fn invalid_expiry_attributes_are_preserved_and_not_deleted_as_expired() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws", "W").unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace("ws", "W");
     for (name, expires, max_age, updated_at) in [
         ("invalid_age", None, Some("abc"), "1700000000000"),
         ("invalid_updated", None, Some("3600"), "not-a-timestamp"),
@@ -379,11 +374,7 @@ fn invalid_expiry_attributes_are_preserved_and_not_deleted_as_expired() {
 
 #[test]
 fn a_saved_cookie_keeps_its_first_creation_time_and_an_import_replaces_it() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws_created", "Created").unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace("ws_created", "Created");
     let first = cookie_on("ws_created", "sid", "one", 1);
     write(&store, |tx| workspace::save_cookie_jar_entry(tx, &first)).unwrap();
     let mut again = cookie_on("ws_created", "sid", "two", 2);
@@ -405,11 +396,7 @@ fn a_saved_cookie_keeps_its_first_creation_time_and_an_import_replaces_it() {
 
 #[test]
 fn cookie_save_short_circuit_and_expiry_prune_preserve_exact_semantics() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws_prune", "Prune").unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace("ws_prune", "Prune");
 
     let mut batch = Vec::with_capacity(COOKIE_JAR_MAX_ROWS + 4);
     for i in 0..COOKIE_JAR_MAX_ROWS {

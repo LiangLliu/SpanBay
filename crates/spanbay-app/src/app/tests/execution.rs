@@ -806,7 +806,7 @@ async fn rq25_disabled_cookie_jar_keeps_response_cookies_out_of_the_jar() {
 #[test]
 fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_ownership() {
     let state = state_with_workspaces(&["ws_scope", "ws_other"]);
-    let path = temp_path("scoped-validation.txt");
+    let (_tmp, path) = temp_path("scoped-validation.txt");
     fs::write(&path, "content").unwrap();
     let path_value = path.to_string_lossy().into_owned();
     let mut collection = Collection::new("col_scope", "ws_scope", "Scope").unwrap();
@@ -865,7 +865,6 @@ fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_owners
         validate("ws_scope", "req_scope", None).unwrap().status,
         RequestBodyFileValidationStatus::Ready
     );
-    fs::remove_file(path).unwrap();
 
     let cross_env = validate("ws_scope", "req_scope", Some("env_other")).unwrap_err();
     assert!(matches!(cross_env, AppError::NotFound { .. }));
@@ -1258,10 +1257,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
             execute_input("ws_cancel", "req_cancel", None, None),
             Some("tok-1".into()),
         ),
-        async {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            execution_cancel_impl(&state, "tok-1".into())
-        }
+        cancel_when_registered(&state, "tok-1")
     );
     assert!(cancelled);
     let error = result.unwrap_err();
@@ -1307,10 +1303,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
             Some("tok-run".into()),
             &spanbay_model::events::NoEvents,
         ),
-        async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            execution_cancel_impl(&state, "tok-run".into())
-        }
+        cancel_when_registered(&state, "tok-run")
     );
     let run_res = run_res.unwrap();
     assert!(run_cancelled && run_res.stopped && run_res.items.len() < 3);

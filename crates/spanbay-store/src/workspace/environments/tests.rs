@@ -6,7 +6,6 @@ use spanbay_model::{
     Collection, Environment, EnvironmentId, EnvironmentVariable, Workspace, WorkspaceId,
 };
 
-use crate::Db;
 use crate::{workspace, write};
 
 fn secret_refs(store: &Connection) -> Vec<String> {
@@ -33,7 +32,7 @@ fn raw_values(store: &Connection, table: &str) -> Vec<String> {
 
 #[test]
 fn a_secret_variable_cannot_take_the_proxy_password_ref() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws", "W").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
     let mut env = environment_with("env_a", &ws, &[("token", "tok-1", true)]);
@@ -66,7 +65,7 @@ fn a_secret_variable_cannot_take_the_proxy_password_ref() {
 
 #[test]
 fn a_masked_proxy_url_keeps_its_password_past_a_legacy_proxy_password_variable() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws", "W").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
     let mut env = environment_with("env_a", &ws, &[("token", "tok-1", true)]);
@@ -106,7 +105,7 @@ fn environment_with(
 
 #[test]
 fn environments_globals_and_collection_secrets_round_trip_and_clean_up() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws", "W").unwrap();
     let other_ws = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
@@ -276,7 +275,7 @@ fn environments_globals_and_collection_secrets_round_trip_and_clean_up() {
 
 #[test]
 fn script_state_rolls_back_all_scopes_when_global_insert_fails() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_scripts", "Scripts").unwrap();
     let mut collection =
         Collection::new("col_scripts", workspace.id.as_str(), "Collection").unwrap();

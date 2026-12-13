@@ -1060,5 +1060,4 @@ pub(super) fn dropped_header(notes: &[TranslationNote]) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "fields_tests.rs"]
 mod tests;

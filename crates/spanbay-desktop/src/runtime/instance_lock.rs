@@ -78,23 +78,17 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use super::*;
 
-    fn scratch() -> DataDirs {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "spanbay-instance-lock-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        DataDirs::for_database(&root.join("spanbay.sqlite3"))
+    fn scratch() -> (tempfile::TempDir, DataDirs) {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::for_database(&temp.path().join("spanbay.sqlite3"));
+        (temp, dirs)
     }
 
     #[test]
     fn a_second_holder_is_refused_until_the_first_lets_go() {
-        let dirs = scratch();
+        let (_temp, dirs) = scratch();
         let first = DataDirLock::acquire(&dirs).unwrap();
         let second = DataDirLock::acquire(&dirs).unwrap_err();
         assert!(matches!(second, AppError::Conflict { .. }), "{second:?}");
@@ -112,6 +106,5 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         drop(again);
-        let _ = std::fs::remove_dir_all(&dirs.root);
     }
 }

@@ -159,11 +159,10 @@ pub fn reveal_path_impl(state: &AppState, path: &str) -> Result<(), AppError> {
 mod tests {
     use super::*;
 
-    fn temp_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("pd-reveal-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        root.canonicalize().unwrap()
+    fn temp_root() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        (dir, root)
     }
 
     fn state_in(root: &Path) -> AppState {
@@ -222,7 +221,7 @@ mod tests {
 
     #[test]
     fn data_files_and_chosen_exports_may_be_shown_and_nothing_else() {
-        let root = temp_root("allowed");
+        let (_dir, root) = temp_root();
         let state = state_in(&root);
         let logs = root.join("data").join("logs");
         assert_eq!(
@@ -240,12 +239,11 @@ mod tests {
 
         state.note_user_file(&outside);
         assert!(reveal_path_validate(&state, outside.to_str().unwrap()).is_ok());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn malformed_relative_missing_and_escaping_paths_are_refused() {
-        let root = temp_root("refused");
+        let (_dir, root) = temp_root();
         let state = state_in(&root);
         let data = root.join("data");
         for bad in ["", "   ", "relative/path", "../x", "/tmp/a\u{0}b"] {
@@ -268,13 +266,12 @@ mod tests {
         ));
         let too_long = format!("/{}", "a".repeat(MAX_PATH_BYTES));
         assert!(reveal_path_validate(&state, &too_long).is_err());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn a_link_inside_the_data_folder_cannot_lead_out_of_it() {
-        let root = temp_root("link");
+        let (_dir, root) = temp_root();
         let state = state_in(&root);
         let secret_dir = root.join("private");
         std::fs::create_dir_all(&secret_dir).unwrap();
@@ -284,13 +281,12 @@ mod tests {
             reveal_path_validate(&state, link.to_str().unwrap()),
             Err(AppError::Validation { .. })
         ));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn skill_sync_and_chat_folders_may_be_shown() {
         use serde_json::json;
-        let root = temp_root("folders");
+        let (_dir, root) = temp_root();
         let state = state_in(&root);
         let skills = root.join("skills-here");
         let sync = root.join("sync-here");
@@ -327,6 +323,5 @@ mod tests {
                 "{dir:?}"
             );
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -374,17 +374,6 @@ fn stored_session(tab_extras: Value) -> String {
 }
 
 #[test]
-fn a_session_omitting_optional_editor_tab_and_preview_fields_restores_defaults() {
-    let parsed = tab_session_parse(&stored_session(json!({}))).unwrap();
-    assert_eq!(parsed.tabs.len(), 1);
-    assert_eq!(parsed.tabs[0].editor_tab, None);
-    assert!(!parsed.tabs[0].preview);
-    let restored = restore_tabs(&parsed, &ws(), &[]).unwrap();
-    assert_eq!(restored.tabs[0].editor_tab, None);
-    assert!(!restored.tabs[0].preview);
-}
-
-#[test]
 fn editor_tab_and_preview_round_trip_through_the_stored_text_and_the_restore() {
     let mut shown = tab("a", None, false, Some(request("req_a", "A")));
     shown.editor_tab = Some(EditorTab::RawJson);
@@ -412,8 +401,9 @@ fn editor_tab_and_preview_round_trip_through_the_stored_text_and_the_restore() {
 }
 
 #[test]
-fn an_unknown_editor_tab_or_a_malformed_preview_reads_as_the_default_and_keeps_the_tab() {
+fn a_missing_unknown_or_malformed_editor_tab_or_preview_reads_as_the_default_and_keeps_the_tab() {
     for extras in [
+        json!({}),
         json!({ "editor_tab": "telemetry", "preview": "yes" }),
         json!({ "editor_tab": 3, "preview": null }),
         json!({ "editor_tab": null }),
@@ -422,6 +412,9 @@ fn an_unknown_editor_tab_or_a_malformed_preview_reads_as_the_default_and_keeps_t
         assert_eq!(parsed.tabs.len(), 1, "{extras}");
         assert_eq!(parsed.tabs[0].editor_tab, None, "{extras}");
         assert!(!parsed.tabs[0].preview, "{extras}");
+        let restored = restore_tabs(&parsed, &ws(), &[]).unwrap();
+        assert_eq!(restored.tabs[0].editor_tab, None, "{extras}");
+        assert!(!restored.tabs[0].preview, "{extras}");
     }
     let known = tab_session_parse(&stored_session(
         json!({ "editor_tab": "params", "preview": true }),

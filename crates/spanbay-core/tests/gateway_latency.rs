@@ -19,7 +19,11 @@
 //! `cargo test -p spanbay-core --release --test gateway_latency -- --ignored --nocapture`
 //! (see `docs/development.md` §3.3).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "integration-test helpers must fail on invalid fixtures or broken test servers"
+)]
 
 mod common;
 

@@ -17,8 +17,6 @@ mod openapi;
 mod tree;
 
 #[cfg(test)]
-mod migration_tests;
-#[cfg(test)]
 mod tests;
 
 pub use bruno::import_bruno;

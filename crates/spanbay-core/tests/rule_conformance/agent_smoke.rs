@@ -6,8 +6,6 @@
 //! Golden path G6 (`golden_g6_*`): the agent edits a file in its bound temp folder after an
 //! approval.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use super::common;
 
 use std::sync::Arc;

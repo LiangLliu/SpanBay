@@ -1,7 +1,5 @@
 //! Tests for token estimation, repair, pruning and compaction.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use serde_json::json;
 
 use std::collections::HashSet;

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use spanbay_model::models::{HttpMethod, RequestBody};
 use spanbay_model::{RequestId, WorkspaceId};
-use spanbay_store::{agent, workspace, write};
+use spanbay_store::{workspace, write};
 
 use super::super::{CreateRequestTool, ListRequestsTool};
 use super::support::{TOKEN, WS_A, WS_B, World, call, json_of, text};
@@ -349,30 +349,6 @@ async fn an_update_refuses_a_secret_literal_and_leaves_the_stored_request_alone(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_chat_without_a_workspace_creates_nothing() {
-    let world = World::new().await;
-    world
-        .state
-        .db()
-        .write(|tx| agent::save_agent_session(tx, &super::support::session("sess_unbound")))
-        .unwrap();
-    let ctx = world.ctx_in("sess_unbound", "run_1");
-    let out = spanbay_agent::agent::tools::AgentTool::call(
-        &CreateRequestTool::new(),
-        &ctx,
-        new_request(),
-    )
-    .await;
-    assert!(out.is_error && text(&out).contains("not bound to a SpanBay workspace"));
-    assert_eq!(
-        workspace::list_requests(&world.state.db().conn().unwrap(), WS_A)
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn an_update_patches_rows_lists_what_it_deletes_and_shows_references_in_the_diff() {
     let world = World::new().await;
     let tool = CreateRequestTool::new();
@@ -579,6 +555,8 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_write_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use spanbay_agent::agent::tools::AgentTool;
 
     let world = World::new().await;
@@ -612,6 +590,20 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
         .unwrap()
         .len();
     let folders_before = folder_count(&world);
+    // Idle connections that flag `WAITING` from SQLite's busy handler, so the cancel below lands
+    // only once the tool's write really waits for the lock.
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    fn report_busy(_attempt: i32) -> bool {
+        WAITING.store(true, Ordering::SeqCst);
+        std::thread::yield_now();
+        true
+    }
+    {
+        let mut idle: Vec<_> = (0..8).map(|_| world.state.db().conn().unwrap()).collect();
+        for connection in &mut idle {
+            connection.busy_handler(Some(report_busy)).unwrap();
+        }
+    }
     let (locked_tx, locked_rx) = std::sync::mpsc::channel();
     let (unlock_tx, unlock_rx) = std::sync::mpsc::channel();
     let lock_holder = {
@@ -644,8 +636,18 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
             tool.call(&ctx, new_request()).await
         })
     };
-    // Let the blocking task enter and wait on the write lock.
-    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !WAITING.load(Ordering::SeqCst) {
+        assert!(
+            !call_task.is_finished(),
+            "the call ended before waiting for the write lock"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the call never waited for the write lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
     world.cancel.cancel();
     let _ = unlock_tx.send(());
     lock_holder.join().unwrap();

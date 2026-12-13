@@ -9,37 +9,18 @@ use serde_json::json;
 use spanbay_store::{Db, secrets::SqliteSecretStore};
 
 use super::*;
+use crate::agent::test_dir::TempDir as Scratch;
 use crate::agent::tools::TestParts;
 
 const CAP: usize = 100 * 1024;
 const HEAD_BYTES: usize = CAP / 2;
 const TAIL_BYTES: usize = CAP - HEAD_BYTES;
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "spanbay-shell-{tag}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(std::fs::canonicalize(dir).unwrap())
-    }
-
-    fn dir(&self, name: &str) -> PathBuf {
-        let dir = self.0.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A fresh folder `name` under `scratch`.
+fn subdir(scratch: &Scratch, name: &str) -> PathBuf {
+    let dir = scratch.path().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 fn env_vars() -> Vec<(OsString, OsString)> {
@@ -130,7 +111,7 @@ fn pure_helpers_handle_utf8_capture_lane_workspace_and_args() {
     );
 
     let scratch = Scratch::new("ws");
-    let ws = scratch.dir("ws");
+    let ws = subdir(&scratch, "ws");
     let host = HostPaths::default();
     assert_eq!(validate_workspace(Some(&ws), &host).unwrap(), ws);
     assert!(validate_workspace(None, &host).is_err());
@@ -142,7 +123,7 @@ fn pure_helpers_handle_utf8_capture_lane_workspace_and_args() {
     assert!(validate_workspace(Some(&ws), &home).is_err());
     #[cfg(unix)]
     {
-        let link = scratch.0.join("link");
+        let link = scratch.path().join("link");
         std::os::unix::fs::symlink(&ws, &link).unwrap();
         assert!(validate_workspace(Some(&link), &home).is_err());
     }
@@ -193,7 +174,7 @@ impl Harness {
 #[tokio::test]
 async fn inspect_and_call_validate_workspace_and_run_commands() {
     let scratch = Scratch::new("inspect");
-    let ws = scratch.dir("ws");
+    let ws = subdir(&scratch, "ws");
     let harness = Harness::new();
     let tool = ShellTool::new();
     let args = json!({"command": "rm -rf build"});
@@ -251,7 +232,7 @@ async fn assert_group_gone(pgid: u32) {
 #[tokio::test]
 async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() {
     let scratch = Scratch::new("unix");
-    let ws = scratch.dir("ws");
+    let ws = subdir(&scratch, "ws");
     let cancel = CancelToken::new();
     let limit = Duration::from_secs(10);
 
@@ -296,7 +277,7 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
     assert_group_gone(timeout_pgid).await;
 
     // Env scrubbing drops secrets and honours scratch TMPDIR.
-    let tmp = scratch.dir("tmp");
+    let tmp = subdir(&scratch, "tmp");
     let planted = [("OPENAI_API_KEY", "leak-2"), ("GITHUB_TOKEN", "leak-3")]
         .map(|(n, v)| (OsString::from(n), OsString::from(v)));
     let env = scrub_env(std::env::vars_os().chain(planted), Some(&tmp), &[]);
@@ -311,7 +292,7 @@ async fn unix_execution_streams_truncates_scrubs_env_and_kills_process_groups() 
 #[tokio::test]
 async fn cancelled_background_shell_spawns_nothing_and_drop_cleans_up_in_transit_process() {
     let scratch = Scratch::new("bg-cancel");
-    let ws = scratch.dir("ws");
+    let ws = subdir(&scratch, "ws");
     let registry = crate::agent::tools::process::ProcessRegistry::new();
     let env = env_vars();
     let request = RunRequest {
@@ -359,7 +340,7 @@ async fn cancelled_background_shell_spawns_nothing_and_drop_cleans_up_in_transit
 #[test]
 fn inspect_fails_closed_when_secret_store_is_missing_from_context() {
     let scratch = Scratch::new("missing-secrets");
-    let ws = scratch.dir("ws");
+    let ws = subdir(&scratch, "ws");
     let harness = Harness::new();
     let mut ctx = harness.ctx(Some(&ws));
     ctx.secrets = None;

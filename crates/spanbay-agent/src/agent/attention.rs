@@ -25,9 +25,7 @@ pub struct PendingApprovalSummary {
     pub run_id: String,
     /// Its chat.
     pub session_id: String,
-    /// The call.
     pub call_id: String,
-    /// The tool.
     pub tool: String,
     /// Why approval is needed.
     pub reason: String,
@@ -67,7 +65,6 @@ pub struct SessionRunStateDto {
 /// A top-level run that ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FinishedRun {
-    /// The run.
     pub run_id: String,
     /// Its chat.
     pub session_id: String,

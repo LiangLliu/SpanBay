@@ -1,3 +1,5 @@
+use spanbay_model::test_support::{assert_names_round_trip, assert_serde_names};
+
 use super::*;
 use crate::llm::probe::test_support::probe_result;
 
@@ -16,27 +18,13 @@ fn word(test: &str, status: Option<u16>, kind: FailureKind) -> Option<ProbeStatu
 }
 
 #[test]
-fn labels_are_the_nine_words_and_identifiers_round_trip() {
-    let labels: Vec<_> = ProbeStatus::ALL.iter().map(|s| s.label()).collect();
-    assert_eq!(
-        labels,
-        [
-            "Ready",
-            "Rejected",
-            "Rate limited",
-            "Unreachable",
-            "Invalid response",
-            "Unsupported",
-            "Not observed",
-            "Skipped",
-            "Timed out"
-        ]
-    );
-    for status in ProbeStatus::ALL {
-        assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
-        assert_eq!(ProbeStatus::parse(status.as_str()), Some(status));
-    }
-    assert_eq!(ProbeStatus::parse("unknown"), None);
+fn labels_are_distinct_and_identifiers_round_trip() {
+    // The exported label text itself is pinned by the export tests.
+    let labels: std::collections::HashSet<_> = ProbeStatus::ALL.iter().map(|s| s.label()).collect();
+    assert_eq!(labels.len(), ProbeStatus::ALL.len());
+    assert!(!labels.contains(""));
+    assert_names_round_trip(ProbeStatus::ALL, ProbeStatus::as_str, ProbeStatus::parse);
+    assert_serde_names(ProbeStatus::ALL, ProbeStatus::as_str);
     assert!(ProbeStatus::TimedOut.is_failure() && !ProbeStatus::Unsupported.is_failure());
     assert!(ProbeStatus::RateLimited.is_failure());
     // Not observed is no failure, yet a retry runs it again; Ready and Unsupported are final.

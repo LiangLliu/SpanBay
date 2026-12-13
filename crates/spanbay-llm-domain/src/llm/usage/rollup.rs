@@ -55,7 +55,6 @@ pub struct RollupRow {
     pub cached_tokens: u64,
     /// Prompt tokens written to the provider's cache.
     pub cache_write_tokens: u64,
-    /// Reasoning tokens.
     pub reasoning_tokens: u64,
     /// Millionths of `currency` (column `cost_micro_usd`).
     pub cost_micro: i64,
@@ -190,9 +189,7 @@ pub struct RollupDelta {
     pub day: String,
     /// Source identifier.
     pub source: String,
-    /// Provider id.
     pub provider_id: String,
-    /// Key id.
     pub key_id: String,
     /// Upstream model.
     pub model: String,
@@ -212,9 +209,7 @@ pub struct RollupDelta {
     pub output_tokens: u64,
     /// Cache-read tokens.
     pub cached_tokens: u64,
-    /// Cache-write tokens.
     pub cache_write_tokens: u64,
-    /// Reasoning tokens.
     pub reasoning_tokens: u64,
     /// Cost increment in millionths of `currency` (0 when unknown).
     pub cost_micro: i64,

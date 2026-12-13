@@ -512,11 +512,9 @@ pub struct ModelCatalogFamily {
 /// A catalog row as the page lists it: the facts, the catalog prices and the model's pricing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelCatalogRow {
-    /// Family id.
     pub family: String,
     /// Display name of the family.
     pub family_name: String,
-    /// The model id.
     pub model_id: String,
     /// Display name.
     pub name: String,
@@ -721,7 +719,6 @@ pub enum ResolveMatch {
 /// The model a provider's model id stands for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelResolution {
-    /// The model key.
     pub model_key: String,
     /// How it was found.
     pub matched: ResolveMatch,

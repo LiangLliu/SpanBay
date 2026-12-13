@@ -152,11 +152,9 @@ mod tests {
 
     #[test]
     fn every_id_round_trips_and_custom_is_not_parseable() {
-        for adapter in AdapterId::ALL {
-            assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));
-            let json = serde_json::to_string(&adapter).unwrap_or_default();
-            assert_eq!(json, format!("\"{}\"", adapter.as_str()));
-        }
+        use spanbay_model::test_support::{assert_names_round_trip, assert_serde_names};
+        assert_names_round_trip(AdapterId::ALL, AdapterId::as_str, AdapterId::parse);
+        assert_serde_names(AdapterId::ALL, AdapterId::as_str);
         assert_eq!(AdapterId::parse("custom"), None);
         assert_eq!(AdapterId::parse("deepseek_balance"), None);
         assert_eq!(AdapterId::Custom.as_str(), "custom");

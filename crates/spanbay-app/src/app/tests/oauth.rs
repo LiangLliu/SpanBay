@@ -10,7 +10,7 @@ use spanbay_app_state::AppState;
 use spanbay_model::{AuthConfig, Environment, EnvironmentVariable, OAuth2GrantType, Request};
 use spanbay_store::{workspace, write};
 
-use super::support::TestServer;
+use super::support::{TestServer, cancel_when_registered};
 use crate::app::oauth_service::{BrowserOpener, fetch_with};
 use crate::app::{
     ExecuteRequestInput, OAuthTokenInput, oauth_token_clear_impl, oauth_token_refresh_impl,
@@ -241,7 +241,7 @@ async fn a_pkce_wait_ends_on_cancel_and_on_timeout() {
         "http://127.0.0.1:9/token",
     ));
 
-    let (result, ()) = tokio::join!(
+    let (result, cancelled) = tokio::join!(
         fetch_with(
             &state,
             input.clone(),
@@ -249,16 +249,9 @@ async fn a_pkce_wait_ends_on_cancel_and_on_timeout() {
             nothing(),
             Duration::from_secs(30),
         ),
-        async {
-            // The registration happens when the command starts: retry like the UI does.
-            for _ in 0..100 {
-                if crate::app::execution_cancel_impl(&state, "oauth-cancel".into()) {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
+        cancel_when_registered(&state, "oauth-cancel")
     );
+    assert!(cancelled);
     assert!(result.expect_err("cancelled").is_cancelled());
 
     let timed_out = fetch_with(&state, input, None, nothing(), Duration::from_millis(60))

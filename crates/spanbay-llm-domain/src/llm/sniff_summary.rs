@@ -9,9 +9,7 @@ use spanbay_model::wire::GatewayFamily;
 /// The second-best family of the scoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunnerUp {
-    /// The family.
     pub family: GatewayFamily,
-    /// Its score.
     pub score: i32,
 }
 

@@ -80,7 +80,6 @@ pub struct RawExchange {
     pub upstream_frames: Option<CapturedFrames>,
     /// Client stream frames (streaming).
     pub client_frames: Option<CapturedFrames>,
-    /// Translation notes.
     pub translation_notes: Vec<TranslationNote>,
     /// Per-phase timings.
     pub timing: TimingJson,

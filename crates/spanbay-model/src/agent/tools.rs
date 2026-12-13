@@ -32,10 +32,7 @@ pub enum ToolSource {
     /// sub-agent tools).
     Builtin,
     /// Served by the MCP server with this id.
-    Mcp {
-        /// The server's id.
-        server_id: String,
-    },
+    Mcp { server_id: String },
 }
 
 /// What the approval card shows before a call runs.
@@ -191,16 +188,16 @@ mod tests {
 
     #[test]
     fn code_names_match_their_serde_form() {
-        for code in [
-            ToolErrorCode::NotBound,
-            ToolErrorCode::WorkspaceDeleted,
-            ToolErrorCode::ToolUnavailable,
-            ToolErrorCode::InvalidArguments,
-            ToolErrorCode::Timeout,
-            ToolErrorCode::OutsideFolder,
-        ] {
-            let json = serde_json::to_string(&code).unwrap();
-            assert_eq!(json, format!("\"{}\"", code.as_str()));
-        }
+        crate::test_support::assert_serde_names(
+            [
+                ToolErrorCode::NotBound,
+                ToolErrorCode::WorkspaceDeleted,
+                ToolErrorCode::ToolUnavailable,
+                ToolErrorCode::InvalidArguments,
+                ToolErrorCode::Timeout,
+                ToolErrorCode::OutsideFolder,
+            ],
+            ToolErrorCode::as_str,
+        );
     }
 }

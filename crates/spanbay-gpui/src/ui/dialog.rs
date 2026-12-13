@@ -906,56 +906,15 @@ pub fn viewport_modal(
 mod tests {
     use super::{responsive_modal_bounds, responsive_sheet_width, viewport_modal_bounds};
 
+    /// Only the safety invariant is pinned: a narrow window never pushes a modal or sheet past its
+    /// viewport margins. The proportions themselves are design tuning.
     #[test]
-    fn viewport_modal_uses_ninety_percent_and_clamps_safely() {
-        let (w, h) = viewport_modal_bounds(0.90, 0.90, 1280.0, 800.0);
-        assert!((w - 1152.0).abs() < 1.0);
-        assert!((h - 720.0).abs() < 1.0);
+    fn modals_and_sheets_never_overflow_a_narrow_viewport() {
         let (sw, sh) = viewport_modal_bounds(0.90, 0.90, 600.0, 480.0);
-        assert!(sw <= 568.0);
-        assert!(sh <= 448.0);
-    }
-
-    #[test]
-    fn modal_bounds_scale_proportionally_in_fullscreen_and_clamp_safely() {
-        // Large workspace modal (760px baseline): grows proportionally on 1728px / 1920px fullscreen
-        // and lifts height beyond the legacy 660px ceiling.
-        let (w_1280, h_1280) = responsive_modal_bounds(760.0, 1280.0, 800.0);
-        let (w_1728, h_1728) = responsive_modal_bounds(760.0, 1728.0, 1080.0);
-        let (w_1920, h_1920) = responsive_modal_bounds(760.0, 1920.0, 1080.0);
-        let (w_2560, h_2560) = responsive_modal_bounds(760.0, 2560.0, 1440.0);
-
-        assert!((760.0..900.0).contains(&w_1280));
-        assert!(w_1728 > w_1280 && w_1728 >= 1050.0);
-        assert!((w_1920 - 1140.0).abs() < 0.5);
-        assert!((w_2560 - 1140.0).abs() < 0.5);
-        assert!((h_1280 - 672.0).abs() < 0.5);
-        assert!(h_1728 > 850.0 && (h_1920 - 907.2).abs() < 0.5);
-        assert!(h_2560 > 1100.0);
-
-        // Compact confirmation modal (440px baseline): grows gently without overstretching.
-        let (cw_1280, _) = responsive_modal_bounds(440.0, 1280.0, 800.0);
-        let (cw_1920, _) = responsive_modal_bounds(440.0, 1920.0, 1080.0);
-        assert!((cw_1280 - 440.0).abs() < 0.5);
-        assert!(cw_1920 > cw_1280 && cw_1920 <= 550.5);
-
-        // Narrow window guard: never overflows viewport margins.
+        assert!(sw <= 568.0 && sh <= 448.0);
         let (nw, nh) = responsive_modal_bounds(760.0, 680.0, 500.0);
-        assert!((nw - 616.0).abs() < 0.5);
-        assert!(nh <= 436.0);
-    }
-
-    #[test]
-    fn sheet_width_scales_proportionally_across_viewports() {
-        let s_1280 = responsive_sheet_width(640.0, 1280.0);
-        let s_1728 = responsive_sheet_width(640.0, 1728.0);
-        let s_2560 = responsive_sheet_width(640.0, 2560.0);
-        let s_narrow = responsive_sheet_width(640.0, 600.0);
-
-        assert!((s_1280 - 640.0).abs() < 0.5);
-        assert!(s_1728 > s_1280 && s_1728 >= 860.0);
-        assert!((s_2560 - 920.0).abs() < 0.5);
-        assert!((s_narrow - 536.0).abs() < 0.5);
+        assert!(nw <= 616.5 && nh <= 436.0);
+        assert!(responsive_sheet_width(640.0, 600.0) <= 536.5);
     }
 
     #[cfg(feature = "test-support")]

@@ -3,22 +3,10 @@ use crate::db::schema::CURRENT_SCHEMA_VERSION;
 use crate::{workspace, write};
 use spanbay_model::models::Workspace;
 
-/// A directory of its own per call: the tests run in parallel and each removes its directory.
-fn temp_dir() -> PathBuf {
-    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "spanbay-maint-{}-{}-{}",
-        std::process::id(),
-        spanbay_base::time::now_ms(),
-        COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn a_database_of_another_build_is_moved_aside_with_its_vault_and_a_fresh_one_opens() {
-    let dir = temp_dir();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let db = dir.join("spanbay.sqlite3");
     {
         let store = Db::open(&db).unwrap().conn().unwrap();
@@ -78,12 +66,12 @@ fn a_database_of_another_build_is_moved_aside_with_its_vault_and_a_fresh_one_ope
     // A current database opens without moving anything.
     let (_, again) = Db::open_or_set_aside(&db).unwrap();
     assert!(again.is_none());
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn a_taken_backup_name_gets_a_counter() {
-    let dir = temp_dir();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let db = dir.join("a.sqlite3");
     std::fs::write(&db, b"x").unwrap();
     std::fs::write(with_suffix(&db, ".bak-stamp"), b"older").unwrap();
@@ -93,12 +81,12 @@ fn a_taken_backup_name_gets_a_counter() {
         std::fs::read(with_suffix(&db, ".bak-stamp")).unwrap(),
         b"older"
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn backup_copies_database_and_vault_and_compaction_returns_free_pages() {
-    let dir = temp_dir();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let db = dir.join("live.sqlite3");
     let store = Db::open(&db).unwrap().conn().unwrap();
     write(&store, |tx| {
@@ -147,5 +135,4 @@ fn backup_copies_database_and_vault_and_compaction_returns_free_pages() {
 
     compact_database(&store).unwrap();
     assert_eq!(free_bytes(&store).unwrap(), 0);
-    let _ = std::fs::remove_dir_all(dir);
 }

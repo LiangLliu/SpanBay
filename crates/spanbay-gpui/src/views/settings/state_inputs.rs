@@ -436,7 +436,7 @@ impl SettingsInputs {
     }
 }
 
-/// Bilingual keyword search covering all 21 Settings sections so users can type setting topics
+/// Bilingual keyword search covering Settings sections so users can type setting topics
 /// (e.g. "proxy", "代理", "CA", "backup", "熔断", "shortcut") directly in the left nav search.
 #[must_use]
 pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {

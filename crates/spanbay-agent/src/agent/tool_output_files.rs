@@ -417,7 +417,8 @@ mod tests {
 
     #[test]
     fn a_chats_output_is_removed_with_it_and_only_it() {
-        let root = std::env::temp_dir().join(format!("pd-tool-output-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let mine = root.join("as_1");
         let other = root.join("as_2");
         fs::create_dir_all(&mine).unwrap();
@@ -432,7 +433,6 @@ mod tests {
         assert_eq!(remove_session(&root, "as_1"), 0);
         assert_eq!(remove_session(&root, "../as_2"), 0);
         assert!(other.exists());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     fn age(path: &Path, secs_ago: u64) {
@@ -444,9 +444,8 @@ mod tests {
     // recently used other chat whole, never a busy one.
     #[test]
     fn eviction_goes_oldest_file_first_then_least_recently_used_chat() {
-        let root =
-            std::env::temp_dir().join(format!("pd-tool-output-evict-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let caps = SpillCaps {
             file: 10,
             chat: 20,
@@ -478,14 +477,12 @@ mod tests {
         assert!(!root.join("a").exists());
         assert!(root.join("busy").exists() && root.join("b").exists());
         assert!(write_spill(&root, "../x", "c1", "x", caps, none).is_err());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn purge_reports_what_it_removed() {
-        let root =
-            std::env::temp_dir().join(format!("pd-tool-output-purge-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let caps = SpillCaps::DEFAULT;
         write_spill(&root, "a", "c1", "12345", caps, &[]).unwrap();
         write_spill(&root, "a", "c2", "123", caps, &[]).unwrap();
@@ -493,13 +490,13 @@ mod tests {
         assert_eq!(purge(&root, Some("a")), Purged { files: 2, bytes: 8 });
         assert_eq!(purge(&root, None), Purged { files: 1, bytes: 7 });
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn a_planted_symlink_is_removed_not_followed() {
-        let root = std::env::temp_dir().join(format!("pd-tool-output-link-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let outside = root.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("keep"), "k").unwrap();
@@ -508,7 +505,6 @@ mod tests {
         remove_session(&root, "as_9");
         assert!(outside.join("keep").exists());
         assert!(fs::symlink_metadata(root.join("as_9")).is_err());
-        fs::remove_dir_all(&root).unwrap();
     }
 
     const TOOL_OUTPUT_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -516,9 +512,8 @@ mod tests {
     #[test]
     fn retention_removes_old_spills_and_preserves_fresh_empty_session_dirs() {
         use std::time::Duration;
-        let root =
-            std::env::temp_dir().join(format!("spanbay-spill-retention-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let old_dir = root.join("old-session");
         let live_dir = root.join("live-session");
         let fresh_empty_dir = root.join("fresh-empty-session");
@@ -543,7 +538,6 @@ mod tests {
             fresh_empty_dir.exists(),
             "freshly created empty session dir must not be deleted while active"
         );
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -552,9 +546,8 @@ mod tests {
         use std::os::unix::fs::symlink;
         use std::time::Duration;
 
-        let base =
-            std::env::temp_dir().join(format!("spanbay-spill-symlink-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("root");
         let target_dir = base.join("external-target");
         let target_subdir = base.join("external-child");
         let root_link = base.join("root-link");
@@ -612,8 +605,6 @@ mod tests {
             real_root.join("linked-file").symlink_metadata().is_ok(),
             "symlinked file entry must be skipped"
         );
-
-        fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]
@@ -622,9 +613,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
 
-        let root =
-            std::env::temp_dir().join(format!("spanbay-spill-continue-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let blocked = root.join("a-blocked");
         let cleanable = root.join("z-cleanable");
         fs::create_dir_all(&blocked).unwrap();
@@ -652,7 +642,6 @@ mod tests {
             Some(kind) => assert_eq!(outcome.unwrap_err().kind(), kind),
             None => assert!(outcome.is_ok()),
         }
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]
@@ -660,8 +649,8 @@ mod tests {
     fn retention_removes_expired_empty_dirs_and_ignores_missing_roots() {
         use std::time::Duration;
 
-        let root =
-            std::env::temp_dir().join(format!("spanbay-spill-empty-age-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
         let old_empty = root.join("old-empty-session");
         fs::create_dir_all(&old_empty).unwrap();
         fs::File::open(&old_empty)

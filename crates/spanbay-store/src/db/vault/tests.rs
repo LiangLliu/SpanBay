@@ -56,6 +56,6 @@ fn a_file_database_with_secrets_in_main_is_refused() {
 
 #[test]
 fn an_in_memory_store_keeps_its_secrets_in_main() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     assert_eq!(tables_named_secrets(&store, "main"), 1);
 }

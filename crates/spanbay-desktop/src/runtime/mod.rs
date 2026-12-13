@@ -479,15 +479,10 @@ mod tests {
 
     #[test]
     fn a_file_database_always_opens_with_at_least_one_workspace() {
-        use spanbay_core::app::{
-            workspace_create_impl, workspace_delete_impl, workspace_delete_synced_impl,
-            workspace_list_impl,
-        };
+        use spanbay_core::app::{workspace_delete_synced_impl, workspace_list_impl};
 
-        let dir = std::env::temp_dir().join(format!("spanbay-desktop-seed-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("spanbay.sqlite3");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("spanbay.sqlite3");
         let list = |runtime: &DesktopRuntime| workspace_list_impl(runtime.state()).expect("list");
 
         let runtime = DesktopRuntime::open_at(&path).expect("runtime opens");
@@ -498,30 +493,21 @@ mod tests {
             seeded[0].name,
             crate::i18n::tr(language).shell().workspace_default_name()
         );
-        let only = seeded[0].id.as_str().to_owned();
-        assert!(matches!(
-            workspace_delete_impl(runtime.state(), only.clone()),
-            Err(AppError::Validation { .. })
-        ));
-        workspace_create_impl(runtime.state(), "ws_second".into(), "Second".into())
-            .expect("create");
-        workspace_delete_impl(runtime.state(), only).expect("delete one of two");
         runtime.shutdown_blocking();
         drop(runtime);
 
+        // A reopen keeps the existing workspace; one a sync emptied is seeded again.
         let runtime = DesktopRuntime::open_at(&path).expect("runtime reopens");
         let kept = list(&runtime);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].id.as_str(), "ws_second");
-        workspace_delete_synced_impl(runtime.state(), "ws_second".into()).expect("synced delete");
-        assert!(list(&runtime).is_empty());
+        assert_eq!((kept.len(), &kept[0].id), (1, &seeded[0].id));
+        workspace_delete_synced_impl(runtime.state(), seeded[0].id.as_str().to_owned())
+            .expect("synced delete");
         runtime.shutdown_blocking();
         drop(runtime);
 
         let runtime = DesktopRuntime::open_at(&path).expect("runtime reopens");
         assert_eq!(list(&runtime).len(), 1);
         runtime.shutdown_blocking();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

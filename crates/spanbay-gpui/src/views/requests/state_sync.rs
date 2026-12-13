@@ -351,6 +351,13 @@ impl RequestsView {
         Arc::clone(&self.tab_session_write_lock)
     }
 
+    /// Number of outstanding request-view tasks, for headless synchronization.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn pending_task_count(&self) -> usize {
+        self.pending_tasks.len()
+    }
+
     /// Raises one error toast per failure streak so unsaved drafts never vanish silently.
     fn report_tab_session_result(
         &mut self,

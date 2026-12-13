@@ -3,8 +3,6 @@
 //! 127.0.0.1, a chat bound to the first workspace, and helpers to inspect and call a tool.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -41,8 +39,6 @@ pub(super) const WS_B: &str = "ws_b";
 /// The value of the secret variable `token` in both environments.
 pub(super) const TOKEN: &str = "tok_live_9f8e7d6c5b4a";
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
 /// A world: state over a database file of its own, a fake upstream and a context's parts.
 pub(super) struct World {
     pub state: AppState,
@@ -50,6 +46,8 @@ pub(super) struct World {
     pub settings: Settings,
     pub cancel: CancelToken,
     pub parts: TestParts,
+    /// The database folder, declared after `state` so the database closes first.
+    _dir: tempfile::TempDir,
 }
 
 impl World {
@@ -66,20 +64,15 @@ impl World {
 
     /// A world over an upstream the test already started.
     pub(super) fn seeded(fake: Fake) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "pd-wp10-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path: PathBuf = dir.join("spanbay.sqlite3");
-        let state = AppState::open(path).expect("state");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let state = AppState::open(dir.path().join("spanbay.sqlite3")).expect("state");
         let world = Self {
             state,
             fake,
             settings: Settings::default(),
             cancel: CancelToken::new(),
             parts: TestParts::default(),
+            _dir: dir,
         };
         world.seed();
         world

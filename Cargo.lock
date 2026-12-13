@@ -8372,6 +8372,7 @@ dependencies = [
  "spanbay-llm",
  "spanbay-model",
  "spanbay-store",
+ "tempfile",
  "tokio",
  "url",
 ]
@@ -8399,6 +8400,7 @@ dependencies = [
  "spanbay-response",
  "spanbay-store",
  "spanbay-workbench",
+ "tempfile",
  "tokio",
  "url",
 ]
@@ -8426,6 +8428,7 @@ dependencies = [
  "spanbay-model",
  "spanbay-response",
  "spanbay-store",
+ "tempfile",
  "tokio",
  "url",
 ]
@@ -8443,6 +8446,7 @@ dependencies = [
  "spanbay-llm",
  "spanbay-model",
  "spanbay-store",
+ "tempfile",
  "tokio",
  "toml_edit 0.25.21+spec-1.1.0",
  "url",
@@ -8462,6 +8466,7 @@ dependencies = [
  "spanbay-model",
  "spanbay-store",
  "spanbay-workbench",
+ "tempfile",
  "tokio",
 ]
 
@@ -8479,6 +8484,7 @@ dependencies = [
  "spanbay-llm",
  "spanbay-model",
  "spanbay-store",
+ "tempfile",
  "url",
 ]
 
@@ -8489,6 +8495,7 @@ dependencies = [
  "flate2",
  "memchr",
  "spanbay-base",
+ "tempfile",
 ]
 
 [[package]]
@@ -8506,6 +8513,7 @@ dependencies = [
  "sha1",
  "sha2 0.11.3",
  "similar 3.2.1",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -8533,6 +8541,7 @@ dependencies = [
  "spanbay-response",
  "spanbay-store",
  "spanbay-workbench",
+ "tempfile",
  "tokio",
 ]
 
@@ -8550,6 +8559,7 @@ dependencies = [
  "serde_json",
  "spanbay-core",
  "sys-locale",
+ "tempfile",
  "tokio",
 ]
 
@@ -8577,6 +8587,7 @@ dependencies = [
  "spanbay-base",
  "spanbay-model",
  "spanbay-response",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -8595,6 +8606,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spanbay-desktop",
+ "tempfile",
  "tray-icon",
 ]
 
@@ -8627,6 +8639,7 @@ dependencies = [
  "spanbay-llm-protocol",
  "spanbay-model",
  "spanbay-store",
+ "tempfile",
  "tokio",
  "url",
  "zstd",
@@ -8715,6 +8728,7 @@ dependencies = [
  "spanbay-base",
  "spanbay-llm-domain",
  "spanbay-model",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

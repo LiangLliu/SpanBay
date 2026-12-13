@@ -266,33 +266,9 @@ pub fn install_panic_hook() {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        path::Path,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::path::Path;
 
     use super::*;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "spanbay-logging-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path).unwrap_or_default()
@@ -343,17 +319,17 @@ mod tests {
 
     #[test]
     fn the_log_rotates_at_the_size_limit_and_keeps_three_files() {
-        let scratch = Scratch::new();
-        let path = scratch.0.join(LOG_FILE_NAME);
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join(LOG_FILE_NAME);
         let mut log = RotatingLog::open(path.clone(), 100, 3).unwrap();
         for n in 1..=10 {
             log.write_line(&line(n)).unwrap();
         }
-        let numbered = |n: usize| read(&scratch.0.join(format!("{LOG_FILE_NAME}.{n}")));
+        let numbered = |n: usize| read(&scratch.path().join(format!("{LOG_FILE_NAME}.{n}")));
         assert_eq!(read(&path), line(10));
         assert_eq!(numbered(1), [7, 8, 9].map(line).concat());
         assert_eq!(numbered(2), [4, 5, 6].map(line).concat());
-        assert!(!scratch.0.join(format!("{LOG_FILE_NAME}.3")).exists());
+        assert!(!scratch.path().join(format!("{LOG_FILE_NAME}.3")).exists());
         #[cfg(unix)]
         for name in [
             LOG_FILE_NAME.to_owned(),
@@ -361,7 +337,7 @@ mod tests {
             format!("{LOG_FILE_NAME}.2"),
         ] {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(scratch.0.join(&name))
+            let mode = fs::metadata(scratch.path().join(&name))
                 .unwrap()
                 .permissions()
                 .mode();
@@ -371,27 +347,27 @@ mod tests {
 
     #[test]
     fn an_existing_file_counts_towards_the_limit_and_a_huge_line_still_lands() {
-        let scratch = Scratch::new();
-        let path = scratch.0.join(LOG_FILE_NAME);
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join(LOG_FILE_NAME);
         fs::write(&path, [1, 2, 3].map(line).concat()).unwrap();
         let mut log = RotatingLog::open(path.clone(), 100, 3).unwrap();
         log.write_line(&line(4)).unwrap();
         assert_eq!(read(&path), line(4));
         assert_eq!(
-            read(&scratch.0.join("spanbay.log.1")),
+            read(&scratch.path().join("spanbay.log.1")),
             [1, 2, 3].map(line).concat()
         );
         let huge = format!("{}\n", "y".repeat(500));
         log.write_line(&huge).unwrap();
         log.write_line(&line(5)).unwrap();
-        assert_eq!(read(&scratch.0.join("spanbay.log.1")), huge);
+        assert_eq!(read(&scratch.path().join("spanbay.log.1")), huge);
         assert_eq!(read(&path), line(5));
     }
 
     #[test]
     fn the_process_log_redacts_and_panics_are_recorded_without_losing_the_default_hook() {
-        let scratch = Scratch::new();
-        let dirs = DataDirs::for_database(&scratch.0.join("db.sqlite3"));
+        let scratch = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::for_database(&scratch.path().join("db.sqlite3"));
         let guard = init_logging(&dirs).unwrap();
         let log_path = dirs.logs.join(LOG_FILE_NAME);
         log_line(LogLevel::Info, "test", "hello x-api-key: key-1234567 world");

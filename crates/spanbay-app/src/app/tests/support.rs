@@ -6,7 +6,6 @@ use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use spanbay_app_state::AppState;
@@ -42,12 +41,11 @@ pub(super) fn history_list(
     .map(|page| page.entries)
 }
 
-pub(super) fn temp_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    std::env::temp_dir().join(format!("spanbay-{nanos}-{name}"))
+/// `name` inside a fresh temp folder; the folder (and the file) go when the guard drops.
+pub(super) fn temp_path(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    (dir, path)
 }
 
 pub(super) fn draft_request_input(
@@ -194,4 +192,16 @@ pub(super) fn save_env(
 /// A minimal request in `ws1` whose name equals its id.
 pub(super) fn request(id: &str, url: &str) -> Request {
     Request::new(id, "ws1", id, url).unwrap()
+}
+
+/// Presses Stop on `token` as soon as the command registered it (like the UI, which retries),
+/// so a cancel can neither miss a command that has not started nor depend on a fixed delay.
+pub(super) async fn cancel_when_registered(state: &AppState, token: &str) -> bool {
+    for _ in 0..1_000 {
+        if crate::app::execution_cancel_impl(state, token.to_owned()) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    false
 }

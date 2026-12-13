@@ -40,11 +40,8 @@ use crate::settings::ToolApproval;
 pub enum ReasoningEffort {
     /// Least thinking the provider offers.
     Minimal,
-    /// Low.
     Low,
-    /// Medium.
     Medium,
-    /// High.
     High,
     /// Maximum.
     Max,
@@ -240,7 +237,6 @@ pub fn validate_dependency_graph(nodes: &[(&str, &[String])]) -> Result<(), Stri
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRole {
-    /// The user.
     User,
     /// The model.
     Assistant,
@@ -633,7 +629,6 @@ impl AgentMessage {
 /// A session with one page of its messages.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSessionDetail {
-    /// The session.
     pub session: AgentSession,
     /// Messages in order, oldest first.
     pub messages: Vec<AgentMessage>,
@@ -782,7 +777,6 @@ impl LiveApprovalRequest {
 /// [`HubPart::ToolCall`] in [`LiveRunSnapshot::parts`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveToolCall {
-    /// Call id.
     pub call_id: String,
     /// Tool name.
     pub name: String,
@@ -847,7 +841,6 @@ pub enum HumanGateBody {
     },
     /// A question the model asked (`ask_user`). Shown as plain text; the UI adds "Other".
     Question {
-        /// The question.
         question: String,
         /// Two to four options, numbered from 1 in this order.
         options: Vec<QuestionOption>,
@@ -870,7 +863,7 @@ pub struct QuestionOption {
     pub detail: Option<String>,
 }
 
-/// The user's answer to an `ask_user` question (`agent_question_answer_save`). Information for the
+/// The user's answer to an `ask_user` question (`agent_question_answer`). Information for the
 /// model, never an approval of any action.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentQuestionAnswer {
@@ -925,7 +918,6 @@ pub enum GateOutcomeDto {
 /// card and its cost card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveRunSnapshot {
-    /// The run.
     pub run_id: String,
     /// Position of the run's last event included here (0 before the first).
     pub seq: u64,
@@ -952,7 +944,6 @@ pub struct LiveRunSnapshot {
 /// evicted it: the event's fields without its tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveCostLimit {
-    /// The run.
     pub run_id: String,
     /// Its cost so far, in millionths of `currency` (tokens when `tokens`).
     pub cost_micro: i64,
@@ -990,7 +981,6 @@ pub struct AgentMessageWindow {
 pub struct AgentSessionSummary {
     /// Session id.
     pub id: String,
-    /// Title.
     pub title: String,
     /// The session's model.
     pub target: Option<AgentTarget>,
@@ -1300,7 +1290,6 @@ impl AgentRunKind {
 /// A run as the UI and the run list see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentRunSummary {
-    /// Run id.
     pub run_id: String,
     /// The session the run answers in.
     pub session_id: String,
@@ -1330,7 +1319,7 @@ pub struct AgentRunSummary {
     pub last_event_ms: Option<i64>,
     /// What the run was doing last (`model`, a tool name), for the agent board.
     pub last_step: Option<String>,
-    /// Why the run ended (`completed`, `step_limit`, ...); `None` while active.
+    /// Why the run ended (`completed`, `max_iterations`, ...); `None` while active.
     pub stop_reason: Option<String>,
     /// `AppError` kind name of a failed run.
     pub error_kind: Option<String>,
@@ -1919,7 +1908,6 @@ pub enum AgentEvent {
     },
     /// The model started a tool call.
     ToolCallStarted {
-        /// Call id.
         call_id: String,
         /// Tool name.
         name: String,
@@ -1928,7 +1916,6 @@ pub enum AgentEvent {
     },
     /// A fragment of the call's JSON arguments.
     ToolCallArgsDelta {
-        /// Call id.
         call_id: String,
         /// The fragment.
         arguments: String,
@@ -1937,7 +1924,6 @@ pub enum AgentEvent {
     ToolApprovalRequired {
         /// The run waiting.
         run_id: String,
-        /// Call id.
         call_id: String,
         /// Tool name.
         name: String,
@@ -1965,7 +1951,6 @@ pub enum AgentEvent {
     },
     /// An approval was answered, timed out, or became moot.
     ToolApprovalResolved {
-        /// Call id.
         call_id: String,
         /// The decision (`Deny` for a timeout, with `timed_out` set).
         decision: ApprovalDecision,
@@ -1976,16 +1961,13 @@ pub enum AgentEvent {
     },
     /// A fragment of a running tool's output.
     ToolOutputDelta {
-        /// Call id.
         call_id: String,
-        /// Which stream.
         stream: OutputStream,
         /// The fragment.
         text: String,
     },
     /// A tool call ended.
     ToolResult {
-        /// Call id.
         call_id: String,
         /// Tool name.
         name: String,
@@ -2005,7 +1987,6 @@ pub enum AgentEvent {
     },
     /// A file tool changed a file.
     FileChanged {
-        /// Call id.
         call_id: String,
         /// Workspace-relative path.
         path: String,
@@ -2040,7 +2021,6 @@ pub enum AgentEvent {
     SubagentStarted {
         /// The `task` call.
         parent_call_id: String,
-        /// The child run.
         child_run: Box<AgentRunSummary>,
         /// The child's chat.
         child_session_id: String,
@@ -2049,7 +2029,6 @@ pub enum AgentEvent {
     SubagentEvent {
         /// The `task` call.
         parent_call_id: String,
-        /// The child run.
         child_run_id: String,
         /// The child's event.
         event: Box<AgentEvent>,
@@ -2084,7 +2063,6 @@ pub enum AgentEvent {
     },
     /// The run reached its cost cap and waits for `agent_run_continue`.
     CostLimitReached {
-        /// The run.
         run_id: String,
         /// Its cost so far, in millionths of `currency` (tokens when `tokens`).
         cost_micro: i64,
@@ -2115,7 +2093,6 @@ pub enum AgentEvent {
     },
     /// A gate announced by `GateOpened` closed.
     GateResolved {
-        /// The run.
         run_id: String,
         /// `HumanGateDto::id`.
         gate_id: String,
@@ -2148,11 +2125,9 @@ pub enum AgentEvent {
     },
     /// The run failed or was cancelled.
     Error {
-        /// The run.
         run_id: String,
         /// `AppError` kind name, e.g. `Cancelled`, `Network`.
         error_kind: String,
-        /// Message.
         message: String,
         /// The failure class of a failed model call; `None` for a cancellation and for failures
         /// that are not a model call's (a store error).
@@ -2218,7 +2193,6 @@ pub struct AgentAttachment {
     pub name: String,
     /// Sniffed MIME type.
     pub media_type: String,
-    /// Size in bytes.
     pub size_bytes: u64,
     /// What it is.
     pub kind: AttachmentKind,
@@ -2327,5 +2301,37 @@ mod tests {
             format!("{unclosed}\n{trailing}\n{unknown}")
         );
         assert_eq!(msg.context_labels(), vec!["src/ok.rs".to_owned()]);
+    }
+
+    /// Wire shapes of the optional fields the AI runtime added: absent when unset, and a row
+    /// stored before them still reads.
+    #[test]
+    fn the_runtime_meta_fields_have_their_wire_shape() {
+        use serde_json::json;
+
+        assert_eq!(
+            serde_json::to_value(SkillUndelivered {
+                name: "review".to_owned(),
+                reason: SkillUndeliveredReason::TooLong,
+            })
+            .unwrap(),
+            json!({"name": "review", "reason": "too_long"})
+        );
+        let meta = AgentMessageMeta {
+            served_model: Some("backup/m2".to_owned()),
+            reasoning_effort: Some(ReasoningEffort::High),
+            ..AgentMessageMeta::default()
+        };
+        let value = serde_json::to_value(&meta).unwrap();
+        assert_eq!(value["served_model"], "backup/m2");
+        assert_eq!(value["reasoning_effort"], "high");
+        let empty = serde_json::to_value(AgentMessageMeta::default()).unwrap();
+        assert!(empty.get("served_model").is_none() && empty.get("reasoning_effort").is_none());
+        let old: AgentMessageMeta =
+            serde_json::from_value(json!({"served_model": "backup/m2"})).unwrap();
+        assert_eq!(old.reasoning_effort, None);
+        let content: QueuedContent =
+            serde_json::from_value(json!({"parts": [], "skills": ["review"]})).unwrap();
+        assert_eq!(content.skills, ["review"]);
     }
 }

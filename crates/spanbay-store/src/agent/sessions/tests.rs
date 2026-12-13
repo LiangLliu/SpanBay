@@ -11,7 +11,7 @@ use spanbay_model::agent::{AgentStopReason, AgentTodoItem, AgentTodoStatus, Reas
 
 #[test]
 fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_session(tx, &session("parent", 1))
     })
@@ -144,7 +144,7 @@ fn sessions_round_trip_preserve_runtime_columns_and_validate_modes() {
 
 #[test]
 fn plan_mode_survives_a_session_save_and_a_new_chat_starts_outside_it() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_session(tx, &session("s1", 1))
     })
@@ -175,7 +175,7 @@ fn plan_mode_survives_a_session_save_and_a_new_chat_starts_outside_it() {
 
 #[test]
 fn session_tombstone_restore_and_purge_cascades() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_session(tx, &session("parent", 3))
     })
@@ -285,7 +285,7 @@ fn session_tombstone_restore_and_purge_cascades() {
 
 #[test]
 fn session_list_filters_queries_previews_and_cursor_paging() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut plain = session("plain", 100);
     plain.workspace_dir = Some("/w/a".to_owned());
     plain.title = "Quarterly report".to_owned();
@@ -423,7 +423,7 @@ fn session_list_filters_queries_previews_and_cursor_paging() {
 
 #[test]
 fn full_access_ends_at_start_with_a_note_and_other_modes_stay() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut full = session("full", 1);
     full.permission_mode = ToolApproval::AutoAll;
     write(&store, |tx| agent::save_agent_session(tx, &full)).unwrap();
@@ -442,7 +442,7 @@ fn full_access_ends_at_start_with_a_note_and_other_modes_stay() {
 
 #[test]
 fn the_list_cursor_round_trips_an_id_that_contains_a_colon() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     for (id, updated_at_ms) in [("a:b", 30), ("a:c", 20), ("z", 10)] {
         write(&store, |tx| {
             agent::save_agent_session(tx, &session(id, updated_at_ms))
@@ -466,7 +466,7 @@ fn the_list_cursor_round_trips_an_id_that_contains_a_colon() {
 
 #[test]
 fn clearing_a_notice_reports_whether_there_was_one() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut full = session("full", 1);
     full.permission_mode = ToolApproval::AutoAll;
     write(&store, |tx| agent::save_agent_session(tx, &full)).unwrap();
@@ -547,7 +547,7 @@ fn the_spanbay_binding_is_set_cleared_and_absent_for_an_unknown_chat() {
 
 #[test]
 fn deleting_a_workspace_keeps_its_chats_with_a_dangling_binding() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let pay = spanbay_model::Workspace::new("ws_pay", "Payments platform").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &pay)).unwrap();
     for (id, deleted_at_ms) in [("s1", None), ("s2", None), ("s_gone", Some(5))] {
@@ -574,7 +574,7 @@ fn deleting_a_workspace_keeps_its_chats_with_a_dangling_binding() {
 
 #[test]
 fn session_list_ordering_and_pagination_preserve_pins_and_counts() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let conn = &store;
     conn.execute_batch(
         "INSERT INTO agent_sessions (id, title, permission_mode, pinned_at_ms, updated_at_ms, created_at_ms) VALUES

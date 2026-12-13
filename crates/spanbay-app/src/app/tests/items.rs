@@ -14,12 +14,12 @@ use super::support::*;
 use crate::app::{
     ExecuteDraftRequestInput, SaveCollectionInput, TlsCertificateDto, certificate_delete_impl,
     certificate_list_impl, certificate_save_impl, collection_save_impl, cookie_jar_list_impl,
-    execution_cancel_impl, flow_delete_impl, flow_delete_with_undo_impl, flow_list_impl,
-    flow_run_impl, flow_save_impl, mock_server_clear_logs_impl, mock_server_delete_impl,
-    mock_server_delete_with_undo_impl, mock_server_import_mockoon_impl, mock_server_list_impl,
-    mock_server_logs_impl, mock_server_save_impl, mock_server_start_impl,
-    mock_server_status_list_impl, mock_server_stop_impl, request_execute_draft_impl,
-    restore_deleted_impl, workspace_create_impl, workspace_delete_impl,
+    flow_delete_impl, flow_delete_with_undo_impl, flow_list_impl, flow_run_impl, flow_save_impl,
+    mock_server_clear_logs_impl, mock_server_delete_impl, mock_server_delete_with_undo_impl,
+    mock_server_import_mockoon_impl, mock_server_list_impl, mock_server_logs_impl,
+    mock_server_save_impl, mock_server_start_impl, mock_server_status_list_impl,
+    mock_server_stop_impl, request_execute_draft_impl, restore_deleted_impl, workspace_create_impl,
+    workspace_delete_impl,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -899,10 +899,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
             None,
             &spanbay_model::events::NoEvents,
         ),
-        async {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            execution_cancel_impl(&state, "tok-flow".into())
-        }
+        cancel_when_registered(&state, "tok-flow")
     );
     let cancel_res = cancel_res.unwrap();
     assert!(cancelled && cancel_res.cancelled && !cancel_res.passed && cancel_res.steps.is_empty());

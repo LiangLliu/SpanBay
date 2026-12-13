@@ -572,23 +572,23 @@ pub fn workspace_search_files_impl(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
 
     use super::*;
 
-    struct Folder(PathBuf);
+    /// A canonical temp folder, removed with its guard.
+    struct Folder(
+        PathBuf,
+        #[expect(dead_code, reason = "held so the folder goes when the guard drops")]
+        tempfile::TempDir,
+    );
 
     impl Folder {
-        fn new(label: &str) -> Self {
-            let path = fs::canonicalize(std::env::temp_dir())
-                .unwrap()
-                .join(format!("spanbay-wsinfo-{label}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self(fs::canonicalize(dir.path()).unwrap(), dir)
         }
 
         fn file(&self, relative: &str, text: &str) {
@@ -602,12 +602,6 @@ mod tests {
         }
     }
 
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// A fresh state that trusts `path` (only a trusted folder reports its branch).
     fn trusting(path: &str) -> AppState {
         let state = AppState::open_in_memory().unwrap();
@@ -617,7 +611,7 @@ mod tests {
 
     #[test]
     fn saf3_only_a_trusted_folder_reports_its_branch() {
-        let folder = Folder::new("saf3");
+        let folder = Folder::new();
         folder.file(".git/HEAD", "ref: refs/heads/main\n");
         let state = AppState::open_in_memory().unwrap();
         let info = agent_workspace_info_impl(&state, folder.path()).unwrap();
@@ -628,7 +622,7 @@ mod tests {
 
     #[test]
     fn info_reads_branch_instructions_and_skill_folders() {
-        let folder = Folder::new("info");
+        let folder = Folder::new();
         folder.file(".git/HEAD", "ref: refs/heads/feature/chat\n");
         folder.file("CLAUDE.md", "rules");
         folder.file(
@@ -658,7 +652,7 @@ mod tests {
 
     #[test]
     fn info_follows_a_worktree_pointer_and_an_ancestor_repository() {
-        let folder = Folder::new("worktree");
+        let folder = Folder::new();
         folder.file("real/HEAD", "ref: refs/heads/wt\n");
         folder.file("tree/.git", "gitdir: ../real\n");
         let tree = folder.0.join("tree");
@@ -678,7 +672,7 @@ mod tests {
 
     #[test]
     fn info_of_a_missing_folder_says_so_and_a_relative_path_is_refused() {
-        let folder = Folder::new("missing");
+        let folder = Folder::new();
         let missing = folder.0.join("gone");
         let info = agent_workspace_info_impl(
             &AppState::open_in_memory().unwrap(),
@@ -695,9 +689,9 @@ mod tests {
 
     #[test]
     fn a_skill_folder_that_leaves_the_workspace_is_not_reported() {
-        let outside = Folder::new("outside");
+        let outside = Folder::new();
         outside.file("skills/x/SKILL.md", "---\nname: x\n---\n");
-        let folder = Folder::new("link");
+        let folder = Folder::new();
         fs::create_dir_all(folder.0.join(".claude")).unwrap();
         symlink(outside.0.join("skills"), folder.0.join(".claude/skills")).unwrap();
         assert!(
@@ -735,14 +729,14 @@ mod tests {
 
     #[test]
     fn search_ranks_name_hits_first_returns_dirs_and_skips_bulky_and_linked_folders() {
-        let folder = Folder::new("search");
+        let folder = Folder::new();
         folder.file("src/app/main.rs", "");
         folder.file("src/app/domain/model.rs", "");
         folder.file("docs/main-notes.md", "");
         folder.file("node_modules/main.js", "");
         folder.file("target/debug/main", "");
         folder.file(".git/main", "");
-        let outside = Folder::new("search-out");
+        let outside = Folder::new();
         outside.file("main.rs", "");
         symlink(&outside.0, folder.0.join("linked")).unwrap();
 
@@ -783,7 +777,7 @@ mod tests {
 
     #[test]
     fn search_respects_gitignore_and_ignore_outside_git_repos() {
-        let folder = Folder::new("gitignore");
+        let folder = Folder::new();
         folder.file(".gitignore", "dist/\n*.log\n");
         folder.file(".ignore", "scratch.txt\n");
         folder.file("src/lib.rs", "");
@@ -803,13 +797,13 @@ mod tests {
 
     #[test]
     fn search_drills_into_directories_dirs_first_and_rejects_escapes() {
-        let folder = Folder::new("drill");
+        let folder = Folder::new();
         folder.file("src/z_file.rs", "hello");
         folder.file("src/a_file.rs", "ab");
         folder.file("src/sub_b/deep.rs", "");
         folder.file("src/sub_a/nested/file.rs", "");
         folder.file("other/main.rs", "");
-        let outside = Folder::new("drill-out");
+        let outside = Folder::new();
         outside.file("secret.txt", "");
         symlink(&outside.0, folder.0.join("src/link_dir")).unwrap();
 
@@ -867,7 +861,7 @@ mod tests {
 
     #[test]
     fn search_with_no_query_lists_every_file_and_honours_the_limit() {
-        let folder = Folder::new("limit");
+        let folder = Folder::new();
         for name in ["c.txt", "a.txt", "b.txt"] {
             folder.file(name, "");
         }
@@ -882,7 +876,7 @@ mod tests {
     #[test]
     fn search_rejects_a_long_query_and_a_missing_folder() {
         let state = AppState::open_in_memory().unwrap();
-        let folder = Folder::new("bad");
+        let folder = Folder::new();
         assert!(matches!(
             workspace_search_files_impl(&state, folder.path(), &"x".repeat(201), None),
             Err(AppError::Validation { .. })
@@ -897,7 +891,7 @@ mod tests {
     #[test]
     fn search_requires_bound_workspace_and_rejects_root_or_home() {
         let state = AppState::open_in_memory().unwrap();
-        let folder = Folder::new("unbound");
+        let folder = Folder::new();
         folder.file("src/main.rs", "fn main() {}");
         // Unbound folder is rejected.
         assert!(matches!(
@@ -919,7 +913,7 @@ mod tests {
 
     #[test]
     fn search_excludes_sensitive_files_and_case_insensitive_skipped_dirs() {
-        let folder = Folder::new("sensitive-skip");
+        let folder = Folder::new();
         folder.file("src/app.rs", "fn main() {}");
         folder.file(".env", "SECRET=1");
         folder.file(".env.local", "SECRET=2");
@@ -962,7 +956,7 @@ mod tests {
 
     #[test]
     fn search_ranks_exact_hit_first_even_beyond_2000_lower_ranked_matches() {
-        let folder = Folder::new("rank-exact");
+        let folder = Folder::new();
         // Create >2,000 lower-ranked subsequence matches before the exact hit in `z/`.
         let bulk = folder.0.join("a_bulk");
         fs::create_dir_all(&bulk).unwrap();
@@ -986,7 +980,7 @@ mod tests {
 
     #[test]
     fn nested_gitignore_anchors_rules_to_its_own_directory_and_supports_negation() {
-        let folder = Folder::new("nested-gitignore");
+        let folder = Folder::new();
         folder.file(".gitignore", "ignored_everywhere/\n");
         folder.file(".git/info/exclude", "/root_private/\n");
         folder.file("root_private/a.txt", "x");
@@ -1019,7 +1013,7 @@ mod tests {
 
     #[test]
     fn ancestor_repo_gitignore_and_git_exclude_hide_subworkspace_dirs() {
-        let repo = Folder::new("ancestor-gitignore");
+        let repo = Folder::new();
         repo.file(".gitignore", "secrets/\n");
         repo.file(".git/info/exclude", "private_dir/\n");
         repo.file("sub/secrets/x", "top-secret");

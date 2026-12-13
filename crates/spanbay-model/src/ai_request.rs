@@ -103,7 +103,6 @@ pub struct CompareModel {
 pub enum AiTarget {
     /// A configured provider: the core adds base URL and credential, never shown or stored.
     Provider {
-        /// Provider id.
         provider_id: String,
         /// Provider name, kept so a request synced to another machine can say what it used.
         #[serde(default)]
@@ -560,13 +559,10 @@ pub struct AiScriptToolCall {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiScriptUsage {
-    /// Input tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
     /// Cached input tokens.
     pub cached_tokens: Option<u64>,
-    /// Reasoning tokens.
     pub reasoning_tokens: Option<u64>,
 }
 

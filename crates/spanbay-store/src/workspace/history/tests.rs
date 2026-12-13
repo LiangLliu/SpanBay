@@ -9,7 +9,6 @@ use spanbay_model::{
 };
 
 use super::HISTORY_RETENTION_PER_WORKSPACE;
-use crate::Db;
 use crate::{agent, workspace, write};
 
 fn ok_entry(
@@ -37,7 +36,7 @@ fn ok_entry(
 
 #[test]
 fn execution_history_round_trips_snapshots_bounded_bodies_failures_and_attempts() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_billing", "Billing APIs").unwrap();
     let env = Environment::new("env_local", workspace.id.as_str(), "Local").unwrap();
     let mut request = Request::new(
@@ -149,7 +148,7 @@ fn execution_history_round_trips_snapshots_bounded_bodies_failures_and_attempts(
 
 #[test]
 fn execution_history_paging_search_delete_restore_and_clear() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_main", "Main").unwrap();
     let other_ws = Workspace::new("ws_other", "Other").unwrap();
     let req = Request::new(
@@ -360,7 +359,7 @@ fn execution_history_paging_search_delete_restore_and_clear() {
 
 #[test]
 fn retention_caps_each_workspace_on_insert() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_main", "Main").unwrap();
     let other_ws = Workspace::new("ws_other", "Other").unwrap();
     let req = Request::new(
@@ -444,7 +443,7 @@ fn retention_caps_each_workspace_on_insert() {
 
 #[test]
 fn take_returns_full_rows() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut reqs = Vec::new();
     for ws in ["ws_a", "ws_b"] {
         write(&store, |tx| {
@@ -506,7 +505,7 @@ fn take_returns_full_rows() {
 
 #[test]
 fn filter_combines_environments_methods_and_duration_and_search_reads_the_environment_name() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_main", "Main").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
     for (id, name) in [("env_staging", "Staging"), ("env_prod", "Production")] {
@@ -573,7 +572,7 @@ fn filter_combines_environments_methods_and_duration_and_search_reads_the_enviro
 
 #[test]
 fn workspace_total_tells_an_empty_range_from_an_empty_workspace() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_main", "Main").unwrap();
     let empty = Workspace::new("ws_empty", "Empty").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
@@ -623,7 +622,7 @@ fn workspace_total_tells_an_empty_range_from_an_empty_workspace() {
 
 #[test]
 fn a_200_flow_step_with_a_failed_check_is_failed_and_its_run_stays_under_the_failed_filter() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_main", "Main").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
     let req = Request::new("req_a", ws.id.as_str(), "Create", "https://a.test/c").unwrap();
@@ -688,7 +687,7 @@ fn a_200_flow_step_with_a_failed_check_is_failed_and_its_run_stays_under_the_fai
 
 #[test]
 fn agent_rows_read_their_chat_title_and_origin_refs_round_trip() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_origin", "Origin").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
     write(&store, |tx| {
@@ -772,7 +771,7 @@ fn agent_rows_read_their_chat_title_and_origin_refs_round_trip() {
 
 #[test]
 fn collection_path_walks_the_snapshot_folders_up_to_a_collection_of_the_workspace() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_path", "Path").unwrap();
     let other = Workspace::new("ws_path_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
@@ -901,11 +900,7 @@ fn collection_path_walks_the_snapshot_folders_up_to_a_collection_of_the_workspac
 }
 
 fn store_with_request(ws: &str) -> (crate::DbConn, Request) {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new(ws, ws).unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace(ws, ws);
     let request = Request::new(
         format!("req_{ws}"),
         ws,
@@ -1158,7 +1153,7 @@ fn scrubbing_a_value_rewrites_snapshots_sent_requests_and_urls_but_not_short_val
 
 #[test]
 fn keyset_paging_preserves_order_and_boundary_when_executed_at_ties() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_tie", "Tie").unwrap();
     let req = Request::new("req_tie", "ws_tie", "Tie", "https://api.example.com/tie").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
@@ -1222,7 +1217,7 @@ fn keyset_paging_preserves_order_and_boundary_when_executed_at_ties() {
 
 #[test]
 fn ascii_search_matches_unicode_lowercase_expansion_in_metadata() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_fold", "W").unwrap();
     let req = Request::new("req_fold", "ws_fold", "İ", "https://x.test").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();

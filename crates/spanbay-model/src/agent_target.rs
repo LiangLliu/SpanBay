@@ -13,7 +13,6 @@ pub enum AgentTarget {
     },
     /// One provider model, optionally pinned to one key.
     Pinned {
-        /// Provider id.
         provider_id: String,
         /// A specific key, or `None` for the provider's enabled keys in order.
         key_id: Option<String>,

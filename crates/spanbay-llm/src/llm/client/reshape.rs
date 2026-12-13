@@ -16,7 +16,6 @@ use crate::llm::router::{RoutingSnapshot, Target};
 /// What the store knows about the provider model an attempt calls.
 #[derive(Debug, Clone, Default)]
 pub struct TargetFacts {
-    /// Provider id.
     pub provider_id: String,
     /// Upstream model id.
     pub model: String,

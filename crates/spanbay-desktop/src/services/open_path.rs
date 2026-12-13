@@ -43,38 +43,10 @@ pub fn resolve_workspace_open_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDir(PathBuf);
-
-    impl TestDir {
-        fn new(label: &str) -> Self {
-            let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "spanbay-open-path-{label}-{}-{n}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn resolves_relative_and_absolute_paths_inside_workspace() {
-        let dir = TestDir::new("inside");
+        let dir = tempfile::tempdir().unwrap();
         let nested = dir.path().join("src");
         std::fs::create_dir_all(&nested).unwrap();
         let file = nested.join("main.rs");
@@ -88,7 +60,7 @@ mod tests {
 
     #[test]
     fn rejects_traversal_outside_workspace_and_external_symlinks() {
-        let outer = TestDir::new("outer");
+        let outer = tempfile::tempdir().unwrap();
         let ws = outer.path().join("project");
         std::fs::create_dir_all(&ws).unwrap();
         let secret = outer.path().join("secret.txt");

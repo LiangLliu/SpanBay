@@ -4,7 +4,12 @@
 //! `fixtures/rule-conformance/<rule>.json`. A changed outcome is stale until regenerated with
 //! `UPDATE_RULE_CONFORMANCE=1 cargo test -p spanbay-core --test rule_conformance --locked`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test harness
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration-test helpers must fail on invalid fixtures or broken test servers"
+)]
 
 mod agent_smoke;
 mod factory_fixtures;

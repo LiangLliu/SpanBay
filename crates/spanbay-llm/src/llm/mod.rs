@@ -27,8 +27,3 @@ pub mod router;
 pub mod runtime;
 pub mod services;
 pub mod upstream;
-
-#[cfg(test)]
-mod client_badbody_tests;
-#[cfg(test)]
-mod client_tests;

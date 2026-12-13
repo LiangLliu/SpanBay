@@ -1,18 +1,16 @@
 //! Tests of the process-group ledger: start times, reaping and the table behind it.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-/// A private in-memory store with the current schema, for the ledger tests.
-use spanbay_store::workspace;
-
-fn store_handle() -> spanbay_store::Db {
-    spanbay_store::Db::open_in_memory().expect("in-memory store")
-}
-
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 
+use spanbay_store::workspace;
+
 use super::*;
+
+/// A private in-memory store with the current schema, for the ledger tests.
+fn store_handle() -> spanbay_store::Db {
+    spanbay_store::Db::open_in_memory().expect("in-memory store")
+}
 
 /// A fake child that outlives a simulated crash: `sleep 300` leading its own process group.
 fn fake_child() -> Child {

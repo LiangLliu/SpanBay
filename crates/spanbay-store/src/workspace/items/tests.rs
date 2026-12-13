@@ -10,7 +10,6 @@ use spanbay_model::items::{
 use spanbay_model::models::{Assertion, TlsCertificate, TlsCertificateId, TlsCertificateKind};
 use spanbay_model::{HttpMethod, KeyValue, Workspace, WorkspaceId};
 
-use crate::Db;
 use crate::{workspace, write};
 
 fn mock_server_fixture(workspace_id: &WorkspaceId) -> MockServer {
@@ -136,7 +135,7 @@ fn flow_run_summary(flow_id: &str, run: i64, passed: bool) -> FlowRunSummary {
 
 #[test]
 fn workspace_items_round_trip_isolate_and_cascade_with_secrets() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let owner = Workspace::new("ws_owner", "Owner").unwrap();
     let other = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &owner)).unwrap();
@@ -321,7 +320,7 @@ fn workspace_items_round_trip_isolate_and_cascade_with_secrets() {
 
 #[test]
 fn flow_runs_prune_per_flow_and_cascade_on_flow_delete() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_runs", "Runs").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
     for id in ["flow_a", "flow_b"] {
@@ -395,7 +394,7 @@ fn flow_runs_prune_per_flow_and_cascade_on_flow_delete() {
 
 #[test]
 fn flows_and_certificates_reject_an_id_another_workspace_owns() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let owner = Workspace::new("ws_owner", "Owner").unwrap();
     let other = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &owner)).unwrap();

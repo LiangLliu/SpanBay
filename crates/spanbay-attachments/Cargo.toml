@@ -13,5 +13,8 @@ spanbay-base = { path = "../spanbay-base" }
 flate2.workspace = true
 memchr.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lib]
 doctest = false

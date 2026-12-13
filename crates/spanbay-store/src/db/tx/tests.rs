@@ -139,9 +139,8 @@ fn a_write_after_reading_only_the_vault_inside_a_read_is_refused() {
 
 #[test]
 fn a_read_sees_one_snapshot_while_another_connection_commits() {
-    let dir = std::env::temp_dir().join(format!("spanbay-tx-read-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("snapshot.sqlite3");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot.sqlite3");
     let writer = Connection::open(&path).unwrap();
     writer
         .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (v INTEGER);")
@@ -155,6 +154,4 @@ fn a_read_sees_one_snapshot_while_another_connection_commits() {
     .unwrap();
     assert_eq!((before, after), (Vec::new(), Vec::new()));
     assert_eq!(values(&reader), [1]);
-    drop((reader, writer));
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -2,8 +2,6 @@
 //! targets follow the network guard, prod guard and `ensure_sendable` send nothing, attachments
 //! resolve at send time.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;

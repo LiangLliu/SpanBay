@@ -259,7 +259,6 @@ pub struct RequestRecord {
     pub key_id: String,
     /// Model tested.
     pub model_id: String,
-    /// The request.
     pub request: ProbeRequest,
 }
 
@@ -277,8 +276,6 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::ProbeTest;
 
     #[test]
@@ -289,11 +286,9 @@ mod tests {
 
     #[test]
     fn identifiers_round_trip_and_only_the_key_checks_are_free() {
-        for test in ProbeTest::ALL {
-            assert_eq!(ProbeTest::parse(test.as_str()), Some(test));
-            assert_eq!(serde_json::to_value(test).unwrap(), json!(test.as_str()));
-        }
-        assert_eq!(ProbeTest::parse("nope"), None);
+        use spanbay_model::test_support::{assert_names_round_trip, assert_serde_names};
+        assert_names_round_trip(ProbeTest::ALL, ProbeTest::as_str, ProbeTest::parse);
+        assert_serde_names(ProbeTest::ALL, ProbeTest::as_str);
         let free: Vec<_> = ProbeTest::ALL
             .into_iter()
             .filter(|test| !test.costs_tokens())

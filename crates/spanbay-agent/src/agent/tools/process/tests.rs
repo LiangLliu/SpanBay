@@ -1,13 +1,12 @@
 //! Tests of the background process registry with real processes (unix).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::process::Stdio;
 use std::time::Instant;
 
 use tokio::process::Command;
 
 use super::*;
+use crate::agent::test_dir::TempDir;
 
 /// A spawn function for `sh -c script` in its own process group with piped output.
 fn sh(script: &str) -> impl FnOnce() -> io::Result<Child> + use<> {
@@ -303,8 +302,8 @@ async fn a_character_split_across_reads_is_held_back_until_whole() {
     let registry = ProcessRegistry::new();
     // 'é' is C3 A9: the child prints the first byte, then waits for the test's gate file (no
     // timing guess) before it prints the second.
-    let gate = std::env::temp_dir().join(format!("spanbay-split-gate-{}", std::process::id()));
-    let _ = std::fs::remove_file(&gate);
+    let temp = TempDir::new("split-gate");
+    let gate = temp.path().join("gate");
     let started = registry
         .start(
             "s",
@@ -327,7 +326,6 @@ async fn a_character_split_across_reads_is_held_back_until_whole() {
         .output(Some("s"), &started.id, 0, Duration::from_secs(60))
         .await
         .unwrap();
-    let _ = std::fs::remove_file(&gate);
     assert_eq!(second.text, "é\n");
     registry.kill_all().await;
 }

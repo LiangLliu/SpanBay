@@ -283,8 +283,8 @@ async fn save_to_file_streams_the_whole_body_past_the_cap() {
         TestServerAction::Respond(reply.clone()),
         TestServerAction::Respond(reply),
     ]);
-    let dir = std::env::temp_dir().join(format!("spanbay-save-to-file-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let path = dir.join("body.bin");
     let request = Request::new(
         "req_save",
@@ -314,8 +314,6 @@ async fn save_to_file_streams_the_whole_body_past_the_cap() {
         result.saved_body_path.as_deref(),
         Some(path.display().to_string().as_str())
     );
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_dir(&dir);
 
     let unwritable = execute_request(
         &request,

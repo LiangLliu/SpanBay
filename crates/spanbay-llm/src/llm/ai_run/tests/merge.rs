@@ -1,7 +1,5 @@
 //! Folding the events of a stream and the JSON of a plain answer.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::time::Instant;
 
 use serde_json::json;

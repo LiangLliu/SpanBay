@@ -63,7 +63,6 @@ pub enum ChatTarget {
     },
     /// One provider model, optionally one key; no fallback chain.
     Pinned {
-        /// Provider id.
         provider_id: String,
         /// A specific key, or `None` for the provider's enabled keys in order.
         key_id: Option<String>,
@@ -680,3 +679,6 @@ impl Drop for HealthGuard {
         self.finish(Outcome::Canceled);
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -145,17 +145,18 @@ fn the_ui_kind_folds_rerank_and_moderation_into_other() {
 
 #[test]
 fn kind_identifiers_match_serde() {
-    for kind in [
-        K::Chat,
-        K::Embedding,
-        K::Image,
-        K::Audio,
-        K::Rerank,
-        K::Moderation,
-        K::Other,
-    ] {
-        assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
-    }
+    spanbay_model::test_support::assert_serde_names(
+        [
+            K::Chat,
+            K::Embedding,
+            K::Image,
+            K::Audio,
+            K::Rerank,
+            K::Moderation,
+            K::Other,
+        ],
+        K::as_str,
+    );
 }
 
 #[test]

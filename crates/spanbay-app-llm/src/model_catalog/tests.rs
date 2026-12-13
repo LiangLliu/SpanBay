@@ -2,8 +2,6 @@
 //! in for models.dev: empty fresh state, the manual sync and its failure modes, the automatic
 //! sync's schedule, and that a sync never touches the user's own rows or pricing.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::time::Duration;
 
 use serde_json::json;

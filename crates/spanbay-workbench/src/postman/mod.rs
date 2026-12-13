@@ -6,8 +6,6 @@ mod import;
 mod parse;
 
 #[cfg(test)]
-mod fidelity_tests;
-#[cfg(test)]
 mod tests;
 
 pub use export::export_collection;

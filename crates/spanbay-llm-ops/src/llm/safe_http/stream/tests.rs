@@ -203,3 +203,5 @@ async fn every_call_opens_its_own_connection() {
     }
     assert_eq!(accepted.load(Ordering::SeqCst), 3);
 }
+
+mod idle;

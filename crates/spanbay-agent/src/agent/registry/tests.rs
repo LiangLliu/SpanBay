@@ -1,7 +1,5 @@
 //! Registry tests: one active run per chat, replay with gaps, subscriber counting, slots.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

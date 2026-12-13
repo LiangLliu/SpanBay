@@ -1,8 +1,11 @@
 //! A blocking fake HTTP/1.1 upstream on `127.0.0.1:0` that records each request and answers
-//! through a handler. Shared by the in-crate run tests (`cfg(test)`) and, through `#[path]`, by
-//! `tests/common`, so it depends on `std` and `serde_json` only.
+//! through a handler. Built for this crate's tests and, through the `test-support` feature, for
+//! the tests of `spanbay-app-agent` and `spanbay-core`; it depends on `std` and `serde_json` only.
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "test fixture: a failed bind or a poisoned log must fail the test"
+)]
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

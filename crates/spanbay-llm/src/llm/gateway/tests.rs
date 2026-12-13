@@ -1,7 +1,12 @@
 //! Integration tests of the gateway: a real listener, a real SQLite file and fake upstreams.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), allow(dead_code))]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "also built under `test-support` for the app tests: a failed fake panics on purpose"
+)]
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -132,7 +137,8 @@ impl Drop for Fake {
     }
 }
 
-async fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
+/// Reads one HTTP/1.1 request: the head, then a `content-length` body.
+pub async fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0_u8; 8192];
     let head_end = loop {
@@ -1345,3 +1351,20 @@ async fn unpriced_calls_log_no_cost_and_local_runtimes_log_free() {
         .unwrap();
     assert_eq!(free.cost_micro_usd, Some(0));
 }
+
+#[cfg(test)]
+mod anthropic;
+#[cfg(test)]
+mod gemini;
+#[cfg(test)]
+mod guards;
+#[cfg(test)]
+mod lifecycle;
+#[cfg(test)]
+mod openai;
+#[cfg(test)]
+mod pipeline;
+#[cfg(test)]
+mod protocol;
+#[cfg(test)]
+mod systemone;

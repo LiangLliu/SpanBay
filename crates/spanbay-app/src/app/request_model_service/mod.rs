@@ -47,4 +47,4 @@ pub use effective_auth::{
 };
 
 #[cfg(test)]
-mod ai_mode_tests;
+mod tests;

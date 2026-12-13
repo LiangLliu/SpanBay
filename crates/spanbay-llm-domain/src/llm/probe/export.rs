@@ -37,11 +37,9 @@ pub const CSV_COLUMNS: [&str; 16] = [
 /// The run the rows belong to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportRun {
-    /// Run id.
     pub run_id: String,
     /// When the run started, Unix ms.
     pub started_at_ms: i64,
-    /// Provider id.
     pub provider_id: String,
     /// Provider display name.
     pub provider_name: String,
@@ -52,15 +50,11 @@ pub struct ExportRun {
 pub struct ExportRow {
     /// The masked key hint (`sk-…3f9a`), never the secret.
     pub key_hint: String,
-    /// Model id.
     pub model_id: String,
-    /// The check.
     pub check: ProbeTest,
     /// The status word.
     pub status: ProbeStatus,
-    /// HTTP status.
     pub http_status: Option<u16>,
-    /// Latency in ms.
     pub latency_ms: Option<u64>,
     /// Time to first token in ms.
     pub ttft_ms: Option<u64>,
@@ -68,7 +62,6 @@ pub struct ExportRow {
     pub tok_per_s: Option<f64>,
     /// Prompt tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
     /// Failure category.
     pub failure_kind: Option<FailureKind>,

@@ -10,8 +10,6 @@
 //! `UserMessage` and `QueuedUpdated` before it (`execute`) and the one `Done` or `Error` after it
 //! (`finish`). The transcript writes that frame around the loop's own events.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;

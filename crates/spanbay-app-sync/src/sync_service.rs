@@ -661,33 +661,10 @@ pub fn remove_secrets_from_folder_impl(state: &AppState) -> Result<u32, AppError
 mod folder_tests {
     use super::*;
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "spanbay-sync-folder-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::SeqCst)
-            ));
-            fs::create_dir_all(&path).expect("temp dir");
-            Self(path)
-        }
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn inspecting_a_sync_folder_names_git_and_cloud_places() {
-        let dir = TempDir::new();
+        let dir = tempfile::tempdir().expect("temp dir");
         let state = AppState::open_in_memory().expect("state opens");
         let plain = dir.path().join("plain");
         let repo = dir.path().join("repo/sub");
@@ -723,7 +700,7 @@ mod folder_tests {
 
     #[test]
     fn removing_secrets_needs_a_sync_folder() {
-        let dir = TempDir::new();
+        let dir = tempfile::tempdir().expect("temp dir");
         let state = AppState::open(dir.path().join("spanbay.db")).expect("state opens");
         state.on_start().expect("start");
         assert!(matches!(
@@ -734,7 +711,7 @@ mod folder_tests {
 
     #[test]
     fn guarded_export_skips_unchanged_files_and_writes_changed_ones() {
-        let root = TempDir::new();
+        let root = tempfile::tempdir().expect("temp dir");
         let db = root.path().join("app.db");
         let dir = root.path().join("sync");
         let state = AppState::open(&db).expect("state opens");
@@ -814,7 +791,7 @@ mod folder_tests {
             }
         }
 
-        let dir = TempDir::new();
+        let dir = tempfile::tempdir().expect("temp dir");
         let sync_dir = dir.path().join("sync");
         let state = AppState::open_in_memory().expect("state opens");
         state

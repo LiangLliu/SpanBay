@@ -4,7 +4,6 @@ use spanbay_model::models::{Environment, Workspace};
 use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
 use super::*;
-use crate::Db;
 use crate::llm::store::{
     get_provider, get_resolved_key, provider_header_hints, resolve_provider_for_runtime,
     resolve_provider_headers, save_key, save_provider,
@@ -13,7 +12,7 @@ use crate::{workspace, write};
 
 #[test]
 fn a_secret_profile_variable_cannot_be_named_proxy_password() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut profile = GlobalProfile::new("prof_a", "A").unwrap();
     profile.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".to_owned();
     profile.variables = vec![EnvironmentVariable::masked("proxy_password", "other-1").unwrap()];
@@ -25,7 +24,7 @@ fn a_secret_profile_variable_cannot_be_named_proxy_password() {
 
 #[test]
 fn a_masked_profile_proxy_url_keeps_its_password_past_a_legacy_proxy_password_variable() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut profile = GlobalProfile::new("prof_a", "A").unwrap();
     profile.proxy_url = "http://u:proxy-pass-1@proxy.test:8080".to_owned();
     profile.variables = vec![EnvironmentVariable::masked("TOKEN", "tok-1").unwrap()];
@@ -45,7 +44,7 @@ fn a_masked_profile_proxy_url_keeps_its_password_past_a_legacy_proxy_password_va
 
 #[test]
 fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let mut vault_plain = EnvironmentVariable::plain("ORG_ID", "acme").unwrap();
     vault_plain.local_value = Some("acme-local".to_owned());
     let vault_secret = EnvironmentVariable::masked("SHARED_KEY", "sk-shared-9999").unwrap();
@@ -152,7 +151,7 @@ fn global_profiles_vault_env_color_proxy_and_local_override_roundtrip() {
 
 #[test]
 fn provider_resolves_global_vars_in_base_url_proxy_headers_and_keys() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         workspace::save_app_global_variables(
             tx,

@@ -156,10 +156,9 @@ mod tests {
 
     #[test]
     fn trusting_a_folder_pins_its_instructions_and_skills_until_either_changes() {
-        let dir = std::env::temp_dir().join(format!("pd-trust-pin-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join(".agents/skills/ship")).unwrap();
-        let root = fs::canonicalize(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join(".agents/skills/ship")).unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
         fs::write(root.join("AGENTS.md"), "rules").unwrap();
         fs::write(
             root.join(".agents/skills/ship/SKILL.md"),
@@ -195,6 +194,5 @@ mod tests {
 
         agent_folder_trust_set_impl(&state, &key, true).unwrap();
         assert!(folder_pinned(&state, &root));
-        fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -37,7 +37,7 @@ fn remaining(run_id: &str) -> crate::ProbeRunInput {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn retry_failed_reruns_only_failed_cells_and_links_previous_run() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let broken = Arc::new(AtomicBool::new(true));
     let a = upstream(&state, "a", switchable(&broken)).await;
     let (first, _) = run_ok(&state, standard(a.items(&["a1", "a2"]))).await;
@@ -64,7 +64,7 @@ async fn retry_failed_reruns_only_failed_cells_and_links_previous_run() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_then_run_remaining_finishes_untested_cells_and_rejects_aliases() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let finished = std::sync::atomic::AtomicU32::new(0);
     let events = Collect::default();

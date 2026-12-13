@@ -588,10 +588,8 @@ mod tests {
 
     #[test]
     fn round_trips_ui_state_and_chat_drafts_atomically() {
-        let dir =
-            std::env::temp_dir().join(format!("spanbay-desktop-persist-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
 
         let ui_path = dir.join("ui_state.json");
         let mut ui = UiLocalState {
@@ -641,15 +639,12 @@ mod tests {
         assert_eq!(loaded_drafts.get_tokens("s1"), &[tok]);
         assert_eq!(loaded_drafts.get("s2"), None);
         assert!(loaded_drafts.get_tokens("s2").is_empty());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn ui_state_keeps_recent_frecency_and_backs_up_an_unreadable_file() {
-        let dir =
-            std::env::temp_dir().join(format!("spanbay-desktop-ui-bounds-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let ui_path = dir.join("ui_state.json");
 
         let mut ui = UiLocalState::default();
@@ -681,17 +676,12 @@ mod tests {
             fs::read_to_string(dir.join("ui_state.json.corrupt")).unwrap(),
             "{ not json"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn migrates_legacy_palette_ids_without_dropping_ui_state() {
-        let dir = std::env::temp_dir().join(format!(
-            "spanbay-desktop-palette-migrate-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let ui_path = dir.join("ui_state.json");
 
         for (legacy_id, expected) in [
@@ -724,15 +714,12 @@ mod tests {
             assert_eq!(loaded.active_workspace_id.as_deref(), Some("ws_keep"));
             assert!((loaded.sidebar_width - 264.0).abs() < 1e-3);
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn persistence_worker_coalesces_latest_wins_and_flushes_on_shutdown() {
-        let dir =
-            std::env::temp_dir().join(format!("spanbay-desktop-worker-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let ui_path = dir.join("ui_state.json");
         let draft_path = dir.join("chat_drafts.json");
 
@@ -786,8 +773,6 @@ mod tests {
         worker.flush();
         assert_eq!(fs::read_to_string(&draft_path).unwrap(), future);
         drop(worker);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }
 
@@ -797,12 +782,8 @@ mod validation_tests {
 
     #[test]
     fn chat_drafts_store_sanitizes_bad_tokens_per_draft_without_resetting_store() {
-        let dir = std::env::temp_dir().join(format!(
-            "spanbay-desktop-draft-sanitize-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let path = dir.join("chat_drafts.json");
 
         // Contains one healthy draft (`s_good`), one draft with out-of-bounds/mid-UTF8/overlapping/
@@ -845,23 +826,18 @@ mod validation_tests {
         // Atomic saves use unique temp names and leave zero leftover `.tmp` files.
         loaded.save(&path).unwrap();
         loaded.save(&path).unwrap();
-        let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+        let leftover_tmps: Vec<_> = fs::read_dir(dir)
             .unwrap()
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftover_tmps.is_empty());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn chat_drafts_store_ignores_unknown_version_without_clobbering_and_enforces_bounds() {
-        let dir = std::env::temp_dir().join(format!(
-            "spanbay-desktop-draft-version-bounds-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let path = dir.join("chat_drafts.json");
 
         // Unknown version (compatible and incompatible schemas) must be ignored and never clobbered on save.
@@ -926,7 +902,5 @@ mod validation_tests {
         }
         store.set_with_tokens("sess-toks", tok_text, many_tokens);
         assert_eq!(store.get_tokens("sess-toks").len(), MAX_CHAT_DRAFT_TOKENS);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

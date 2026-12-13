@@ -168,7 +168,6 @@ pub enum McpServerStatus {
 /// One server's status change; also one row of [`McpManager::status_list`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpStatusEvent {
-    /// The server's id.
     pub server_id: String,
     /// Its status now.
     pub status: McpServerStatus,
@@ -238,10 +237,9 @@ pub enum McpTrustState {
     NeedsReview,
 }
 
-/// `agent_mcp_status_list`: the status of one configured server.
+/// What `agent_mcp_server_restart` returns: the status of one configured server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServerStatusDto {
-    /// The server's id.
     pub server_id: String,
     /// Its status now.
     pub status: McpServerStatus,

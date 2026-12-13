@@ -42,7 +42,6 @@ pub struct ApplyRow {
 /// A stored model as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentModel {
-    /// Model id.
     pub model_id: String,
     /// Whether it is enabled.
     pub enabled: bool,
@@ -51,7 +50,6 @@ pub struct CurrentModel {
 /// The models whose fallback chain names a model (the note "Fallback of ...").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FallbackUse {
-    /// Model id.
     pub model_id: String,
     /// The primary models, in name form.
     pub primaries: Vec<String>,
@@ -72,7 +70,6 @@ pub enum ApplyAction {
 /// One row of the preview dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyChange {
-    /// Model id.
     pub model_id: String,
     /// What happens to it.
     pub action: ApplyAction,
@@ -97,7 +94,6 @@ pub struct ApplyChange {
 pub struct CapabilityChange {
     /// Model id (a stored model).
     pub model_id: String,
-    /// The capability.
     pub capability: Capability,
     /// The stored state before.
     pub previous: CapabilityState,
@@ -233,16 +229,13 @@ pub struct ApplySelection {
 /// One checked capability row of the preview dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityPick {
-    /// Model id.
     pub model_id: String,
-    /// The capability.
     pub capability: Capability,
 }
 
 /// The flag of one changed model before and after an apply (a row of `llm_probe_apply_log`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviousState {
-    /// Model id.
     pub model_id: String,
     /// The `enabled` value before the apply (a created model counts as disabled).
     pub previous_enabled: bool,
@@ -366,7 +359,6 @@ pub fn plan_apply(
 /// when and the HTTP status of the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Measured<'a> {
-    /// Model id.
     pub model_id: &'a str,
     /// The key the check ran with.
     pub key_id: &'a str,
@@ -381,7 +373,6 @@ pub struct Measured<'a> {
 /// The verdict of one model and capability over every key (D-276).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedMeasurement<'a> {
-    /// Model id.
     pub model_id: &'a str,
     /// The merged measurement and, for a passing Embeddings check, its dimension.
     pub update: CapabilityUpdate,
@@ -495,7 +486,6 @@ pub fn plan_capabilities(
 /// One flag to restore.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Restore {
-    /// Model id.
     pub model_id: String,
     /// The `enabled` value to write.
     pub enabled: bool,

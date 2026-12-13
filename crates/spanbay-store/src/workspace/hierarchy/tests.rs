@@ -9,12 +9,11 @@ use spanbay_model::{
     RequestBody, RequestId, Workspace, WorkspaceId,
 };
 
-use crate::Db;
 use crate::{workspace, write};
 
 #[test]
 fn hierarchy_entities_round_trip_list_touch_and_cascade() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     assert!(Workspace::new("ws_invalid", "   ").is_err());
     assert_eq!(super::workspace_count(&store).unwrap(), 0);
 
@@ -261,7 +260,7 @@ fn hierarchy_entities_round_trip_list_touch_and_cascade() {
 
 #[test]
 fn imported_collection_saves_nested_folders_and_rolls_back_on_error_or_cycle() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws_import", "Import").unwrap();
     let collection = Collection::new("col_import", workspace.id.as_str(), "Import").unwrap();
     let parent = Folder::new("fold_parent", collection.id.as_str(), "Parent").unwrap();
@@ -368,7 +367,7 @@ fn imported_collection_saves_nested_folders_and_rolls_back_on_error_or_cycle() {
 
 #[test]
 fn moves_placement_validation_and_workspace_isolation() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let owner = Workspace::new("ws_owner", "Owner").unwrap();
     let other = Workspace::new("ws_other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &owner)).unwrap();
@@ -606,11 +605,7 @@ fn moves_placement_validation_and_workspace_isolation() {
 
 #[test]
 fn the_agent_marker_reads_back_on_the_request_and_its_tree_summary_and_survives_a_save() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws_ag", "Agent").unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace("ws_ag", "Agent");
     let request = Request::new("req_ag", "ws_ag", "GET /x", "https://api.test/x").unwrap();
     write(&store, |tx| workspace::save_request(tx, &request)).unwrap();
     let workspace = WorkspaceId::new("ws_ag").unwrap();
@@ -648,7 +643,7 @@ fn the_agent_marker_reads_back_on_the_request_and_its_tree_summary_and_survives_
 
 #[test]
 fn an_invalid_imported_collection_is_rejected_whole() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let ws = Workspace::new("ws_bad_import", "Bad import").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &ws)).unwrap();
     write(&store, |tx| {
@@ -746,7 +741,7 @@ fn an_invalid_imported_collection_is_rejected_whole() {
 
 #[test]
 fn sidebar_rows_keep_full_urls_and_follow_saves_and_moves() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("sidebar-ws", "Sidebar").unwrap();
     let other = Workspace::new("sidebar-other", "Other").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();

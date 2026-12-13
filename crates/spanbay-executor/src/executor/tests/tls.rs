@@ -351,8 +351,8 @@ async fn mtls_opens_a_passphrase_protected_key_and_a_pkcs12_bundle() {
 }
 
 /// A peer that accepts the connection (the kernel backlog does) but never answers: the plain
-/// request and the TLS handshake both end at `timeout_ms` as a network error. Today neither counts
-/// as a connect-phase failure, so a stalled handshake is not retried for a non-idempotent request.
+/// request and the TLS handshake both end at `timeout_ms` as a network error. Neither counts as a
+/// connect-phase failure, so a stalled handshake is not retried for a non-idempotent request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_silent_server_times_out_within_the_request_timeout() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

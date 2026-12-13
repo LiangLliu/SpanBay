@@ -343,3 +343,26 @@ pub fn llm_diagnostics_bundle_impl(
         AppError::validation(refusal.message())
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use spanbay_model::settings::Language;
+
+    use super::*;
+
+    #[test]
+    fn the_bundle_names_the_resolved_language_over_the_system_preference() {
+        let state = AppState::open_in_memory().unwrap();
+        let json_text = llm_diagnostics_bundle_impl(
+            &state,
+            DiagnosticsBundleInput {
+                include_provider_addresses: false,
+                include_bodies_of: None,
+                language: Some(Language::ZhCn),
+            },
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+        assert_eq!(parsed["app"]["language"], "zh-CN");
+    }
+}

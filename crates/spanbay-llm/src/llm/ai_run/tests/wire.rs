@@ -1,7 +1,5 @@
 //! The wire plan: the provider's URL and credential, the user's headers, the masked view.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::time::Duration;
 
 use super::super::types::{AiRunSpec, AiRunStatus, Destination};

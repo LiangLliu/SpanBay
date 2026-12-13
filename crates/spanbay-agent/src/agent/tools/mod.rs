@@ -255,7 +255,6 @@ pub struct ToolContext<'a> {
 pub struct TestParts {
     /// Background processes.
     pub processes: ProcessRegistry,
-    /// Read hashes.
     pub read_hashes: ReadHashes,
 }
 

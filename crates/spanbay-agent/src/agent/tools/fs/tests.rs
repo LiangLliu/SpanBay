@@ -1,7 +1,5 @@
 //! Tests of the file tools: path confinement, protected paths, every tool's behaviour and caps.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1225,14 +1223,14 @@ async fn a_deleted_file_is_journaled_and_comes_back_on_undo() {
             .await
             .contains("folder")
     );
+    // A file under .git/ is hard blocked, never merely asked about.
+    fx.dir.file(".git/config", "[core]\n");
+    let git = fx
+        .inspect("delete_file", json!({"path": ".git/config"}))
+        .unwrap();
     assert!(
-        fx.inspect("delete_file", json!({"path": ".git/config"}))
-            .is_err()
-            || fx
-                .inspect("delete_file", json!({"path": ".git/config"}))
-                .unwrap()
-                .hard_block
-                .is_some()
+        git.hard_block
+            .is_some_and(|reason| reason.contains(".git/"))
     );
 }
 
@@ -1283,8 +1281,15 @@ async fn a_move_is_a_create_and_a_delete_and_never_overwrites() {
     );
     // A destination under .git/ is refused before anything moves.
     fx.dir.file("c.txt", "c\n");
-    let blocked = fx.inspect("move_file", json!({"from": "c.txt", "to": ".git/c.txt"}));
-    assert!(blocked.is_err() || blocked.unwrap().hard_block.is_some());
+    fs::create_dir_all(fx.dir.path().join(".git")).unwrap();
+    let blocked = fx
+        .inspect("move_file", json!({"from": "c.txt", "to": ".git/c.txt"}))
+        .unwrap();
+    assert!(
+        blocked
+            .hard_block
+            .is_some_and(|reason| reason.contains(".git/"))
+    );
 }
 
 #[tokio::test]

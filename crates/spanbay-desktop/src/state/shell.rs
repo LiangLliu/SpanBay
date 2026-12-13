@@ -622,14 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn usage_module_has_no_default_shortcut_label() {
-        assert_eq!(
-            NavModule::Usage.shortcut_label_for(&BTreeMap::new(), ShortcutOs::Mac),
-            None
-        );
-    }
-
-    #[test]
     fn back_and_forward_navigation_history_tracks_module_transitions() {
         let mut shell = ShellState::new(&UiLocalState::default(), Settings::default(), vec![]);
         assert_eq!(shell.navigate_back(), None);

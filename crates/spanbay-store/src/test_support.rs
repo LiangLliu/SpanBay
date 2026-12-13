@@ -9,7 +9,10 @@ pub use crate::db::DEFAULT_BUSY_TIMEOUT;
 
 /// A fresh in-memory connection at the current schema (foreign keys on, the secrets table in
 /// `main`), for tests of modules that take a bare connection.
-#[allow(clippy::unwrap_used)] // test support: panicking is the intended failure mode
+#[expect(
+    clippy::unwrap_used,
+    reason = "test support: panicking is the intended failure mode"
+)]
 #[must_use]
 pub fn memory_connection() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
@@ -18,4 +21,30 @@ pub fn memory_connection() -> Connection {
         .unwrap();
     crate::db::ensure_schema(&connection, 0, false).unwrap();
     connection
+}
+
+/// A fresh in-memory database borrowed as a pooled [`DbConn`](crate::DbConn) (the vault attached,
+/// as in the app).
+#[expect(
+    clippy::unwrap_used,
+    reason = "test support: panicking is the intended failure mode"
+)]
+#[must_use]
+pub fn memory_db() -> crate::DbConn {
+    crate::Db::open_in_memory().unwrap().conn().unwrap()
+}
+
+/// [`memory_db`] holding one workspace `id` named `name`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "test support: panicking is the intended failure mode"
+)]
+#[must_use]
+pub fn memory_db_with_workspace(id: &str, name: &str) -> crate::DbConn {
+    let store = memory_db();
+    crate::write(&store, |tx| {
+        crate::workspace::save_workspace(tx, &spanbay_model::Workspace::new(id, name).unwrap())
+    })
+    .unwrap();
+    store
 }

@@ -101,7 +101,6 @@ pub fn replay_eligibility(
 pub enum ApiClientTarget {
     /// A provider and model of the catalog (the serving provider still exists).
     Provider {
-        /// The provider id.
         provider_id: String,
         /// The model id sent upstream.
         model: String,

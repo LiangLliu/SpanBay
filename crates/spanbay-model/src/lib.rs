@@ -39,6 +39,8 @@ pub mod runner_item;
 pub mod script_result;
 pub mod settings;
 pub mod stored_setting;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod tokens;
 pub mod url_sync;
 pub mod validation;

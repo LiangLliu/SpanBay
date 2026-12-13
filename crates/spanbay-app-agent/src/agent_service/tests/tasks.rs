@@ -1,7 +1,5 @@
 //! `todo_write` and the `task` sub-agent through whole runs against the fake upstream.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -753,6 +751,13 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
 
     // Cancel only the waiting child; parent must NOT resume calling the model while Run 2 holds the slot.
     assert!(agent_run_stop_impl(&world.state, &child_run_id));
+    wait_until("the cancelled child finishes", || {
+        events(&seen1).iter().any(|event| {
+            matches!(event, AgentEvent::SubagentFinished { child_run, .. } if child_run.run_id == child_run_id)
+        })
+    })
+    .await;
+    // shortcut: no observable "waiting for a slot" signal, so the parent's attempt is assumed after 200ms; add a test-support signal in ActiveRun::ensure_slot if this flakes.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         !parent_resumed.load(Ordering::SeqCst),

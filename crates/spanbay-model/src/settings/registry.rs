@@ -37,7 +37,6 @@ pub enum RegistryKind {
     Int,
     /// A decimal number (`min` is exclusive when `exclusive_min`); `null` turns the limit off.
     Decimal,
-    /// A size in bytes.
     SizeBytes,
     /// A duration in milliseconds.
     DurationMs,

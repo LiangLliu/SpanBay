@@ -25,7 +25,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
     use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
 
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    let path = temp_path("response-save.bin");
+    let (_tmp, path) = temp_path("response-save.bin");
     let bytes = [0, 0xff, 0x80, b'A'];
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     response_save_to_path_impl(
@@ -70,7 +70,6 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
         .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), "héllo".as_bytes());
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -370,7 +369,8 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
         crate::app::ImportConflict::KeepBoth,
     )
     .unwrap();
-    let path = temp_path("postman-export-save.json");
+    let (_tmp, path) = temp_path("postman-export-save.json");
+    assert!(crate::app::reveal_path_validate(&state, path.to_str().unwrap()).is_err());
     let saved = crate::app::postman_export_save_to_path_impl(
         &state,
         "ws_export_save".into(),
@@ -383,10 +383,13 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
 
     assert!(saved.saved);
     assert!(saved.path.is_some());
+    assert_eq!(
+        crate::app::reveal_path_validate(&state, path.to_str().unwrap()).unwrap(),
+        path.canonicalize().unwrap()
+    );
     let written: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap())
         .expect("saved file should be Postman JSON");
     assert_eq!(written["info"]["name"], "Saved API");
-    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -447,7 +450,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
         foreign_env_export,
         spanbay_base::error::AppError::NotFound { .. }
     ));
-    let path = temp_path("postman-export-foreign.json");
+    let (_tmp, path) = temp_path("postman-export-foreign.json");
     let foreign_save = crate::app::postman_export_save_to_path_impl(
         &state,
         "ws_other".into(),

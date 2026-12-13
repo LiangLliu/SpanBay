@@ -274,8 +274,6 @@ fn grep_lines(text: &str, regex: &regex::Regex, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
     use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
     use spanbay_model::agent::{AgentSessionInput, AgentToolCallRecord};
     use spanbay_store::agent;
@@ -320,9 +318,8 @@ mod tests {
     // the way out; another chat's handle is refused; an evicted file says it was cleared.
     #[test]
     fn a_handle_reads_the_rest_redacted_and_only_in_its_own_chat() {
-        let dir = std::env::temp_dir().join(format!("pd-read-output-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let state = AppState::open(dir.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         let chat = |title: &str| {
@@ -369,6 +366,5 @@ mod tests {
             cleared.message(),
             spanbay_agent::agent::tool_output_files::CLEARED
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

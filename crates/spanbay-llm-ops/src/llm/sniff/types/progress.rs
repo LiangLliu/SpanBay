@@ -37,9 +37,7 @@ pub enum SniffPhase {
 /// Outcome of one phase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhaseSummary {
-    /// The phase.
     pub phase: SniffPhase,
-    /// Its state.
     pub state: PhaseState,
     /// Short reason for `Failed` and `Skipped`.
     pub reason: Option<String>,
@@ -67,10 +65,7 @@ pub struct PlannedRow {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SniffEvent {
     /// Rows the scan intends to send, in plan order.
-    Planned {
-        /// The rows.
-        rows: Vec<PlannedRow>,
-    },
+    Planned { rows: Vec<PlannedRow> },
     /// A row's request left.
     RequestStarted {
         /// Row id.
@@ -82,7 +77,6 @@ pub enum SniffEvent {
         id: u32,
         /// HTTP status.
         status: Option<u16>,
-        /// Latency.
         latency_ms: u64,
         /// Short meaning.
         note: String,
@@ -93,10 +87,7 @@ pub enum SniffEvent {
         seconds: u32,
     },
     /// A phase started.
-    Phase {
-        /// The phase.
-        phase: SniffPhase,
-    },
+    Phase { phase: SniffPhase },
     /// The report is ready.
     Done {
         /// The report's cache key.

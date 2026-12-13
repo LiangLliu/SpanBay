@@ -174,7 +174,6 @@ pub enum CostDecision {
 
 /// One run, active or recently finished.
 pub struct ActiveRun {
-    /// Run id.
     pub run_id: String,
     /// The chat the run answers in.
     pub session_id: String,

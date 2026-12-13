@@ -173,7 +173,6 @@ pub enum NodeFunction {
 /// One row of [`NODE_FUNCTIONS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeFunctionTemplate {
-    /// The function.
     pub function: NodeFunction,
     /// The model role a node of this function runs with unless the board names another.
     pub default_role: AgentModelRole,

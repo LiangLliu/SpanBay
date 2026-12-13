@@ -1,24 +1,18 @@
 //! Storage of `requests.mode` / `requests.ai_json` (AI API mode).
 
-use crate::Db;
 use crate::StorageError;
 use crate::{workspace, write};
 use rusqlite::Connection;
+use spanbay_model::Request;
 use spanbay_model::ai_request::{
     AiRequestConfig, AiTarget, CompareModel, RequestMode, non_routable_label,
 };
 use spanbay_model::models::Assertion;
 use spanbay_model::validation::WorkspaceError;
 use spanbay_model::wire::Protocol;
-use spanbay_model::{Request, Workspace};
 
 fn store() -> crate::DbConn {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws", "W").unwrap())
-    })
-    .unwrap();
-    store
+    crate::test_support::memory_db_with_workspace("ws", "W")
 }
 
 fn ai_request() -> Request {

@@ -1,8 +1,6 @@
 //! A model that streams slowly reaches the run's subscribers as it speaks: thinking and answer deltas leave the run
 //! while the upstream is still sending, not together when the call ends.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 

@@ -666,5 +666,6 @@ async fn settle<P: Future<Output = ()> + Unpin>(
     let _ = timeout(limit, async { tokio::join!(wait_child, wait_pumps) }).await;
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;

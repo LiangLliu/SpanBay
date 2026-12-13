@@ -3,7 +3,6 @@
 use spanbay_model::{Environment, EnvironmentVariable, FormPart, HttpMethod, Request, RequestBody};
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn environment_with_plain_values(values: Vec<(&str, &str)>) -> Environment {
     let mut environment =
@@ -26,16 +25,13 @@ pub(super) fn environment_with_secret(key: &str, value: &str) -> Environment {
 }
 
 pub(super) fn write_temp_file(name: &str, contents: &[u8]) -> TestTempFile {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock should be after epoch")
-        .as_nanos();
-    let directory = std::env::temp_dir().join(format!("spanbay-test-{unique}"));
-    fs::create_dir_all(&directory).expect("temp directory should be created");
-    let path = directory.join(name);
+    let directory = tempfile::tempdir().expect("temp directory should be created");
+    let path = directory.path().join(name);
     fs::write(&path, contents).expect("temp file should be written");
-
-    TestTempFile { directory, path }
+    TestTempFile {
+        _directory: directory,
+        path,
+    }
 }
 
 pub(super) fn multipart_file_request(
@@ -63,20 +59,15 @@ pub(super) fn multipart_file_request(
     request
 }
 
+/// A file in a private temp directory, removed with it on drop.
 pub(super) struct TestTempFile {
-    directory: PathBuf,
+    _directory: tempfile::TempDir,
     path: PathBuf,
 }
 
 impl TestTempFile {
     pub(super) fn path(&self) -> &std::path::Path {
         &self.path
-    }
-}
-
-impl Drop for TestTempFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 

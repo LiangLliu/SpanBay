@@ -1,8 +1,6 @@
 //! A chat without a SpanBay workspace is not offered the tools that need one, and the system
 //! prompt says so (docs/architecture.md §11.1); a model that calls one anyway reads a `not_bound` result.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::BTreeSet;
 
 use spanbay_agent::agent::runner::ModelInfo;

@@ -1,9 +1,9 @@
 //! Test doubles for the probe tests: a fake HTTP upstream on 127.0.0.1 and canned bodies.
 
-// Also compiled under the `test-support` feature for the app crate's tests; panicking on a
-// failed fake listener is the intended failure mode there, so the production no-panic lints do
-// not apply.
-#![allow(clippy::unwrap_used)]
+#![expect(
+    clippy::unwrap_used,
+    reason = "also built under `test-support` for the app tests: a failed fake panics on purpose"
+)]
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 use spanbay_model::settings::Settings;
 use spanbay_store::Db;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
@@ -86,43 +86,21 @@ impl Fake {
     }
 }
 
+/// Reads one request with the gateway fake's reader, in the probe's shape (headers as lowercase
+/// `name: value` lines).
 pub async fn read_request(socket: &mut TcpStream) -> Option<Seen> {
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 16 * 1024];
-    let head_end = loop {
-        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-            break position + 4;
-        }
-        let read = socket.read(&mut chunk).await.ok()?;
-        if read == 0 {
-            return None;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    };
-    let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
-    let mut lines = head.lines();
-    let mut request_line = lines.next()?.split(' ');
-    let method = request_line.next()?.to_owned();
-    let path = request_line.next()?.to_owned();
-    let headers = lines.collect::<Vec<_>>().join("\n").to_ascii_lowercase();
-    let length = headers
-        .lines()
-        .find_map(|line| line.strip_prefix("content-length:"))
-        .and_then(|value| value.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    while buffer.len() < head_end + length {
-        let read = socket.read(&mut chunk).await.ok()?;
-        if read == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-    }
-    let body = String::from_utf8_lossy(&buffer[head_end..]).into_owned();
+    let request = crate::llm::gateway::tests::read_request(socket).await?;
+    let headers = request
+        .headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {}", value.to_ascii_lowercase()))
+        .collect::<Vec<_>>()
+        .join("\n");
     Some(Seen {
-        method,
-        path,
+        method: request.method,
+        path: request.path,
         headers,
-        body,
+        body: String::from_utf8_lossy(&request.raw).into_owned(),
     })
 }
 

@@ -372,8 +372,8 @@ mod tests {
 
     #[test]
     fn skill_folders_count_their_skills_and_report_missing_ones() {
-        let dir = std::env::temp_dir().join(format!("pd-skills-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let skill = |name: &str, path: String| AgentSkill {
             name: name.to_owned(),
             description: String::new(),
@@ -393,12 +393,146 @@ mod tests {
             ],
             &skills,
         );
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             (listed[0].scanned, listed[0].skill_count),
             (true, 2),
             "{listed:?}"
         );
         assert_eq!((listed[1].scanned, listed[1].skill_count), (false, 0));
+    }
+
+    /// A profile that holds one of everything private: a provider with a key, a client token, an
+    /// MCP bearer header, a search key and a proxy password. Returns the secrets that must never
+    /// appear in the snapshot.
+    fn private_profile(state: &AppState) -> Vec<String> {
+        use crate::app::{
+            ProviderFromPresetInput, agent_mcp_server_save_impl, llm_gateway_client_create_impl,
+            llm_provider_create_from_preset_impl, settings_secret_set_impl, settings_update_impl,
+        };
+        use crate::llm::records::ClientInput;
+        use crate::model::agent::AgentMcpServer;
+        use crate::model::agent::mcp::McpTransportConfig;
+        use crate::model::settings::SettingsSection;
+        use crate::model::settings::policy::SettingsSecret;
+
+        llm_provider_create_from_preset_impl(
+            state,
+            ProviderFromPresetInput {
+                preset_id: "deepseek".into(),
+                region_id: None,
+                placeholders: BTreeMap::new(),
+                name: None,
+                secret: Some("sk-deepseek-very-secret-123456".into()),
+            },
+        )
+        .unwrap();
+        let client = llm_gateway_client_create_impl(
+            state,
+            ClientInput {
+                name: "Laptop".into(),
+                allow_all: true,
+                allowed_aliases: Vec::new(),
+                allowed_models: Vec::new(),
+            },
+        )
+        .unwrap();
+        agent_mcp_server_save_impl(
+            state,
+            AgentMcpServer {
+                id: String::new(),
+                name: "web".into(),
+                transport: McpTransportConfig::Http {
+                    url: "https://mcp.corp.internal/mcp".into(),
+                    headers: BTreeMap::from([(
+                        "Authorization".into(),
+                        "Bearer mcp-secret-token-0123456789".into(),
+                    )]),
+                },
+                enabled: false,
+                trusted: false,
+                updated_at_ms: 0,
+            },
+            true,
+        )
+        .unwrap();
+        settings_secret_set_impl(
+            state,
+            SettingsSecret::SearchTavily,
+            "tvly-secret-key-9876543210",
+        )
+        .unwrap();
+        settings_update_impl(
+            state,
+            SettingsSection::Network,
+            &serde_json::json!({ "proxy_url": "http://user:pa55word@proxy.corp.internal:8080" }),
+        )
+        .unwrap();
+        settings_update_impl(
+            state,
+            SettingsSection::Ai,
+            &serde_json::json!({
+                "agent": {
+                    "skill_dirs": ["/Users/me/private-skills"],
+                    "blocked_commands": ["private-wipe *"],
+                },
+            }),
+        )
+        .unwrap();
+        [
+            "sk-deepseek",
+            "very-secret",
+            &client.token,
+            "mcp-secret-token",
+            "tvly-secret",
+            "pa55word",
+        ]
+        .map(str::to_owned)
+        .into()
+    }
+
+    #[tokio::test]
+    async fn the_ai_snapshot_lists_the_configuration_and_holds_no_secret() {
+        use crate::model::agent::tools::ToolClass;
+
+        let state = AppState::open_in_memory().unwrap();
+        let private = private_profile(&state);
+        let config = ai_config_get_impl(&state).await.unwrap();
+        assert!(config.degraded.is_empty(), "{:?}", config.degraded);
+        assert_eq!(config.providers.len(), 1);
+        assert_eq!(config.keys.len(), 1);
+        assert!(!config.keys[0].secret_hint.is_empty());
+        assert_eq!(config.clients.len(), 1);
+        assert_eq!(config.mcp_servers.len(), 1);
+        assert_eq!(config.statuses.len(), 1);
+        assert!(config.secret_store.ok);
+        assert_eq!(
+            config.blocked.len(),
+            crate::agent::permissions::PINNED_RULES.len() + 1,
+            "the pinned rules and the added one"
+        );
+        assert_eq!(config.skill_folders.len(), 1);
+        assert!(!config.skill_folders[0].scanned);
+        assert!(config.last_seq <= state.llm.events().last_seq());
+        // Every built-in tool, with the class and the Allow rule the Tools page shows.
+        let tool = |name: &str| {
+            config
+                .tools
+                .iter()
+                .find(|tool| tool.info.name == name)
+                .unwrap_or_else(|| panic!("{name} is listed"))
+        };
+        let read = tool("read_file");
+        assert_eq!(read.class, ToolClass::Read);
+        assert!(read.allow_offered && !read.is_new);
+        let shell = tool("shell");
+        assert_eq!(shell.class, ToolClass::Exec);
+        assert!(!shell.allow_offered, "a standing Allow is never offered");
+
+        let text = serde_json::to_string(&config).unwrap();
+        // Names and URLs of configured records are the page's own content; only secrets are
+        // checked here: keys, tokens, the proxy password and the MCP bearer value.
+        for secret in &private {
+            assert!(!text.contains(secret.as_str()), "{secret:?} leaked: {text}");
+        }
     }
 }

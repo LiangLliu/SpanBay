@@ -121,8 +121,8 @@ mod tests {
 
     #[test]
     fn staging_for_open_uses_safe_mime_extension_verifies_image_headers_and_clears_on_start() {
-        let top = std::env::temp_dir().join(format!("pd-open-stage-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&top);
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path();
         std::fs::create_dir_all(top.join("data")).unwrap();
         let state = AppState::open(top.join("data").join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
@@ -210,6 +210,5 @@ mod tests {
         state.on_start().unwrap();
         assert!(!staged_script.exists());
         assert!(!staged_inline.exists());
-        let _ = std::fs::remove_dir_all(&top);
     }
 }

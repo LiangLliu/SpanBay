@@ -134,8 +134,7 @@ impl AgentTool for ReadSkillTool {
 mod tests {
     use serde_json::json;
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::path::Path;
 
     use spanbay_agent::agent::skills::discover_skills;
     use spanbay_agent::agent::tools::TestParts;
@@ -144,30 +143,9 @@ mod tests {
 
     use super::*;
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "spanbay-skill-tool-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::SeqCst)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn tool() -> (TempDir, Arc<dyn AgentTool>) {
-        let temp = TempDir::new();
-        let dir = temp.0.join("alpha");
+    fn tool() -> (tempfile::TempDir, Arc<dyn AgentTool>) {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("alpha");
         fs::create_dir_all(dir.join("references")).unwrap();
         fs::write(
             dir.join("SKILL.md"),
@@ -175,7 +153,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("references/api.md"), "api notes").unwrap();
-        let skills = discover_skills(std::slice::from_ref(&temp.0), &[]);
+        let skills = discover_skills(&[temp.path().to_path_buf()], &[]);
         let mut registry = ToolRegistry::new();
         register(&mut registry, skills);
         (temp, registry.get(READ_SKILL).unwrap().clone())

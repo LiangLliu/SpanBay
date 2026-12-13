@@ -1,4 +1,4 @@
-//! Settings module (`NavModule::Settings`) hosting all 21 pages across 5 categories with
+//! Settings module (`NavModule::Settings`) hosting pages across their categories with
 //! bilingual keyword search, live `SettingsEvent` sync, instant OKLCH palette preview,
 //! full validation & undoable reset, and direct `spanbay-core` services.
 

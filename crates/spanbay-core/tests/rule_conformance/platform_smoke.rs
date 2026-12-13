@@ -6,8 +6,6 @@
 //! Golden paths (`golden_*`): G1 send and history, G2 request assertions in a flow, G3 mock rule
 //! selection. They pin today's behaviour.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

@@ -94,7 +94,6 @@ pub enum Capability {
     Reasoning,
     /// Streaming responses.
     Streaming,
-    /// Prompt caching.
     PromptCaching,
     /// Provider-native web search.
     WebSearch,

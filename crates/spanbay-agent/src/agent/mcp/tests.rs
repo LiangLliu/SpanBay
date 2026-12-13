@@ -15,6 +15,7 @@ use spanbay_llm::llm::hub::HubImage;
 use spanbay_model::agent::mcp::mcp_name_key;
 
 use super::*;
+use crate::agent::test_dir::TempDir;
 use crate::agent::tools::AgentTool;
 
 const FAKE_SERVER: &str = r#"
@@ -1150,8 +1151,8 @@ async fn stdio_environment_cwd_redacted_log_ring_and_status_replay() {
     );
     assert!(log[0].contains('•'));
 
-    let directory = std::env::temp_dir().join(format!("spanbay-mcp-cwd-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let temp = TempDir::new("mcp-cwd");
+    let directory = temp.path();
     let mut chosen = config;
     if let McpTransportConfig::Stdio { env_allow, cwd, .. } = &mut chosen {
         *env_allow = vec!["CARGO_MANIFEST_DIR".to_owned()];
@@ -1178,7 +1179,7 @@ async fn stdio_environment_cwd_redacted_log_ring_and_status_replay() {
     );
     assert_eq!(
         std::fs::canonicalize(seen["cwd"].as_str().unwrap()).unwrap(),
-        std::fs::canonicalize(&directory).unwrap()
+        directory.to_path_buf()
     );
     manager.mark_disabled("srv/1");
     let late = Arc::new(Mutex::new(Vec::new()));
@@ -1197,7 +1198,6 @@ async fn stdio_environment_cwd_redacted_log_ring_and_status_replay() {
     assert_eq!(*lock(&early), *lock(&late));
     manager.forget("srv/1");
     assert!(manager.log("srv/1").is_empty());
-    std::fs::remove_dir(&directory).unwrap();
 }
 
 /// Saved review baselines hold these fingerprints, so any change to the field order, tags or
@@ -1814,8 +1814,8 @@ fn check_stdio_executable_detects_missing_and_present_binaries() {
     assert!(matches!(err, AppError::Io { .. }), "{err:?}");
     assert!(err.message().contains("definitely-missing-mcp-binary-xyz"));
 
-    let dir = std::env::temp_dir().join(format!("spanbay-mcp-bin-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = TempDir::new("mcp-bin");
+    let dir = temp.path();
     let bin = dir.join("fake-mcp-bin");
     std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
     #[cfg(unix)]
@@ -1826,5 +1826,4 @@ fn check_stdio_executable_detects_missing_and_present_binaries() {
     let env = BTreeMap::from([("PATH".to_owned(), dir.to_string_lossy().into_owned())]);
     let found = check_stdio_executable("fake-mcp-bin", &env).expect("finds executable in env.PATH");
     assert_eq!(found, bin);
-    let _ = std::fs::remove_dir_all(&dir);
 }

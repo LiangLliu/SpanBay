@@ -282,7 +282,7 @@ macOS 使用 GPUI（Metal）；Linux 使用 GPUI（X11/Wayland + Vulkan）；Win
 优先复核：
 
 - 请求/Flow 的历史、生产守卫、脚本变量与取消：`crates/spanbay-app/src/app/tests/{execution.rs,items.rs,environments.rs,secret_hosts.rs}`。
-- 网关认证、协议转换与流失败：`crates/spanbay-llm/src/llm/gateway/tests.rs`、`fields_tests.rs`。
+- 网关认证、协议转换与流失败：`crates/spanbay-llm/src/llm/gateway/tests/`、`crates/spanbay-llm/src/llm/gateway/fields/tests.rs`。
 - 审批、工作区绑定、队列和文件日志：`crates/spanbay-app-agent/src/agent_service/tests/`。
 - 同步预览、秘密和导入复核：`crates/spanbay-app-sync/src/sync/tests.rs`。
 - 人工发布走查：[smoke checklist](smoke-checklist.md)；命令与隔离数据要求见[开发指南](../development.md)。

@@ -1,42 +1,33 @@
 //! Attachment placeholders against a temp store.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use super::super::attachments::{has_placeholder, resolve};
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
 const SHA: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0";
 const SHA2: &str = "0f1e2d3c4b5a6978ffffffffffffffffffffffffffffffffffffffffffffffff";
 
-struct Store(PathBuf);
+/// A blob store root in a private temp directory, removed on drop.
+struct Store {
+    root: PathBuf,
+    _dir: tempfile::TempDir,
+}
 
 impl Store {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "pd-att-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        let dir = tempfile::tempdir().unwrap();
+        Self {
+            root: dir.path().to_path_buf(),
+            _dir: dir,
+        }
     }
 
     fn put(&self, sha: &str, bytes: &[u8]) {
-        let folder = self.0.join(&sha[..2]);
+        let folder = self.root.join(&sha[..2]);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(sha), bytes).unwrap();
-    }
-}
-
-impl Drop for Store {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -55,7 +46,7 @@ fn a_full_hash_resolves_to_the_blobs_base64() {
     let store = Store::new();
     store.put(SHA, &png(100));
     let body = format!("{{\"url\":\"data:image/png;base64,{{{{attachment:{SHA}}}}}\"}}");
-    let out = text(resolve(&body, Some(&store.0)));
+    let out = text(resolve(&body, Some(&store.root)));
     assert_eq!(
         out,
         format!(
@@ -71,7 +62,7 @@ fn a_twelve_digit_prefix_with_a_size_hint_resolves() {
     store.put(SHA, &png(10));
     let out = text(resolve(
         &format!("<{{{{attachment:{} 214 KB}}}}>", &SHA[..12]),
-        Some(&store.0),
+        Some(&store.root),
     ));
     assert_eq!(out, format!("<{}>", STANDARD.encode(png(10))));
 }
@@ -82,7 +73,7 @@ fn several_placeholders_and_the_text_between_them_are_kept() {
     store.put(SHA, &png(1));
     store.put(SHA2, b"%PDF-1.4 data");
     let body = format!("a {{{{attachment:{SHA}}}}} b {{{{attachment:{SHA2}}}}} c");
-    let out = text(resolve(&body, Some(&store.0)));
+    let out = text(resolve(&body, Some(&store.root)));
     assert_eq!(
         out,
         format!(
@@ -104,7 +95,7 @@ fn a_body_without_placeholders_is_unchanged_and_needs_no_store() {
 fn a_missing_blob_or_store_is_reported_by_its_short_reference() {
     let store = Store::new();
     let body = format!("{{{{attachment:{SHA}}}}}");
-    let error = resolve(&body, Some(&store.0)).unwrap_err();
+    let error = resolve(&body, Some(&store.root)).unwrap_err();
     assert_eq!(error.0, format!("Attachment {} is missing", &SHA[..12]));
     assert!(resolve(&body, None).is_err());
 }
@@ -123,8 +114,11 @@ fn paths_cannot_be_spelled_in_a_reference() {
         &format!("{SHA}0"),
         "",
     ] {
-        let error =
-            resolve(&format!("{{{{attachment:{reference}}}}}"), Some(&store.0)).unwrap_err();
+        let error = resolve(
+            &format!("{{{{attachment:{reference}}}}}"),
+            Some(&store.root),
+        )
+        .unwrap_err();
         assert!(
             error.0.contains("not an attachment reference"),
             "{reference}: {}",
@@ -144,7 +138,7 @@ fn an_ambiguous_prefix_is_refused() {
     let store = Store::new();
     store.put(SHA, &png(1));
     store.put(SHA2, &png(2));
-    let error = resolve("{{attachment:0f1e2d3c4b5a}}", Some(&store.0)).unwrap_err();
+    let error = resolve("{{attachment:0f1e2d3c4b5a}}", Some(&store.root)).unwrap_err();
     assert!(error.0.contains("more than one"), "{}", error.0);
 }
 
@@ -152,7 +146,7 @@ fn an_ambiguous_prefix_is_refused() {
 fn only_images_and_pdfs_are_read() {
     let store = Store::new();
     store.put(SHA, b"just some text, not an image");
-    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.0)).unwrap_err();
+    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.root)).unwrap_err();
     assert!(
         error.0.contains("png, jpeg, webp, gif or pdf"),
         "{}",
@@ -173,7 +167,7 @@ fn only_images_and_pdfs_are_read() {
         ),
     ] {
         store.put(sha, &bytes);
-        assert!(resolve(&format!("{{{{attachment:{sha}}}}}"), Some(&store.0)).is_ok());
+        assert!(resolve(&format!("{{{{attachment:{sha}}}}}"), Some(&store.root)).is_ok());
     }
 }
 
@@ -183,22 +177,22 @@ fn images_stop_at_10_mb_and_pdfs_at_20() {
     let mut image = png(0);
     image.resize(10 * 1024 * 1024, 0);
     store.put(SHA, &image);
-    assert!(resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.0)).is_ok());
+    assert!(resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.root)).is_ok());
     image.push(0);
     store.put(SHA, &image);
-    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.0)).unwrap_err();
+    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.root)).unwrap_err();
     assert!(error.0.contains("10 MB"), "{}", error.0);
 
     let mut pdf = b"%PDF-1.7\n".to_vec();
     pdf.resize(11 * 1024 * 1024, b' ');
     store.put(SHA2, &pdf);
     assert!(
-        resolve(&format!("{{{{attachment:{SHA2}}}}}"), Some(&store.0)).is_ok(),
+        resolve(&format!("{{{{attachment:{SHA2}}}}}"), Some(&store.root)).is_ok(),
         "a pdf may be over 10 MB"
     );
     pdf.resize(20 * 1024 * 1024 + 1, b' ');
     store.put(SHA2, &pdf);
-    let error = resolve(&format!("{{{{attachment:{SHA2}}}}}"), Some(&store.0)).unwrap_err();
+    let error = resolve(&format!("{{{{attachment:{SHA2}}}}}"), Some(&store.root)).unwrap_err();
     assert!(error.0.contains("20 MB"), "{}", error.0);
 }
 
@@ -206,11 +200,11 @@ fn images_stop_at_10_mb_and_pdfs_at_20() {
 #[test]
 fn a_symbolic_link_in_the_store_is_not_followed() {
     let store = Store::new();
-    let outside = store.0.join("outside.png");
+    let outside = store.root.join("outside.png");
     std::fs::write(&outside, png(10)).unwrap();
-    let folder = store.0.join(&SHA[..2]);
+    let folder = store.root.join(&SHA[..2]);
     std::fs::create_dir_all(&folder).unwrap();
     std::os::unix::fs::symlink(&outside, folder.join(SHA)).unwrap();
-    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.0)).unwrap_err();
+    let error = resolve(&format!("{{{{attachment:{SHA}}}}}"), Some(&store.root)).unwrap_err();
     assert!(error.0.contains("missing"), "{}", error.0);
 }

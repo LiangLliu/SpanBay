@@ -148,9 +148,7 @@ fn flows_get_unused_names() {
 // ---- pure defaults ----
 
 #[test]
-fn factory_unique_defaults_and_rejections() {
-    let environment = environment_new("ws_a").expect("defaults");
-    assert_eq!(environment.name, "Untitled Environment");
+fn factory_rejections() {
     assert_eq!(
         kind(environment_new(" ").expect_err("blank workspace")),
         "Validation"

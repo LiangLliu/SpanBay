@@ -205,18 +205,17 @@ mod tests {
 
     struct Fixture {
         state: AppState,
-        /// The temp folder holding both the data directory and the chat's folder.
-        top: std::path::PathBuf,
         root: std::path::PathBuf,
         session_id: String,
+        /// The temp folder holding both the data directory and the chat's folder (after
+        /// `state`, so the database closes first).
+        _top: tempfile::TempDir,
     }
 
     impl Fixture {
-        fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("pd-diff-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
-            let top = root.canonicalize().unwrap();
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let top = temp.path().canonicalize().unwrap();
             std::fs::create_dir_all(top.join("data")).unwrap();
             let state = AppState::open(top.join("data").join("spanbay.sqlite3")).unwrap();
             state.on_start().unwrap();
@@ -232,9 +231,9 @@ mod tests {
             .unwrap();
             Self {
                 state,
-                top,
                 root,
                 session_id: session.id,
+                _top: temp,
             }
         }
 
@@ -274,15 +273,9 @@ mod tests {
         }
     }
 
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.top);
-        }
-    }
-
     #[test]
     fn an_edit_is_diffed_against_the_file_and_a_creation_against_nothing() {
-        let fx = Fixture::new("edit");
+        let fx = Fixture::new();
         std::fs::write(fx.root.join("a.txt"), "one\nthree\n").unwrap();
         let edit = fx.change("e1", "a.txt", Some(b"one\ntwo\n"), b"one\nthree\n", 1);
         let diff = agent_change_diff_impl(&fx.state, &edit).unwrap();
@@ -306,7 +299,7 @@ mod tests {
 
     #[test]
     fn an_earlier_edit_is_shown_from_the_blob_the_next_edit_kept() {
-        let fx = Fixture::new("chain");
+        let fx = Fixture::new();
         std::fs::write(fx.root.join("a.txt"), "v3\n").unwrap();
         let first = fx.change("e1", "a.txt", Some(b"v1\n"), b"v2\n", 1);
         fx.change("e2", "a.txt", Some(b"v2\n"), b"v3\n", 2);
@@ -320,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_file_changed_since_conflicts_and_binary_files_are_flagged() {
-        let fx = Fixture::new("conflict");
+        let fx = Fixture::new();
         let edit = fx.change("e1", "a.txt", Some(b"one\n"), b"two\n", 1);
         std::fs::write(fx.root.join("a.txt"), "someone else\n").unwrap();
         assert!(matches!(
@@ -346,7 +339,7 @@ mod tests {
 
     #[test]
     fn a_net_diff_spans_the_earliest_before_and_the_latest_after() {
-        let fx = Fixture::new("net");
+        let fx = Fixture::new();
         std::fs::write(fx.root.join("a.txt"), "v1\n").unwrap();
         let first = fx.change("e1", "a.txt", Some(b"v1\n"), b"v1\nadded\n", 1);
         let second = fx.change("e2", "a.txt", Some(b"v1\nadded\n"), b"v1\n", 2);

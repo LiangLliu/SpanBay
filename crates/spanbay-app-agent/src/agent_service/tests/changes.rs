@@ -2,8 +2,6 @@
 //! created file, a chain of edits), undo in the recorded folder and its confinement there, and
 //! the run guard of undo and of changing the folder.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use serde_json::json;
 
 use spanbay_base::crypto::sha256_hex;
@@ -174,11 +172,13 @@ async fn run_journals_changes_and_supports_keep_conflict_and_chain_undo() {
 async fn undo_never_leaves_the_chats_folder() {
     let workspace = workspace_with("a.txt", "one\n");
     let (world, session, _) = play(vec![read("a.txt")], &workspace).await;
-    let outside = workspace
-        .path()
-        .parent()
+    // Beside the chat's folder, removed on drop even when an assertion fails.
+    let outside = tempfile::Builder::new()
+        .prefix("spanbay-escape-")
+        .suffix(".txt")
+        .tempfile_in(workspace.path().parent().unwrap())
         .unwrap()
-        .join(format!("spanbay-escape-{}.txt", std::process::id()));
+        .into_temp_path();
     fs::write(&outside, "outside").unwrap();
     let hash = sha256_hex(b"outside");
     let blob = agent_blob_put_impl(&world.state, b"planted").unwrap();
@@ -211,7 +211,6 @@ async fn undo_never_leaves_the_chats_folder() {
         assert!(matches!(error, AppError::Validation { .. }));
         assert_eq!(fs::read_to_string(&outside).unwrap(), "outside");
     }
-    let _ = fs::remove_file(&outside);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -452,11 +451,13 @@ async fn revert_hunk_reverts_one_hunk_of_multi_hunk_change_and_rejects_conflict_
     );
 
     // Path escape is rejected before touching any file outside the workspace.
-    let outside = workspace
-        .path()
-        .parent()
+    // Beside the chat's folder, removed on drop even when an assertion fails.
+    let outside = tempfile::Builder::new()
+        .prefix("spanbay-hunk-escape-")
+        .suffix(".txt")
+        .tempfile_in(workspace.path().parent().unwrap())
         .unwrap()
-        .join(format!("spanbay-hunk-escape-{}.txt", std::process::id()));
+        .into_temp_path();
     fs::write(&outside, "outside\n").unwrap();
     let escape_row = edit_row(
         &world.state,
@@ -470,7 +471,6 @@ async fn revert_hunk_reverts_one_hunk_of_multi_hunk_change_and_rejects_conflict_
     let escape_err = agent_change_revert_hunk_impl(&world.state, &escape_row.id, 0).unwrap_err();
     assert!(matches!(escape_err, AppError::Validation { .. }));
     assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
-    let _ = fs::remove_file(&outside);
 
     // Deleted-file change (after_sha256 == None) is rejected with Validation, never marked Conflict.
     let deleted_row = FileChange {

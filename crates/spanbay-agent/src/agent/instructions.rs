@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_digest_follows_the_injected_file_and_the_folder_skills() {
         let temp = TempDir::new("trust-digest");
-        let root = temp.0.canonicalize().unwrap();
+        let root = temp.path().canonicalize().unwrap();
         let digest = |root: &Path| trust_digest(root, select(root).as_ref());
         let empty = digest(&root);
         assert_eq!(empty.len(), 64);
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn failed_skill_reads_are_never_cached() {
         let temp = TempDir::new("skill-hash-fail");
-        let root = temp.0.canonicalize().unwrap();
+        let root = temp.path().canonicalize().unwrap();
         let dir = root.join("not-a-file");
         fs::create_dir(&dir).unwrap();
         assert_eq!(skill_file_hash(&dir), sha256(&[]));

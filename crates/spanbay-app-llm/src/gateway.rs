@@ -204,3 +204,6 @@ pub fn llm_subscribe_impl(
 pub fn llm_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
     state.llm.events().unsubscribe(subscription_id)
 }
+
+#[cfg(test)]
+mod tests;

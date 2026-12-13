@@ -10,14 +10,13 @@ pub(crate) use spanbay_model::agent::{
 pub(crate) use spanbay_model::hub::{HubMessage, HubPart, HubRole, HubUsage};
 pub(crate) use spanbay_model::settings::ToolApproval;
 
-pub(crate) use crate::Db;
 pub(crate) use rusqlite::Connection;
 
 use crate::{agent, write};
 
 /// An in-memory store holding a session for each of `sessions`.
 pub(crate) fn store_with(sessions: &[&str]) -> crate::DbConn {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     for id in sessions {
         write(&store, |tx| agent::save_agent_session(tx, &session(id, 1))).unwrap();
     }

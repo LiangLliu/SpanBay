@@ -21,7 +21,7 @@ use crate::{
 
 #[tokio::test(flavor = "multi_thread")]
 async fn standard_run_records_cells_capabilities_and_logs_while_isolating_credentials() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let mut quirks = Quirks::default();
     quirks
         .extra_headers
@@ -84,7 +84,7 @@ async fn standard_run_records_cells_capabilities_and_logs_while_isolating_creden
 
 #[tokio::test(flavor = "multi_thread")]
 async fn single_active_run_stop_cancellation_and_quit_counter_work() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", |seen| {
         if seen.method == "POST" {
             Reply::Hang
@@ -127,7 +127,7 @@ async fn single_active_run_stop_cancellation_and_quit_counter_work() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cost_confirmation_and_input_validation_guard_runs() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     assert!(matches!(
         run(&state, standard(Vec::new())).await,

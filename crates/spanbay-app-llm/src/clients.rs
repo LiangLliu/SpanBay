@@ -274,3 +274,6 @@ pub fn llm_client_first_request_impl(
         status: seen.status,
     }))
 }
+
+#[cfg(test)]
+mod tests;

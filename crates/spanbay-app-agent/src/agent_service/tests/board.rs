@@ -1,8 +1,6 @@
 //! The run board (D-394 to D-397): the scheduler's dispatch rules, a plan-built board run end
 //! to end, the replace and change confirmations, and the composer's board switch.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::Arc;
 
 use serde_json::json;
@@ -710,9 +708,10 @@ async fn steering_a_node_that_waits_for_approval_keeps_the_approval_and_goes_wit
         .run_id
         .clone();
     assert!(!agent_run_steer_impl(&world.state, &root, "x", &[], Vec::new(), &[]).unwrap());
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    let run = world.state.agent.runs.get(&node_run).unwrap();
-    assert_eq!(run.status(), AgentRunStatus::WaitingApproval);
+    assert_eq!(
+        world.state.agent.runs.get(&node_run).unwrap().status(),
+        AgentRunStatus::WaitingApproval
+    );
 
     // The approval is still open; once allowed, the next step carries the guidance.
     approve(&world, &node_run);
@@ -827,8 +826,8 @@ async fn stopping_every_run_pauses_a_running_board_without_starting_nodes_again(
 
     // The app quitting stops every run, the board's root included.
     assert!(agent_run_stop_all_impl(&world.state) >= 1);
+    // The root leaves only after the paused board's nodes have drained.
     until_live_gone(&world, &session).await;
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let board = board_of(&world, &session).unwrap();
     assert_eq!(board.status, BoardStatus::Paused);
     assert_eq!(status_of(&board, "a"), BoardTaskStatus::Pending);

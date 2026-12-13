@@ -1,8 +1,6 @@
 //! Tests of the run loop over a scripted model and an in-memory host: no database, no network, no
 //! sleeping (time moves when a test advances the manual clock).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -1302,3 +1300,5 @@ async fn unexecuted_blocked_or_denied_calls_skip_redact_even_when_redaction_fail
         "blocked call should not emit a spurious withheld notice"
     );
 }
+
+mod prefix;

@@ -23,11 +23,9 @@ const ERROR_TEXT_CHARS: usize = 512;
 /// The outcome of one protocol's probe.
 #[derive(Debug, Clone)]
 pub(super) struct RouteResult {
-    /// The protocol.
     pub protocol: Protocol,
     /// The mount of the last attempt (the one the verdict is about).
     pub mount: String,
-    /// The verdict.
     pub verdict: RouteVerdict,
     /// HTTP status of the last attempt.
     pub status: Option<u16>,

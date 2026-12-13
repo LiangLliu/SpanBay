@@ -54,9 +54,7 @@ impl UsageSource {
 pub enum UsageGroup {
     /// Local calendar day.
     Day,
-    /// Provider id.
     Provider,
-    /// Key id.
     Key,
     /// Upstream model.
     Model,
@@ -102,7 +100,7 @@ impl UsageGroup {
 }
 
 /// The successful calls of one place (source, provider, key, model, client) and one transport in
-/// the request log, with their end-to-end and first-token sums (`llm_usage_latency_modes_get`): the
+/// the request log, with their end-to-end and first-token sums (`llm_usage_latency_modes`): the
 /// Usage latency card splits streamed from unary calls and summarises time to first token, which
 /// the rollups do not keep.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

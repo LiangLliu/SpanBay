@@ -377,12 +377,9 @@ fn failures_only_charge_the_circuit_and_the_key_they_are_about() {
 
 #[test]
 fn names_round_trip() {
-    for kind in FailureKind::ALL {
-        assert_eq!(FailureKind::parse(kind.as_str()), Some(kind));
-        let json = serde_json::to_string(&kind).unwrap();
-        assert_eq!(json, format!("\"{}\"", kind.as_str()));
-    }
-    assert_eq!(FailureKind::parse("nope"), None);
+    use spanbay_model::test_support::{assert_names_round_trip, assert_serde_names};
+    assert_names_round_trip(FailureKind::ALL, FailureKind::as_str, FailureKind::parse);
+    assert_serde_names(FailureKind::ALL, FailureKind::as_str);
 }
 
 #[test]

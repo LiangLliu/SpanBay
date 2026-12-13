@@ -375,5 +375,4 @@ pub fn llm_gateway_rules_impl(state: &AppState) -> Result<Vec<GatewayRule>, AppE
 }
 
 #[cfg(test)]
-#[path = "impact_tests.rs"]
 mod tests;

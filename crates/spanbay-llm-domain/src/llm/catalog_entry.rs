@@ -10,7 +10,6 @@ use spanbay_model::model_catalog::ModelRecord;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CatalogEntry {
-    /// The model id.
     pub model_id: String,
     /// The catalog family (models.dev provider id) of the row.
     pub provider: String,

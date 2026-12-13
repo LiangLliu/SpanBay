@@ -411,8 +411,8 @@ mod tests {
 
     #[test]
     fn skills_without_a_description_are_listed_with_the_reason() {
-        let root = std::env::temp_dir().join(format!("pd-skills-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
         for (dir, text) in [
             ("good", "---\nname: good\ndescription: does things\n---\n"),
             ("bare", "---\nname: bare\n---\n"),
@@ -439,7 +439,6 @@ mod tests {
         };
         assert_eq!(invalid("good"), None);
         assert_eq!(invalid("bare").as_deref(), Some("Missing description"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

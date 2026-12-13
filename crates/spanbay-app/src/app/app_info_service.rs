@@ -166,3 +166,41 @@ mod link_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell() -> ShellInfo {
+        ShellInfo {
+            app_version: "1.2.3".into(),
+            renderer: "GPUI (Metal)".into(),
+        }
+    }
+
+    #[test]
+    fn app_info_reports_versions_places_and_a_working_secret_store() {
+        let state = AppState::open_in_memory().unwrap();
+        let info = app_info_impl(&state, &shell()).unwrap();
+        assert_eq!(
+            (info.app_version.as_str(), info.renderer.as_str()),
+            ("1.2.3", "GPUI (Metal)")
+        );
+        assert_eq!((info.data_dir.as_str(), info.db_path.as_str()), ("", ""));
+        assert!(info.secret_store.ok && info.secret_store.error.is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("info.sqlite3");
+        let file_state = AppState::open(&db).unwrap();
+        let on_disk = app_info_impl(&file_state, &shell()).unwrap();
+        assert_eq!(on_disk.db_path, normalize_display_path(&db));
+        assert_eq!(on_disk.data_dir, normalize_display_path(dir.path()));
+    }
+
+    #[test]
+    fn the_secret_store_probe_leaves_nothing_behind() {
+        let state = AppState::open_in_memory().unwrap();
+        app_info_impl(&state, &shell()).unwrap();
+        assert!(!state.secrets().hint("app.health_probe").unwrap().has_secret);
+    }
+}

@@ -71,25 +71,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_bilingual_tray_status_lines() {
-        let idle = RunningWork::default();
-        assert_eq!(status_line(&idle, None, Language::En), "Gateway stopped");
-        assert_eq!(status_line(&idle, None, Language::ZhCn), "网关未运行");
+    fn status_line_lists_only_active_work_and_counts_subagents_as_agent_runs() {
+        for language in [Language::En, Language::ZhCn] {
+            let sh = tr(language).shell();
+            let idle = RunningWork::default();
+            assert_eq!(
+                status_line(&idle, None, language),
+                sh.tray_gateway_stopped()
+            );
 
-        let busy = RunningWork {
-            mock_servers: 2,
-            agent_runs: 1,
-            subagents: 1,
-            gateway_running: true,
-            ..RunningWork::default()
-        };
-        assert_eq!(
-            status_line(&busy, Some(4000), Language::En),
-            "Gateway on port 4000 · 2 Mock servers · 2 agent runs"
-        );
-        assert_eq!(
-            status_line(&busy, Some(4000), Language::ZhCn),
-            "网关运行中（端口 4000），2个 Mock 服务，2个智能体运行"
-        );
+            let busy = RunningWork {
+                mock_servers: 2,
+                agent_runs: 1,
+                subagents: 1,
+                gateway_running: true,
+                ..RunningWork::default()
+            };
+            let expected = [
+                sh.tray_gateway_running(4000),
+                sh.tray_mock_servers(2),
+                sh.tray_agent_runs(2),
+            ]
+            .join(sh.tray_sep());
+            assert_eq!(status_line(&busy, Some(4000), language), expected);
+        }
     }
 }

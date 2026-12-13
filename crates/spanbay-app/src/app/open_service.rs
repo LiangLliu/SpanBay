@@ -137,12 +137,8 @@ mod tests {
 
     #[test]
     fn only_plain_documents_inside_a_chat_folder_may_be_opened() {
-        let top = std::env::temp_dir().join(format!("pd-open-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&top);
-        let top = {
-            std::fs::create_dir_all(&top).unwrap();
-            top.canonicalize().unwrap()
-        };
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
         let folder = top.join("chat");
         let outside = top.join("elsewhere");
         std::fs::create_dir_all(&folder).unwrap();
@@ -215,7 +211,6 @@ mod tests {
             let resolved = open_path_validate(&state, &alias.to_string_lossy()).unwrap();
             assert_eq!(launch_plan(HostOs::MacOs, &resolved).1[0], "-R");
         }
-        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]
@@ -251,12 +246,11 @@ mod tests {
 
     #[test]
     fn a_file_swapped_for_a_directory_is_refused_at_launch() {
-        let dir = std::env::temp_dir().join(format!("pd-open-swap-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let file = write(&dir.join("a.md"), "x");
         assert!(confirm_regular_file(&file).is_ok());
-        assert!(confirm_regular_file(&dir).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(confirm_regular_file(dir).is_err());
     }
 
     #[test]

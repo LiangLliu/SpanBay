@@ -51,6 +51,7 @@ spanbay-llm-ops = { path = "../spanbay-llm-ops", features = ["test-support"] }
 spanbay-llm-domain = { path = "../spanbay-llm-domain", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
 httpdate.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

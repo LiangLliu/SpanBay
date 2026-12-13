@@ -1,7 +1,5 @@
 //! Sub-agent model roles and fallback chains through whole runs and settings validation.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;

@@ -1,10 +1,9 @@
 //! Storage tests for stored collection runs.
 
+use spanbay_model::Collection;
 use spanbay_model::runner_item::{CollectionRunStatus, CollectionRunSummary};
-use spanbay_model::{Collection, Workspace};
 
 use super::COLLECTION_RUN_RETENTION;
-use crate::Db;
 use crate::{workspace, write};
 
 fn run(id: &str, collection_id: &str, started_at_ms: i64) -> CollectionRunSummary {
@@ -31,11 +30,7 @@ fn run(id: &str, collection_id: &str, started_at_ms: i64) -> CollectionRunSummar
 
 #[test]
 fn collection_runs_keep_twenty_per_collection_scoped_to_workspace() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
-    write(&store, |tx| {
-        workspace::save_workspace(tx, &Workspace::new("ws_cr", "Runs").unwrap())
-    })
-    .unwrap();
+    let store = crate::test_support::memory_db_with_workspace("ws_cr", "Runs");
     for id in ["col_a", "col_b"] {
         write(&store, |tx| {
             workspace::save_collection(tx, &Collection::new(id, "ws_cr", id).unwrap())

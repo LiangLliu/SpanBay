@@ -182,24 +182,21 @@ fn the_same_origin_rule_covers_scheme_port_and_every_stored_origin() {
 
 #[test]
 fn every_class_name_is_its_serde_form() {
-    for kind in [
-        BalanceErrorKind::Auth,
-        BalanceErrorKind::NotFound,
-        BalanceErrorKind::SchemaMismatch,
-        BalanceErrorKind::RateLimited,
-        BalanceErrorKind::Transient,
-        BalanceErrorKind::Network,
-        BalanceErrorKind::Blocked,
-        BalanceErrorKind::Cancelled,
-        BalanceErrorKind::NeedsConsoleToken,
-        BalanceErrorKind::ConsoleTokenExpired,
-    ] {
-        assert_eq!(
-            serde_json::to_value(kind).ok(),
-            Some(serde_json::Value::from(kind.as_str())),
-            "{kind:?}"
-        );
-    }
+    spanbay_model::test_support::assert_serde_names(
+        [
+            BalanceErrorKind::Auth,
+            BalanceErrorKind::NotFound,
+            BalanceErrorKind::SchemaMismatch,
+            BalanceErrorKind::RateLimited,
+            BalanceErrorKind::Transient,
+            BalanceErrorKind::Network,
+            BalanceErrorKind::Blocked,
+            BalanceErrorKind::Cancelled,
+            BalanceErrorKind::NeedsConsoleToken,
+            BalanceErrorKind::ConsoleTokenExpired,
+        ],
+        BalanceErrorKind::as_str,
+    );
 }
 
 #[test]

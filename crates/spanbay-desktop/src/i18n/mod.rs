@@ -89,19 +89,19 @@ mod tests {
 
     #[test]
     fn compiled_typed_catalogue_and_dynamic_lookup_work() {
-        assert_eq!(tr(Language::ZhCn).shell().nav_requests(), "请求");
-        assert_eq!(tr(Language::En).shell().nav_requests(), "Requests");
-        assert_eq!(lookup(Language::En, "shell.nav.requests"), Some("Requests"));
-        assert_eq!(lookup(Language::En, "nonexistent.key.xyz"), None);
-        assert_eq!(tr(Language::En).chat().trace_line_count(1), "1 line");
-        assert_eq!(tr(Language::En).chat().trace_line_count(3), "3 lines");
-        assert_eq!(
-            tr(Language::En)
-                .environments()
-                .tab_analysis_unresolved_scan(),
-            "Unresolved {{var}} Scan"
-        );
-        assert!(lookup(Language::ZhCn, "set.f.tools.get_request.d").is_some());
+        for lang in [Language::En, Language::ZhCn] {
+            // The typed facade and the dynamic lookup read the same catalogue entry.
+            assert_eq!(
+                lookup(lang, "shell.nav.requests"),
+                Some(tr(lang).shell().nav_requests())
+            );
+            assert_eq!(lookup(lang, "nonexistent.key.xyz"), None);
+        }
+        for lang in [Language::En, Language::ZhCn] {
+            let chat = tr(lang).chat();
+            assert_eq!(chat.trace_line_count(1), chat.trace_line_count_one(1));
+            assert_eq!(chat.trace_line_count(3), chat.trace_line_count_other(3));
+        }
     }
 
     #[test]

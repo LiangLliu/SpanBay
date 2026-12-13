@@ -1063,9 +1063,7 @@ pub(crate) fn bad_body(error: &AppError) -> AttemptError {
 }
 
 #[cfg(test)]
-#[path = "upstream_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "upstream_stream_tests.rs"]
 mod stream_tests;

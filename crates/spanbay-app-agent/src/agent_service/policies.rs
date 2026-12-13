@@ -134,7 +134,6 @@ pub fn agent_blocked_rules_impl(state: &AppState) -> Vec<BlockedRule> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

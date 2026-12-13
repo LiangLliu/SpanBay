@@ -4,11 +4,6 @@
 //! (`llm::gateway::tests::Fake`), the provider/key/alias wiring through the real use cases, and a
 //! small HTTP client for the real gateway. Nothing touches the network or the user's data folder.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use serde_json::{Value, json};
 
 use spanbay_app_state::{AppState, settings_update_impl};
@@ -27,17 +22,14 @@ use super::{
     llm_model_save_impl, llm_provider_save_impl,
 };
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
 /// The upstream key every fixture provider uses.
 pub(super) const UPSTREAM_SECRET: &str = "sk-upstream-secret-0123456789abcdef";
 
 /// An app state over a temp folder and the gateway on a free port.
-#[allow(dead_code)]
 pub(super) struct Fx {
     pub(super) state: AppState,
-    /// The data folder (`<root>/spanbay.sqlite3`, …).
-    pub(super) root: PathBuf,
+    /// Declared after `state`, so the database closes before the folder goes.
+    _dir: tempfile::TempDir,
 }
 
 /// What [`Fx::wire`] created.
@@ -48,13 +40,8 @@ pub(super) struct Wired {
 
 impl Fx {
     pub(super) fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "pd-uc-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open(dir.path().join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         settings_update_impl(
             &state,
@@ -62,7 +49,7 @@ impl Fx {
             &json!({"gateway": {"port": free_port()}}),
         )
         .unwrap();
-        Self { state, root }
+        Self { state, _dir: dir }
     }
 
     /// Starts the gateway and returns its port.
@@ -163,7 +150,6 @@ impl Fx {
 impl Drop for Fx {
     fn drop(&mut self) {
         let _ = llm_gateway_stop_impl(&self.state);
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

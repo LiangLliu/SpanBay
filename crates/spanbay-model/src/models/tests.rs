@@ -216,85 +216,68 @@ fn tls_certificate_validation_requires_paths_for_client_certificates() {
 }
 
 #[test]
-fn cookie_jar_rejects_explicit_domain_that_does_not_match_source_host() {
-    let error = CookieJarEntry::from_response_cookie(
-        "ws_billing",
-        None,
-        "https://api.example.com/account/profile",
-        "session",
-        "abc123",
-        Some("evil.example.net"),
-        Some("/"),
-        None,
-        None,
-        true,
-        true,
-        None,
-        "1700000000000",
-    )
-    .expect_err("cookie domains must match the response source host");
-
-    assert_eq!(
-        error,
-        WorkspaceError::CookieDomainMismatch {
-            source_host: "api.example.com".into(),
-            cookie_domain: "evil.example.net".into()
-        }
-    );
-}
-
-#[test]
-fn cookie_jar_rejects_public_suffix_domains_from_responses() {
-    let error = CookieJarEntry::from_response_cookie(
-        "ws_billing",
-        None,
-        "https://api.example.com/account/profile",
-        "session",
-        "abc123",
-        Some(".COM"),
-        Some("/"),
-        None,
-        None,
-        true,
-        false,
-        None,
-        "1700000000000",
-    )
-    .expect_err("public suffixes cannot set cookies");
-
-    assert_eq!(
-        error,
-        WorkspaceError::CookiePublicSuffixDomain {
-            domain: "com".into()
-        }
-    );
-}
-
-#[test]
-fn resolved_cookie_rejects_public_suffix_domains() {
-    let error = CookieJarEntry::from_resolved_cookie(
-        "ws_billing",
-        None,
-        "session",
-        "abc123",
-        "co.uk",
-        "/",
-        false,
-        None,
-        None,
-        true,
-        false,
-        None,
-        "1700000000000",
-    )
-    .expect_err("public suffixes cannot be stored as domain cookies");
-
-    assert_eq!(
-        error,
-        WorkspaceError::CookiePublicSuffixDomain {
-            domain: "co.uk".into()
-        }
-    );
+fn cookie_domains_must_match_the_source_host_and_never_be_a_public_suffix() {
+    let from_response = |domain: &str| {
+        CookieJarEntry::from_response_cookie(
+            "ws_billing",
+            None,
+            "https://api.example.com/account/profile",
+            "session",
+            "abc123",
+            Some(domain),
+            Some("/"),
+            None,
+            None,
+            true,
+            true,
+            None,
+            "1700000000000",
+        )
+    };
+    let from_resolved = |domain: &str| {
+        CookieJarEntry::from_resolved_cookie(
+            "ws_billing",
+            None,
+            "session",
+            "abc123",
+            domain,
+            "/",
+            false,
+            None,
+            None,
+            true,
+            false,
+            None,
+            "1700000000000",
+        )
+    };
+    let cases = [
+        (
+            "a foreign domain",
+            from_response("evil.example.net"),
+            WorkspaceError::CookieDomainMismatch {
+                source_host: "api.example.com".into(),
+                cookie_domain: "evil.example.net".into(),
+            },
+        ),
+        (
+            "a public suffix from a response",
+            from_response(".COM"),
+            WorkspaceError::CookiePublicSuffixDomain {
+                domain: "com".into(),
+            },
+        ),
+        (
+            "a stored public suffix",
+            from_resolved("co.uk"),
+            WorkspaceError::CookiePublicSuffixDomain {
+                domain: "co.uk".into(),
+            },
+        ),
+    ];
+    for (case, result, expected) in cases {
+        assert_eq!(result.expect_err(case), expected, "{case}");
+    }
 }
 
 #[test]

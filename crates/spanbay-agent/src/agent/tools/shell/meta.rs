@@ -104,7 +104,8 @@ pub struct ToolOutputChunk {
     pub eof: bool,
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::kill_group;
 

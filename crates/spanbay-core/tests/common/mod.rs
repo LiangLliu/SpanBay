@@ -2,17 +2,15 @@
 //! on `127.0.0.1:0`, a raw HTTP/1.1 client and the LLM provider/key/model setup every
 //! end-to-end test starts from. Each test binary uses a subset, hence `dead_code`.
 
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(dead_code)]
 
-use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[allow(unused_imports)]
 pub use spanbay_app::test_upstream::{Recorded, Reply, Upstream, sse};
@@ -48,39 +46,25 @@ pub const FINAL_TEXT: &str = "pong from fake upstream";
 
 // ------------------------------------------------------------------------------ temp dirs
 
-/// A unique directory under the system temp dir, removed (recursively) on drop.
-pub struct TempDir(PathBuf);
+/// A unique directory under the system temp dir (named after `name`), removed on drop.
+pub struct TempDir(tempfile::TempDir);
 
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        // The clock alone is not unique: its resolution can be a microsecond, so two tests of one
-        // process creating a directory together would share it (and delete it under each other).
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let serial = NEXT.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "pd-smoke-{name}-{}-{nanos}-{serial}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(
+            tempfile::Builder::new()
+                .prefix(&format!("pd-smoke-{name}-"))
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     pub fn path(&self) -> &Path {
-        &self.0
+        self.0.path()
     }
 
     pub fn join(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path().join(rel)
     }
 }
 

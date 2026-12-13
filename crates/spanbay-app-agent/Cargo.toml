@@ -38,6 +38,7 @@ spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
 spanbay-agent = { path = "../spanbay-agent", features = ["test-support"] }
 spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

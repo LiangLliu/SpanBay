@@ -24,6 +24,7 @@ url.workspace = true
 [dev-dependencies]
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 toml_edit.workspace = true
 

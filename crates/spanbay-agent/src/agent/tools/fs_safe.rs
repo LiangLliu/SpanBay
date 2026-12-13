@@ -25,7 +25,6 @@ use spanbay_base::error::AppError;
 /// The (device, inode) pair of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
-    /// Device id.
     device: u64,
     /// Inode number.
     inode: u64,
@@ -286,16 +285,15 @@ pub fn confirm_open(
     }
 }
 
-#[cfg(all(test, unix))]
-#[allow(clippy::unwrap_used)]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::agent::test_dir::TempDir;
 
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("spanbay-fs-safe-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("ws")).unwrap();
+    fn scratch(tag: &str) -> TempDir {
+        let dir = TempDir::new(tag);
+        std::fs::create_dir_all(dir.path().join("ws")).unwrap();
         dir
     }
 
@@ -305,7 +303,8 @@ mod tests {
 
     #[test]
     fn a_file_swapped_for_a_symlink_after_the_check_is_refused_and_the_target_untouched() {
-        let dir = scratch("swap");
+        let temp = scratch("swap");
+        let dir = temp.path();
         let (ws, secret) = (dir.join("ws"), dir.join("secret"));
         std::fs::write(&secret, "precious").unwrap();
         std::fs::write(ws.join("a.txt"), "mine").unwrap();
@@ -319,13 +318,13 @@ mod tests {
         std::fs::remove_file(ws.join("a.txt")).unwrap();
         assert!(refused(write_in(&ws, Path::new("a.txt"), seen, b"x")));
         assert!(!ws.join("a.txt").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_unswapped_file_is_replaced_keeping_its_mode() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("same");
+        let temp = scratch("same");
+        let dir = temp.path();
         let file = dir.join("ws/a.txt");
         std::fs::write(&file, "old contents").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
@@ -334,12 +333,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o750);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_new_file_is_never_created_through_a_planted_link_and_missing_parents_are_made() {
-        let dir = scratch("create");
+        let temp = scratch("create");
+        let dir = temp.path();
         let (ws, outside) = (dir.join("ws"), dir.join("outside"));
         let rel = Path::new("new.txt");
         let seen = identity(&ws.join(rel)).unwrap();
@@ -353,12 +352,12 @@ mod tests {
             std::fs::read_to_string(ws.join("a/b/c.txt")).unwrap(),
             "deep"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_parent_directory_swapped_for_a_symlink_after_the_check_is_refused() {
-        let dir = scratch("parent");
+        let temp = scratch("parent");
+        let dir = temp.path();
         let (ws, outside) = (dir.join("ws"), dir.join("outside"));
         std::fs::create_dir_all(ws.join("src")).unwrap();
         std::fs::create_dir_all(ws.join("other")).unwrap();
@@ -378,12 +377,12 @@ mod tests {
         std::os::unix::fs::symlink(ws.join("other"), ws.join("src")).unwrap();
         assert!(refused(write_in(&ws, rel, seen, b"evil")));
         assert!(!ws.join("other/a.txt").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_delete_through_a_parent_swapped_for_a_symlink_is_refused() {
-        let dir = scratch("remove");
+        let temp = scratch("remove");
+        let dir = temp.path();
         let (ws, outside) = (dir.join("ws"), dir.join("outside"));
         std::fs::create_dir_all(ws.join("src")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
@@ -402,12 +401,12 @@ mod tests {
         std::fs::rename(ws.join("moved"), ws.join("src")).unwrap();
         remove_in(&ws, rel, seen).unwrap();
         assert!(!ws.join(rel).exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_opened_handle_must_be_the_file_the_path_names_inside_the_allowed_area() {
-        let dir = scratch("confirm");
+        let temp = scratch("confirm");
+        let dir = temp.path();
         let (secret, mine) = (dir.join("secret"), dir.join("mine.txt"));
         std::fs::write(&secret, "precious").unwrap();
         std::fs::write(&mine, "mine").unwrap();
@@ -435,6 +434,5 @@ mod tests {
             confirm_open(&handle, &link, only_mine),
             Err(AppError::Validation { .. })
         ));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

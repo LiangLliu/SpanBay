@@ -1,7 +1,5 @@
 //! Tests for agent attachment message-part bridging and reference resolution.
 
-#![allow(clippy::unwrap_used)]
-
 use std::collections::HashMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};

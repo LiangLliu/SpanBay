@@ -193,17 +193,22 @@ mod tests {
         5dUWvwluv2JTKEbWs+grsNRfav5Pv6D2zUlgafX7Ih8=\n\
         -----END CERTIFICATE-----\n";
 
-    fn temp_file(name: &str, contents: &[u8]) -> String {
-        let path = std::env::temp_dir().join(format!("pd-ca-{name}-{}.pem", std::process::id()));
+    /// A `.pem` file holding `contents`, removed when the returned path drops.
+    fn temp_file(contents: &[u8]) -> tempfile::TempPath {
+        let path = tempfile::Builder::new()
+            .suffix(".pem")
+            .tempfile()
+            .unwrap()
+            .into_temp_path();
         std::fs::write(&path, contents).unwrap();
-        path.to_string_lossy().into_owned()
+        path
     }
 
     #[test]
     fn a_bundle_reports_how_many_certificates_it_holds() {
-        let one = temp_file("one", CA_PEM.as_bytes());
-        let two = temp_file("two", format!("{CA_PEM}\n{CA_PEM}").as_bytes());
-        let first = network_ca_test_impl(&one).unwrap();
+        let one = temp_file(CA_PEM.as_bytes());
+        let two = temp_file(format!("{CA_PEM}\n{CA_PEM}").as_bytes());
+        let first = network_ca_test_impl(one.to_str().unwrap()).unwrap();
         assert_eq!(
             first,
             CaBundleInfoDto {
@@ -212,22 +217,23 @@ mod tests {
                 error: None
             }
         );
-        assert_eq!(network_ca_test_impl(&two).unwrap().certificates, 2);
-        for file in [one, two] {
-            std::fs::remove_file(file).unwrap();
-        }
+        assert_eq!(
+            network_ca_test_impl(two.to_str().unwrap())
+                .unwrap()
+                .certificates,
+            2
+        );
     }
 
     #[test]
     fn a_file_without_certificates_or_unreadable_is_reported_not_raised() {
-        let text = temp_file("text", b"not a certificate");
-        let result = network_ca_test_impl(&text).unwrap();
+        let text = temp_file(b"not a certificate");
+        let result = network_ca_test_impl(text.to_str().unwrap()).unwrap();
         assert!(!result.ok && result.certificates == 0);
         assert_eq!(
             result.error.as_deref(),
             Some("No certificates found in this file")
         );
-        std::fs::remove_file(text).unwrap();
 
         let missing = network_ca_test_impl("/no/such/bundle.pem").unwrap();
         assert!(!missing.ok);

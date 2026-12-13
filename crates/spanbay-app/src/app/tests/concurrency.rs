@@ -7,7 +7,6 @@
 //! read the old data by then; one that reads inside it has not read anything yet.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
@@ -22,7 +21,7 @@ use spanbay_model::{Collection, Environment, Folder, FolderId, HistoryFilter, Wo
 use spanbay_store::test_support::DEFAULT_BUSY_TIMEOUT;
 use spanbay_store::{DbConn, read, workspace, write};
 
-use super::support::{draft_request_input, env_input, row, temp_path};
+use super::support::{draft_request_input, env_input, row};
 use crate::app::history_cookies_service::history_page_impl;
 use crate::app::import_export_service::save_imported_environment;
 use crate::app::{
@@ -30,25 +29,18 @@ use crate::app::{
     folder_save_checked_impl, request_save_checked_impl, tree_copy_impl, workspace_create_impl,
 };
 
-/// A file-backed state in its own directory, removed on drop.
+/// A file-backed state in its own temp directory; `state` closes before the folder goes.
 struct FileState {
     state: AppState,
-    dir: PathBuf,
+    _dir: tempfile::TempDir,
 }
 
 impl FileState {
-    fn new(name: &str) -> Self {
-        let dir = temp_path(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        let state = AppState::open(dir.join("spanbay.sqlite3")).unwrap();
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open(dir.path().join("spanbay.sqlite3")).unwrap();
         workspace_create_impl(&state, "ws".into(), "Workspace".into()).unwrap();
-        Self { state, dir }
-    }
-}
-
-impl Drop for FileState {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        Self { state, _dir: dir }
     }
 }
 
@@ -158,7 +150,7 @@ fn one_saved_one_stale<T: std::fmt::Debug>(results: Vec<Result<T, AppError>>) ->
 
 #[test]
 fn concurrent_imports_of_one_environment_never_share_an_id_or_a_name() {
-    let fx = FileState::new("r7-import");
+    let fx = FileState::new();
     let import = |state: AppState| {
         save_imported_environment(&state, Environment::new("env_dup", "ws", "Dup").unwrap())
     };
@@ -179,7 +171,7 @@ fn concurrent_imports_of_one_environment_never_share_an_id_or_a_name() {
 
 #[test]
 fn two_environment_saves_from_one_revision_never_lose_an_update() {
-    let fx = FileState::new("r7-revision");
+    let fx = FileState::new();
     let page = environment_save_impl(
         &fx.state,
         env_input("env_a", "ws", "A", vec![row("host", Some("v0"), false)]),
@@ -232,7 +224,7 @@ fn save_collection(state: &AppState, id: &str) {
 
 #[test]
 fn two_folder_saves_from_one_revision_never_lose_an_update() {
-    let fx = FileState::new("r7-folder");
+    let fx = FileState::new();
     save_collection(&fx.state, "col_a");
     let base = folder_save_checked_impl(&fx.state, folder_input("v0"), None)
         .unwrap()
@@ -256,7 +248,7 @@ fn two_folder_saves_from_one_revision_never_lose_an_update() {
 
 #[test]
 fn two_request_saves_from_one_revision_never_lose_an_update() {
-    let fx = FileState::new("r7-request");
+    let fx = FileState::new();
     let base = request_save_checked_impl(
         &fx.state,
         draft_request_input("req_a", "ws", "https://a.example/v0".into()),
@@ -287,7 +279,7 @@ fn two_request_saves_from_one_revision_never_lose_an_update() {
 
 #[test]
 fn a_folder_copy_never_resurrects_a_folder_deleted_meanwhile() {
-    let fx = FileState::new("r7-copy");
+    let fx = FileState::new();
     save_collection(&fx.state, "col_src");
     save_collection(&fx.state, "col_dst");
     let ws = WorkspaceId::new("ws").unwrap();
@@ -339,7 +331,7 @@ fn log_entry(ts_ms: i64, source: &str) -> RequestLogEntry {
 
 #[test]
 fn a_ui_write_waits_for_a_log_batch_and_both_land() {
-    let fx = FileState::new("r7-gateway");
+    let fx = FileState::new();
     instrument_pool(&fx.state);
     // The log writer's path: its own connection, one transaction per batch, a savepoint per row.
     let writer = fx.state.llm().db().conn().unwrap();
@@ -396,7 +388,7 @@ fn a_ui_write_waits_for_a_log_batch_and_both_land() {
 
 #[test]
 fn a_history_search_neither_waits_for_nor_blocks_a_writer() {
-    let fx = FileState::new("r7-search");
+    let fx = FileState::new();
     let filter = HistoryFilter {
         query: "needle".into(),
         ..HistoryFilter::default()

@@ -1185,25 +1185,32 @@ mod tests {
 
     #[test]
     fn enums_round_trip_through_storage_strings() {
-        for mode in [
-            MockResponseMode::FirstMatch,
-            MockResponseMode::Sequential,
-            MockResponseMode::Random,
-            MockResponseMode::Fallback,
-            MockResponseMode::DisableRules,
-        ] {
-            assert_eq!(MockResponseMode::parse(mode.as_str()), Some(mode));
-        }
-        for route_type in [MockRouteType::Http, MockRouteType::Crud] {
-            assert_eq!(MockRouteType::parse(route_type.as_str()), Some(route_type));
-        }
-        for source in [
-            FlowExtractionSource::BodyRegex,
-            FlowExtractionSource::Cookie,
-            FlowExtractionSource::ResponseBody,
-        ] {
-            assert_eq!(FlowExtractionSource::parse(source.as_str()), Some(source));
-        }
+        use crate::test_support::assert_names_round_trip;
+        assert_names_round_trip(
+            [
+                MockResponseMode::FirstMatch,
+                MockResponseMode::Sequential,
+                MockResponseMode::Random,
+                MockResponseMode::Fallback,
+                MockResponseMode::DisableRules,
+            ],
+            |mode| mode.as_str(),
+            MockResponseMode::parse,
+        );
+        assert_names_round_trip(
+            [MockRouteType::Http, MockRouteType::Crud],
+            |route_type| route_type.as_str(),
+            MockRouteType::parse,
+        );
+        assert_names_round_trip(
+            [
+                FlowExtractionSource::BodyRegex,
+                FlowExtractionSource::Cookie,
+                FlowExtractionSource::ResponseBody,
+            ],
+            |source| source.as_str(),
+            FlowExtractionSource::parse,
+        );
         assert_eq!(
             MockRuleTarget::parse("request_number"),
             Some(MockRuleTarget::RequestNumber)

@@ -96,7 +96,6 @@ impl RouteVerdict {
 /// One probed protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SniffedEndpoint {
-    /// The protocol.
     pub protocol: Protocol,
     /// Mount relative to the origin (`/v1`, `/v1beta`, ``).
     pub path_prefix: String,

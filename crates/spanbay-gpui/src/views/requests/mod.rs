@@ -1,17 +1,6 @@
-//! Complete API & AI Request Workbench module (`NavModule::Requests`).
-//!
-//! Pure-Rust GPUI workbench implementing the full SpanBay Requests loop:
-//! - Resizable Collection / Nested Folder / Request tree with create, rename, move, duplicate,
-//!   delete + undo, agent-touched filter, and Import / Export
-//! - Multi-tab isolated document workbench (HTTP/GraphQL requests, AI API requests, Collection
-//!   Runner tabs, and Collection/Folder Settings tabs) with per-tab drafts, dirty-close guard,
-//!   and workspace tab-session persistence
-//! - Bidirectional URL ⇄ Query Params & Path Variables sync, full 8-scheme Auth + OAuth 2.0
-//!   token card, 7-mode Body editor, Assertions + JSON Schema builder, Pre/Post Scripts with Boa
-//!   compat lint, 7 per-field inheritable Network options, Markdown Docs + Response Examples
-//! - Live HTTP & streaming AI execution with cancel, Production/Agent guards, timing waterfall,
-//!   call-chain trace, JSONPath filter + extract-to-env, multi-model AI compare, `⌘J` Console
-//!   drawer, and cross-module handoffs.
+//! The Requests module (`NavModule::Requests`): the collection tree on the left and a tabbed
+//! workbench of request, runner and settings documents on the right. Every rule about what a
+//! request is lives in core (`request_model_service`); this module edits, sends and shows.
 
 pub mod actions_ai;
 pub mod actions_compare;

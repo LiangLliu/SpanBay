@@ -1,11 +1,10 @@
 //! Folder trust: the stored answer per canonical folder, its instructions hash and revoke.
 
-use crate::agent::test_support::*;
 use crate::{agent, write};
 
 #[test]
 fn folder_trust_is_per_folder_replaced_by_a_new_answer_and_revocable() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
 
     assert!(!agent::is_folder_trusted(&store, "/work/a").unwrap());
     write(&store, |tx| {

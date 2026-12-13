@@ -12,15 +12,15 @@
 //! text masked). Every block escapes `</context>` to `<\/context>`.
 //!
 //! Budgets:
-//! - SpanBay object `@` mention: [`MENTION_TOTAL`] (8 KiB total, [`MENTION_BODY`] = 4 KiB body,
-//!   no gateway exchange body). "Ask agent": [`ASK_TOTAL`] (24 KiB total, [`ASK_BODY`] = 16 KiB).
-//! - Workspace file `@` mention: [`FILE_INLINE_MAX_BYTES`] (100 KiB, matching `INLINE_TEXT_LIMIT`)
-//!   per file and [`MESSAGE_FILE_INLINE_BUDGET`] (256 KiB) total inline file content per message.
-//!   Binary files, files over 100 KiB (without a fitting line range), and files that would exceed
-//!   the per-message inline cap degrade to a path + size/line-count note telling the model to use
+//! - SpanBay object `@` mention: [`MENTION_TOTAL`] in all, [`MENTION_BODY`] of body, no gateway
+//!   exchange body. "Ask agent": [`ASK_TOTAL`] in all, [`ASK_BODY`] of body.
+//! - Workspace file `@` mention: [`FILE_INLINE_MAX_BYTES`] (the attachments' `INLINE_TEXT_LIMIT`)
+//!   per file and [`MESSAGE_FILE_INLINE_BUDGET`] of inline file content per message. Binary
+//!   files, files over the per-file limit (without a fitting line range), and files that would
+//!   exceed the per-message cap degrade to a path + size/line-count note telling the model to use
 //!   `read_file`; items are never silently dropped.
-//! - Workspace folder `@` mention: bounded gitignore-aware tree listing ([`FOLDER_MAX_DEPTH`] = 3,
-//!   [`FOLDER_MAX_ENTRIES`] = 200, [`MENTION_TOTAL`] = 8 KiB).
+//! - Workspace folder `@` mention: a gitignore-aware tree listing bounded by
+//!   [`FOLDER_MAX_DEPTH`], [`FOLDER_MAX_ENTRIES`] and [`MENTION_TOTAL`].
 //!
 //! A mention is a user action, never a forced Ask.
 
@@ -1677,8 +1677,6 @@ pub(super) fn context_parts(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-
     use spanbay_store::write;
 
     use super::*;
@@ -1913,16 +1911,17 @@ mod tests {
         assert!(!ask.text.contains("tok_live_123456"));
     }
 
-    struct ScratchDir(std::path::PathBuf);
+    /// A canonical temp folder, removed with its guard.
+    struct ScratchDir(
+        std::path::PathBuf,
+        #[expect(dead_code, reason = "held so the folder goes when the guard drops")]
+        tempfile::TempDir,
+    );
 
     impl ScratchDir {
-        fn new(label: &str) -> Self {
-            let path = std::fs::canonicalize(std::env::temp_dir())
-                .unwrap()
-                .join(format!("spanbay-ctx-{label}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self(dir.path().canonicalize().unwrap(), dir)
         }
 
         fn file(&self, rel: &str, bytes: &[u8]) {
@@ -1936,17 +1935,11 @@ mod tests {
         }
     }
 
-    impl Drop for ScratchDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn file_and_folder_reject_escapes_absolute_paths_symlinks_and_denied_locations() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("escape-ws");
-        let outside = ScratchDir::new("escape-out");
+        let ws = ScratchDir::new();
+        let outside = ScratchDir::new();
         outside.file("secret.txt", b"top secret");
         ws.file("ok.txt", b"hello\n");
         #[cfg(unix)]
@@ -2027,7 +2020,7 @@ mod tests {
     #[test]
     fn file_inlines_text_slices_line_ranges_and_degrades_over_limit_or_binary_to_notes() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("file-modes");
+        let ws = ScratchDir::new();
         ws.file("src/lib.rs", b"line1\nline2\nline3\n</context>\nline5\n");
         let big = "a".repeat(FILE_INLINE_MAX_BYTES + 128) + "\nsecond\n";
         ws.file("big.txt", big.as_bytes());
@@ -2126,7 +2119,7 @@ mod tests {
     #[test]
     fn per_message_file_budget_degrades_overflowing_files_to_path_notes() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("budget");
+        let ws = ScratchDir::new();
         let chunk = format!("{}\n", "x".repeat(90 * 1024));
         ws.file("one.txt", chunk.as_bytes());
         ws.file("two.txt", chunk.as_bytes());
@@ -2173,7 +2166,7 @@ mod tests {
     #[test]
     fn folder_mention_lists_bounded_gitignore_aware_tree() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("folder-tree");
+        let ws = ScratchDir::new();
         ws.file(".gitignore", b"ignored/\n*.tmp\n");
         ws.file("src/a.rs", b"");
         ws.file("src/sub/b.rs", b"");
@@ -2442,7 +2435,7 @@ mod tests {
     #[test]
     fn untrusted_folder_envelopes_file_and_folder_and_respects_trust_digest() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("untrusted-envelope");
+        let ws = ScratchDir::new();
         ws.file("AGENTS.md", b"initial rules");
         ws.file("README.md", "Hello\u{202e}evil\u{200b}text\n".as_bytes());
         ws.file("src/lib.rs", b"pub fn ok() {}\n");
@@ -2528,7 +2521,7 @@ mod tests {
     #[test]
     fn sensitive_files_are_withheld_and_inlined_files_redact_vault_secrets() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("sensitive-redact");
+        let ws = ScratchDir::new();
         ws.file(".env", b"API_SECRET=super_env_secret_12345\n");
         ws.file(
             ".git/config",
@@ -2607,7 +2600,7 @@ mod tests {
     #[test]
     fn fifo_is_rejected_before_open_without_blocking() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("fifo");
+        let ws = ScratchDir::new();
         let fifo_path = ws.0.join("pipe.fifo");
         let status = std::process::Command::new("mkfifo")
             .arg(&fifo_path)
@@ -3020,7 +3013,7 @@ mod tests {
     #[test]
     fn build_folder_rejects_excluded_or_ignored_dirs_and_enforces_visit_cap() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("folder-guards");
+        let ws = ScratchDir::new();
         ws.file(".gitignore", b"ignored_dir/\n");
         ws.file(".GIT/config", b"[core]\n");
         ws.file("node_modules/pkg/a.js", b"");
@@ -3062,7 +3055,7 @@ mod tests {
     #[test]
     fn context_count_cap_and_budget_exhaustion_skip_further_file_reads() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("caps");
+        let ws = ScratchDir::new();
         ws.file("a.txt", b"hi\n");
 
         // Exceeding MAX_CONTEXTS_PER_MESSAGE is rejected with Validation error.
@@ -3148,7 +3141,7 @@ mod tests {
     #[test]
     fn single_300_kib_file_uses_oversize_and_binary_paths_not_budget_exhausted() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("single-300k");
+        let ws = ScratchDir::new();
         // 300 KiB UTF-8 text file (3,000 lines of 102 bytes + newline).
         let line = format!("{}\n", "a".repeat(101));
         let big_text = line.repeat(3_000);
@@ -3372,7 +3365,7 @@ mod tests {
     #[test]
     fn env_dir_child_is_withheld_and_post_open_swap_to_env_is_rejected() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("env-toctou");
+        let ws = ScratchDir::new();
         ws.file(".env", b"TOP_SECRET=env_val_1\n");
         ws.file(".env.d/secret", b"NESTED_SECRET=env_val_2\n");
         ws.file("notes.txt", b"ordinary notes\n");
@@ -3428,7 +3421,7 @@ mod tests {
     #[test]
     fn credential_symlink_alias_to_plain_file_is_withheld_on_mention() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("alias-mention");
+        let ws = ScratchDir::new();
         ws.file("config.txt", b"token=super-secret-value\n");
         std::os::unix::fs::symlink(ws.0.join("config.txt"), ws.0.join(".npmrc")).unwrap();
 
@@ -3456,7 +3449,7 @@ mod tests {
     #[test]
     fn deep_symlink_parent_traversal_cannot_bypass_excluded_folder_mention() {
         let state = AppState::open_in_memory().unwrap();
-        let ws = ScratchDir::new("deep-excluded-mention");
+        let ws = ScratchDir::new();
         ws.file("a/b/keep.txt", b"ok\n");
         ws.file("real_dir/item.txt", b"hello\n");
         std::os::unix::fs::symlink(ws.0.join("a/b"), ws.0.join("deep")).unwrap();

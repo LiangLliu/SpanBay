@@ -20,8 +20,6 @@ mod wake;
 #[cfg(test)]
 mod fakes;
 #[cfg(test)]
-mod prefix_tests;
-#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod transcripts;

@@ -117,7 +117,7 @@ pub enum GateAnswer {
     },
     /// `agent_run_continue`.
     Cost(CostDecision),
-    /// `agent_question_answer_save`.
+    /// `agent_question_answer`.
     Question(AgentQuestionAnswer),
     /// The user dismissed the gate.
     Skipped,

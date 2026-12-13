@@ -32,6 +32,7 @@ spanbay-executor = { path = "../spanbay-executor", features = ["test-support"] }
 spanbay-llm = { path = "../spanbay-llm", features = ["test-support"] }
 spanbay-store = { path = "../spanbay-store", features = ["test-support"] }
 serde_json.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lib]

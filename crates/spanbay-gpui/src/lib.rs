@@ -11,5 +11,6 @@ pub mod platform;
 pub mod ui;
 pub mod views;
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(feature = "test-support")]
 mod ui_tests;

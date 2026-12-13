@@ -1,8 +1,6 @@
 //! AI requests in collection runs, flow steps and draft sends: they run through the AI
 //! run service, carry model, finish reason and cost, and are judged by their HTTP assertions.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
 use spanbay_llm::llm::wire::Protocol;
 use spanbay_model::events::NoEvents;

@@ -24,7 +24,6 @@ pub struct FailureCount {
     pub source: String,
     /// Provider id (empty when the request failed before routing).
     pub provider_id: String,
-    /// Model.
     pub model: String,
     /// A `FailureKind::as_str` value.
     pub kind: String,
@@ -60,9 +59,7 @@ pub struct UsageRow {
     pub output_tokens: u64,
     /// Cache-read tokens.
     pub cached_tokens: u64,
-    /// Cache-write tokens.
     pub cache_write_tokens: u64,
-    /// Reasoning tokens.
     pub reasoning_tokens: u64,
     /// Estimated cost per currency in millionths; never summed across currencies. Unpriced
     /// and free rows add nothing.

@@ -11,9 +11,7 @@ use crate::{
 /// One executed request inside a collection run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunnerItem {
-    /// Request id.
     pub request_id: String,
-    /// Request name.
     pub request_name: String,
     /// HTTP method.
     pub method: HttpMethod,

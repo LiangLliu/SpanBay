@@ -4,12 +4,11 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 
-use crate::Db;
 use crate::workspace::{CaptureUsage, ChatUsage};
 use crate::{agent, workspace, write};
 
 fn store() -> crate::DbConn {
-    Db::open_in_memory().unwrap().conn().unwrap()
+    crate::test_support::memory_db()
 }
 
 fn session(store: &Connection, id: &str, updated_ms: i64, pinned: bool, parent: Option<&str>) {

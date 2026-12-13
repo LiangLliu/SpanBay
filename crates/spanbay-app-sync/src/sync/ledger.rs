@@ -151,8 +151,6 @@ pub(crate) fn save_status(tx: &Tx<'_>, dir: &Path, status: &StoredStatus) -> Res
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
-
     use super::*;
 
     #[test]

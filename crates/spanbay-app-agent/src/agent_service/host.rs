@@ -2411,8 +2411,6 @@ fn messages_have_attachment_refs(messages: &[HubMessage]) -> bool {
 
 #[cfg(test)]
 mod live_output_tests {
-    #![allow(clippy::unwrap_used)]
-
     use super::*;
 
     #[test]
@@ -2814,11 +2812,8 @@ mod live_output_tests {
             short_fetch.hard_block.as_deref(),
             Some(spanbay_agent::agent::secret_guard::SECRET_REFUSAL)
         );
-        let tmp_ws = std::env::temp_dir().join(format!(
-            "spanbay-shell-short-secret-{}",
-            spanbay_base::id::uuid_v4()
-        ));
-        std::fs::create_dir_all(&tmp_ws).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_ws = tmp.path().to_path_buf();
         let shell_settings = state.settings();
         let shell_cancel = spanbay_base::cancel::CancelToken::new();
         let shell_parts = spanbay_agent::agent::tools::TestParts::default();
@@ -2841,7 +2836,6 @@ mod live_output_tests {
             short_shell.hard_block.as_deref(),
             Some(spanbay_agent::agent::secret_guard::SECRET_REFUSAL)
         );
-        let _ = std::fs::remove_dir_all(&tmp_ws);
 
         // 2. Break the secret store mid-run: text AND non-text (Document/Image + filename) are
         // withheld and `withheld == true` is reported.
@@ -2940,11 +2934,8 @@ mod live_output_tests {
 
     #[tokio::test]
     async fn spill_output_redacts_mid_run_rotated_secret_before_writing_disk() {
-        let dir = std::env::temp_dir().join(format!(
-            "spanbay-spill-redact-{}",
-            spanbay_base::id::uuid_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let state = AppState::open(dir.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         let session = crate::agent_service::agent_session_create_impl(
@@ -3007,6 +2998,5 @@ mod live_output_tests {
             "{on_disk}"
         );
         state.agent.runs.finish(&run.run_id);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

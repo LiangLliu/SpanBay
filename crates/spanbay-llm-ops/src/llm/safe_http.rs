@@ -43,7 +43,6 @@ impl SafeMethod {
 /// One request. Credentials live in `headers`; nothing here is ever logged by the transport.
 #[derive(Clone)]
 pub struct SafeRequest {
-    /// Method.
     pub method: SafeMethod,
     /// Absolute `http(s)` URL.
     pub url: String,

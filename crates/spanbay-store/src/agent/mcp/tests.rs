@@ -10,7 +10,7 @@ use spanbay_model::agent::{AgentMcpServer, AgentToolPolicy};
 
 #[test]
 fn mcp_servers_list_by_name_and_skill_switches_round_trip() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
 
     let mcp = AgentMcpServer {
         id: "1".to_owned(),
@@ -71,7 +71,7 @@ fn pins(entries: &[(&str, &str)]) -> Vec<(String, String)> {
 
 #[test]
 fn tool_pins_re_pin_in_place_and_go_with_their_server() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_mcp_server(tx, &server("srv", "alpha"))
     })
@@ -108,7 +108,7 @@ fn tool_pins_re_pin_in_place_and_go_with_their_server() {
 
 #[test]
 fn a_failed_pin_batch_leaves_no_pin() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_mcp_server(tx, &server("srv", "alpha"))
     })
@@ -134,7 +134,7 @@ fn a_failed_pin_batch_leaves_no_pin() {
 
 #[test]
 fn the_review_baseline_is_absent_pending_or_a_fingerprint() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     write(&store, |tx| {
         agent::save_agent_mcp_server(tx, &server("srv", "alpha"))
     })
@@ -173,7 +173,7 @@ fn the_review_baseline_is_absent_pending_or_a_fingerprint() {
 
 #[test]
 fn deleting_a_servers_tool_policies_matches_its_prefix_literally() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     for key in ["mcp:a_b:t", "mcp:axb:t", "shell"] {
         write(&store, |tx| {
             agent::set_tool_policy(

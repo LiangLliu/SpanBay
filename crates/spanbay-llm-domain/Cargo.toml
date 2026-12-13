@@ -22,5 +22,8 @@ serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 
+[dev-dependencies]
+spanbay-model = { path = "../spanbay-model", features = ["test-support"] }
+
 [lib]
 doctest = false

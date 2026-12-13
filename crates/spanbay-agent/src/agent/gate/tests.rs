@@ -1,7 +1,5 @@
 //! Gate tests: the focus half of the timeout rule and the cost pause, with an injected clock.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures_util::FutureExt;

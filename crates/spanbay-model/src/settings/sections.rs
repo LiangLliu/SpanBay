@@ -341,7 +341,6 @@ impl EditorSettings {
 pub struct NetworkSettings {
     /// Request timeout in milliseconds.
     pub timeout_ms: u64,
-    /// Follow redirects.
     pub follow_redirects: bool,
     /// Redirect hops to follow.
     pub max_redirects: u32,
@@ -861,11 +860,8 @@ pub enum ReasoningEffortOrAuto {
     Auto,
     /// Least thinking the provider offers.
     Minimal,
-    /// Low.
     Low,
-    /// Medium.
     Medium,
-    /// High.
     High,
     /// Maximum.
     Max,

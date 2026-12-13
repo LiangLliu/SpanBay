@@ -27,10 +27,20 @@ fn runtime(settings: Settings) -> LlmRuntime {
     .unwrap()
 }
 
-fn temp_file(name: &str, contents: &[u8]) -> String {
-    let path = std::env::temp_dir().join(format!("pd-llm-ca-{name}-{}.pem", std::process::id()));
+/// Writes `contents` to `<dir>/<name>.pem` and returns the path as text.
+fn temp_file(dir: &tempfile::TempDir, name: &str, contents: &[u8]) -> String {
+    let path = dir.path().join(format!("{name}.pem"));
     std::fs::write(&path, contents).unwrap();
     path.to_string_lossy().into_owned()
+}
+
+/// Whether the client build fails closed on the CA bundle (a validation error naming the setting),
+/// not on anything else.
+fn refused_for_the_ca_bundle(runtime: &LlmRuntime) -> bool {
+    match runtime.http_for("https://api.openai.com", "") {
+        Err(error @ AppError::Validation { .. }) => error.message().contains("ca_bundle_path"),
+        _ => false,
+    }
 }
 
 fn at(settings: &Settings, host: &str, provider_proxy: &str) -> ProxyRoute {
@@ -117,8 +127,9 @@ fn http_for_refuses_link_local_and_metadata_literals_even_behind_a_proxy() {
 
 #[test]
 fn the_ca_bundle_is_loaded_and_follows_the_setting() {
-    let good = temp_file("good", CA_PEM.as_bytes());
-    let empty = temp_file("empty", b"not a certificate");
+    let dir = tempfile::tempdir().unwrap();
+    let good = temp_file(&dir, "good", CA_PEM.as_bytes());
+    let empty = temp_file(&dir, "empty", b"not a certificate");
     let runtime = runtime(settings("", &[], &good));
     runtime.http_for("https://api.openai.com", "").unwrap();
     assert_eq!(runtime.http_clients.lock().unwrap().ca_bundle, good);
@@ -129,11 +140,11 @@ fn the_ca_bundle_is_loaded_and_follows_the_setting() {
 
     // Once the check window expires, replaced invalid contents trigger a rebuild and fail closed.
     runtime.expire_ca_timers_for_test();
-    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+    assert!(refused_for_the_ca_bundle(&runtime));
 
     // Failure backoff: restoring the file does not hammer disk before the backoff window elapses.
     std::fs::write(&good, CA_PEM).unwrap();
-    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+    assert!(refused_for_the_ca_bundle(&runtime));
 
     // After backoff expires, the restored bundle loads cleanly again.
     runtime.expire_ca_timers_for_test();
@@ -142,7 +153,7 @@ fn the_ca_bundle_is_loaded_and_follows_the_setting() {
     // Removing the bundle invalidates the cached clients once the check window expires.
     std::fs::remove_file(&good).unwrap();
     runtime.expire_ca_timers_for_test();
-    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+    assert!(refused_for_the_ca_bundle(&runtime));
 
     // A new path bypasses the previous path's failure backoff and rebuilds immediately.
     runtime.set_settings(Arc::new(settings(PROXY, &[], &empty)));
@@ -154,12 +165,11 @@ fn the_ca_bundle_is_loaded_and_follows_the_setting() {
         error.message()
     );
     runtime.set_settings(Arc::new(settings(PROXY, &[], "/nonexistent/ca.pem")));
-    assert!(runtime.http_for("https://api.openai.com", "").is_err());
+    assert!(refused_for_the_ca_bundle(&runtime));
 
     // Cleared: the system roots again, and the proxy clients were rebuilt with the set.
     runtime.set_settings(Arc::new(settings(PROXY, &[], "")));
     runtime.http_for("https://api.openai.com", "").unwrap();
     assert_eq!(runtime.http_clients.lock().unwrap().ca_bundle, "");
     assert_eq!(proxied(&runtime), 1);
-    std::fs::remove_file(empty).unwrap();
 }

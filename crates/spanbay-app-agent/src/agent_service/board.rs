@@ -366,7 +366,6 @@ pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use spanbay_llm::llm::store::upsert_rollup_batch;
     use spanbay_llm::llm::usage::{RollupDelta, add_days, local_day};

@@ -171,6 +171,4 @@ impl SafeStream {
 }
 
 #[cfg(test)]
-mod idle_tests;
-#[cfg(test)]
 mod tests;

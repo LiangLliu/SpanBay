@@ -103,7 +103,6 @@ impl ModelAttempt {
 /// One route probe with the mounts it may be tried at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RouteSpec {
-    /// The protocol.
     pub protocol: Protocol,
     /// Mounts in trial order (one on a default scan; more only in an extended scan).
     pub candidates: Vec<String>,

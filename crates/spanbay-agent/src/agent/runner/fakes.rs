@@ -1,8 +1,6 @@
 //! Test doubles of the run loop: a scripted model, an in-memory host and a clock that moves only
 //! when a test says so.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

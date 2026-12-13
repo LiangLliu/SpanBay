@@ -10,17 +10,11 @@
 mod balance;
 mod client_snippets;
 mod clients;
-#[cfg(test)]
-mod clients_tests;
 mod diagnostics;
 mod gateway;
-#[cfg(test)]
-mod gateway_tests;
 mod impact;
 pub mod import_policy;
 mod logs;
-#[cfg(test)]
-mod logs_tests;
 mod model_catalog;
 mod models;
 mod models_drift;
@@ -29,15 +23,11 @@ mod probe;
 mod provider_draft;
 mod provider_view;
 mod providers;
-#[cfg(test)]
-mod replay_tests;
 mod routing;
 mod sniff;
 mod sniff_create;
 pub mod sniff_runner;
 mod start;
-#[cfg(test)]
-mod start_tests;
 mod status;
 #[cfg(test)]
 mod test_support;

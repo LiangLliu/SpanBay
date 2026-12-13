@@ -1,6 +1,9 @@
 //! Scripted one-request-per-connection HTTP/1.1 test server shared by the executor and app
 //! tests. Compiled only for tests or with the `test-support` feature, never into a release.
-#![allow(clippy::expect_used, clippy::panic)]
+#![expect(
+    clippy::expect_used,
+    reason = "also built under `test-support` for the app tests: a failed fake panics on purpose"
+)]
 
 use std::borrow::Cow;
 use std::io::{Read, Write};

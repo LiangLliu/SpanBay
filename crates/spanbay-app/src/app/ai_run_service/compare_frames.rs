@@ -228,8 +228,6 @@ impl EventSink<AiRunEvent> for RowSink<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
     use super::*;
 
     fn frame(index: u32) -> CapturedFrame {

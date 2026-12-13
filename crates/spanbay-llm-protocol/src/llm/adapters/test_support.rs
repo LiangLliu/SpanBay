@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use spanbay_base::error::AppError;
-use spanbay_model::hub::{HubEvent, HubPart, HubRequest};
+use spanbay_model::hub::{HubEvent, HubMessage, HubPart, HubRequest, HubRole, HubTool};
 use spanbay_model::wire::Quirks;
 
 use crate::llm::adapters::{ChatCodec, EncodeCtx};
@@ -118,4 +118,31 @@ pub(crate) fn tool_call(id: &str, name: &str, arguments: &str) -> HubPart {
         signature: None,
         origin: None,
     }
+}
+
+/// A prompt whose history calls `list_requests` (its result an error) while the current tool
+/// table only has `run_probe`: a workspace tool of a chat that is no longer bound. Every codec
+/// encodes the pair as written and sends only the current table.
+pub(crate) fn history_with_a_dropped_tool(model: &str) -> HubRequest {
+    let mut req = HubRequest::user_prompt(model, "list my requests");
+    req.tools = vec![HubTool {
+        name: "run_probe".into(),
+        description: None,
+        parameters: serde_json::json!({"type": "object"}),
+        strict: None,
+    }];
+    req.messages.push(HubMessage {
+        role: HubRole::Assistant,
+        content: vec![tool_call("t1", "list_requests", "{}")],
+    });
+    req.messages.push(HubMessage {
+        role: HubRole::Tool,
+        content: vec![HubPart::ToolResult {
+            call_id: "t1".into(),
+            name: None,
+            content: vec![HubPart::text("not bound")],
+            is_error: true,
+        }],
+    });
+    req
 }

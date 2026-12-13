@@ -229,48 +229,37 @@ fn notice(changed: &BTreeSet<String>) -> AgentEvent {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
     use spanbay_model::agent::{FileChangeKind, FileChangeStatus};
 
     use super::*;
 
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "pd-untracked-{}-{}",
-            std::process::id(),
-            spanbay_base::id::prefixed_uuid("t")
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn a_listing_names_created_changed_and_removed_files_and_honours_gitignore() {
-        let dir = temp_dir();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
         std::fs::write(dir.join("kept.txt"), "same").unwrap();
         std::fs::write(dir.join("edited.txt"), "one").unwrap();
         std::fs::write(dir.join("removed.txt"), "gone soon").unwrap();
         std::fs::create_dir_all(dir.join("target")).unwrap();
         std::fs::create_dir_all(dir.join(".git")).unwrap();
-        let before = list_folder(&dir).unwrap();
+        let before = list_folder(dir).unwrap();
 
         std::fs::write(dir.join("edited.txt"), "one more").unwrap();
         std::fs::remove_file(dir.join("removed.txt")).unwrap();
         std::fs::write(dir.join("created.txt"), "new").unwrap();
         std::fs::write(dir.join("target/build.bin"), "ignored").unwrap();
         std::fs::write(dir.join(".git/index"), "ignored too").unwrap();
-        let after = list_folder(&dir).unwrap();
+        let after = list_folder(dir).unwrap();
 
         let changed: Vec<String> = changed_paths(&before, &after).into_iter().collect();
         assert_eq!(changed, ["created.txt", "edited.txt", "removed.txt"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_file_the_journal_covers_is_dropped_only_while_it_still_holds_the_journaled_bytes() {
-        let dir = temp_dir();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         std::fs::write(dir.join("tool.txt"), "written by edit_file").unwrap();
         std::fs::write(dir.join("both.txt"), "then a command changed it").unwrap();
         let row = |path: &str, after: &str| FileChange {
@@ -296,13 +285,12 @@ mod tests {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let left: Vec<String> = without_journaled(changed.clone(), &journal, &dir, 5)
+        let left: Vec<String> = without_journaled(changed.clone(), &journal, dir, 5)
             .into_iter()
             .collect();
         assert_eq!(left, ["both.txt", "other.txt"]);
         // A journal row from before the watch started covers nothing.
-        assert_eq!(without_journaled(changed, &journal, &dir, 11).len(), 3);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(without_journaled(changed, &journal, dir, 11).len(), 3);
     }
 
     #[test]

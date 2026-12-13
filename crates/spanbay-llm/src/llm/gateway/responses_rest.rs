@@ -398,5 +398,4 @@ async fn upstream_count(context: &Context, inbound: &Inbound) -> Option<Response
 }
 
 #[cfg(test)]
-#[path = "responses_rest_tests.rs"]
 mod tests;

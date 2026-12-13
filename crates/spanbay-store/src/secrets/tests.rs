@@ -12,7 +12,7 @@ use crate::{workspace, write};
 
 #[test]
 fn the_hint_of_a_missing_secret_is_empty() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let hint = super::hint(&store, "request.none.proxy_password").unwrap();
     assert!(!hint.has_secret);
     assert_eq!(hint.updated_at_ms, 0);
@@ -21,7 +21,7 @@ fn the_hint_of_a_missing_secret_is_empty() {
 
 #[test]
 fn redaction_values_are_selected_by_characters_not_bytes() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     // Three characters, nine bytes.
     write(&store, |tx| super::put(tx, "llm.p1.header.x", "密码锁", 1)).unwrap();
     assert!(super::values_at_least(&store, 4).unwrap().is_empty());
@@ -30,7 +30,7 @@ fn redaction_values_are_selected_by_characters_not_bytes() {
 
 #[test]
 fn pruning_drops_only_transport_secrets_whose_owner_is_gone() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws", "Workspace").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
     write(&store, |tx| {
@@ -89,7 +89,7 @@ fn pruning_drops_only_transport_secrets_whose_owner_is_gone() {
 
 #[test]
 fn pruning_keeps_secret_variables_whose_key_ends_in_proxy_password() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     let workspace = Workspace::new("ws", "Workspace").unwrap();
     write(&store, |tx| workspace::save_workspace(tx, &workspace)).unwrap();
     let mut environment = Environment::new("env_a", "ws", "A").unwrap();
@@ -137,7 +137,7 @@ fn pruning_keeps_secret_variables_whose_key_ends_in_proxy_password() {
 
 #[test]
 fn deleting_a_workspace_deletes_its_oauth_tokens_only() {
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     for id in ["ws_1", "wsx1", "ws_1.dev"] {
         write(&store, |tx| {
             workspace::save_workspace(tx, &Workspace::new(id, id).unwrap())
@@ -177,21 +177,16 @@ fn deleting_a_workspace_deletes_its_oauth_tokens_only() {
 
 // SqliteSecretStore
 
-/// A database file in a private temp directory, removed by the caller.
-fn temp_db(name: &str) -> (std::path::PathBuf, Db) {
-    let dir = std::env::temp_dir().join(format!(
-        "spanbay-secrets-{name}-{}-{}",
-        std::process::id(),
-        spanbay_base::time::now_ms()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = Db::open(dir.join("spanbay.sqlite3")).unwrap();
+/// A database file in a private temp directory, removed when the guard drops.
+fn temp_db() -> (tempfile::TempDir, Db) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(dir.path().join("spanbay.sqlite3")).unwrap();
     (dir, db)
 }
 
 #[test]
 fn an_on_disk_store_serves_secrets_while_the_app_connection_is_held() {
-    let (dir, db) = temp_db("held");
+    let (_dir, db) = temp_db();
     let secrets = SqliteSecretStore::new(db.clone());
     let held = db.conn().unwrap();
     secrets.put("env.e.token", "value-long-enough").unwrap();
@@ -210,12 +205,11 @@ fn an_on_disk_store_serves_secrets_while_the_app_connection_is_held() {
     );
     assert!(secrets.delete("env.e.token").unwrap());
     drop(held);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn active_redaction_needles_invalidates_on_put_delete_and_direct_store_writes() {
-    let (dir, db) = temp_db("cache");
+    let (_dir, db) = temp_db();
     let secrets = SqliteSecretStore::new(db.clone());
 
     assert!(secrets.active_redaction_needles().is_empty());
@@ -287,14 +281,12 @@ fn active_redaction_needles_invalidates_on_put_delete_and_direct_store_writes() 
         shared_secrets.active_redaction_needles(),
         vec!["secret-val-beta"]
     );
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn a_failed_refresh_never_returns_a_stale_cached_snapshot() {
     // Pooled on-disk store: populate cache, then break the vault so the next refresh fails.
-    let (dir, db) = temp_db("failclosed");
+    let (_dir, db) = temp_db();
     let secrets = SqliteSecretStore::new(db.clone());
     secrets.put("k1", "old-secret-value").unwrap();
     assert_eq!(
@@ -310,7 +302,6 @@ fn a_failed_refresh_never_returns_a_stale_cached_snapshot() {
         secrets.try_active_redaction_needles().is_err(),
         "pooled store must fail closed rather than returning the stale snapshot"
     );
-    let _ = std::fs::remove_dir_all(dir);
 
     // In-memory store: populate cache, rotate, then break the table.
     let mem = Db::open_in_memory().unwrap();

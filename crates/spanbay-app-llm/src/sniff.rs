@@ -305,67 +305,13 @@ mod tests {
             .uses_proxy()
     }
 
-    // An empty Settings proxy is the system proxy (Clash, Surge); `direct` is none.
+    // The route rule itself is pinned in `spanbay_base::proxy_url` and `spanbay-llm`; this only
+    // proves the scan reads the effective network settings.
     #[test]
-    fn the_scan_follows_the_system_proxy_unless_settings_say_none() {
-        assert!(uses_proxy(&state("", &[]), "https://relay.acme.dev", ""));
-        assert!(!uses_proxy(
-            &state("direct", &[]),
-            "https://relay.acme.dev",
-            ""
-        ));
-        assert!(!uses_proxy(
-            &state("", &[]),
-            "https://relay.acme.dev",
-            "direct"
-        ));
-    }
-
-    #[test]
-    fn the_global_proxy_serves_remote_hosts() {
-        let state = state("http://proxy.test:3128", &[]);
-        assert!(uses_proxy(&state, "https://relay.acme.dev", ""));
-    }
-
-    #[test]
-    fn a_no_proxy_host_goes_direct() {
+    fn the_scan_routes_by_the_effective_network_settings() {
         let state = state("http://proxy.test:3128", &["relay.acme.dev"]);
-        assert!(!uses_proxy(&state, "https://relay.acme.dev", ""));
         assert!(uses_proxy(&state, "https://other.acme.dev", ""));
-    }
-
-    #[test]
-    fn loopback_and_private_hosts_skip_the_global_proxy() {
-        let state = state("http://proxy.test:3128", &[]);
-        for origin in [
-            "http://localhost:11434",
-            "http://127.0.0.1:8080",
-            "http://192.168.1.20:8080",
-        ] {
-            assert!(!uses_proxy(&state, origin, ""), "{origin}");
-        }
-    }
-
-    #[test]
-    fn the_providers_own_proxy_wins_even_for_local_hosts() {
-        let state = state("", &[]);
-        assert!(uses_proxy(
-            &state,
-            "http://localhost:11434",
-            "socks5://proxy.test:1080"
-        ));
-        assert!(uses_proxy(
-            &state,
-            "https://relay.acme.dev",
-            "http://proxy.test:3128"
-        ));
-    }
-
-    #[test]
-    fn an_unusable_provider_proxy_is_a_validation_error() {
-        let state = state("", &[]);
-        let error =
-            safe_http_for(&state, "https://relay.acme.dev", "not a proxy").expect_err("bad");
-        assert!(matches!(error, AppError::Validation { .. }));
+        assert!(!uses_proxy(&state, "https://relay.acme.dev", ""));
+        assert!(!uses_proxy(&state, "https://other.acme.dev", "direct"));
     }
 }

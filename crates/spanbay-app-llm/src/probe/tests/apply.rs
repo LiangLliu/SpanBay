@@ -46,7 +46,7 @@ const MODELS: [&str; 7] = [
 ];
 
 async fn applied_scenario() -> (Arc<AppState>, Upstream, ProbeSummary) {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", scenario).await;
     add_model(&state, "a", "dis", false);
     for model in ["bad", "refused", "ratey", "fine"] {
@@ -104,7 +104,7 @@ async fn preview_apply_and_undo_update_models_and_preserve_manual_edits() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_refuses_multi_provider_or_unknown_runs() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let b = upstream(&state, "b", healthy).await;
     let mut items = a.items(&["a1"]);

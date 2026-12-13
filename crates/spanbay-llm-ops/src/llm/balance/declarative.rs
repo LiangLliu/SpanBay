@@ -76,7 +76,6 @@ pub struct ProbeHeader {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeRequest {
-    /// Method.
     pub method: ProbeMethod,
     /// Path on the provider's origin.
     pub path: String,
@@ -93,7 +92,6 @@ pub struct ProbeRequest {
 pub struct RecordedBody {
     /// Host the body was recorded from.
     pub host: String,
-    /// The body.
     pub body: Value,
     /// Expected `remaining`.
     pub expect_remaining: f64,
@@ -114,7 +112,6 @@ pub(super) struct ProbeEntry {
     /// Providers served.
     #[serde(rename = "match")]
     pub matches: ProbeMatch,
-    /// The request.
     pub request: ProbeRequest,
     /// Where the numbers are.
     pub extract: ExtractRules,

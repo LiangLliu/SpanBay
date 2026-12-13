@@ -29,7 +29,7 @@ fn refs(names: &[String]) -> Vec<&str> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let names = names(10);
     for name in &names {
@@ -50,7 +50,7 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn models_without_a_price_are_named_in_the_line() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let estimate = llm_probe_estimate_impl(&state, standard(a.items(&["unpriced-model"])))
         .await
@@ -64,7 +64,7 @@ async fn models_without_a_price_are_named_in_the_line() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_refusal_of_a_run_carries_the_same_line_as_the_estimate() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     let names = names(51);
     let input = custom(a.items(&refs(&names)), &[ProbeTest::Chat]);
@@ -81,7 +81,7 @@ async fn the_refusal_of_a_run_carries_the_same_line_as_the_estimate() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn estimating_sends_and_stores_nothing() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     llm_probe_estimate_impl(&state, standard(a.items(&["a1"])))
         .await
@@ -97,7 +97,7 @@ async fn estimating_sends_and_stores_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_estimate_of_a_retry_counts_only_what_would_rerun() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", failing("a2", 403)).await;
     add_model(&state, "a", "a2", true);
     let (first, _) = run_ok(&state, standard(a.items(&["a1", "a2"]))).await;
@@ -110,7 +110,7 @@ async fn the_estimate_of_a_retry_counts_only_what_would_rerun() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn estimate_errors_match_the_run_errors() {
-    let state = open_state();
+    let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     assert!(matches!(
         llm_probe_estimate_impl(&state, standard(Vec::new())).await,

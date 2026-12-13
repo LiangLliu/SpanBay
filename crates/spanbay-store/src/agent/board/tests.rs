@@ -414,14 +414,13 @@ fn the_first_line_is_the_first_non_empty_line_of_the_text() {
 }
 
 #[test]
-#[allow(clippy::unwrap_used)]
 fn batched_board_and_message_queries_match_single_row_queries() {
     use spanbay_model::agent::{
         AgentMessage, AgentMessageMeta, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary,
     };
     use spanbay_model::hub::HubUsage;
 
-    let store = Db::open_in_memory().unwrap().conn().unwrap();
+    let store = crate::test_support::memory_db();
     store
         .execute_batch(
             "INSERT INTO agent_sessions (id, title, workspace_dir, permission_mode, updated_at_ms, created_at_ms)

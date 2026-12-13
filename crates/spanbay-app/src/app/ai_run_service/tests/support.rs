@@ -1,8 +1,6 @@
 //! Fixtures: an on-disk app state in a temp folder, providers and requests, fake upstreams and an
 //! event recorder. Nothing touches the network or the user's data folder.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,20 +36,22 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 pub(super) struct Fx {
     pub(super) state: AppState,
     pub(super) root: PathBuf,
+    /// Declared after `state`, so the database closes before the folder goes.
+    _dir: tempfile::TempDir,
 }
 
 impl Fx {
     pub(super) fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "pd-ai-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
         let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
         workspace_create_impl(&state, WS.into(), "AI".into()).unwrap();
-        Self { state, root }
+        Self {
+            state,
+            root,
+            _dir: dir,
+        }
     }
 
     /// A provider at `port` speaking `endpoints` (`protocol`, path prefix, auth override), with
@@ -253,12 +253,6 @@ impl Fx {
             &json!({"gateway": {"capture_mode": mode}}),
         )
         .unwrap();
-    }
-}
-
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

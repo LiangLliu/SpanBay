@@ -7,8 +7,6 @@
 //! token, cross-protocol call and refusal without a token is
 //! `gateway_translates_every_client_protocol_and_guards_access`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 

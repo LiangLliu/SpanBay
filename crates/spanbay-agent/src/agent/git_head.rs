@@ -103,7 +103,6 @@ pub fn read_branch(root: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::agent::test_dir::TempDir;

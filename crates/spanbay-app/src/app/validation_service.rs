@@ -271,3 +271,6 @@ pub fn validate_flow(flow: &Flow) -> Vec<ValidationIssue> {
     }
     issues
 }
+
+#[cfg(test)]
+mod tests;

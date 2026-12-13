@@ -153,15 +153,11 @@ pub struct AiVectorDto {
 /// Token counts of the run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiUsageDto {
-    /// Input tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
     /// Cached input tokens.
     pub cached_tokens: Option<u64>,
-    /// Cache-write tokens.
     pub cache_write_tokens: Option<u64>,
-    /// Reasoning tokens.
     pub reasoning_tokens: Option<u64>,
     /// `input + output`.
     pub total_tokens: Option<u64>,
@@ -186,7 +182,6 @@ pub enum CostNoteCode {
 /// The result of one run, as the response tabs show it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiResultDto {
-    /// Id of the run.
     pub run_id: String,
     /// How it ended.
     pub status: AiRunStatus,
@@ -287,7 +282,6 @@ pub struct AiResultDto {
 pub enum AiRunEvent {
     /// The call is about to be sent.
     Started {
-        /// Id of the run.
         run_id: String,
         /// The model the call names.
         model: String,
@@ -298,10 +292,7 @@ pub enum AiRunEvent {
         items: Vec<CapturedFrame>,
     },
     /// The run ended; the last event.
-    Done {
-        /// The result.
-        result: Box<AiResultDto>,
-    },
+    Done { result: Box<AiResultDto> },
 }
 
 /// What [`super::run_ai_request`] returns besides the events it sent.

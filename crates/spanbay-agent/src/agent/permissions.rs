@@ -90,7 +90,6 @@ pub enum DecisionLayer {
     StoredRule,
     /// A per-tool Allow.
     ToolAllow,
-    /// The mode's default.
     ModeDefault,
 }
 

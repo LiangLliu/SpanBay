@@ -20,8 +20,8 @@ use spanbay_model::settings::policy::SettingsSecret;
 
 #[test]
 fn updates_persist_across_reopen_and_reject_bad_values_without_changes() {
-    let dir = std::env::temp_dir().join(format!("pd-settings-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
     let path = dir.join("spanbay.sqlite3");
     {
         let state = AppState::open(&path).expect("opens");
@@ -35,7 +35,6 @@ fn updates_persist_across_reopen_and_reject_bad_values_without_changes() {
     let reopened = AppState::open(&path).expect("reopens");
     assert_eq!(reopened.settings().mock.first_port, 4100);
     drop(reopened);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -160,8 +159,8 @@ fn a_reset_ai_section_keeps_the_stored_keys_and_their_hints() {
 
 #[test]
 fn the_ai_section_persists_with_its_hints_across_a_reopen() {
-    let dir = std::env::temp_dir().join(format!("pd-settings-ai-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
     let path = dir.join("spanbay.sqlite3");
     {
         let state = AppState::open(&path).expect("opens");
@@ -183,13 +182,12 @@ fn the_ai_section_persists_with_its_hints_across_a_reopen() {
         Some("brave-abcdefghijkl".to_owned())
     );
     drop(reopened);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn reset_with_keys_and_reset_all_persist_and_notify() {
-    let dir = std::env::temp_dir().join(format!("pd-settings-reset-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
     let path = dir.join("spanbay.sqlite3");
     let heard: Arc<Mutex<Vec<SettingsSection>>> = Arc::default();
     {
@@ -250,7 +248,6 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
     assert_eq!(reopened.settings().editor.tab_size, 2);
     assert_eq!(reopened.settings().appearance, Default::default());
     drop(reopened);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -308,9 +305,8 @@ fn reset_all_keeps_retention_limits_and_the_sync_binding() {
 #[test]
 fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
     const PASSWORD: &str = "Pr0xy-Passw0rd-42";
-    let dir = std::env::temp_dir().join(format!("pd-settings-proxy-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
     let state = AppState::open(dir.join("spanbay.sqlite3")).expect("opens");
     let needles = || state.secrets().active_redaction_needles();
     // Prime the versioned needle cache, so a stale snapshot would show below.
@@ -349,5 +345,4 @@ fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
     assert!(needles().iter().any(|needle| needle == PASSWORD));
     assert_eq!(state.settings().network.proxy_url, typed);
     drop(state);
-    let _ = std::fs::remove_dir_all(&dir);
 }

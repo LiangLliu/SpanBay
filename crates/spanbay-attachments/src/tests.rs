@@ -2,35 +2,10 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tempfile::TempDir;
 
 use super::*;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "spanbay-attachments-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&path).expect("temp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
@@ -182,7 +157,7 @@ fn store(dir: &TempDir, max_bytes: u64) -> AttachmentStore {
 
 #[test]
 fn ingest_dedupes_identical_content() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     let bytes = png(8, 6);
     let first = store.ingest("a.png", "image/png", &bytes).expect("ingest");
@@ -200,7 +175,7 @@ fn ingest_dedupes_identical_content() {
 #[test]
 fn blobs_and_shards_are_owner_only() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     let sha = store
         .ingest("a.png", "image/png", &png(8, 6))
@@ -223,7 +198,7 @@ fn blobs_and_shards_are_owner_only() {
 
 #[test]
 fn malformed_hashes_are_refused_and_never_exist() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     for bad in [
         "../../secret",
@@ -244,7 +219,7 @@ fn malformed_hashes_are_refused_and_never_exist() {
 
 #[test]
 fn gc_keeps_rows_and_extra_and_deletes_the_rest() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     let kept = store
         .ingest("a.png", "image/png", &png(8, 6))
@@ -262,7 +237,7 @@ fn gc_keeps_rows_and_extra_and_deletes_the_rest() {
 #[cfg(unix)]
 #[test]
 fn gc_never_follows_a_symlinked_shard() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     store.put_blob(b"own").expect("put_blob");
     let outside = dir.path().join("outside");
@@ -276,7 +251,7 @@ fn gc_never_follows_a_symlinked_shard() {
 
 #[test]
 fn remove_reports_whether_a_blob_existed_then_read_is_not_found() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     let sha = store
         .ingest("a.png", "image/png", &png(8, 6))
@@ -290,7 +265,7 @@ fn remove_reports_whether_a_blob_existed_then_read_is_not_found() {
 // Blob names are persisted references, so the content address must never change.
 #[test]
 fn blob_file_name_is_the_fixed_sha256_content_address() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     let sha = "7aee2a548885d6951275e9653a1d8db508417caaac0e953e45623f2d2e98655a";
     assert_eq!(store.put_blob(b"SpanBay attachment").expect("put"), sha);
@@ -299,7 +274,7 @@ fn blob_file_name_is_the_fixed_sha256_content_address() {
 
 #[test]
 fn size_and_pixel_limits_are_enforced_per_kind() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = AttachmentStore::new(dir.path().join("attachments"), limits(MIB, 3 * MIB));
     let mut big_png = png(8, 8);
     big_png.resize(MIB as usize + 1, 0);
@@ -350,7 +325,7 @@ fn count_lines_counts_newlines_plus_an_open_last_line() {
         assert_eq!(count_lines(bytes), lines, "{bytes:?}");
     }
     // `lines` is persisted on the attachment row: text only.
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     assert_eq!(
         store.ingest("a.txt", "", b"a\nb").expect("text").lines,
@@ -364,7 +339,7 @@ fn count_lines_counts_newlines_plus_an_open_last_line() {
 
 #[test]
 fn gc_leaves_foreign_files_and_drops_emptied_shards() {
-    let dir = TempDir::new();
+    let dir = tempfile::tempdir().unwrap();
     let store = store(&dir, MIB);
     assert_eq!(
         store.gc(&HashSet::new(), &HashSet::new()).expect("no root"),

@@ -37,7 +37,7 @@ cargo xtask docs                                                        # 文档
 cargo test -p spanbay-desktop --locked                                 # 无头桌面宿主与 Reducer 测试
 cargo test -p spanbay-gpui --features test-support --locked -- --nocapture
 cargo test -p spanbay-app --locked <名称片段>                           # 某个 crate 内按名称过滤
-cargo test -p spanbay-core --test use_case_contract --locked           # 跨 crate 集成测试目标
+cargo test -p spanbay-core --test rule_conformance --locked           # 跨 crate 集成测试目标
 ```
 
 改动后的最小检查集（完整矩阵见 `docs/development.md` §2.4）：
@@ -95,7 +95,7 @@ model → response, base     response → (leaf)
 
 ### 由 `xtask` 强制的仓库规则
 
-- `cargo xtask check-arch`：验证 4 层 crate 的直接依赖隔离，识别 `package = …` 改名。
+- `cargo xtask check-arch`：验证 4 层 crate 的直接依赖隔离，识别 `package = …` 改名；除 `spanbay-store` 外任何 crate 不得直接依赖 `rusqlite`，产品代码（测试文件与 `#[cfg(test)]` 模块除外）不得写 DDL。
 - `cargo xtask check-arch` 另拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、任何 `tokio` 路径、`.db()` 或 `.db_blocking()`；视图文件非测试代码 ≤ 600 行。
 - `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，拒绝虚假的加密或系统钥匙串说法，并拦截视图里硬编码的中文与英文文案。
 - `cargo xtask check-tokens`：`tokens/tokens.json` 中 4 套色系（8 变体）在 OKLCH 色域内、所有配对 WCAG 对比度 ≥ 4.5，且与原型 `tokens.css` 一致。
