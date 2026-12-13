@@ -13,12 +13,12 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use spanbay_agent_policy::path_guard::PathGuard;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::tools::FileChangeKind;
 
-use super::paths::PathGuard;
 use super::{DeleteArgs, EditArgs, Env, MoveArgs, WriteArgs, manage, ops, parse};
 use crate::agent::tools::{ReadHashes, ToolOutput, fs_safe};
 
@@ -124,7 +124,7 @@ pub fn undo_file_change(
     expected_after_sha256: Option<&str>,
     force: bool,
 ) -> Result<UndoOutcome, AppError> {
-    let workspace = super::paths::canonical_workspace(workspace)?;
+    let workspace = spanbay_agent_policy::path_guard::canonical_workspace(workspace)?;
     // Plain message: this runs from the undo command, whose error the user reads as text.
     let target = PathGuard::for_process(data_root).resolve_plain(&workspace, path, true)?;
     let inside = target
@@ -194,7 +194,7 @@ pub fn revert_file_hunk(
     expected_after_sha256: Option<&str>,
     hunk_index: usize,
 ) -> Result<RevertHunkOutcome, AppError> {
-    let workspace = super::paths::canonical_workspace(workspace)?;
+    let workspace = spanbay_agent_policy::path_guard::canonical_workspace(workspace)?;
     let target = PathGuard::for_process(data_root).resolve_plain(&workspace, path, true)?;
     let inside = target
         .strip_prefix(&workspace)

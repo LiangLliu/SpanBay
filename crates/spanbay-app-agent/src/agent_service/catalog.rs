@@ -11,13 +11,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::permissions::{
+use spanbay_agent_policy::permissions::{
     NO_TOOL_ALLOW, SafetyContext, blocked_by_safety_rules, glob_match,
 };
-use spanbay_agent::agent::tools::shell::SHELL;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::permissions::PermissionRule;
+use spanbay_model::agent::tools::SHELL;
 use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::agent::{AgentSkill, AgentToolInfo};
 use spanbay_store::agent;

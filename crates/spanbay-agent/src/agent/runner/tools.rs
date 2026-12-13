@@ -94,7 +94,7 @@ const FOLDER_DATA_TOOLS: [&str; 6] = [
     "grep",
     "glob",
     "list_dir",
-    super::super::tools::shell::SHELL,
+    spanbay_model::agent::tools::SHELL,
     "shell_output",
 ];
 
@@ -109,7 +109,7 @@ fn sanitized_texts(parts: Vec<HubPart>) -> Vec<HubPart> {
                 origin,
                 citations,
             } => HubPart::Text {
-                text: crate::agent::untrusted::sanitize_untrusted(&text).into_owned(),
+                text: spanbay_agent_policy::untrusted::sanitize_untrusted(&text).into_owned(),
                 signature,
                 origin,
                 citations,

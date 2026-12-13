@@ -15,7 +15,7 @@ use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
 use spanbay_llm::llm::client::{AttemptSummary, ChatError, ChatErrorKind, ChatTarget};
 use spanbay_llm::llm::hub::{HubEvent, HubFinish, HubPart, HubRole};
 use spanbay_llm::llm::usage::{Price, PriceResolution, PriceSource};
-use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::tools::{ToolClass, ToolSpec};
 use spanbay_model::agent::{
     AgentEvent, AgentRole, AgentRunResult, AgentStopReason, ApprovalDecision, ApprovalScope,
     ReasoningEffort, ToolCallStatus,
@@ -31,7 +31,7 @@ use super::{
 };
 use crate::agent::approvals::{ApprovalAnswer, ApprovalOutcome};
 use crate::agent::registry::CostDecision;
-use crate::agent::tools::{ToolOutput, ToolSpec};
+use crate::agent::tools::ToolOutput;
 
 fn input() -> RunInput {
     RunInput {

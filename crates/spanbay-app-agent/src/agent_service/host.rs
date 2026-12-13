@@ -16,25 +16,24 @@ use spanbay_agent::agent::approvals::ApprovalOutcome;
 use spanbay_agent::agent::attachments::DocumentSupport;
 use spanbay_agent::agent::attention::PendingApprovalSummary;
 use spanbay_agent::agent::context::result_cap_bytes;
-use spanbay_agent::agent::fetch::SeenHosts;
 use spanbay_agent::agent::gate::{
     GateAnswer, GateKind, GateOutcome, GatePayload, GateRequest, PlanDecision,
-};
-use spanbay_agent::agent::permissions::{
-    Outcome, PermissionEnv, PermissionQuery, approval_card, evaluate_permission,
-    shell_remote_reason,
 };
 use spanbay_agent::agent::registry::{ActiveRun, CostDecision, SlotGuard};
 use spanbay_agent::agent::runner::{
     AskInfo, AssistantDraft, CallAudit, CallCost, CostPause, HistoryEntry, ModelInfo, RunClock,
     RunHost, RunTotals, StepConfig, SystemClock, ToolCall, ToolPlan, Verdict, add_usage, hub_role,
 };
-use spanbay_agent::agent::secret_guard::StreamRedactor;
 use spanbay_agent::agent::tool_output_files::{SpillCaps, write_spill};
-use spanbay_agent::agent::tools::shell::SHELL;
 use spanbay_agent::agent::tools::submit_plan::PlanOutcomeKind;
-use spanbay_agent::agent::tools::{CallInspection, ToolContext, ToolEvent, ToolOutput};
+use spanbay_agent::agent::tools::{ToolContext, ToolEvent, ToolOutput};
 use spanbay_agent::agent::tools::{ask_user, board, submit_plan};
+use spanbay_agent_policy::permissions::{
+    Outcome, PermissionEnv, PermissionQuery, approval_card, evaluate_permission,
+    shell_remote_reason,
+};
+use spanbay_agent_policy::secret_guard::StreamRedactor;
+use spanbay_agent_policy::seen_hosts::SeenHosts;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
@@ -46,7 +45,8 @@ use spanbay_model::agent::board::BoardMode;
 use spanbay_model::agent::board::{BoardGate, BoardOrigin, check_board_change};
 use spanbay_model::agent::failure::AgentFailure;
 use spanbay_model::agent::permissions::PermissionAction;
-use spanbay_model::agent::tools::{OutputStream, ToolApprovalPreview, ToolSource};
+use spanbay_model::agent::tools::SHELL;
+use spanbay_model::agent::tools::{CallInspection, OutputStream, ToolApprovalPreview, ToolSource};
 use spanbay_model::agent::{
     AgentEvent, AgentMessage, AgentMessageMeta, AgentRole, AgentRunStatus, AgentRunSummary,
     AgentSession, AgentToolCallRecord, ApprovalDecision, ApprovalScope, CostShare, GateOutcomeDto,
@@ -88,7 +88,7 @@ fn live_output_share(before: usize, text: String) -> Option<String> {
 
 /// Whether a call of the tool `spec` can change the chat's folder without the file journal:
 /// processes (`shell` and its kin) and MCP tools.
-fn changes_files_unjournaled(spec: &spanbay_agent::agent::tools::ToolSpec) -> bool {
+fn changes_files_unjournaled(spec: &spanbay_model::agent::tools::ToolSpec) -> bool {
     spec.class == spanbay_model::agent::tools::ToolClass::Exec
         || matches!(spec.source, ToolSource::Mcp { .. })
 }
@@ -364,7 +364,7 @@ fn load_expanded_needles(state: &AppState, cache: &ExpandedNeedlesCache) -> Opti
                 return Some(Arc::clone(expanded));
             }
             let expanded: Arc<[String]> =
-                spanbay_agent::agent::secret_guard::expand_needles(raw.clone()).into();
+                spanbay_agent_policy::secret_guard::expand_needles(raw.clone()).into();
             *guard = Some((raw, Arc::clone(&expanded)));
             Some(expanded)
         }
@@ -762,7 +762,7 @@ impl ServiceHost {
             );
             return;
         };
-        if let Some(refusal) = spanbay_agent::agent::secret_guard::refusal_if_secret(&url, needles)
+        if let Some(refusal) = spanbay_agent_policy::secret_guard::refusal_if_secret(&url, needles)
         {
             inspection.hard_block = Some(refusal.to_owned());
             return;
@@ -786,7 +786,7 @@ impl ServiceHost {
     async fn guard_fetch(&self, inspection: &mut CallInspection) {
         let loaded = blocking(&self.state, |state| {
             state.secrets().try_redaction_needles_at_least(
-                spanbay_agent::agent::secret_guard::MIN_SECRET_CHARS,
+                spanbay_agent_policy::secret_guard::MIN_SECRET_CHARS,
             )
         })
         .await;
@@ -850,7 +850,7 @@ impl ServiceHost {
             && let Some(command) = arguments.get("command").and_then(Value::as_str)
         {
             // A networked command that ran was seen already or approved, like a fetch.
-            for host in spanbay_agent::agent::permissions::remote_hosts(command).unwrap_or_default()
+            for host in spanbay_agent_policy::permissions::remote_hosts(command).unwrap_or_default()
             {
                 seen.note_host(&host);
             }
@@ -1746,7 +1746,7 @@ impl RunHost for ServiceHost {
             // (`Backend::Shared`) never contend with themselves.
             let fetch_needles = is_fetch.then(|| {
                 state.secrets().try_redaction_needles_at_least(
-                    spanbay_agent::agent::secret_guard::MIN_SECRET_CHARS,
+                    spanbay_agent_policy::secret_guard::MIN_SECRET_CHARS,
                 )
             });
             let store = state.db().conn()?;
@@ -2609,7 +2609,7 @@ mod live_output_tests {
                 host.guard_fetch(&mut inspection).await;
             }
             assert!(inspection.always_ask.is_some());
-            let spec = spanbay_agent::agent::tools::ToolSpec {
+            let spec = spanbay_model::agent::tools::ToolSpec {
                 name: if shell { SHELL } else { "fetch_url" }.into(),
                 class: spanbay_model::agent::tools::ToolClass::Network,
                 description: String::new(),
@@ -2824,7 +2824,7 @@ mod live_output_tests {
         host.guard_fetch(&mut short_fetch).await;
         assert_eq!(
             short_fetch.hard_block.as_deref(),
-            Some(spanbay_agent::agent::secret_guard::SECRET_REFUSAL)
+            Some(spanbay_agent_policy::secret_guard::SECRET_REFUSAL)
         );
         let tmp = tempfile::tempdir().unwrap();
         let tmp_ws = tmp.path().to_path_buf();
@@ -2848,7 +2848,7 @@ mod live_output_tests {
         .unwrap();
         assert_eq!(
             short_shell.hard_block.as_deref(),
-            Some(spanbay_agent::agent::secret_guard::SECRET_REFUSAL)
+            Some(spanbay_agent_policy::secret_guard::SECRET_REFUSAL)
         );
 
         // 2. Break the secret store mid-run: text AND non-text (Document/Image + filename) are

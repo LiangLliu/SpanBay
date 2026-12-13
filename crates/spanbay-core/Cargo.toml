@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 spanbay-agent = { path = "../spanbay-agent" }
+spanbay-agent-policy = { path = "../spanbay-agent-policy" }
 spanbay-app = { path = "../spanbay-app" }
 spanbay-app-agent = { path = "../spanbay-app-agent" }
 spanbay-app-state = { path = "../spanbay-app-state" }

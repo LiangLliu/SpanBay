@@ -15,6 +15,9 @@
 //!   6. Only `spanbay-store` depends on `rusqlite`.
 //!   7. No other crate's product code (outside test files and inline `#[cfg(test)]` modules)
 //!      carries SQL DDL: schema changes belong to `spanbay-store`.
+//!   8. `spanbay-agent-policy` (the agent's permission, path, secret and envelope decisions) has
+//!      no direct dependency that reaches the network, the database, a model or an async runtime:
+//!      no `reqwest*`, `rusqlite`, `spanbay-store`, `spanbay-llm*` or `tokio*`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,6 +46,20 @@ const FORBIDDEN_USE_CASE_DEPS: &[(&str, &[&str])] = &[
     ),
     ("spanbay-app-llm", &["spanbay-app"]),
 ];
+
+/// Pure policy crates and the dependency prefixes they must not name directly: a decision there
+/// sees only its arguments, never the network, the database, a model or an async runtime.
+/// (`spanbay-base` still pulls `tokio` in transitively; only direct dependencies are refused.)
+const PURE_CRATE_FORBIDDEN_DEPS: &[(&str, &[&str])] = &[(
+    "spanbay-agent-policy",
+    &[
+        "reqwest",
+        "rusqlite",
+        "spanbay-store",
+        "spanbay-llm",
+        "tokio",
+    ],
+)];
 
 /// Root `[workspace.dependencies]` keys renamed with `package = "…"`, key -> real package.
 type Renames = BTreeMap<String, String>;
@@ -583,6 +600,12 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
                         .find(|(crate_name, _)| *crate_name == name)
                     {
                         check_exact_deps(&crates_dir, name, forbidden, &renames, &mut problems);
+                    }
+                    if let Some((_, forbidden)) = PURE_CRATE_FORBIDDEN_DEPS
+                        .iter()
+                        .find(|(crate_name, _)| *crate_name == name)
+                    {
+                        check_crate_deps(&crates_dir, name, forbidden, &renames, &mut problems);
                     }
                 }
             }

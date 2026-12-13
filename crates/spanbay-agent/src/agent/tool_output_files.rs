@@ -14,10 +14,22 @@ use std::time::SystemTime;
 use crate::agent::limits::{
     TOOL_OUTPUT_CHAT_BYTES, TOOL_OUTPUT_FILE_BYTES, TOOL_OUTPUT_TOTAL_BYTES,
 };
-use crate::agent::tools::shell::valid_call_id;
 
 /// The name of the tool that reads a spill file back.
 pub const READ_OUTPUT: &str = "read_output";
+
+/// Whether `call_id` is safe as a file name: 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, and
+/// not `.` or `..`.
+#[must_use]
+pub fn valid_call_id(call_id: &str) -> bool {
+    !call_id.is_empty()
+        && call_id.len() <= 128
+        && call_id != "."
+        && call_id != ".."
+        && call_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
 
 /// What a handle whose file was evicted or purged answers.
 pub const CLEARED: &str =

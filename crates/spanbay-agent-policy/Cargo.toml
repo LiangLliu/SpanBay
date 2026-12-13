@@ -1,0 +1,24 @@
+[package]
+name = "spanbay-agent-policy"
+description = "The agent's pure policy decisions: the six-layer permission evaluation, path confinement and the paths that always ask, outbound secret detection, the external-data envelope and host provenance. No network, storage, LLM or async runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+spanbay-base = { path = "../spanbay-base" }
+spanbay-model = { path = "../spanbay-model" }
+base64.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lib]
+doctest = false

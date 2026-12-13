@@ -14,6 +14,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::{Value, json};
 use url::Url;
 
+use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_base::{
     cancel::{CancelToken, until_cancelled},
     error::AppError,
@@ -23,7 +24,6 @@ use spanbay_model::settings::{AiSearchSettings, SearchBackend};
 
 use super::fetch::decode_entities;
 use super::tools::ToolOutput;
-use crate::agent::untrusted::sanitize_untrusted;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);

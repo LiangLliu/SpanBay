@@ -11,15 +11,15 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::AgentMcpServer;
 use spanbay_model::agent::mcp::McpTransportConfig;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
 use super::{CALL_TIMEOUT, CONNECT_TIMEOUT, McpTool};
-use crate::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
-use crate::agent::untrusted::sanitize_untrusted;
+use crate::agent::tools::{AgentTool, ToolContext, ToolOutput};
 
 /// Longest function name a model API accepts.
 const MAX_TOOL_NAME: usize = 64;

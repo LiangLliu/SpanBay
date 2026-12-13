@@ -33,12 +33,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use spanbay_agent::agent::attachments::INLINE_TEXT_LIMIT;
 use spanbay_agent::agent::dto::{ContextField, ContextPayload, ContextRef, ContextUse};
-use spanbay_agent::agent::tools::fs::{
+use spanbay_agent::agent::tools::fs_safe;
+use spanbay_agent_policy::path_guard::{
     PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
     relative_display,
 };
-use spanbay_agent::agent::tools::fs_safe;
-use spanbay_agent::agent::untrusted::{envelope_tags, escape_closing_tag, sanitize_untrusted};
+use spanbay_agent_policy::untrusted::{envelope_tags, escape_closing_tag, sanitize_untrusted};
 use spanbay_app_state::AppState;
 use spanbay_attachments::count_lines;
 use spanbay_base::error::AppError;

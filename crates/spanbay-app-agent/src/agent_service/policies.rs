@@ -2,13 +2,13 @@
 //! (pinned defaults plus the user's add-only extras).
 //!
 //! Single responsibility: store-backed reads and edits for Settings › AI › Tools. The decision
-//! itself is `agent::permissions`; the run reads these tables per call.
+//! itself is `spanbay_agent_policy::permissions`; the run reads these tables per call.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::permissions::{NO_TOOL_ALLOW, PINNED_RULES};
+use spanbay_agent_policy::permissions::{NO_TOOL_ALLOW, PINNED_RULES};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::AgentToolPolicy;
@@ -49,7 +49,7 @@ pub fn agent_tool_policy_set_impl(
     if policy == Some(PermissionAction::Allow)
         && NO_TOOL_ALLOW
             .iter()
-            .any(|tool| spanbay_agent::agent::permissions::glob_match(tool_key, tool))
+            .any(|tool| spanbay_agent_policy::permissions::glob_match(tool_key, tool))
     {
         return Err(AppError::validation(format!(
             "`{tool_key}` can only be allowed once or with a narrow rule, never as a whole tool"

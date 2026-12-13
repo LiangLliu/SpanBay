@@ -11,7 +11,6 @@ pub use nix::sys::signal::Signal;
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use tokio::process::Command;
-pub const SHELL: &str = "shell";
 pub const SHELL_OUTPUT: &str = "shell_output";
 pub const SHELL_KILL: &str = "shell_kill";
 pub const TERM_GRACE: Duration = Duration::from_millis(500);
@@ -74,19 +73,6 @@ pub fn incomplete_tail_len(bytes: &[u8]) -> usize {
         return if needed > back { back } else { 0 };
     }
     0
-}
-
-/// Whether `call_id` is safe as a file name: 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, and
-/// not `.` or `..`.
-#[must_use]
-pub fn valid_call_id(call_id: &str) -> bool {
-    !call_id.is_empty()
-        && call_id.len() <= 128
-        && call_id != "."
-        && call_id != ".."
-        && call_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
 }
 
 /// One page of a spilled tool output.

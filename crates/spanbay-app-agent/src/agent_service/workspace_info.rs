@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_agent::agent::git_head::read_head;
 use spanbay_agent::agent::instructions::select;
 use spanbay_agent::agent::skills::discover_skills;
-use spanbay_agent::agent::tools::fs::{
+use spanbay_agent_policy::path_guard::{
     PathGuard, approval_reason, canonical_workspace, check_workspace,
 };
 use spanbay_app_state::AppState;

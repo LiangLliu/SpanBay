@@ -8367,6 +8367,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spanbay-agent-policy",
  "spanbay-attachments",
  "spanbay-base",
  "spanbay-llm",
@@ -8374,6 +8375,20 @@ dependencies = [
  "spanbay-store",
  "tempfile",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "spanbay-agent-policy"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "spanbay-base",
+ "spanbay-model",
+ "tempfile",
  "url",
 ]
 
@@ -8418,6 +8433,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spanbay-agent",
+ "spanbay-agent-policy",
  "spanbay-app",
  "spanbay-app-llm",
  "spanbay-app-state",
@@ -8528,6 +8544,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spanbay-agent",
+ "spanbay-agent-policy",
  "spanbay-app",
  "spanbay-app-agent",
  "spanbay-app-llm",

@@ -10,7 +10,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_agent::agent::tools::fs::{PathGuard, canonical_workspace, unified_diff};
+use spanbay_agent::agent::tools::fs::unified_diff;
+use spanbay_agent_policy::path_guard::{PathGuard, canonical_workspace};
 use spanbay_app_state::AppState;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;

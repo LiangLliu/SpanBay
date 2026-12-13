@@ -4,7 +4,7 @@
 
 ## 1. 系统上下文与信任边界
 
-SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 17 个 crate）。核心另运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，不共用一个异步运行时。
+SpanBay 是一个纯 Rust 原生桌面进程：GPUI GPU 渲染壳（`spanbay-gpui`）、UI 无关桌面宿主与无头状态层（`spanbay-desktop`）以及可脱离界面使用的 Rust 业务核心（`spanbay-core` 及其下 18 个 crate）。核心另运行本地监听器（Mock、LLM 网关）、出站调用和子进程，它们各有安全政策，不共用一个异步运行时。
 
 ```mermaid
 flowchart LR
@@ -38,14 +38,15 @@ flowchart TD
   GP[spanbay-gpui] --> DH[spanbay-desktop]
   DH --> C[spanbay-core]
   C --> Y[spanbay-app-sync] & G[spanbay-app-agent] & U[spanbay-app-llm] & P[spanbay-app] & X[spanbay-app-state]
-  C --> A[spanbay-agent] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
+  C --> A[spanbay-agent] & K[spanbay-agent-policy] & L[spanbay-llm] & W[spanbay-workbench] & E[spanbay-executor] & S[spanbay-store]
   C --> T[spanbay-attachments] & R[spanbay-response] & M[spanbay-model] & B[spanbay-base]
   Y --> G & U & P & X & L & S & M & B
-  G --> U & P & X & A & L & E & S & T & R & M & B
+  G --> U & P & X & A & K & L & E & S & T & R & M & B
   U --> X & L & S & M & B
   P --> X & A & L & W & E & S & T & R & M & B
   X --> A & L & W & S & T & M & B
-  A --> L & S & T & M & B
+  A --> K & L & S & T & M & B
+  K --> M & B
   L --> O[spanbay-llm-ops] & D[spanbay-llm-domain] & Q[spanbay-llm-protocol] & S & T & M & B
   O --> D & Q & R & M & B
   W --> E & M & B
@@ -68,9 +69,10 @@ flowchart TD
 | `spanbay-llm-ops` | 无 SQLite 的 LLM 运维工具：嗅探、余额、目录下载、抓包脱敏、SSRF 守卫传输；独立于 llm 以解耦网关并行编译 |
 | `spanbay-store` | 唯一依赖 SQLite 的仓储层：schema、连接池、保险库与附件元数据 SQL |
 | `spanbay-executor` | HTTP 渲染、认证、重试与重定向、脚本与断言、OAuth |
-| `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock（注入历史写方）与 Flow 引擎；不碰 SQLite |
-| `spanbay-llm` | 路由与故障转移、探针执行（`probe` 并发调度）、本地网关，并转出 llm 底层模块 |
-| `spanbay-agent` | 运行循环、权限、MCP、技能、文件/shell 工具、崩溃恢复、保留清理与附件桥接 |
+| `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock 与 Flow 引擎；不碰 SQLite |
+| `spanbay-llm` | 路由与故障转移、探针执行、本地网关，并转出 llm 底层模块 |
+| `spanbay-agent-policy` | 纯策略：六层权限、`PathGuard`、秘密检查、外部数据信封与 `seen_hosts` |
+| `spanbay-agent` | 运行循环、MCP、技能、文件/shell 工具、崩溃恢复、保留清理与附件桥接 |
 | `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与大正文缓存 |
 | `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
 | `spanbay-app-llm` | 服务商、嗅探编排、探针用例（`probe` 持久与事件）、网关与客户端令牌、接入配置片段、目录、余额与用量用例 |
@@ -409,21 +411,21 @@ Flow 每一步发送前按该步实际请求（覆盖已生效）与上下文（
 
 工具表按次注册：禁用工具及未绑定/已删工作区时的 6 个工作区工具（`WORKSPACE_SCOPED`，经 `needs_workspace` 传给界面）不进表；工具指纹含绑定状态，下个步骤边界重注册。
 
-未绑定时环境块写 `Workspace: none`，说明只影响已保存请求与环境工具。补绑后下一条消息的提示缓存未命中一次；历史里已不在表中的工具名照常编码。
+未绑定时环境块写 `Workspace: none`，说明只影响已保存请求与环境工具。补绑后下一条消息的提示缓存未命中一次；历史里已移出表的工具名照常编码。
 
-工具失败的结果首行是 `{"error":{"code":"…"}}`，换行接英文原文。码有六个：`not_bound`、`workspace_deleted`、`tool_unavailable`、`invalid_arguments`、`timeout`、`outside_folder`。检查阶段越界是硬阻止，没有首行。
+工具失败结果首行是 `{"error":{"code":"…"}}`，再接英文原文。码有六个：`not_bound`、`workspace_deleted`、`tool_unavailable`、`invalid_arguments`、`timeout`、`outside_folder`。检查阶段越界是硬阻止，没有首行。
 
-`submit_plan` 结果以 `{"plan":{"outcome":"approved|revise|timed_out"}}` 开头，桌面层只对内置工具读首行。看板草稿落盘前经核心环检测与依赖校验。`shell` 正常退出时把 `exit_code`（含 0）写入审计行，信号、超时与取消不记。
+`submit_plan` 结果以 `{"plan":{"outcome":"approved|revise|timed_out"}}` 开头，桌面层只对内置工具读首行。看板草稿落盘前经核心环检测。`shell` 正常退出时 `exit_code`（含 0）写入审计行。
 
-工具输出与秘密防护：输出脱敏针对 ≥8 字符的秘密，实时输出流也不会把跨行或跨块的秘密切开释放；保险库不可读时，工具输出（含文档与图片）一律替换为固定提示、该次调用记为失败并通知用户，保险库恢复后自动恢复。结果超上限时脱敏全文落盘，模型凭句柄用 `read_output` 分页读，按单文件、单对话与总量修剪（先删最久未用），写盘失败退回头尾截断。
+工具输出脱敏针对 ≥8 字符的秘密，实时流不会把跨块的秘密切开放出；保险库不可读时，工具输出一律换成固定提示、该次调用记为失败并通知用户，恢复后自动解除。结果超上限时脱敏全文落盘，模型用 `read_output` 分页读，按单文件、单对话与总量修剪，写盘失败退回头尾截断。
 
 ### 11.2 审批与权限
 
-权限顺序固定：硬阻止 → 规则 Block → 强制询问 → 作用域 Allow → 单工具 Allow → 模式默认，每层写入审计与卡片。Plan 模式拒非只读；策略加载失败 fail-closed 拒绝；未闭合引号或超深嵌套命令强制询问。
+权限评估、`PathGuard`、秘密检查与外部数据信封都在纯 crate `spanbay-agent-policy`，check-arch 禁止它直接依赖网络、存储、模型与 Tokio（D-404）。权限顺序固定：硬阻止 → 规则 Block → 强制询问 → 作用域 Allow → 单工具 Allow → 模式默认，每层写入审计与卡片。Plan 模式拒非只读；策略加载失败即拒绝；畸形或超深嵌套命令强制询问。
 
-Full access 仅在运行期对话内跳过已信任调用的询问，不可设为新对话默认，启动时降回自动只读，不削弱前三层。未受信任 MCP 仍每次询问。出站检查（`fetch_url`、`web_search`、`shell` URL）拦截 ≥4 字符的秘密，`fetch_url` 规则的主机名比较会做规范化（去尾随点、转小写、IPv6 规范化），遇未见过主机先问。子运行（`task` 与看板节点）的说明不算网址出处，只有父对话的用户消息和对子运行的引导算。
+Full access 仅在运行期对话内跳过已信任调用的询问，不可设为新对话默认，启动时降回自动只读，不削弱前三层。未受信任 MCP 仍每次询问。出站检查（`fetch_url`、`web_search`、`shell` URL）拦截 ≥4 字符的秘密，`fetch_url` 的主机名先规范化再比较，遇未见过的主机先问。子运行（`task` 与看板节点）的说明不算网址出处，只有父对话的用户消息和对子运行的引导算。
 
-`shell` 在非“每次询问”下对 `curl`/`wget`/`nc`/`ssh`/`scp`/远端 `rsync` 及 `git push`/`fetch`/`pull`/`clone`/`ls-remote` 应用出处规则：含未见过主机、无显式主机或代理/跳板参数即强制询问（`shell_remote`），已跑过的主机随后算见过（命令行尽力解析）。
+`shell` 在非“每次询问”下对 `curl`/`wget`/`nc`/`ssh`/`scp`/远端 `rsync` 及 `git push`/`fetch`/`pull`/`clone`/`ls-remote` 应用出处规则：含未见过主机、无显式主机或代理/跳板参数即强制询问（`shell_remote`），跑过的主机随后算见过。
 
 用户 Block 在强制询问路径照常生效；记住规则按对话或文件夹收窄，匹配时重检复合命令与高风险目标；`shell`/`run_probe`/`send_request`/`create_request`/`delete_file`/`move_file` 禁单工具 Allow。
 

@@ -13,11 +13,9 @@ use serde_json::{Value, json};
 use spanbay_agent::agent::skills::{
     MAX_SKILL_READ_BYTES, SkillInfo, read_skill_file, read_skill_text,
 };
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
-};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 use spanbay_base::error::AppError;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
 /// The tool's function name.
 pub const READ_SKILL: &str = "read_skill";

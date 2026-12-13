@@ -10,7 +10,8 @@
 //! * every other path re-exports one module of another crate ([`model`] is the whole shared
 //!   vocabulary crate), so `spanbay-desktop` reaches every type through one dependency. [`llm`] is
 //!   the facade of the LLM crates (domain, ops, protocol and the LLM store modules). Each type has
-//!   one path: the module of its defining crate as re-exported here (D-391).
+//!   one path: the module of its defining crate as re-exported here (D-391). [`agent`] joins the
+//!   agent harness (`spanbay-agent`) and its pure policy modules (`spanbay-agent-policy`).
 //!
 //! The cross-crate integration tests (`rule_conformance`, `gateway_latency`) live in `tests/`.
 //! See `docs/architecture.md` §2–§3.
@@ -36,7 +37,13 @@ pub mod app {
     };
 }
 
-pub use spanbay_agent::agent;
+/// The agent harness and its policy decisions under one path: `spanbay_agent::agent` plus the
+/// modules of `spanbay-agent-policy` (permissions, path confinement, secret checks, the
+/// external-data envelope, host provenance).
+pub mod agent {
+    pub use spanbay_agent::agent::*;
+    pub use spanbay_agent_policy::{path_guard, permissions, secret_guard, seen_hosts, untrusted};
+}
 pub use spanbay_app_sync::sync;
 pub use spanbay_attachments as attachments;
 pub use spanbay_base::{error, id, logging, platform, proxy_url, secrets, time};

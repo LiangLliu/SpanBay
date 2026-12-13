@@ -55,7 +55,7 @@ cargo test -p spanbay-core --test rule_conformance --locked           # 跨 crat
 四层边界由 Cargo 依赖图和 CI 里的 `cargo xtask check-arch` 强制：
 
 1. Layer 0（资产与契约）：`tokens/tokens.json`（4 套 OKLCH 色系）、`locales/<area>/{en,zh-CN}.json`（14 域双语词表）、`assets/icons/`、`assets/licenses/`。
-2. Layer 1（业务核心）：`crates/` 下 18 个 crate，对外经 `crates/spanbay-core` 门面，`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。按约定（D-391），跨 crate 的 `pub use` 只出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，不受 xtask 检查。SpanBay 不读写任何第三方客户端的配置文件，接入只给可复制的配置片段（D-392）。
+2. Layer 1（业务核心）：`crates/` 下 19 个 crate，对外经 `crates/spanbay-core` 门面，`#![forbid(unsafe_code)]`，不依赖 UI、窗口或 GPUI。按约定（D-391），跨 crate 的 `pub use` 只出现在 `spanbay-core`、`spanbay-llm` 门面与 `spanbay-desktop` 的 `core`，不受 xtask 检查。SpanBay 不读写任何第三方客户端的配置文件，接入只给可复制的配置片段（D-392）。
 3. Layer 2（UI 无关桌面宿主）：`crates/spanbay-desktop`（`#![forbid(unsafe_code)]`），负责 Tokio 运行时、启停与单实例锁、流合帧、OS 服务、OKLCH 主题、嵌入式 i18n、原子 JSON 持久化和无头 ViewModel/Reducer。它不得直接依赖 `gpui*`、`tauri*`、`objc2*`，`rfd`/`arboard` 间接引入的 `objc2` 不算。
 4. Layer 3（GPUI 渲染壳）：`crates/spanbay-gpui`（`#![forbid(unsafe_code)]`，产出二进制 `spanbay`）。只有 `src/ui/`（以及 `src/app/` 启动代码）能引入 `gpui_kit::component::*`；`src/views/**` 只经 `crate::ui::*` 和 `crate::bridge::*` 读 `spanbay-desktop` 状态、派发意图，单文件非测试代码 ≤ 600 行。
 
@@ -65,12 +65,13 @@ cargo test -p spanbay-core --test rule_conformance --locked           # 跨 crat
 
 ```
 spanbay-gpui → spanbay-desktop → spanbay-core（运行时装配、跨领域聚合、门面与集成测试）
-spanbay-core → app-sync, app-agent, app-llm, app, app-state, agent, llm, workbench, executor, store, attachments, response, model, base
+spanbay-core → app-sync, app-agent, app-llm, app, app-state, agent, agent-policy, llm, workbench, executor, store, attachments, response, model, base
 app-sync → app-agent, app-llm, app, app-state, llm, store, model, base
-app-agent → app-llm, app, app-state, agent, llm, executor, store, attachments, response, model, base
+app-agent → app-llm, app, app-state, agent, agent-policy, llm, executor, store, attachments, response, model, base
 app-llm → app-state, llm, store, model, base     app → app-state, agent, llm, workbench, executor, store, attachments, response, model, base
 app-state → agent, llm, workbench, store, attachments, model, base（组合根 AppState、设置、运行计数、撤销暂存与正文缓存）
-agent → llm, store, attachments, model, base     llm → llm-ops, llm-domain, llm-protocol, store, attachments, model, base
+agent → agent-policy, llm, store, attachments, model, base     agent-policy → model, base（权限、路径、秘密与信封的纯策略）
+llm → llm-ops, llm-domain, llm-protocol, store, attachments, model, base
 llm-ops → llm-domain, llm-protocol, response, model, base     workbench → executor, model, base
 store → llm-domain, model, base     llm-domain → response, model, base
 executor → response, model, base     llm-protocol → model, base     attachments → base
@@ -96,6 +97,7 @@ model → response, base     response → (leaf)
 ### 由 `xtask` 强制的仓库规则
 
 - `cargo xtask check-arch`：验证 4 层 crate 的直接依赖隔离，识别 `package = …` 改名；除 `spanbay-store` 外任何 crate 不得直接依赖 `rusqlite`，产品代码（测试文件与 `#[cfg(test)]` 模块除外）不得写 DDL。
+- `cargo xtask check-arch` 还要求 `spanbay-agent-policy` 不直接依赖 `reqwest*`、`rusqlite`、`spanbay-store`、`spanbay-llm*` 或 `tokio*`，权限、路径、秘密与信封的判定碰不到网络、数据库、模型和异步运行时（D-404）。
 - `cargo xtask check-arch` 另拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、任何 `tokio` 路径、`.db()` 或 `.db_blocking()`；视图文件非测试代码 ≤ 600 行。
 - `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，拒绝虚假的加密或系统钥匙串说法，并拦截视图里硬编码的中文与英文文案。
 - `cargo xtask check-tokens`：`tokens/tokens.json` 中 4 套色系（8 变体）在 OKLCH 色域内、所有配对 WCAG 对比度 ≥ 4.5，且与原型 `tokens.css` 一致。

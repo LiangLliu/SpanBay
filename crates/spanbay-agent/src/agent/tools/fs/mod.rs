@@ -2,7 +2,7 @@
 //! `move_file`, `list_dir`, `glob` and `grep`.
 //!
 //! Single responsibility: expose the eight workspace file operations as [`AgentTool`]s. Every path
-//! goes through [`paths::PathGuard`] (confinement to the session workspace, protected locations,
+//! goes through [`PathGuard`] (confinement to the session workspace, protected locations,
 //! approval classification); `ops`, `manage` and `search` do the blocking file work, `diff`
 //! renders the approval preview and counts changed lines, `hashes` implements the read-before-edit
 //! guard and `change` carries what a change did and undoes it. Every change, deletes and moves
@@ -14,7 +14,6 @@ mod diff;
 mod hashes;
 mod manage;
 mod ops;
-mod paths;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -27,23 +26,20 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use spanbay_agent_policy::path_guard::{self, PathGuard, ResolvedPath};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
-use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
-
-use super::{
-    AgentTool, CallInspection, ToolContext, ToolEvent, ToolOutput, ToolRegistry, ToolSpec,
+use spanbay_model::agent::tools::{
+    CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec,
 };
+
+use super::{AgentTool, ToolContext, ToolEvent, ToolOutput, ToolRegistry};
 pub use change::{
     AppliedWrite, BeforeWrite, FileChangeRecord, RevertHunkOutcome, UndoOutcome, apply_write,
     revert_file_hunk, undo_file_change,
 };
 pub use diff::unified_diff;
 pub use hashes::ReadHashes;
-pub use paths::{
-    PathGuard, ResolvedPath, approval_reason, canonical_workspace, check_workspace,
-    relative_display, resolve_workspace_path,
-};
 
 /// Most lines one `read_file` call returns.
 const MAX_READ_LINES: usize = 2000;
@@ -198,13 +194,13 @@ impl Env {
                 "This session has no workspace folder, so file tools are unavailable. Ask the user to choose a folder for the session",
             )
         })?;
-        let workspace = paths::canonical_workspace(dir)?;
+        let workspace = path_guard::canonical_workspace(dir)?;
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from);
         // The data root is denied per path by the guard; only `shell`, which may write the whole
         // folder, refuses a folder around it.
-        paths::check_workspace(&workspace, home.as_deref(), None)?;
+        path_guard::check_workspace(&workspace, home.as_deref(), None)?;
         Ok(Self {
             workspace,
             guard: PathGuard::for_process(data_root),
@@ -233,7 +229,7 @@ impl Env {
 
     /// The workspace-relative spelling of a resolved path.
     fn relative(&self, path: &Path) -> String {
-        paths::relative_display(&self.workspace, path)
+        path_guard::relative_display(&self.workspace, path)
     }
 
     /// The classification every call on `path` shares: its subject, hard block and approval
@@ -249,8 +245,8 @@ impl Env {
         // A write under `.git/` is refused outright, in every mode and without a card.
         let hard_block = (for_write && (is_git(&path.requested) || is_git(&path.canonical)))
             .then(|| "Blocked: the file tools never write under .git/.".to_owned());
-        let always_ask = paths::approval_reason(&self.workspace, &path.requested, for_write)
-            .or_else(|| paths::approval_reason(&self.workspace, &path.canonical, for_write));
+        let always_ask = path_guard::approval_reason(&self.workspace, &path.requested, for_write)
+            .or_else(|| path_guard::approval_reason(&self.workspace, &path.canonical, for_write));
         CallInspection {
             read_only: !for_write,
             hard_block,

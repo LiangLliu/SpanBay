@@ -7,14 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use spanbay_agent_policy::untrusted::{envelope_tags, sanitize_untrusted};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{
     HubDocument, HubDocumentSource, HubImage, HubMessage, HubPart, HubRequest, HubRole,
 };
+use spanbay_model::agent::tools::ToolSpec;
 use spanbay_model::tokens::{Tally, text_tokens};
-
-use crate::agent::tools::ToolSpec;
-use crate::agent::untrusted::{envelope_tags, sanitize_untrusted};
 
 /// First line of the summary message that replaces compacted history: it is stored with the user
 /// role, so it says it is no request (the base prompt explains it too).

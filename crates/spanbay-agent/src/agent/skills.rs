@@ -14,12 +14,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use spanbay_agent_policy::untrusted::{escape_closing_tag, sanitize_untrusted};
 use spanbay_base::platform::expand_home;
 use spanbay_base::{error::AppError, yaml};
 use spanbay_model::agent::{SkillUndelivered, SkillUndeliveredReason};
 use spanbay_model::settings::Settings;
-
-use super::untrusted::{escape_closing_tag, sanitize_untrusted};
 
 const SKILL_FILE: &str = "SKILL.md";
 const MAX_SKILLS_PER_ROOT: usize = 200;

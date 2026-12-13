@@ -43,7 +43,8 @@ Rust 工作区分四层（`crates/` + `xtask/` + `tokens/` + `locales/`）。依
 | `spanbay-executor` | HTTP 发送、重定向与重试、认证、脚本沙箱与断言 |
 | `spanbay-workbench` | 导入导出与合并、代码片段渲染、Mock 与 Flow 引擎，不依赖 store |
 | `spanbay-llm` | 路由与备用、探测执行、本地网关，并转出 llm 底层模块 |
-| `spanbay-agent` | 运行循环、权限、MCP、技能、文件与 shell 工具、崩溃恢复、保留清理与附件桥接 |
+| `spanbay-agent-policy` | 纯策略：六层权限评估、`PathGuard` 与敏感路径、秘密检查、外部数据信封、`seen_hosts`；只依赖 model 与 base |
+| `spanbay-agent` | 运行循环、MCP、技能、文件与 shell 工具、崩溃恢复、保留清理与附件桥接，运行限制常量也在这里 |
 | `spanbay-app-state` | 组合根 `AppState`、设置用例、运行计数、撤销暂存与 `BodyStore` |
 | `spanbay-app` | 请求、工作区、Flow、Mock、历史/校验与系统用例 |
 | `spanbay-app-llm` | 服务商、嗅探编排、探测用例、网关与客户端令牌、接入配置片段、目录、余额与用量用例 |
@@ -82,6 +83,7 @@ SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接
 | LLM 记录类型与规则 | `cargo test -p spanbay-llm-domain -p spanbay-store --locked` |
 | 预设的余额适配器表 | `cargo test -p spanbay-llm-domain -p spanbay-llm-ops --locked` |
 | 响应正文视图与 JSONPath | `cargo test -p spanbay-response -p spanbay-executor --locked` |
+| 智能体权限、路径守卫、秘密检查与信封 | `cargo test -p spanbay-agent-policy --locked`、`cargo xtask check-arch` |
 | 桌面宿主与 Reducer | `cargo test -p spanbay-desktop --locked`、`cargo xtask check-arch` |
 | GPUI 视图与主题组件 | `cargo test -p spanbay-gpui --features test-support --locked`、`check-arch` |
 | 离线交互原型 JS | `node --check docs/design/prototype/js/*.js`、`cargo xtask docs` |

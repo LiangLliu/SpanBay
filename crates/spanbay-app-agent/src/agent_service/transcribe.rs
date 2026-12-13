@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use spanbay_agent::agent::attachments::DocumentSupport;
 use spanbay_agent::agent::runner::ModelInfo;
-use spanbay_agent::agent::untrusted::{envelope_tags, sanitize_untrusted};
+use spanbay_agent_policy::untrusted::{envelope_tags, sanitize_untrusted};
 use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::logging::{LogLevel, log_line};

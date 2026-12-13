@@ -355,7 +355,7 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, PathBuf, b
 }
 
 /// Component-wise prefix check: ASCII case-insensitive on macOS and Windows.
-pub(super) fn path_starts_with(path: &Path, prefix: &Path) -> bool {
+pub fn path_starts_with(path: &Path, prefix: &Path) -> bool {
     #[cfg(any(target_os = "macos", windows))]
     {
         let mut p = path.components();
@@ -593,3 +593,6 @@ fn denied_locations(data_root: Option<&Path>, home: Option<&Path>) -> Vec<PathBu
     }
     hidden
 }
+
+#[cfg(test)]
+mod tests;

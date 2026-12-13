@@ -18,7 +18,6 @@ pub mod instructions;
 pub mod limits;
 pub mod login_path;
 pub mod mcp;
-pub mod permissions;
 pub mod process_ledger;
 pub mod prompt;
 pub mod recovery;
@@ -27,14 +26,12 @@ pub mod retention;
 pub mod runner;
 pub mod runtime;
 pub mod search;
-pub mod secret_guard;
 pub mod skill_snapshots;
 pub mod skills;
 #[cfg(test)]
 pub(crate) mod test_dir;
 pub mod tool_output_files;
 pub mod tools;
-pub mod untrusted;
 
 /// A random entity id (`<prefix>_<16 hex chars>`), the shape agent message rows use.
 #[must_use]

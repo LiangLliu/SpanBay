@@ -19,12 +19,14 @@ use spanbay_agent::agent::limits::FETCHES_PER_RUN;
 use spanbay_agent::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
 #[cfg(test)]
 use spanbay_agent::agent::tools::ToolRegistry;
-use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
-use spanbay_agent::agent::untrusted::sanitize_untrusted;
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
+use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
-use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
+use spanbay_model::agent::tools::{
+    CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec,
+};
 use spanbay_model::settings::{AiSearchSettings, SearchBackend};
 use spanbay_store::agent;
 
@@ -139,14 +141,14 @@ async fn search_config(
     ))
 }
 
-/// [`SECRET_REFUSAL`](spanbay_agent::agent::secret_guard::SECRET_REFUSAL) when `text` (a URL or a query the
+/// [`SECRET_REFUSAL`](spanbay_agent_policy::secret_guard::SECRET_REFUSAL) when `text` (a URL or a query the
 /// model wrote) carries a resolved secret value in any wire form, in every permission mode. The
 /// needles come from the secret store on a blocking thread, never while the workspace store is
 /// held.
 async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static str>, AppError> {
     let secrets = Arc::clone(state.secrets());
     let needles = tokio::task::spawn_blocking(move || {
-        secrets.try_redaction_needles_at_least(spanbay_agent::agent::secret_guard::MIN_SECRET_CHARS)
+        secrets.try_redaction_needles_at_least(spanbay_agent_policy::secret_guard::MIN_SECRET_CHARS)
     })
     .await
     .map_err(|_| AppError::internal("the secret lookup was interrupted"))?;
@@ -166,7 +168,7 @@ async fn secret_refusal(state: &AppState, text: &str) -> Result<Option<&'static 
             ));
         }
     };
-    Ok(spanbay_agent::agent::secret_guard::refusal_if_secret(
+    Ok(spanbay_agent_policy::secret_guard::refusal_if_secret(
         text, &needles,
     ))
 }
@@ -698,7 +700,7 @@ mod tests {
         assert!(search_out.is_error, "{}", search_out.text_content());
         assert_eq!(
             search_out.text_content(),
-            spanbay_agent::agent::secret_guard::SECRET_REFUSAL
+            spanbay_agent_policy::secret_guard::SECRET_REFUSAL
         );
         assert!(
             requests.try_recv().is_err(),
@@ -714,7 +716,7 @@ mod tests {
         assert!(fetch_out.is_error, "{}", fetch_out.text_content());
         assert_eq!(
             fetch_out.text_content(),
-            spanbay_agent::agent::secret_guard::SECRET_REFUSAL
+            spanbay_agent_policy::secret_guard::SECRET_REFUSAL
         );
     }
 

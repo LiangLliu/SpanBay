@@ -19,12 +19,12 @@ use spanbay_model::agent::board::{
     Board, BoardCaps, BoardChangePatch, BoardDraft, BoardGate, BoardGateNode, BoardOrigin,
     BoardStageDraft, BoardStageStatus, BoardTask, BoardTaskDraft, validate_board_stages,
 };
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentModelRole, NODE_FUNCTIONS, NodeFunction, QuestionOption, TaskNodeKind,
 };
 
-use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
+use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 use crate::agent::limits::{BOARD_NODES, BOARD_STAGES};
 
 /// The create tool's function name (a persisted identifier: never rename it).

@@ -14,15 +14,16 @@ use std::time::SystemTime;
 
 use regex::{Regex, RegexBuilder};
 
+use spanbay_agent_policy::path_guard::approval_reason;
+use spanbay_base::cancel::CancelToken;
+use spanbay_base::error::AppError;
+
 use super::ops::open_read;
-use super::paths::approval_reason;
 use super::{
     Env, GlobArgs, GrepArgs, MAX_GLOB_RESULTS, MAX_GREP_FILE_BYTES, MAX_GREP_LINE_CHARS,
     MAX_GREP_RESULTS,
 };
 use crate::agent::tools::ToolOutput;
-use spanbay_base::cancel::CancelToken;
-use spanbay_base::error::AppError;
 
 /// Directories no walk descends into.
 const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];

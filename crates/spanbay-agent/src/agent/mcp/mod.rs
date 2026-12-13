@@ -30,6 +30,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::SecretHint;
@@ -37,7 +38,6 @@ use spanbay_base::secrets::redact_secrets;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::mcp::{MCP_CALL_TIMEOUT_DEFAULT_S, McpTransportConfig};
 
-use crate::agent::untrusted::sanitize_untrusted;
 use http::HttpTransport;
 use signals::Signals;
 use sse::SseTransport;

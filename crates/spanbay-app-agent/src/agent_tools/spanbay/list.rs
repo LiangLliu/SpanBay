@@ -10,11 +10,11 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::time;
-use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSpec};
 use spanbay_model::{HistoryCursor, HistoryFilter, HistorySource, HttpMethod};
 use spanbay_store::workspace;
 

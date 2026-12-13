@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 
 use spanbay_base::error::AppError;
 
-use super::meta::{ToolOutputChunk, incomplete_tail_len, valid_call_id};
+use super::meta::{ToolOutputChunk, incomplete_tail_len};
 pub(super) use crate::agent::limits::TOOL_OUTPUT_FILE_BYTES;
+use crate::agent::tool_output_files::valid_call_id;
 
 /// Most bytes one [`read_tool_output`] call returns.
 pub const MAX_CHUNK_BYTES: u32 = 64 * 1024;

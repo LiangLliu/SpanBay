@@ -21,9 +21,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use spanbay_agent_policy::untrusted::{escape_closing_tag, sanitize_untrusted};
 use spanbay_model::settings::ToolApproval;
-
-use super::untrusted::{escape_closing_tag, sanitize_untrusted};
 
 /// How many characters of the chat's own instructions reach the prompt (the most a chat may
 /// store).

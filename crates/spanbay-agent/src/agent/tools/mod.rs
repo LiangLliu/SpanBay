@@ -5,13 +5,12 @@
 //! the submodules (`fs`, `shell`, `process`, `web`, `skill`, `todo`, `subagent`); MCP tools are
 //! adapted in `agent::mcp`. The runner knows nothing about any tool's inner workings: it asks
 //! [`AgentTool::inspect`] for a classification (read-only, destructive, protected, preview), lets
-//! `agent::permissions` decide, then awaits [`AgentTool::call`].
+//! `spanbay_agent_policy::permissions` decide, then awaits [`AgentTool::call`].
 
 use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use spanbay_base::cancel::CancelToken;
@@ -31,29 +30,8 @@ pub use fs::ReadHashes;
 pub use process::{BackgroundProcess, ProcessRegistry, ProcessState};
 pub use shell::ToolOutputChunk;
 use spanbay_model::agent::tools::{
-    FileChangeKind, OutputStream, ToolApprovalPreview, ToolClass, ToolResultMeta, ToolSource,
+    CallInspection, FileChangeKind, OutputStream, ToolResultMeta, ToolSpec,
 };
-/// A tool the model may call.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolSpec {
-    /// Unique function name sent to the model (MCP tools are `mcp__<server name>__<tool>`).
-    pub name: String,
-    /// What the tool does, for the model.
-    pub description: String,
-    /// JSON Schema of the arguments object.
-    pub input_schema: Value,
-    /// The tool only reads (MCP `readOnlyHint`); drives `auto_read_only` approval.
-    pub read_only: bool,
-    /// The tool may destroy data (MCP `destructiveHint`).
-    pub destructive: bool,
-    /// Where the tool comes from.
-    pub source: ToolSource,
-    /// The capability-matrix row of the tool.
-    pub class: ToolClass,
-    /// Consecutive parallel-safe calls of one assistant turn may run concurrently:
-    /// true only for reads and network reads.
-    pub parallel_safe: bool,
-}
 /// The outcome of one tool call: content parts for the model (text, images, documents),
 /// whether the tool failed, and the structured hint the UI reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,7 +45,7 @@ pub struct ToolOutput {
     /// The text comes from outside the app (a web page, search hits, an MCP server, a response
     /// body, a sub-agent's report): the runner stores it inside an `<external_data>` envelope
     /// ([`envelope_parts`]). The tool has already passed it through
-    /// [`crate::agent::untrusted::sanitize_untrusted`].
+    /// [`spanbay_agent_policy::untrusted::sanitize_untrusted`].
     pub external: bool,
     /// The most bytes of the text the model sees before the `read_output` handle, when the tool
     /// wants less than the runner's cap (`get_request` shows 8 KiB of a body); `None` keeps it.
@@ -136,7 +114,7 @@ impl ToolOutput {
 /// the first text part and the closing tag ends the last one (a result without text gets one).
 #[must_use]
 pub fn envelope_parts(source: &str, mut parts: Vec<HubPart>) -> Vec<HubPart> {
-    let (open, close) = crate::agent::untrusted::envelope_tags(source);
+    let (open, close) = spanbay_agent_policy::untrusted::envelope_tags(source);
     let texts: Vec<usize> = parts
         .iter()
         .enumerate()
@@ -157,35 +135,6 @@ pub fn envelope_parts(source: &str, mut parts: Vec<HubPart>) -> Vec<HubPart> {
     parts
 }
 
-/// A tool's classification of one concrete call, computed from its arguments before approval.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CallInspection {
-    /// This call only reads (drives `auto_read_only` approval).
-    pub read_only: bool,
-    /// This call may destroy data.
-    pub destructive: bool,
-    /// What the approval card shows.
-    pub preview: Option<ToolApprovalPreview>,
-    /// Layer 1 of the permission decision: when set, the call is refused in every mode without a
-    /// card and the text says which rule (a path outside the Folder, a write under `.git/`, a
-    /// secret value in a URL). It ends as `blocked`.
-    pub hard_block: Option<String>,
-    /// When set, the call needs an explicit approval even under `auto_all` (a protected path, a
-    /// Production environment, a probe cost); the text says why.
-    pub always_ask: Option<String>,
-    /// A stable code of `always_ask` (`protected_path`, `production`, `mcp_untrusted`, …) for the
-    /// approval card and the audit (`forced:<code>`); `None` reads as `tool`.
-    pub ask_code: Option<&'static str>,
-    /// The approval can only ever be answered "once" (no stored rule, no chat grant): an MCP tool
-    /// of a server that is not trusted.
-    pub once_only: bool,
-    /// A value rule patterns (`arg_pattern`) are matched against: the command line of a shell
-    /// call, the workspace-relative path of a file call, the URL of a fetch.
-    pub arg_subject: Option<String>,
-    /// The key of the tool's per-tool policy when it is not the function name: an MCP tool is
-    /// `mcp:<server id>:<server-side tool name>`, so renaming the server keeps its policies.
-    pub policy_key: Option<String>,
-}
 /// Receives live output fragments of a running tool (`ToolOutputDelta` events).
 pub type OutputSink<'a> = &'a (dyn Fn(OutputStream, &str) + Send + Sync);
 /// Something a tool wants the run to publish besides its result; the runner maps it onto

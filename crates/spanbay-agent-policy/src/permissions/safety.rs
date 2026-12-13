@@ -986,7 +986,7 @@ fn git_reason(args: &[String]) -> Option<&'static str> {
     }
 }
 
-/// Whether `word` names a protected path: reuses [`crate::agent::tools::fs::approval_reason`] so
+/// Whether `word` names a protected path: reuses [`crate::path_guard::approval_reason`] so
 /// shell persistent-rule re-checks guard the exact same credential files and execution-steering
 /// paths as the file tools (`.env*`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`,
 /// `.git/config`, `.git/hooks`, `.docker/config.json`, `id_*`, `*.pem`/`*.p12`/`*.pfx`,
@@ -1007,7 +1007,7 @@ pub fn is_protected_word(word: &str) -> bool {
         }
         let normalized = candidate.replace('\\', "/");
         let raw = Path::new(&normalized);
-        if crate::agent::tools::fs::approval_reason(Path::new(""), raw, true).is_some() {
+        if crate::path_guard::approval_reason(Path::new(""), raw, true).is_some() {
             return true;
         }
         let mut collapsed = PathBuf::new();
@@ -1020,7 +1020,7 @@ pub fn is_protected_word(word: &str) -> bool {
                 other => collapsed.push(other.as_os_str()),
             }
         }
-        crate::agent::tools::fs::approval_reason(Path::new(""), &collapsed, true).is_some()
+        crate::path_guard::approval_reason(Path::new(""), &collapsed, true).is_some()
     };
     if matches_path(stripped) {
         return true;

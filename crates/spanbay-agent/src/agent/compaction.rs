@@ -11,6 +11,7 @@ use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::{HubMessage, text_of};
 use spanbay_model::agent::AgentEvent;
+use spanbay_model::agent::tools::ToolSpec;
 
 use super::context::{
     CompactionCut, SUMMARY_MAX_TOKENS, compact_history_at_with_options, compaction_cut,
@@ -18,7 +19,6 @@ use super::context::{
 };
 use super::limits::UNKNOWN_WINDOW_TOKENS;
 use super::runner::{ChatBackend, HistoryEntry, RunHost, RunInput};
-use super::tools::ToolSpec;
 
 /// What a compaction did.
 #[derive(Debug, Clone, PartialEq, Eq)]

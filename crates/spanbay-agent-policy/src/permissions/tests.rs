@@ -1423,7 +1423,7 @@ fn remote_commands_name_their_hosts() {
 
 #[test]
 fn a_networked_shell_command_asks_unless_every_host_was_seen() {
-    let mut seen = crate::agent::fetch::SeenHosts::default();
+    let mut seen = crate::seen_hosts::SeenHosts::default();
     seen.note_text("please check https://example.com/status");
     assert_eq!(
         shell_remote_reason("curl https://api.example.com/x", &seen),
@@ -1441,7 +1441,7 @@ fn a_networked_shell_command_asks_unless_every_host_was_seen() {
 
 #[test]
 fn shell_lexer_and_operators_resist_ansic_quotes_comment_quotes_and_sh_flag_clusters() {
-    let mut seen = crate::agent::fetch::SeenHosts::default();
+    let mut seen = crate::seen_hosts::SeenHosts::default();
     seen.note_text("https://seen.test/docs");
 
     // P0-1: ANSI-C quoting and `#` comment containing an unclosed quote cannot hide commands.
@@ -1526,7 +1526,7 @@ fn shell_lexer_and_operators_resist_ansic_quotes_comment_quotes_and_sh_flag_clus
 
 #[test]
 fn git_global_flags_and_curl_ssh_reroute_flags_cannot_bypass_shell_remote() {
-    let mut seen = crate::agent::fetch::SeenHosts::default();
+    let mut seen = crate::seen_hosts::SeenHosts::default();
     seen.note_text("https://seen.test/api");
 
     for cmd in [

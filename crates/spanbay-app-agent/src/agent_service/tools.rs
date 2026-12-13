@@ -14,10 +14,10 @@ use spanbay_agent::agent::mcp::{
 use spanbay_agent::agent::prompt::PromptKind;
 use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_agent::agent::skills::SkillInfo;
-use spanbay_agent::agent::tools::{ToolRegistry, ToolSpec, fs, shell};
+use spanbay_agent::agent::tools::{ToolRegistry, fs, shell};
 use spanbay_app_state::AppState;
 use spanbay_llm::llm::capabilities::Capability;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentMcpServer, AgentSession, NodeFunction, SubagentRole, ToolErrorCode, coded_error_text,
 };

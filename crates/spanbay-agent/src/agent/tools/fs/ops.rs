@@ -63,7 +63,9 @@ pub(super) fn io_error(rel: &str, error: &io::Error) -> AppError {
 pub(super) fn open_read(env: &Env, path: &Path, rel: &str) -> Result<File, AppError> {
     let file = File::open(path).map_err(|error| io_error(rel, &error))?;
     fs_safe::confirm_open(&file, path, |now| {
-        if super::paths::path_starts_with(now, &env.workspace) && !env.guard.denies(now) {
+        if spanbay_agent_policy::path_guard::path_starts_with(now, &env.workspace)
+            && !env.guard.denies(now)
+        {
             Ok(())
         } else {
             Err(AppError::validation(coded_error_text(

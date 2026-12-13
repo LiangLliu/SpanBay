@@ -17,7 +17,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
 use spanbay_app_llm::{
     ProbeCellDto, ProbeEstimateDto, ProbeEvent, ProbeItem, ProbeRunInput, llm_key_list_impl,
     llm_probe_estimate_impl, llm_probe_run_impl, llm_provider_list_impl,
@@ -26,7 +26,7 @@ use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::probe::ProbeTest;
 use spanbay_llm::llm::probe::plan::CheckSelection;
-use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass};
+use spanbay_model::agent::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSpec};
 use spanbay_model::events::EventSink;
 
 use super::common::{RunLimit, all_secrets, error_output, json_output, timed_out, tool_spec};

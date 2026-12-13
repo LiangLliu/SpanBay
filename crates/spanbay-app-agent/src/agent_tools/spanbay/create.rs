@@ -12,16 +12,14 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolContext, ToolEvent, ToolOutput, ToolSpec,
-};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolEvent, ToolOutput};
 use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_base::id::uuid_v4;
 use spanbay_base::secrets::redact_secrets;
 use spanbay_base::time;
-use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass};
+use spanbay_model::agent::tools::{CallInspection, ToolApprovalPreview, ToolClass, ToolSpec};
 use spanbay_model::models::{Collection, Folder, NetworkOptions, Request};
 use spanbay_model::validation::{validate_name, validate_url};
 use spanbay_model::{FolderId, HttpMethod, KeyValue, RequestBody, RequestId};

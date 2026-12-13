@@ -20,14 +20,14 @@ use spanbay_agent::agent::runner::ModelInfo;
 use spanbay_agent::agent::skills::{
     SkillInfo, render_skill_blocks, skill_bodies, skills_prompt_section,
 };
+use spanbay_agent::agent::tools::ToolRegistry;
 use spanbay_agent::agent::tools::board::{BOARD_CREATE, BOARD_FORCED_RULE};
-use spanbay_agent::agent::tools::{ToolRegistry, ToolSpec};
 use spanbay_app_state::AppState;
 use spanbay_base::time;
 use spanbay_llm::llm::usage::local_day;
 use spanbay_model::agent::AgentSession;
 use spanbay_model::agent::board::BoardMode;
-use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::tools::{ToolClass, ToolSpec};
 use spanbay_model::settings::{RoleModels, ToolApproval};
 use spanbay_store::{agent, workspace};
 

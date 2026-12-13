@@ -11,6 +11,7 @@ members = [
     "crates/spanbay-llm-domain",
     "crates/spanbay-llm-ops",
     "crates/spanbay-llm",
+    "crates/spanbay-agent-policy",
     "crates/spanbay-agent",
     "crates/spanbay-app-state",
     "crates/spanbay-app",

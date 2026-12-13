@@ -14,12 +14,10 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
-};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{AgentEvent, AgentTodoItem, AgentTodoStatus};
 use spanbay_store::agent;
 

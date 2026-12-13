@@ -670,8 +670,8 @@ fn format_args_preview(args: &str) -> Option<String> {
 }
 
 fn format_output_preview(raw: &str, class: &str) -> Option<String> {
-    let (unwrapped, _) = spanbay_agent::agent::untrusted::strip_external_envelope(raw);
-    let (_, body) = spanbay_agent::agent::untrusted::strip_coded_error_prefix(unwrapped.as_ref());
+    let (unwrapped, _) = spanbay_agent_policy::untrusted::strip_external_envelope(raw);
+    let (_, body) = spanbay_agent_policy::untrusted::strip_coded_error_prefix(unwrapped.as_ref());
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return None;

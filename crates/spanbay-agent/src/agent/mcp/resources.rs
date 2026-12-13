@@ -11,16 +11,16 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::AgentMcpServer;
 use spanbay_model::agent::mcp::McpTransportConfig;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
 use super::CONNECT_TIMEOUT;
 use super::adapter::{mcp_policy_key, mcp_tool_name, sanitized};
-use crate::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
-use crate::agent::untrusted::sanitize_untrusted;
+use crate::agent::tools::{AgentTool, ToolContext, ToolOutput};
 
 /// Resources kept from one listing.
 const MAX_RESOURCES: usize = 200;

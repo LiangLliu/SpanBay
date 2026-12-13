@@ -13,16 +13,13 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::secret_guard::expand_needles;
-use spanbay_agent::agent::tool_output_files::{READ_OUTPUT, truncation_marker};
-use spanbay_agent::agent::tools::shell::valid_call_id;
-use spanbay_agent::agent::tools::{
-    AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec,
-};
+use spanbay_agent::agent::tool_output_files::{READ_OUTPUT, truncation_marker, valid_call_id};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
+use spanbay_agent_policy::secret_guard::expand_needles;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
 use crate::agent_service::agent_tool_output_read_impl;
 

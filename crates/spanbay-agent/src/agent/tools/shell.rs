@@ -6,7 +6,7 @@
 //! [`crate::agent::context::MAX_RESULT_BYTES`] of output (head and tail kept, the complete output
 //! spilled to disk, see [`spill`]). With `background` the process is handed to the
 //! [`ProcessRegistry`](crate::agent::tools::process::ProcessRegistry) and the call returns at
-//! once. The environment lives in [`env`], approval decisions in `agent::permissions`.
+//! once. The environment lives in [`env`], approval decisions in `spanbay_agent_policy::permissions`.
 
 #[cfg(test)]
 mod tests;
@@ -34,15 +34,16 @@ use tokio::time::{sleep, sleep_until, timeout};
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_model::agent::ledger::LedgerKind;
-use spanbay_model::agent::tools::{OutputStream, ToolApprovalPreview, ToolClass, ToolSource};
+use spanbay_model::agent::tools::{
+    CallInspection, OutputStream, SHELL, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec,
+};
 use spanbay_model::settings::Settings;
 
 use crate::agent::login_path::user_shell;
 use crate::agent::process_ledger::{LedgerHandle, LedgerKey};
 use crate::agent::tools::process::{BackgroundProcess, ProcessState, StartOutcome};
 use crate::agent::tools::{
-    AgentTool, CallInspection, OutputSink, ToolContext, ToolEvent, ToolEventSink, ToolOutput,
-    ToolRegistry, ToolSpec,
+    AgentTool, OutputSink, ToolContext, ToolEvent, ToolEventSink, ToolOutput, ToolRegistry,
 };
 use ansi::AnsiStripper;
 pub use env::{
@@ -82,7 +83,7 @@ fn secret_in_url_query(command: &str, needles: &[String]) -> bool {
             .unwrap_or(rest.len());
         rest[..end].split_once('?').is_some_and(|(_, query)| {
             let query = query.split('#').next().unwrap_or(query);
-            crate::agent::secret_guard::contains_secret(query, needles)
+            spanbay_agent_policy::secret_guard::contains_secret(query, needles)
                 || spanbay_base::secrets::redact_secrets(query, needles) != query
         })
     })
@@ -229,7 +230,7 @@ fn validate_workspace(workspace: Option<&Path>, host: &HostPaths) -> Result<Path
             canonical.display()
         )));
     }
-    crate::agent::tools::fs::check_workspace(
+    spanbay_agent_policy::path_guard::check_workspace(
         &canonical,
         host.home.as_deref(),
         host.data_root.as_deref(),
@@ -875,7 +876,9 @@ impl AgentTool for ShellTool {
                 cwd: spanbay_base::platform::normalize_display_path(&cwd),
             }),
             hard_block: match ctx.secrets.map(|store| {
-                store.try_redaction_needles_at_least(crate::agent::secret_guard::MIN_SECRET_CHARS)
+                store.try_redaction_needles_at_least(
+                    spanbay_agent_policy::secret_guard::MIN_SECRET_CHARS,
+                )
             }) {
                 Some(Ok(needles)) => {
                     secret_in_url_query(&args.command, &needles).then(|| SECRET_BLOCK.to_owned())

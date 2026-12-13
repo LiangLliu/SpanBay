@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::agent::board::{BoardDraft, BoardOrigin};
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{HumanGateBody, HumanGateDto, HumanGateKind};
 use spanbay_model::settings::ToolApproval;
 
 use super::board::{parse_draft, stages_schema};
-use super::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolRegistry, ToolSpec};
+use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 
 /// The tool's function name.
 pub const SUBMIT_PLAN: &str = "submit_plan";

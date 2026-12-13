@@ -25,7 +25,7 @@ use spanbay_agent::agent::dto::{BoardEvent, BoardEventKind};
 use spanbay_agent::agent::registry::ActiveRun;
 use spanbay_agent::agent::runtime::LiveBoard;
 use spanbay_agent::agent::tools::board::CAPS;
-use spanbay_agent::agent::untrusted::{envelope_tags, sanitize_untrusted};
+use spanbay_agent_policy::untrusted::{envelope_tags, sanitize_untrusted};
 use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;

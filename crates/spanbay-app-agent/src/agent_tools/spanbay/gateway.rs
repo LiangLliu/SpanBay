@@ -12,14 +12,14 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use spanbay_agent::agent::tools::{AgentTool, CallInspection, ToolContext, ToolOutput, ToolSpec};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
 use spanbay_app_llm::{llm_log_list_impl, llm_provider_list_impl};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::time;
 use spanbay_llm::llm::records::{LogFilter, RequestLogEntry};
 use spanbay_llm::llm::usage::{local_day, local_midnight_ms};
-use spanbay_model::agent::tools::ToolClass;
+use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSpec};
 
 use super::common::{all_secrets, error_output, json_output, tool_spec};
 use super::schema::parse_args;

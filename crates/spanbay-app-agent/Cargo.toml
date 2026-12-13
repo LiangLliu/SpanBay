@@ -17,6 +17,7 @@ spanbay-executor = { path = "../spanbay-executor" }
 spanbay-store = { path = "../spanbay-store" }
 spanbay-llm = { path = "../spanbay-llm" }
 spanbay-agent = { path = "../spanbay-agent" }
+spanbay-agent-policy = { path = "../spanbay-agent-policy" }
 spanbay-app = { path = "../spanbay-app" }
 spanbay-app-state = { path = "../spanbay-app-state" }
 spanbay-app-llm = { path = "../spanbay-app-llm" }

@@ -6,9 +6,9 @@
 //! (`<data_dir>/tool-output/<session_id>/<call_id>`); the file name, offset and size limits are
 //! `spanbay_agent::agent::tools::shell::read_tool_output`'s. Purge removes the files of one chat or all.
 
-use spanbay_agent::agent::secret_guard::expand_needles;
-use spanbay_agent::agent::tool_output_files::{CLEARED, session_dir, touch_session};
-use spanbay_agent::agent::tools::shell::{ToolOutputChunk, read_tool_output, valid_call_id};
+use spanbay_agent::agent::tool_output_files::{CLEARED, session_dir, touch_session, valid_call_id};
+use spanbay_agent::agent::tools::shell::{ToolOutputChunk, read_tool_output};
+use spanbay_agent_policy::secret_guard::expand_needles;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;

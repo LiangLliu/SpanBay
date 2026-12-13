@@ -34,18 +34,16 @@ mod tests;
 use std::collections::HashMap;
 use std::path::Path;
 
-use spanbay_model::agent::permissions::{
-    ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag,
-};
-
 use serde::{Deserialize, Serialize};
 
 use spanbay_model::agent::ApprovalScope;
-use spanbay_model::agent::tools::{ToolApprovalPreview, ToolClass, ToolSource};
+use spanbay_model::agent::permissions::{
+    ApprovalCard, PermissionAction, PermissionRule, RiskLevel, RiskTag,
+};
+use spanbay_model::agent::tools::{
+    CallInspection, SHELL, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec,
+};
 use spanbay_model::settings::ToolApproval;
-
-use super::tools::shell::SHELL;
-use super::tools::{CallInspection, ToolSpec};
 
 pub use safety::{
     BlockedBy, CommandRisk, MAX_EXTRA_RULES, PINNED_RULES, PinnedRule, SafetyContext,
@@ -217,7 +215,7 @@ impl PermissionQuery<'_> {
 /// read (`git push origin`). The provenance rule `fetch_url` follows, applied to the shell; `None`
 /// when the command names no remote contact or every host it names was seen.
 #[must_use]
-pub fn shell_remote_reason(command: &str, seen: &super::fetch::SeenHosts) -> Option<String> {
+pub fn shell_remote_reason(command: &str, seen: &crate::seen_hosts::SeenHosts) -> Option<String> {
     let hosts = remote_hosts(command)?;
     if hosts.is_empty() {
         return Some(

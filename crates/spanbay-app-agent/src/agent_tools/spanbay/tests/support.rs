@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 
-use spanbay_agent::agent::tools::{AgentTool, CallInspection, TestParts, ToolContext, ToolOutput};
+use spanbay_agent::agent::tools::{AgentTool, TestParts, ToolContext, ToolOutput};
 use spanbay_app_llm::{
     SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
 };
@@ -24,6 +24,7 @@ use spanbay_llm::llm::{
     records::{ModelSource, ProviderModel, RequestLogEntry},
     store::{LogWrite, insert_log},
 };
+use spanbay_model::agent::tools::CallInspection;
 use spanbay_model::agent::{AgentSession, AgentTarget};
 use spanbay_model::models::{Collection, Folder, KeyValue, Request};
 use spanbay_model::settings::{Settings, ToolApproval};

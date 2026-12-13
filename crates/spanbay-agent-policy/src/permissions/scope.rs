@@ -12,13 +12,11 @@ use std::path::Path;
 
 use spanbay_model::agent::ApprovalScope;
 use spanbay_model::agent::permissions::RiskLevel;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{CallInspection, SHELL, ToolClass, ToolSource, ToolSpec};
 
 use super::command;
 use super::glob_match;
 use super::safety::{self, SafetyContext};
-use crate::agent::tools::shell::SHELL;
-use crate::agent::tools::{CallInspection, ToolSpec};
 
 /// Shells and interpreters that may never be a rule's whole prefix.
 const INTERPRETERS: [&str; 9] = [
@@ -302,7 +300,7 @@ pub(super) fn recheck(
 
 fn protected_file(subject: &str, ctx: &SafetyContext<'_>) -> bool {
     let root = ctx.folder.unwrap_or_else(|| Path::new("."));
-    crate::agent::tools::fs::approval_reason(root, &root.join(subject), true).is_some()
+    crate::path_guard::approval_reason(root, &root.join(subject), true).is_some()
 }
 
 fn matches_or(matches: bool, reason: &str) -> Result<(), String> {

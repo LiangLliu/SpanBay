@@ -44,7 +44,7 @@ use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::usage::{BookedCost, CostUsage, PriceResolution, book_cost};
 use spanbay_model::agent::context::repair_orphan_tool_calls;
 use spanbay_model::agent::failure::AgentFailure;
-use spanbay_model::agent::tools::{ToolClass, ToolSource};
+use spanbay_model::agent::tools::{ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentEvent, AgentMessage, AgentRunResult, AgentStopReason, ReasoningEffort, ToolCallStatus,
 };
@@ -59,7 +59,7 @@ use super::context::{
 };
 use super::failure::error_kind_name;
 use super::registry::CostDecision;
-use super::tools::{ToolOutput, ToolSpec};
+use super::tools::ToolOutput;
 
 pub(crate) use super::limits::{STALL_TIMEOUT, WAKE_STALL_TIMEOUT};
 /// How often a streaming answer is saved as a partial row.

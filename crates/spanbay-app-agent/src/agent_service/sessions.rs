@@ -158,7 +158,7 @@ pub(super) fn canonical_workspace_dir(
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(std::path::PathBuf::from);
-    spanbay_agent::agent::tools::fs::check_workspace(&canonical, home.as_deref(), data_root)?;
+    spanbay_agent_policy::path_guard::check_workspace(&canonical, home.as_deref(), data_root)?;
     Ok(normalize_display_path(&canonical))
 }
 
@@ -1027,7 +1027,7 @@ fn redacted_export(
 ) -> Result<(String, u32), AppError> {
     let raw = raw_export(state, session_id, format)?;
     let needles = match state.secrets().try_active_redaction_needles() {
-        Ok(raw_needles) => spanbay_agent::agent::secret_guard::expand_needles(raw_needles),
+        Ok(raw_needles) => spanbay_agent_policy::secret_guard::expand_needles(raw_needles),
         Err(error) => {
             spanbay_base::logging::log_line(
                 spanbay_base::logging::LogLevel::Warn,
