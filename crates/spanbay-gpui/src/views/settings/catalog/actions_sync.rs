@@ -7,7 +7,7 @@ use gpui_kit::Context;
 static SYNC_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::{
-    app::{llm_model_catalog_config_save_impl, llm_model_catalog_sync_impl, settings_update_impl},
+    app::{llm_model_catalog_config_save, llm_model_catalog_sync, settings_update},
     time,
 };
 
@@ -20,7 +20,7 @@ impl CatalogSettingsView {
     pub fn select_interval(&mut self, days: u16, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_catalog_config_save_impl(state, days),
+            move |state| llm_model_catalog_config_save(state, days),
             move |this, res, cx| match res {
                 Ok(status) => {
                     this.status = Some(status);
@@ -36,7 +36,7 @@ impl CatalogSettingsView {
         let patch = serde_json::json!({ "providers": { "catalog_auto_refresh": next } });
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            move |state| settings_update(state, CoreSection::Ai, &patch),
             move |this, res, cx| match res {
                 Ok(_) => this.load_status(cx),
                 Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
@@ -58,7 +58,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { llm_model_catalog_sync_impl(&state, Some(token)).await },
+            move |state| async move { llm_model_catalog_sync(&state, Some(token)).await },
             move |this, res, cx| {
                 if this.sync_cancel_token.as_deref() != Some(expected_token.as_str()) {
                     return;

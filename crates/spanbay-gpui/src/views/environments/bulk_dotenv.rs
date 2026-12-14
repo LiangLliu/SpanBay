@@ -315,7 +315,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::{TestAppContext, VisualTestContext};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -329,7 +329,7 @@ mod tests {
     ) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
@@ -418,7 +418,7 @@ mod tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

@@ -1,6 +1,6 @@
 //! The `get_trace` tool: explain how a request was sent.
 //!
-//! Single responsibility: read one history entry of the chat's SpanBay workspace and return its
+//! Read one history entry of the chat's SpanBay workspace and return its
 //! timing, redirects, auth summary, variable names and call chain as compact JSON of at most 8 KB.
 //! It never returns a request or response body, and no header; an entry sent with a
 //! guarded (Production) environment always asks first.
@@ -25,9 +25,8 @@ use super::schema::parse_args;
 /// Name of the tool.
 pub const GET_TRACE: &str = "get_trace";
 
-/// Cap of one result.
-const RESULT_CAP: usize = 8 * 1024;
-/// Longest variable value shown, in characters.
+const GET_TRACE_RESULT_CAP_BYTES: usize = 8 * 1024;
+/// Longest variable value shown.
 const VALUE_CHARS: usize = 200;
 
 /// `get_trace {history_id | latest, section?}`.
@@ -334,7 +333,7 @@ impl AgentTool for GetTraceTool {
                 Ok::<_, AppError>(json_output(
                     &render(&loaded, section),
                     &loaded.secrets,
-                    RESULT_CAP,
+                    GET_TRACE_RESULT_CAP_BYTES,
                 ))
             })
             .await

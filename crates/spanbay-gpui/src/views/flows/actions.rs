@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::flow_save_async_impl;
+use spanbay_desktop::core::app::flow_save_async;
 use spanbay_desktop::core::app::{
-    environment_list_impl, execution_cancel_impl, flow_list_impl, flow_run_impl,
-    flow_run_list_impl, flow_save_impl, request_list_impl, settings_get_impl,
+    environment_list, execution_cancel, flow_list, flow_run, flow_run_list, flow_save,
+    request_list, settings_get,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::flows::FlowEvent;
@@ -36,14 +36,14 @@ impl FlowsView {
     }
 
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let entries = flow_list_impl(state, ws_id.clone())?;
-                let requests = request_list_impl(state, ws_id.clone()).unwrap_or_default();
-                let envs = environment_list_impl(state, ws_id).unwrap_or_default();
+                let entries = flow_list(state, ws_id.clone())?;
+                let requests = request_list(state, ws_id.clone()).unwrap_or_default();
+                let envs = environment_list(state, ws_id).unwrap_or_default();
                 Ok::<_, AppError>((entries, requests, envs))
             },
             move |this, res, cx| {
@@ -119,7 +119,7 @@ impl FlowsView {
         let fid_match = flow_id.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| flow_run_list_impl(state, ws_id, flow_id),
+            move |state| flow_run_list(state, ws_id, flow_id),
             move |this, res, cx| {
                 this.past_runs_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str())
@@ -169,7 +169,7 @@ impl FlowsView {
                 first.method_override = Some(HttpMethod::Get);
                 first.url_override = Some("https://httpbin.org/get".to_owned());
                 flow.steps.push(first);
-                flow_save_impl(state, flow)
+                flow_save(state, flow)
             },
             move |this, res, cx| {
                 match res {
@@ -200,7 +200,7 @@ impl FlowsView {
         let expected_id = self.selected_flow_id.clone();
         self.run_blocking(
             cx,
-            move |state| flow_save_impl(state, flow),
+            move |state| flow_save(state, flow),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -233,7 +233,7 @@ impl FlowsView {
         let copy = flow_duplicate(flow);
         self.run_blocking(
             cx,
-            move |state| flow_save_impl(state, copy),
+            move |state| flow_save(state, copy),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -447,9 +447,9 @@ impl FlowsView {
             cx,
             move |state| async move {
                 if let Some(f) = dirty_save {
-                    let _ = flow_save_async_impl(&state, f).await?;
+                    let _ = flow_save_async(&state, f).await?;
                 }
-                Box::pin(flow_run_impl(
+                Box::pin(flow_run(
                     &state,
                     ws_id,
                     flow_id,
@@ -536,7 +536,7 @@ impl FlowsView {
             return;
         }
         if let Some(tok) = self.cancel_token.clone() {
-            let _ = execution_cancel_impl(runtime(cx).state(), tok);
+            let _ = execution_cancel(runtime(cx).state(), tok);
             self.status_msg = Some((
                 Tone::Warning,
                 Tr(self.lang)

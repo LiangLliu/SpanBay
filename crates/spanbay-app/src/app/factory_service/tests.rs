@@ -1,6 +1,5 @@
 //! Tests for defaults, reorder/duplicate and the mock route helpers.
 
-use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_model::factories::{
     assertion_new, environment_new, flow_duplicate, flow_step_duplicate, flow_step_new,
@@ -15,16 +14,8 @@ use spanbay_workbench::mock::routes::{
 
 use super::defaults::{first_free_port, mock_server_new_with, port_is_bindable};
 use super::*;
-use crate::app::{flow_save_impl, mock_server_save_impl, workspace_create_impl};
-fn state_with_workspaces(ids: &[&str]) -> AppState {
-    let state = AppState::open_in_memory().expect("in-memory store opens");
-    for id in ids {
-        workspace_create_impl(&state, (*id).into(), format!("Workspace {id}"))
-            .expect("workspace saves");
-    }
-    state
-}
-
+use crate::app::tests::support::state_with_workspaces;
+use crate::app::{flow_save, mock_server_save};
 fn kind(error: AppError) -> &'static str {
     match error {
         AppError::NotFound { .. } => "NotFound",
@@ -42,13 +33,13 @@ fn mock_server_port_skips_ports_of_every_workspace() {
     let first = mock_server_new_with(&state, "ws_a", |_| true).expect("defaults");
     assert_eq!((first.port, first.name.as_str()), (3001, "Local mock"));
     assert!(first.cors_enabled && first.proxy_remove_prefix && first.routes.is_empty());
-    mock_server_save_impl(&state, first).expect("saves");
+    mock_server_save(&state, first).expect("saves");
 
     let other = mock_server_new_with(&state, "ws_b", |_| true).expect("defaults");
     assert_eq!((other.port, other.name.as_str()), (3002, "Local mock"));
     let mut other = other;
     other.port = 3003; // a gap at 3002 is reused only once nothing occupies it
-    mock_server_save_impl(&state, other).expect("saves");
+    mock_server_save(&state, other).expect("saves");
 
     let next = mock_server_new_with(&state, "ws_a", |_| true).expect("defaults");
     assert_eq!((next.port, next.name.as_str()), (3002, "Mock server 2"));
@@ -141,7 +132,7 @@ fn flows_get_unused_names() {
     let flow = flow_new(&state, "ws_a").expect("defaults");
     assert_eq!(flow.name, "Smoke flow");
     assert!(flow.steps.is_empty() && flow.updated_at_ms == 0);
-    flow_save_impl(&state, flow).expect("saves");
+    flow_save(&state, flow).expect("saves");
     assert_eq!(flow_new(&state, "ws_a").expect("defaults").name, "Flow 2");
 }
 

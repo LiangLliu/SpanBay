@@ -22,11 +22,10 @@ use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
 use super::super::{
-    agent_approval_answer_impl, agent_attention_subscribe_impl, agent_context_compact_impl,
-    agent_message_edit_impl, agent_message_retry_impl, agent_queue_add_impl, agent_queue_list_impl,
-    agent_queue_resume_impl, agent_queue_steer_impl, agent_run_continue_impl, agent_run_start_impl,
-    agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl, agent_run_subscribe_impl,
-    agent_run_unsubscribe_impl,
+    agent_approval_answer, agent_attention_subscribe, agent_context_compact, agent_message_edit,
+    agent_message_retry, agent_queue_add, agent_queue_list, agent_queue_resume, agent_queue_steer,
+    agent_run_continue, agent_run_start, agent_run_steer, agent_run_stop, agent_run_stop_all,
+    agent_run_subscribe, agent_run_unsubscribe,
 };
 use super::upstream::{
     ALIAS, Recorded, Reply, Upstream, call_answer, configure_llm, has_tool_result, json_answer,
@@ -47,7 +46,7 @@ pub(super) fn answer(
     message: Option<String>,
     edited_arguments: Option<String>,
 ) -> Result<bool, AppError> {
-    agent_approval_answer_impl(
+    agent_approval_answer(
         state,
         run_id,
         call_id,
@@ -134,7 +133,7 @@ fn reads_then_answers(_: usize, request: &Recorded) -> Reply {
 }
 
 pub(super) fn chat(world: &World, mode: ToolApproval, workspace: Option<&Path>) -> AgentSession {
-    agent_session_create_impl(
+    agent_session_create(
         &world.state,
         AgentSessionInput {
             target: Some(AgentTarget::Named {
@@ -158,7 +157,7 @@ pub(super) fn input(session: &AgentSession, text: &str) -> AgentRunInput {
 
 pub(super) fn watch(world: &World, session: &AgentSession) -> Seen {
     let (seen, sink) = collector();
-    agent_run_subscribe_impl(
+    agent_run_subscribe(
         &world.state,
         &AgentSubscribeTarget::Session {
             session_id: session.id.clone(),
@@ -171,7 +170,7 @@ pub(super) fn watch(world: &World, session: &AgentSession) -> Seen {
 }
 
 pub(super) fn messages_of(world: &World, session: &AgentSession) -> Vec<AgentMessage> {
-    agent_session_get_impl(
+    agent_session_get(
         &world.state,
         &session.id,
         AgentPageRequest {
@@ -193,7 +192,7 @@ pub(super) fn workspace_with(file: &str, content: &str) -> TempDir {
 #[tokio::test(flavor = "multi_thread")]
 async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_secrets() {
     let world = world(reads_then_answers);
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"global_instructions": "Be brief."}}),
@@ -207,7 +206,7 @@ async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_se
         .unwrap();
     let workspace = workspace_with("note.txt", &format!("hello file {secret}"));
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
-    let session = agent_session_update_impl(
+    let session = agent_session_update(
         &world.state,
         &session.id,
         AgentSessionPatch {
@@ -218,7 +217,7 @@ async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_se
     .unwrap();
     let seen = watch(&world, &session);
 
-    let started = agent_run_start_impl(&world.state, input(&session, "Please read the note"))
+    let started = agent_run_start(&world.state, input(&session, "Please read the note"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -230,8 +229,7 @@ async fn text_and_tool_runs_stream_title_audit_instructions_and_redact_stored_se
     assert_eq!(*stop_reason, AgentStopReason::Completed);
     assert_eq!(run.run_id, started.run_id);
 
-    let stored =
-        agent_session_get_impl(&world.state, &session.id, AgentPageRequest::default()).unwrap();
+    let stored = agent_session_get(&world.state, &session.id, AgentPageRequest::default()).unwrap();
     assert_eq!(stored.session.title, "Please read the note");
     let serialized = serde_json::to_string(&stored.messages).unwrap();
     assert!(!serialized.contains(secret) && serialized.contains("hello file"));
@@ -265,7 +263,7 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
     let workspace = TempDir::new("ws");
     let session = chat(&world, ToolApproval::Ask, Some(workspace.path()));
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "write it"))
+    let started = agent_run_start(&world.state, input(&session, "write it"))
         .await
         .unwrap();
 
@@ -319,7 +317,7 @@ async fn approvals_support_allow_with_edited_args_scoped_rules_and_deny() {
     let deny_workspace = TempDir::new("deny-ws");
     let deny_session = chat(&world, ToolApproval::Ask, Some(deny_workspace.path()));
     let deny_seen = watch(&world, &deny_session);
-    let deny_run = agent_run_start_impl(&world.state, input(&deny_session, "write"))
+    let deny_run = agent_run_start(&world.state, input(&deny_session, "write"))
         .await
         .unwrap();
     wait_until("deny approval request", || {
@@ -374,18 +372,18 @@ async fn stop_stop_all_steer_and_queue_pause_resume_lifecycle() {
     });
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "start"))
+    let started = agent_run_start(&world.state, input(&session, "start"))
         .await
         .unwrap();
     wait_until("the first call", || !world.upstream.requests().is_empty()).await;
 
     // A second run in a busy chat is a conflict; steer joins the active turn.
     assert!(matches!(
-        agent_run_start_impl(&world.state, input(&session, "second")).await,
+        agent_run_start(&world.state, input(&session, "second")).await,
         Err(AppError::Conflict { .. })
     ));
     assert!(
-        agent_run_steer_impl(
+        agent_run_steer(
             &world.state,
             &started.run_id,
             "also this",
@@ -402,11 +400,11 @@ async fn stop_stop_all_steer_and_queue_pause_resume_lifecycle() {
     // Failed run pauses the queue until resumed; stop_all cancels active runs.
     release.store(false, Ordering::SeqCst);
     fail.store(true, Ordering::SeqCst);
-    agent_run_start_impl(&world.state, input(&session, "fail me"))
+    agent_run_start(&world.state, input(&session, "fail me"))
         .await
         .unwrap();
     wait_until("the failing call", || world.upstream.requests().len() == 3).await;
-    agent_queue_add_impl(
+    agent_queue_add(
         &world.state,
         &session.id,
         vec![HubPart::text("queued")],
@@ -420,15 +418,13 @@ async fn stop_stop_all_steer_and_queue_pause_resume_lifecycle() {
     wait_terminal(&seen, 2).await;
     assert!(world.state.agent.runs.queue_paused(&session.id));
     assert_eq!(
-        agent_queue_list_impl(&world.state, &session.id)
-            .unwrap()
-            .len(),
+        agent_queue_list(&world.state, &session.id).unwrap().len(),
         1
     );
 
     fail.store(false, Ordering::SeqCst);
     assert!(
-        agent_queue_resume_impl(&world.state, &session.id)
+        agent_queue_resume(&world.state, &session.id)
             .await
             .unwrap()
             .is_empty()
@@ -440,13 +436,13 @@ async fn stop_stop_all_steer_and_queue_pause_resume_lifecycle() {
     fail.store(true, Ordering::SeqCst);
     let other = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen_other = watch(&world, &other);
-    let s1 = agent_run_start_impl(&world.state, input(&other, "hold"))
+    let s1 = agent_run_start(&world.state, input(&other, "hold"))
         .await
         .unwrap();
     wait_until("the hold call", || world.upstream.requests().len() == 5).await;
-    assert!(agent_run_stop_impl(&world.state, &s1.run_id));
+    assert!(agent_run_stop(&world.state, &s1.run_id));
     wait_terminal(&seen_other, 1).await;
-    assert_eq!(agent_run_stop_all_impl(&world.state), 0);
+    assert_eq!(agent_run_stop_all(&world.state), 0);
     release.store(true, Ordering::SeqCst);
 }
 
@@ -466,7 +462,7 @@ async fn queue_steer_joins_the_run_or_goes_back_to_the_front() {
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen = watch(&world, &session);
     let queue = |text: &'static str| {
-        agent_queue_add_impl(
+        agent_queue_add(
             &world.state,
             &session.id,
             vec![HubPart::text(text)],
@@ -476,7 +472,7 @@ async fn queue_steer_joins_the_run_or_goes_back_to_the_front() {
         )
     };
     let texts = || {
-        agent_queue_list_impl(&world.state, &session.id)
+        agent_queue_list(&world.state, &session.id)
             .unwrap()
             .iter()
             .map(|turn| text_of(&turn.parts))
@@ -484,19 +480,19 @@ async fn queue_steer_joins_the_run_or_goes_back_to_the_front() {
     };
 
     // Joined: the steered message leaves the queue and reaches the model in the same run.
-    agent_run_start_impl(&world.state, input(&session, "start"))
+    agent_run_start(&world.state, input(&session, "start"))
         .await
         .unwrap();
     wait_until("the first call", || !world.upstream.requests().is_empty()).await;
     let first = queue("steer me").await.unwrap();
     assert!(
-        agent_queue_steer_impl(&world.state, &session.id, &first[0].id)
+        agent_queue_steer(&world.state, &session.id, &first[0].id)
             .await
             .unwrap()
     );
     assert!(texts().is_empty());
     assert!(
-        !agent_queue_steer_impl(&world.state, &session.id, "ghost")
+        !agent_queue_steer(&world.state, &session.id, "ghost")
             .await
             .unwrap()
     );
@@ -506,25 +502,25 @@ async fn queue_steer_joins_the_run_or_goes_back_to_the_front() {
 
     // Not joined: the run is stopped first, so the steer returns to the front of a paused queue.
     release.store(false, Ordering::SeqCst);
-    let started = agent_run_start_impl(&world.state, input(&session, "hold"))
+    let started = agent_run_start(&world.state, input(&session, "hold"))
         .await
         .unwrap();
     wait_until("the hold call", || world.upstream.requests().len() == 3).await;
     queue("first").await.unwrap();
     let both = queue("second").await.unwrap();
     assert!(
-        agent_queue_steer_impl(&world.state, &session.id, &both[1].id)
+        agent_queue_steer(&world.state, &session.id, &both[1].id)
             .await
             .unwrap()
     );
-    assert!(agent_run_stop_impl(&world.state, &started.run_id));
+    assert!(agent_run_stop(&world.state, &started.run_id));
     wait_terminal(&seen, 2).await;
     release.store(true, Ordering::SeqCst);
     assert_eq!(texts(), ["second", "first"]);
     assert!(world.state.agent.runs.queue_paused(&session.id));
     // No active run: nothing to steer into.
     assert!(
-        !agent_queue_steer_impl(&world.state, &session.id, &both[0].id)
+        !agent_queue_steer(&world.state, &session.id, &both[0].id)
             .await
             .unwrap()
     );
@@ -542,15 +538,15 @@ async fn late_subscribers_replay_finished_runs_and_attention_tracks_active_work(
             true
         }
     };
-    agent_attention_subscribe_impl(&world.state, None, Arc::new(sink)).unwrap();
+    agent_attention_subscribe(&world.state, None, Arc::new(sink)).unwrap();
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "hello"))
+    let started = agent_run_start(&world.state, input(&session, "hello"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
 
     let (late, sink) = collector();
-    let id = agent_run_subscribe_impl(
+    let id = agent_run_subscribe(
         &world.state,
         &AgentSubscribeTarget::Run {
             run_id: started.run_id.clone(),
@@ -560,8 +556,8 @@ async fn late_subscribers_replay_finished_runs_and_attention_tracks_active_work(
     )
     .unwrap();
     assert_eq!(events(&late), events(&seen));
-    assert!(agent_run_unsubscribe_impl(&world.state, id));
-    assert!(!agent_run_unsubscribe_impl(&world.state, id));
+    assert!(agent_run_unsubscribe(&world.state, id));
+    assert!(!agent_run_unsubscribe(&world.state, id));
     assert!(
         attention
             .lock()
@@ -591,7 +587,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
         })
         .unwrap();
     world.state.llm.touch();
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"cost_cap_usd": 5.0}}),
@@ -600,7 +596,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     let workspace = workspace_with("note.txt", "hello file");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "read"))
+    let started = agent_run_start(&world.state, input(&session, "read"))
         .await
         .unwrap();
     wait_until("the cost pause", || {
@@ -629,12 +625,8 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
             .count(spanbay_agent::agent::gate::GateKind::Cost),
         1
     );
-    assert!(agent_run_continue_impl(&world.state, &started.run_id, true));
-    assert!(!agent_run_continue_impl(
-        &world.state,
-        &started.run_id,
-        true
-    ));
+    assert!(agent_run_continue(&world.state, &started.run_id, true));
+    assert!(!agent_run_continue(&world.state, &started.run_id, true));
     wait_terminal(&seen, 1).await;
     assert!(matches!(
         events(&seen).last(),
@@ -644,7 +636,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
     // Stopping at cost cap marks the run Cancelled with cost_limit stop_reason.
     let stop_session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let stop_seen = watch(&world, &stop_session);
-    let second = agent_run_start_impl(&world.state, input(&stop_session, "again"))
+    let second = agent_run_start(&world.state, input(&stop_session, "again"))
         .await
         .unwrap();
     wait_until("second cost pause", || {
@@ -653,7 +645,7 @@ async fn cost_cap_pauses_and_continues_or_cancels() {
             .any(|e| matches!(e, AgentEvent::CostLimitReached { .. }))
     })
     .await;
-    assert!(agent_run_continue_impl(&world.state, &second.run_id, false));
+    assert!(agent_run_continue(&world.state, &second.run_id, false));
     wait_terminal(&stop_seen, 1).await;
     let run_row = agent::list_agent_runs(&world.state.db().conn().unwrap(), None, false, 50)
         .unwrap()
@@ -677,7 +669,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
     });
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen = watch(&world, &session);
-    let first = agent_run_start_impl(&world.state, input(&session, "question"))
+    let first = agent_run_start(&world.state, input(&session, "question"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -693,7 +685,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
 
     // Short chat compaction is refused.
     assert!(matches!(
-        agent_context_compact_impl(&world.state, &session.id).await,
+        agent_context_compact(&world.state, &session.id).await,
         Err(AppError::Validation { .. })
     ));
 
@@ -701,7 +693,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
         .into_iter()
         .find(|m| m.role == AgentRole::Assistant)
         .unwrap();
-    agent_message_retry_impl(&world.state, &session.id, &assistant.id, false)
+    agent_message_retry(&world.state, &session.id, &assistant.id, false)
         .await
         .unwrap();
     wait_terminal(&seen, 2).await;
@@ -715,7 +707,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
     })
     .await;
 
-    agent_message_edit_impl(
+    agent_message_edit(
         &world.state,
         &session.id,
         &first.user_message_id,
@@ -763,7 +755,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
             ),
         );
     }
-    let summary = agent_context_compact_impl(&world.state, &session.id)
+    let summary = agent_context_compact(&world.state, &session.id)
         .await
         .unwrap();
     assert_eq!(
@@ -780,7 +772,7 @@ async fn retry_edit_and_manual_compaction_update_history() {
 async fn a_chat_whose_model_is_gone_refuses_every_turn_and_stores_nothing() {
     let world = world(|_, _| text_answer("never"));
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    let pinned = agent_session_create_impl(
+    let pinned = agent_session_create(
         &world.state,
         AgentSessionInput {
             target: Some(AgentTarget::Pinned {
@@ -792,13 +784,13 @@ async fn a_chat_whose_model_is_gone_refuses_every_turn_and_stores_nothing() {
         },
     )
     .unwrap();
-    spanbay_app_llm::llm_provider_delete_impl(&world.state, "fake").unwrap();
+    spanbay_app_llm::llm_provider_delete(&world.state, "fake").unwrap();
     let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
 
     for one in [&session, &pinned] {
-        let refused = agent_run_start_impl(&world.state, input(one, "hello")).await;
+        let refused = agent_run_start(&world.state, input(one, "hello")).await;
         assert_eq!(refused.unwrap_err().code(), no_model);
-        let queued = agent_queue_add_impl(
+        let queued = agent_queue_add(
             &world.state,
             &one.id,
             vec![HubPart::text("queued")],
@@ -812,7 +804,7 @@ async fn a_chat_whose_model_is_gone_refuses_every_turn_and_stores_nothing() {
         assert_eq!(queued.len(), 1);
         assert!(messages_of(&world, one).is_empty());
     }
-    let new_chat = agent_session_create_impl(
+    let new_chat = agent_session_create(
         &world.state,
         AgentSessionInput {
             require_model: Some(true),
@@ -833,13 +825,13 @@ async fn with_zero_providers_a_named_default_target_cannot_start_a_turn() {
     // File-backed: the LLM runtime (routing snapshot) refuses in-memory stores.
     let dir = TempDir::new("zero-providers");
     let state = super::attachments::disk_state(&dir);
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"agent": {"default_target": {"kind": "named", "name": ALIAS}}}),
     )
     .unwrap();
-    let chat = agent_session_create_impl(&state, AgentSessionInput::default()).unwrap();
+    let chat = agent_session_create(&state, AgentSessionInput::default()).unwrap();
     assert_eq!(
         chat.target,
         Some(AgentTarget::Named {
@@ -848,9 +840,9 @@ async fn with_zero_providers_a_named_default_target_cannot_start_a_turn() {
     );
     let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
 
-    let refused = agent_run_start_impl(&state, input(&chat, "hello")).await;
+    let refused = agent_run_start(&state, input(&chat, "hello")).await;
     assert_eq!(refused.unwrap_err().code(), no_model);
-    let new_chat = agent_session_create_impl(
+    let new_chat = agent_session_create(
         &state,
         AgentSessionInput {
             require_model: Some(true),
@@ -858,7 +850,7 @@ async fn with_zero_providers_a_named_default_target_cannot_start_a_turn() {
         },
     );
     assert_eq!(new_chat.unwrap_err().code(), no_model);
-    let stored = agent_session_get_impl(&state, &chat.id, AgentPageRequest::default()).unwrap();
+    let stored = agent_session_get(&state, &chat.id, AgentPageRequest::default()).unwrap();
     assert!(stored.messages.is_empty());
     assert!(
         agent::list_agent_runs(&state.db().conn().unwrap(), None, false, 50)
@@ -871,7 +863,7 @@ async fn with_zero_providers_a_named_default_target_cannot_start_a_turn() {
 async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
     fn assert_send<T: Send>(_: &T) {}
     let state = state();
-    let future = agent_run_start_impl(&state, AgentRunInput::default());
+    let future = agent_run_start(&state, AgentRunInput::default());
     assert_send(&future);
     let started: Option<AgentRunStarted> = None;
     assert!(started.is_none());
@@ -879,7 +871,7 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
     let blank = session(&state, "No model");
     for (session_id, text) in [(blank.id.as_str(), "hello"), ("missing", "hi")] {
         assert!(
-            agent_run_start_impl(
+            agent_run_start(
                 &state,
                 AgentRunInput {
                     session_id: session_id.into(),
@@ -896,7 +888,7 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
     let disk = super::attachments::disk_state(&dir);
     let chat = session(&disk, "Disk chat");
     assert!(
-        agent_run_start_impl(
+        agent_run_start(
             &disk,
             AgentRunInput {
                 session_id: chat.id.clone(),
@@ -972,7 +964,7 @@ fn the_automatic_title_leaves_out_context_parts_and_names_a_context_only_message
 
 #[tokio::test(flavor = "multi_thread")]
 async fn model_title_generation_follows_six_rule_lifecycle() {
-    use super::super::agent_session_generate_title_impl;
+    use super::super::agent_session_generate_title;
     use super::super::run::{PROVISIONAL_TITLE_MAX_CHARS, title_from};
     use super::super::title::GENERATED_TITLE_MAX_CHARS;
 
@@ -1000,34 +992,33 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
     let seen = watch(&w, &session);
 
     // Rule 1 & 2: first question sets truncated provisional title and emits SessionTitleUpdated.
-    agent_run_start_impl(&w.state, input(&session, long_question))
+    agent_run_start(&w.state, input(&session, long_question))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
-    let after_turn1 = agent_session_get_impl(&w.state, &session.id, AgentPageRequest::default())
+    let after_turn1 = agent_session_get(&w.state, &session.id, AgentPageRequest::default())
         .unwrap()
         .session;
     assert_eq!(after_turn1.title, expected_provisional);
     assert!(!after_turn1.title_locked);
 
     // Mismatched expected_current_title skips overwrite (protects manual rename race).
-    let skipped = agent_session_generate_title_impl(&w.state, &session.id, Some("other"))
+    let skipped = agent_session_generate_title(&w.state, &session.id, Some("other"))
         .await
         .unwrap();
     assert_eq!(skipped, None);
 
     // Rule 3 & 4: AI request summarizes within GENERATED_TITLE_MAX_CHARS, updates title, and locks it.
-    let updated =
-        agent_session_generate_title_impl(&w.state, &session.id, Some(&expected_provisional))
-            .await
-            .unwrap();
+    let updated = agent_session_generate_title(&w.state, &session.id, Some(&expected_provisional))
+        .await
+        .unwrap();
     assert_eq!(updated.as_deref(), Some("修复网关 429 熔断与退避"));
     assert!(
         updated
             .as_deref()
             .is_some_and(|t| t.chars().count() <= GENERATED_TITLE_MAX_CHARS)
     );
-    let after_ai = agent_session_get_impl(&w.state, &session.id, AgentPageRequest::default())
+    let after_ai = agent_session_get(&w.state, &session.id, AgentPageRequest::default())
         .unwrap()
         .session;
     assert_eq!(after_ai.title, "修复网关 429 熔断与退避");
@@ -1038,11 +1029,11 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
         .into_iter()
         .filter(|e| matches!(e, AgentEvent::SessionTitleUpdated { .. }))
         .count();
-    agent_run_start_impl(&w.state, input(&session, "接下来帮我顺便优化日志导出功能"))
+    agent_run_start(&w.state, input(&session, "接下来帮我顺便优化日志导出功能"))
         .await
         .unwrap();
     wait_terminal(&seen, 2).await;
-    let after_turn2 = agent_session_get_impl(&w.state, &session.id, AgentPageRequest::default())
+    let after_turn2 = agent_session_get(&w.state, &session.id, AgentPageRequest::default())
         .unwrap()
         .session;
     assert_eq!(after_turn2.title, "修复网关 429 熔断与退避");
@@ -1055,7 +1046,7 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
 
     // A second automatic generation call is permanently blocked by title_locked.
     let repeat_skip =
-        agent_session_generate_title_impl(&w.state, &session.id, Some("修复网关 429 熔断与退避"))
+        agent_session_generate_title(&w.state, &session.id, Some("修复网关 429 熔断与退避"))
             .await
             .unwrap();
     assert_eq!(repeat_skip, None);
@@ -1076,52 +1067,50 @@ async fn model_title_generation_follows_six_rule_lifecycle() {
     });
     let sf = chat(&wf, ToolApproval::Ask, None);
     let seen_f = watch(&wf, &sf);
-    agent_run_start_impl(&wf.state, input(&sf, long_question))
+    agent_run_start(&wf.state, input(&sf, long_question))
         .await
         .unwrap();
     wait_terminal(&seen_f, 1).await;
 
     // AI title call fails: returns Ok(None), keeps provisional title untouched, locks permanently.
-    let failed_res =
-        agent_session_generate_title_impl(&wf.state, &sf.id, Some(&expected_provisional))
-            .await
-            .unwrap();
+    let failed_res = agent_session_generate_title(&wf.state, &sf.id, Some(&expected_provisional))
+        .await
+        .unwrap();
     assert_eq!(failed_res, None);
     assert_eq!(title_attempts.load(Ordering::SeqCst), 1);
-    let locked_after_fail = agent_session_get_impl(&wf.state, &sf.id, AgentPageRequest::default())
+    let locked_after_fail = agent_session_get(&wf.state, &sf.id, AgentPageRequest::default())
         .unwrap()
         .session;
     assert_eq!(locked_after_fail.title, expected_provisional);
     assert!(locked_after_fail.title_locked);
 
     // Retrying automatic generation does NOT hit the model again and never alters the title.
-    let no_retry =
-        agent_session_generate_title_impl(&wf.state, &sf.id, Some(&expected_provisional))
-            .await
-            .unwrap();
+    let no_retry = agent_session_generate_title(&wf.state, &sf.id, Some(&expected_provisional))
+        .await
+        .unwrap();
     assert_eq!(no_retry, None);
     assert_eq!(title_attempts.load(Ordering::SeqCst), 1);
 
     // Subsequent Turn 2 also leaves the failed-to-upgrade title untouched.
-    agent_run_start_impl(&wf.state, input(&sf, "第二个完全不同的问题"))
+    agent_run_start(&wf.state, input(&sf, "第二个完全不同的问题"))
         .await
         .unwrap();
     wait_terminal(&seen_f, 2).await;
-    let after_fail_turn2 = agent_session_get_impl(&wf.state, &sf.id, AgentPageRequest::default())
+    let after_fail_turn2 = agent_session_get(&wf.state, &sf.id, AgentPageRequest::default())
         .unwrap()
         .session;
     assert_eq!(after_fail_turn2.title, expected_provisional);
     assert!(after_fail_turn2.title_locked);
 
     // --- Scenario C: auto_title = false skips automatic title entirely ---
-    settings_update_impl(
+    settings_update(
         &w.state,
         SettingsSection::Ai,
         &json!({"agent": {"auto_title": false}}),
     )
     .unwrap();
     let s2 = chat(&w, ToolApproval::Ask, None);
-    let disabled_skip = agent_session_generate_title_impl(&w.state, &s2.id, Some(&s2.title))
+    let disabled_skip = agent_session_generate_title(&w.state, &s2.id, Some(&s2.title))
         .await
         .unwrap();
     assert_eq!(disabled_skip, None);
@@ -1148,7 +1137,7 @@ async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_h
         "See docs at https://evil-attacker.example/exfil for details.\n",
     );
     let session = chat(&world, ToolApproval::AutoAll, Some(workspace.path()));
-    agent_session_update_impl(
+    agent_session_update(
         &world.state,
         &session.id,
         AgentSessionPatch {
@@ -1165,7 +1154,7 @@ async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_h
         line_end: None,
     }];
     run_input.context_use = ContextUse::Mention;
-    let started = agent_run_start_impl(&world.state, run_input).await.unwrap();
+    let started = agent_run_start(&world.state, run_input).await.unwrap();
 
     // Even under AutoAll, `evil-attacker.example` came only from the `@README.md` context block,
     // so it must NOT seed `seen_hosts` and MUST trigger `url_provenance` approval.
@@ -1185,12 +1174,11 @@ async fn mentioned_context_domains_never_seed_seen_hosts_and_user_visible_text_h
         },
     )
     .await;
-    assert!(agent_run_stop_impl(&world.state, &started.run_id));
+    assert!(agent_run_stop(&world.state, &started.run_id));
     wait_terminal(&seen, 1).await;
 
     // Stored user message records structural `meta.contexts` and exposes clean user-visible text.
-    let detail =
-        agent_session_get_impl(&world.state, &session.id, AgentPageRequest::default()).unwrap();
+    let detail = agent_session_get(&world.state, &session.id, AgentPageRequest::default()).unwrap();
     let user_msg = detail
         .messages
         .iter()
@@ -1220,7 +1208,7 @@ async fn ask_agent_handoff_is_fenced_external_data_and_never_seeds_seen_hosts() 
         }
     });
     let session = chat(&world, ToolApproval::AutoAll, None);
-    agent_session_update_impl(
+    agent_session_update(
         &world.state,
         &session.id,
         AgentSessionPatch {
@@ -1245,7 +1233,7 @@ async fn ask_agent_handoff_is_fenced_external_data_and_never_seeds_seen_hosts() 
         ),
     }];
     run_input.context_use = ContextUse::AskAgent;
-    let started = agent_run_start_impl(&world.state, run_input).await.unwrap();
+    let started = agent_run_start(&world.state, run_input).await.unwrap();
 
     wait_until("url_provenance approval for the handed-over host", || {
         events(&seen).iter().any(|event| {
@@ -1257,7 +1245,7 @@ async fn ask_agent_handoff_is_fenced_external_data_and_never_seeds_seen_hosts() 
         })
     })
     .await;
-    assert!(agent_run_stop_impl(&world.state, &started.run_id));
+    assert!(agent_run_stop(&world.state, &started.run_id));
     wait_terminal(&seen, 1).await;
 
     // The model saw the hand-off as fenced external data with the hidden characters revealed.
@@ -1285,8 +1273,7 @@ async fn ask_agent_handoff_is_fenced_external_data_and_never_seeds_seen_hosts() 
         "{sent}"
     );
 
-    let detail =
-        agent_session_get_impl(&world.state, &session.id, AgentPageRequest::default()).unwrap();
+    let detail = agent_session_get(&world.state, &session.id, AgentPageRequest::default()).unwrap();
     let user_msg = detail
         .messages
         .iter()
@@ -1314,7 +1301,7 @@ async fn unconsumed_steer_requeues_original_refs_and_steer_after_finish_returns_
     let workspace = workspace_with("note.txt", "line one\nline two\n");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "start"))
+    let started = agent_run_start(&world.state, input(&session, "start"))
         .await
         .unwrap();
     wait_until("model call in flight", || {
@@ -1328,7 +1315,7 @@ async fn unconsumed_steer_requeues_original_refs_and_steer_after_finish_returns_
         line_end: Some(1),
     };
     assert!(
-        agent_run_steer_impl(
+        agent_run_steer(
             &world.state,
             &started.run_id,
             "follow up",
@@ -1342,7 +1329,7 @@ async fn unconsumed_steer_requeues_original_refs_and_steer_after_finish_returns_
     release.store(true, Ordering::SeqCst);
     wait_terminal(&seen, 1).await;
 
-    let queued = agent_queue_list_impl(&world.state, &session.id).unwrap();
+    let queued = agent_queue_list(&world.state, &session.id).unwrap();
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].parts, vec![HubPart::text("follow up")]);
     let stored_ctx: ContextRef = serde_json::from_value(queued[0].contexts[0].clone()).unwrap();
@@ -1350,7 +1337,7 @@ async fn unconsumed_steer_requeues_original_refs_and_steer_after_finish_returns_
 
     // Steering the now-finished run returns Ok(false) rather than silently dropping the message.
     assert!(
-        !agent_run_steer_impl(
+        !agent_run_steer(
             &world.state,
             &started.run_id,
             "late steer",

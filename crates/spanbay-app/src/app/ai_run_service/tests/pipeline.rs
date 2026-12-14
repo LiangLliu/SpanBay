@@ -11,8 +11,8 @@ use spanbay_store::{workspace, write};
 
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::{
-    ExecuteDraftRequestInput, RunCollectionInput, flow_run_impl, flow_save_impl,
-    request_execute_draft_impl, run_collection_impl,
+    ExecuteDraftRequestInput, RunCollectionInput, flow_run, flow_save, request_execute_draft,
+    run_collection,
 };
 
 const COLLECTION: &str = "col_ai";
@@ -46,7 +46,7 @@ struct Seen {
 }
 
 async fn through_runner(fx: &Fx, _request: &Request) -> Seen {
-    let result = run_collection_impl(&fx.state, run_input(), None, &NoEvents)
+    let result = run_collection(&fx.state, run_input(), None, &NoEvents)
         .await
         .unwrap();
     let item = result.items.into_iter().next().unwrap();
@@ -74,8 +74,8 @@ async fn through_flow(fx: &Fx, request: &Request) -> Seen {
         updated_at_ms: 0,
         options: Default::default(),
     };
-    flow_save_impl(&fx.state, flow).unwrap();
-    let result = flow_run_impl(
+    flow_save(&fx.state, flow).unwrap();
+    let result = flow_run(
         &fx.state,
         WS.into(),
         "flow_ai".into(),
@@ -106,9 +106,7 @@ async fn through_draft(fx: &Fx, request: &Request) -> Seen {
         request: draft,
         ..Default::default()
     };
-    let response = request_execute_draft_impl(&fx.state, input, None)
-        .await
-        .unwrap();
+    let response = request_execute_draft(&fx.state, input, None).await.unwrap();
     Seen {
         status: Some(response.status_code),
         ai: response.ai,
@@ -193,7 +191,7 @@ async fn an_unreachable_ai_request_fails_its_runner_row_and_links_the_failure_ro
     let mut request = fx.provider_request("r1", &provider, Protocol::OpenaiChat, "m", &body);
     file(&fx, &mut request);
 
-    let result = run_collection_impl(&fx.state, run_input(), None, &NoEvents)
+    let result = run_collection(&fx.state, run_input(), None, &NoEvents)
         .await
         .unwrap();
 

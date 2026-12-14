@@ -1,6 +1,6 @@
 //! The typed settings sections, their defaults (today's hard-coded behaviour) and validation.
 //!
-//! Single responsibility: describe the shape and the legal range of every setting. Persistence,
+//! Describe the shape and the legal range of every setting. Persistence,
 //! patching and change events live in the parent module.
 
 use std::collections::BTreeMap;
@@ -18,7 +18,7 @@ use crate::models::{HttpVersionPreference, MAX_REDIRECT_HOPS, NetworkField, Netw
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 
-/// Seconds an unattended tool approval waits by default (a stored `0` reads as this).
+/// How long an unattended tool approval waits by default (a stored `0` reads as this).
 const AI_APPROVAL_TIMEOUT_DEFAULT_S: u32 = 600;
 
 /// Characters `ai.agent.global_instructions` may hold once trimmed.
@@ -339,7 +339,7 @@ impl EditorSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkSettings {
-    /// Request timeout in milliseconds.
+    /// Request timeout.
     pub timeout_ms: u64,
     pub follow_redirects: bool,
     /// Redirect hops to follow.
@@ -349,7 +349,7 @@ pub struct NetworkSettings {
     /// Proxy: empty follows the system proxy, `direct` uses none, else a URL. In memory it carries the password; every
     /// serialization (the stored row, a DTO, an export) writes `http://user:****@host`: the
     /// password lives in the secret store and `app::settings_service` joins them (see
-    /// [`crate::proxy_url`]).
+    /// [`spanbay_base::proxy_url`]).
     #[serde(serialize_with = "spanbay_base::proxy_url::serialize_masked")]
     pub proxy_url: String,
     /// Hosts that bypass the proxy (`*.local` matches a suffix).
@@ -457,7 +457,7 @@ impl NetworkSettings {
 pub struct DataSettings {
     /// History entries kept per workspace.
     pub history_retention: u32,
-    /// Largest response body (bytes) read; the rest is cut (1 KiB–64 MiB).
+    /// Largest response body read; the rest is cut (1 KiB–64 MiB).
     pub response_body_cap_bytes: u64,
     /// Chats not used for this many days are deleted at launch and daily (pinned chats and chats
     /// with a running or waiting run are kept); `0` is Off.
@@ -513,7 +513,7 @@ impl DataSettings {
 pub struct MockSettings {
     /// First port tried for a new mock server.
     pub first_port: u16,
-    /// Latency added to a new mock server's responses, in milliseconds.
+    /// Latency added to a new mock server's responses.
     pub default_latency_ms: u64,
     /// Whether a new mock server answers with CORS headers.
     pub cors_default: bool,
@@ -629,17 +629,17 @@ pub struct AiGatewaySettings {
     pub require_token: bool,
     /// Upstream retries per call.
     pub max_retries: u8,
-    /// Seconds to wait for the first upstream byte.
+    /// How long to wait for the first upstream byte.
     pub first_byte_timeout_s: u32,
-    /// Seconds a stream may stay silent.
+    /// How long a stream may stay silent.
     pub idle_timeout_s: u32,
     /// Consecutive failures that open a route's circuit.
     pub circuit_failure_threshold: u8,
-    /// Seconds the failures are counted over.
+    /// How long the failures are counted over.
     pub circuit_window_s: u32,
-    /// Seconds an open circuit rests before a probe call.
+    /// How long an open circuit rests before a probe call.
     pub circuit_open_s: u32,
-    /// Longest rest, in seconds, an open circuit backs off to.
+    /// Longest rest an open circuit backs off to.
     pub circuit_open_max_s: u32,
     /// Which gateway exchanges are captured for debugging.
     pub capture_mode: CaptureMode,
@@ -758,7 +758,7 @@ pub struct AiProvidersSettings {
     pub default_test_prompt: String,
     /// Models probed in parallel.
     pub probe_concurrency: u8,
-    /// Seconds one probe may take.
+    /// How long one probe may take.
     pub probe_timeout_s: u32,
     /// Minutes between automatic balance refreshes; `0` refreshes only on request.
     pub balance_refresh_min: u16,
@@ -879,7 +879,7 @@ pub struct AiAgentSettings {
     pub default_workspace: Option<String>,
     /// Name new sessions from their first exchange.
     pub auto_title: bool,
-    /// Seconds an unattended tool approval waits before the call ends as timed out.
+    /// How long an unattended tool approval waits before the call ends as timed out.
     pub approval_timeout_s: u32,
     /// Model calls per user turn before the runner stops.
     pub max_tool_iterations: u32,
@@ -903,7 +903,7 @@ pub struct AiAgentSettings {
     pub cost_cap_usd: Option<f64>,
     /// Stop a run before its next model call once it has cost this many yuan; `None` is off.
     pub cost_cap_cny: Option<f64>,
-    /// Seconds a shell command may run.
+    /// How long a shell command may run.
     pub shell_timeout_s: u32,
     /// The user's own command patterns `run_shell` refuses (`*` matches any text), added to the
     /// pinned rules the permission layer owns; a setting can never remove a pinned rule.
@@ -942,7 +942,7 @@ pub struct AiAgentSettings {
     /// at the cost cap; off when absent. Stays on this device, so a sync cannot turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_run_tokens: Option<u64>,
-    /// Seconds one tool call of an MCP server may go without a word from the server, by server
+    /// How long one tool call of an MCP server may go without a word from the server, by server
     /// id (5 to 3,600); a server not listed gets 120 s. Each progress notification of the call
     /// restarts it. Left out of the serialized settings while empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1314,7 +1314,6 @@ impl AiAgentSettings {
 pub struct AiSearchSettings {
     /// Fallback web search backend.
     pub backend: SearchBackend,
-    /// SearXNG base URL.
     pub searxng_base_url: String,
     /// Use DuckDuckGo when no search key or URL is set (default off).
     pub use_duckduckgo: bool,

@@ -16,14 +16,14 @@ use spanbay_model::items::{
 use spanbay_model::{MockServer, Request, WorkspaceId};
 
 use crate::app::{
-    EnvironmentDto, EnvironmentVariableInput, SaveEnvironmentInput, environment_save_impl,
-    workspace_create_impl,
+    EnvironmentDto, EnvironmentVariableInput, SaveEnvironmentInput, environment_save,
+    workspace_create,
 };
 
 /// Placeholder secret value shared by the environment and secret-host tests.
 pub(super) const SECRET: &str = "s3cr3t-value-aaa";
 
-/// One page of a workspace's history through the shipped `history_page_impl` (newest first);
+/// One page of a workspace's history through the shipped `history_page` (newest first);
 /// `cursor` is a previous page's `next_cursor`.
 pub(super) fn history_list(
     state: &spanbay_app_state::AppState,
@@ -31,7 +31,7 @@ pub(super) fn history_list(
     limit: Option<u32>,
     cursor: Option<String>,
 ) -> Result<Vec<spanbay_model::ExecutionHistoryEntry>, spanbay_base::error::AppError> {
-    crate::app::history_cookies_service::history_page_impl(
+    crate::app::history_cookies_service::history_page(
         state,
         workspace_id,
         spanbay_model::HistoryFilter::default(),
@@ -145,11 +145,20 @@ pub(super) fn mock_server_fixture(workspace_id: &str, port: u16) -> MockServer {
     }
 }
 
+/// In-memory state with one workspace per id (named after its id).
+pub(crate) fn state_with_workspaces(ids: &[&str]) -> AppState {
+    let state = AppState::open_in_memory().unwrap();
+    for id in ids {
+        workspace_create(&state, (*id).into(), (*id).into()).unwrap();
+    }
+    state
+}
+
 /// In-memory state with two workspaces (`ws1`, `ws2`).
 pub(super) fn state() -> AppState {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws1".into(), "One".into()).unwrap();
-    workspace_create_impl(&state, "ws2".into(), "Two".into()).unwrap();
+    workspace_create(&state, "ws1".into(), "One".into()).unwrap();
+    workspace_create(&state, "ws2".into(), "Two".into()).unwrap();
     state
 }
 
@@ -179,14 +188,14 @@ pub(super) fn env_input(
     }
 }
 
-/// Saves environment `id` in `ws1` through the shipped `environment_save_impl`.
+/// Saves environment `id` in `ws1` through the shipped `environment_save`.
 pub(super) fn save_env(
     state: &AppState,
     id: &str,
     name: &str,
     variables: Vec<EnvironmentVariableInput>,
 ) -> Result<EnvironmentDto, AppError> {
-    environment_save_impl(state, env_input(id, "ws1", name, variables))
+    environment_save(state, env_input(id, "ws1", name, variables))
 }
 
 /// A minimal request in `ws1` whose name equals its id.
@@ -198,7 +207,7 @@ pub(super) fn request(id: &str, url: &str) -> Request {
 /// so a cancel can neither miss a command that has not started nor depend on a fixed delay.
 pub(super) async fn cancel_when_registered(state: &AppState, token: &str) -> bool {
     for _ in 0..1_000 {
-        if crate::app::execution_cancel_impl(state, token.to_owned()) {
+        if crate::app::execution_cancel(state, token.to_owned()) {
             return true;
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;

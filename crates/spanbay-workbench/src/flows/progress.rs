@@ -1,6 +1,6 @@
 //! Progress of a flow run: the event stream, its rate limit and the run summary.
 //!
-//! Single responsibility: turn finished steps into [`FlowEvent`]s a shell can forward, keep that
+//! Turn finished steps into [`FlowEvent`]s a shell can forward, keep that
 //! stream under 30 events a second, and condense a finished run into the [`FlowRunSummary`] that
 //! is persisted.
 //!
@@ -19,7 +19,7 @@ use spanbay_model::items::{
     FlowRunResult, FlowRunScopeKind, FlowRunSummary, FlowStepResult, FlowStepSummary,
 };
 
-/// Longest flow variable value a stored run summary keeps, in bytes.
+/// Longest flow variable value a stored run summary keeps.
 pub const SUMMARY_VARIABLE_MAX_BYTES: usize = 4 * 1024;
 /// Most flow variables a stored run summary keeps.
 pub const SUMMARY_VARIABLES_MAX: usize = 100;

@@ -1,7 +1,7 @@
 //! Process-wide state of the agent harness: MCP connections, the run registry, pending approvals,
 //! background processes, read hashes, the attention hub and the skill folder.
 //!
-//! Single responsibility: own the shared pieces and the few operations that span them (the
+//! Own the shared pieces and the few operations that span them (the
 //! attention snapshot, the approval gate of one run). The pieces themselves
 //! live in `registry`, `approvals`, `attention` and `tools`; the use-cases in `app::agent_service`.
 

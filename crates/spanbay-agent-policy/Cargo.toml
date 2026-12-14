@@ -18,7 +18,7 @@ serde_json.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+spanbay-base = { path = "../spanbay-base", features = ["test-support"] }
 
 [lib]
 doctest = false

@@ -2,7 +2,7 @@ use std::fs;
 
 use super::*;
 use crate::agent::instructions::MAX_INSTRUCTION_BYTES;
-use crate::agent::test_dir::TempDir;
+use spanbay_base::test_support::TempDir;
 
 /// The project instructions of `workspace_dir` as the prompt shows them.
 fn read_project_instructions(workspace_dir: &Path) -> Option<String> {

@@ -1,7 +1,7 @@
 //! The `read_output` tool: the full output of an earlier call of this chat, read back from the
 //! file the runner kept when it cut the result.
 //!
-//! Single responsibility: page through, or search, a kept output. The handle is the call id; the
+//! Page through, or search, a kept output. The handle is the call id; the
 //! chat must have made the call and the core must have kept its output
 //! (`agent_service::tool_output`), so another chat's handle is refused. Class `Internal`: it never
 //! asks and Plan mode offers it. Its own result is never kept on disk, and every page is redacted
@@ -21,7 +21,7 @@ use spanbay_base::error::AppError;
 use spanbay_base::secrets::redact_secrets;
 use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 
-use crate::agent_service::agent_tool_output_read_impl;
+use crate::agent_service::agent_tool_output_read;
 
 /// Most matches one `grep` returns.
 const MAX_MATCHES: usize = 200;
@@ -133,7 +133,7 @@ impl AgentTool for ReadOutputTool {
 /// A page of the kept output, or its matching lines, at most about `cap` bytes.
 ///
 /// # Errors
-/// What [`agent_tool_output_read_impl`] refuses (not this chat's call, nothing kept, cleared), or
+/// What [`agent_tool_output_read`] refuses (not this chat's call, nothing kept, cleared), or
 /// an invalid `grep` pattern.
 fn read(state: &AppState, session_id: &str, args: &Args, cap: usize) -> Result<String, AppError> {
     let handle = args.handle.trim();
@@ -149,7 +149,7 @@ fn read(state: &AppState, session_id: &str, args: &Args, cap: usize) -> Result<S
         .size_limit(1 << 20)
         .build()
         .map_err(|error| AppError::validation(format!("grep is not a valid regex: {error}")))?;
-    let text = crate::agent_service::agent_tool_output_read_all_impl(state, session_id, handle)?;
+    let text = crate::agent_service::agent_tool_output_read_all(state, session_id, handle)?;
     let found = grep_lines(&text, &regex, limit);
     let needles = match state.secrets().try_active_redaction_needles() {
         Ok(needles) => expand_needles(needles),
@@ -172,7 +172,7 @@ fn read(state: &AppState, session_id: &str, args: &Args, cap: usize) -> Result<S
 /// with `offset`).
 ///
 /// # Errors
-/// As [`agent_tool_output_read_impl`].
+/// As [`agent_tool_output_read`].
 pub(crate) fn page_of(
     state: &AppState,
     session_id: &str,
@@ -202,7 +202,7 @@ fn page(
     let (mut next, mut total, mut eof);
     loop {
         let want = u32::try_from(limit - text.len()).unwrap_or(PAGE).min(PAGE);
-        let chunk = agent_tool_output_read_impl(state, session_id, handle, at, want)?;
+        let chunk = agent_tool_output_read(state, session_id, handle, at, want)?;
         text.push_str(&chunk.text);
         (next, total, eof) = (chunk.next_offset, chunk.total, chunk.eof);
         if eof || next <= at || text.len() >= limit {
@@ -276,7 +276,7 @@ mod tests {
     use spanbay_store::agent;
 
     use super::*;
-    use crate::agent_service::agent_session_create_impl;
+    use crate::agent_service::agent_session_create;
 
     fn kept(session_id: &str, call_id: &str) -> AgentToolCallRecord {
         AgentToolCallRecord {
@@ -324,7 +324,7 @@ mod tests {
                 title: Some(title.to_owned()),
                 ..AgentSessionInput::default()
             };
-            agent_session_create_impl(&state, input).unwrap().id
+            agent_session_create(&state, input).unwrap().id
         };
         let (owner, stranger) = (chat("owner"), chat("stranger"));
         let root = state.data_dirs().unwrap().root.join("tool-output");

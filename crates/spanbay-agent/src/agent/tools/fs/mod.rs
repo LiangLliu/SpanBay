@@ -1,7 +1,7 @@
 //! The file tools of the agent: `read_file`, `write_file`, `edit_file`, `delete_file`,
 //! `move_file`, `list_dir`, `glob` and `grep`.
 //!
-//! Single responsibility: expose the eight workspace file operations as [`AgentTool`]s. Every path
+//! Expose the eight workspace file operations as [`AgentTool`]s. Every path
 //! goes through [`PathGuard`] (confinement to the session workspace, protected locations,
 //! approval classification); `ops`, `manage` and `search` do the blocking file work, `diff`
 //! renders the approval preview and counts changed lines, `hashes` implements the read-before-edit
@@ -59,7 +59,7 @@ const MAX_GLOB_RESULTS: usize = 1000;
 const DEFAULT_GREP_RESULTS: usize = 100;
 /// Most hits `grep_files` returns whatever `max_results` says.
 const MAX_GREP_RESULTS: usize = 1000;
-/// Longest hit line `grep_files` shows, in characters.
+/// Longest hit line `grep_files` shows.
 const MAX_GREP_LINE_CHARS: usize = 500;
 /// Largest file `grep_files` searches.
 const MAX_GREP_FILE_BYTES: u64 = 2 * 1024 * 1024;

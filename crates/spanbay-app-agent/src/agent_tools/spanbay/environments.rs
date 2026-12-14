@@ -1,6 +1,6 @@
 //! The `list_environments` tool: the environments of the chat's workspace without a single value
 //!
-//! Single responsibility: name each environment, whether it is guarded, its variables' names and
+//! Name each environment, whether it is guarded, its variables' names and
 //! whether each is secret, and the hosts it declares for secrets (the same computation
 //! `send_request` checks against). No variable value is returned, secret or not.
 
@@ -20,8 +20,7 @@ use super::schema::parse_args;
 /// Name of the tool.
 pub const LIST_ENVIRONMENTS: &str = "list_environments";
 
-/// Cap of one result.
-const RESULT_CAP: usize = 16 * 1024;
+const LIST_ENVIRONMENTS_RESULT_CAP_BYTES: usize = 16 * 1024;
 
 /// `list_environments {}`.
 pub struct ListEnvironmentsTool {
@@ -88,7 +87,7 @@ fn list(state: &AppState, session_id: &str) -> Result<ToolOutput, AppError> {
     }
     let value = json!({"workspace": scope.tag(), "environments": rows});
     // Names only: no value is in the text, so no secret list is needed to mask one.
-    Ok(json_output(&value, &[], RESULT_CAP))
+    Ok(json_output(&value, &[], LIST_ENVIRONMENTS_RESULT_CAP_BYTES))
 }
 
 impl AgentTool for ListEnvironmentsTool {

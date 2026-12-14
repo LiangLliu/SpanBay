@@ -1,6 +1,6 @@
 //! The tool-calling loop: stream an answer, run the tools it asks for, feed the results back.
 //!
-//! Single responsibility: one agent run over an abstract model ([`ChatBackend`]) and an abstract
+//! One agent run over an abstract model ([`ChatBackend`]) and an abstract
 //! environment ([`RunHost`]: persistence, permissions, approvals, tool execution, events), so the
 //! loop is testable without a network or a database. The loop, per step: take the steer messages
 //! the user sent and the background exits since the last step, pause at the cost cap, compact the
@@ -239,9 +239,9 @@ pub struct AssistantDraft {
     pub served_model: Option<String>,
     /// The reasoning effort the call sent; `None` when it carried none.
     pub reasoning_effort: Option<ReasoningEffort>,
-    /// Milliseconds from sending the call to its first answer content.
+    /// Time from sending the call to its first answer content.
     pub ttft_ms: Option<u64>,
-    /// Milliseconds from the first answer content to the end of the stream.
+    /// Time from the first answer content to the end of the stream.
     pub stream_ms: Option<u64>,
     /// `AppError` kind of the failure that cut the message short.
     pub error_kind: Option<String>,
@@ -454,7 +454,7 @@ pub trait RunHost: Sync {
         &self,
         pause: &CostPause<'_>,
     ) -> impl Future<Output = Option<CostDecision>> + Send;
-    /// Seconds a run with no attached UI waits for an approval before the call ends timed out.
+    /// How long a run with no attached UI waits for an approval before the call ends timed out.
     fn approval_timeout_s(&self) -> u32 {
         crate::agent::limits::APPROVAL_TIMEOUT_S
     }
@@ -468,7 +468,7 @@ pub trait RunHost: Sync {
     fn step_config(&self) -> impl Future<Output = Option<StepConfig>> + Send {
         async { None }
     }
-    /// The largest tool result the model may be given whole, in bytes.
+    /// The largest tool result the model may be given whole.
     fn result_cap_bytes(&self) -> usize {
         usize::MAX
     }
@@ -658,7 +658,7 @@ pub struct TurnFailure {
     pub attempts: Vec<spanbay_llm::llm::client::AttemptSummary>,
     /// HTTP status of the client's last attempt.
     pub status: Option<u16>,
-    /// The upstream's `Retry-After`, in milliseconds.
+    /// The upstream's `Retry-After`.
     pub retry_after_ms: Option<u64>,
     /// The client already retried the last attempt in place.
     pub retried: bool,
@@ -672,9 +672,9 @@ pub struct TurnOutcome {
     pub usage: HubUsage,
     /// Why the model stopped.
     pub finish: HubFinish,
-    /// Milliseconds from sending the request to the first answer content.
+    /// Time from sending the request to the first answer content.
     pub ttft_ms: Option<u64>,
-    /// Milliseconds from the first answer content to the end of the stream.
+    /// Time from the first answer content to the end of the stream.
     pub stream_ms: Option<u64>,
     /// The provider model that answered, when the backend said.
     pub served: Option<ModelRef>,

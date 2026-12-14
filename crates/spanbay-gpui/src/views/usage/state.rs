@@ -21,7 +21,7 @@ use spanbay_desktop::core::llm::{
 };
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::{
-    app::{AppState, LogDetailDto, llm_log_search_bodies_impl},
+    app::{AppState, LogDetailDto, llm_log_search_bodies},
     time,
 };
 use spanbay_desktop::i18n::Tr;
@@ -238,7 +238,7 @@ impl UsageView {
                     };
                     let state = rt.state_cloned();
                     let res = rt
-                        .spawn_async(async move { llm_log_search_bodies_impl(&state, &term).await })
+                        .spawn_async(async move { llm_log_search_bodies(&state, &term).await })
                         .await
                         .ok();
                     let _ = this.update(cx, |this, cx| {

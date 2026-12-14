@@ -29,7 +29,7 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div, px,
 };
-use spanbay_desktop::core::app::{execution_cancel_impl, settings_get_impl};
+use spanbay_desktop::core::app::{execution_cancel, settings_get};
 use spanbay_desktop::core::model::items::FlowExtractionSource;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
@@ -50,7 +50,7 @@ pub use state::{FlowsHandoff, FlowsView};
 
 impl FlowsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let lang = resolve_language(settings.general.language);
         let f_tr = crate::ui::tr(cx).flows();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
@@ -213,7 +213,7 @@ impl FlowsView {
             return;
         }
         if let Some(tok) = self.cancel_token.take() {
-            let _ = execution_cancel_impl(runtime(cx).state(), tok);
+            let _ = execution_cancel(runtime(cx).state(), tok);
         }
         self.flow_run_task = None;
         self.flow_stream_task = None;
@@ -251,7 +251,7 @@ impl FlowsView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload(ws, cx);
         }
@@ -593,7 +593,7 @@ mod workspace_cancel_tests {
     use std::sync::Arc;
 
     use gpui_kit::TestAppContext;
-    use spanbay_desktop::core::app::{settings_get_impl, workspace_create_impl};
+    use spanbay_desktop::core::app::{settings_get, workspace_create};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -605,14 +605,14 @@ mod workspace_cancel_tests {
     fn switching_workspace_cancels_active_flow_and_unlocks_new_workspace(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        workspace_create_impl(rt.state(), "ws-a".into(), "A".into()).unwrap();
-        workspace_create_impl(rt.state(), "ws-b".into(), "B".into()).unwrap();
+        workspace_create(rt.state(), "ws-a".into(), "A".into()).unwrap();
+        workspace_create(rt.state(), "ws-b".into(), "B".into()).unwrap();
         let guard = rt
             .state()
             .cancellations
             .register(Some("flow-run-ws-a"))
             .unwrap();
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

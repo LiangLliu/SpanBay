@@ -292,7 +292,6 @@ pub(super) fn placeholder(key: &str) -> String {
 /// Which part of a string value is secret.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
-    /// The whole value.
     Whole,
     /// The whole value, unless it references a `{{global.KEY}}` template.
     WholeExceptGlobal,

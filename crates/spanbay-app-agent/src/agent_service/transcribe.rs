@@ -2,7 +2,7 @@
 //! role (which follows `vision`), a PDF without a text layer through the `pdf` role (which
 //! follows `vision`), only when the chat's model is known not to read that kind.
 //!
-//! Single responsibility: find those attachment references in a request about to be sent, ask
+//! Find those attachment references in a request about to be sent, ask
 //! the role's model once per attachment and model (an in-process cache keeps the answer), and put
 //! the answer in place of the reference inside an external-data envelope. Bounded: at most
 //! [`MAX_NEW_PER_REQUEST`] new transcriptions per request, [`TRANSCRIBE_TIMEOUT`] each and

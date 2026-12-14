@@ -1,6 +1,6 @@
 //! Running the tool calls of one assistant turn.
 //!
-//! Single responsibility: for each call of a turn, in order: check the permission gate, ask the
+//! For each call of a turn, in order: check the permission gate, ask the
 //! user when needed, run the tool (consecutive parallel-safe allowed calls run concurrently, up to
 //! 4, and their results are stored in call order), and store the result, so the history is valid
 //! after every call. Every call ends with a result part: a run that is cancelled or steered
@@ -121,7 +121,7 @@ fn sanitized_texts(parts: Vec<HubPart>) -> Vec<HubPart> {
 
 /// How a result was cut for the model.
 struct Kept {
-    /// Bytes of the full (redacted) text.
+    /// Size of the full (redacted) text.
     output_bytes: u64,
     truncated: bool,
     spill_ref: Option<String>,

@@ -4,7 +4,7 @@ use spanbay_app_state::AppState;
 use spanbay_store::write;
 
 use super::support::{empty_input, healthy, open_state, quick, run_ok, upstream};
-use crate::{RecoveredRun, llm_probe_recover_impl, llm_probe_results_impl};
+use crate::{RecoveredRun, llm_probe_recover, llm_probe_results};
 
 fn interrupt(state: &AppState, run_id: &str, dropped: &[&str]) {
     let store = state.db().conn().unwrap();
@@ -27,7 +27,7 @@ async fn interrupted_runs_recover_and_resume_remaining_cells() {
     let (first, _) = run_ok(&state, quick(a.items(&["a1", "a2"]))).await;
     interrupt(&state, &first.run_id, &["stream"]);
 
-    let recovered = llm_probe_recover_impl(&state).unwrap();
+    let recovered = llm_probe_recover(&state).unwrap();
     assert_eq!(
         recovered,
         [RecoveredRun {
@@ -40,16 +40,11 @@ async fn interrupted_runs_recover_and_resume_remaining_cells() {
         .unwrap()
         .unwrap();
     assert!(row.finished_at_ms.is_some());
-    assert!(llm_probe_recover_impl(&state).unwrap().is_empty());
+    assert!(llm_probe_recover(&state).unwrap().is_empty());
 
     let mut input = empty_input();
     input.remaining_of = Some(first.run_id);
     let (second, _) = run_ok(&state, input).await;
     assert_eq!((second.total, second.passed), (2, 2));
-    assert_eq!(
-        llm_probe_results_impl(&state, Some(&a.key_id))
-            .unwrap()
-            .len(),
-        6
-    );
+    assert_eq!(llm_probe_results(&state, Some(&a.key_id)).unwrap().len(), 6);
 }

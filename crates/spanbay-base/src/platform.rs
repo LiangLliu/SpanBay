@@ -1,6 +1,6 @@
 //! Operating-system path conventions and owner-only file helpers.
 //!
-//! Single responsibility: isolate OS differences (data directory resolution,
+//! Isolate OS differences (data directory resolution,
 //! Windows verbatim paths, Unix file modes) behind small, testable functions.
 
 use std::{

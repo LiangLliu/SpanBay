@@ -182,7 +182,6 @@ impl Default for PriceResolution {
 }
 
 impl PriceResolution {
-    /// The price, when known.
     #[must_use]
     pub fn known(&self) -> Option<&Price> {
         match self {

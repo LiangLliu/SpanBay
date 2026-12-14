@@ -4,7 +4,7 @@ use gpui_kit::{
     Context, Div, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
     div, px,
 };
-use spanbay_desktop::core::app::{settings_reset_section_impl, settings_update_impl};
+use spanbay_desktop::core::app::{settings_reset_section, settings_update};
 use spanbay_desktop::core::llm::records::ProviderKey;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
@@ -69,7 +69,7 @@ impl BenchView {
         let patch = serde_json::json!({ "providers": { "probe_concurrency": clamped } });
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            move |state| settings_update(state, CoreSection::Ai, &patch),
             |this, res, cx| {
                 if let Err(err) = res {
                     this.flash = Some((Tone::Danger, err.message().to_owned()));
@@ -109,7 +109,7 @@ impl BenchView {
         });
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            move |state| settings_update(state, CoreSection::Ai, &patch),
             |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -142,7 +142,7 @@ impl BenchView {
         self.pending_tasks.spawn_blocking(
             cx,
             |state| {
-                settings_reset_section_impl(
+                settings_reset_section(
                     state,
                     CoreSection::Ai,
                     Some(vec![

@@ -1,6 +1,6 @@
 //! Live frames of a compare run: the partial replies the table shows while rows stream.
 //!
-//! Single responsibility: turn the frames each row's call reads into `RowFrames` events, one
+//! Turn the frames each row's call reads into `RowFrames` events, one
 //! shared rate limit per compare. Frames of every row wait in one batcher; once per window
 //! (`1/30 s`, the window of `AiRunEvent::Frames`) the batcher releases one batch per row that has
 //! pending frames. The window clock is a parameter of the pure [`FrameBatcher`], so tests drive

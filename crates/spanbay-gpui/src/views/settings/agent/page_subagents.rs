@@ -211,7 +211,7 @@ pub(super) fn render_subagents(
     let p = palette(cx);
     let s_tr = Tr(lang).settings();
 
-    // ── Section 1: Concurrency & built-in subagent kinds ─────────────────────
+    // Section 1: Concurrency & built-in subagent kinds
     let reset_btn = btn_ghost(
         "agent-sub-reset",
         crate::ui::tr(cx).settings().page_defaults_reset(),
@@ -352,7 +352,7 @@ pub(super) fn render_subagents(
         )
     };
 
-    // ── Section 3: Board node functions (read-only templates) ─────────────────
+    // Section 3: Board node functions (read-only templates)
     let mut fn_rows = v_col().w_full();
     for template in NODE_FUNCTIONS {
         let (title, desc) = function_text(template.function, lang);

@@ -1,6 +1,6 @@
 //! The JSON-only routes: embeddings, rerank, token counts and the decision APIs.
 //!
-//! Single responsibility: calls that always answer with one JSON body. `POST /v1/embeddings` goes
+//! Calls that always answer with one JSON body. `POST /v1/embeddings` goes
 //! to an OpenAI-style embeddings endpoint (body forwarded byte for byte except `model`) or is
 //! converted to Gemini's `embedContent` / `batchEmbedContents`; Gemini's own `:embedContent` and
 //! `:batchEmbedContents` go to a Gemini target as they are. `POST /v1/rerank` is forwarded

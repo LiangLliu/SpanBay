@@ -199,7 +199,6 @@ pub struct ProbeResult {
     /// Prompt tokens.
     #[serde(default)]
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     #[serde(default)]
     pub output_tokens: Option<u64>,
     /// Failure category when `ok` is false.

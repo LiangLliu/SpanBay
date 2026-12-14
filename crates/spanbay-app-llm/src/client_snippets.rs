@@ -1,6 +1,6 @@
 //! The copyable gateway settings of every supported client.
 //!
-//! Single responsibility: [`llm_client_snippets_impl`] renders, for one client, the standard
+//! [`llm_client_snippets`] renders, for one client, the standard
 //! settings that point it at the gateway (address, token, model) as copyable blocks, plus the
 //! files the user merges them into by hand. SpanBay never reads or writes another program's
 //! config (D-392). The answer holds the token *placeholder* only: the one component that holds a
@@ -50,9 +50,7 @@ pub enum SnippetClient {
     GeminiCli,
     /// Cursor (needs a public HTTPS address).
     Cursor,
-    /// Zed.
     Zed,
-    /// Cherry Studio.
     CherryStudio,
     /// A plain environment-variable block for any other tool.
     GenericEnv,
@@ -449,7 +447,7 @@ fn resolve_model(state: &AppState, reference: &str) -> Result<(String, Facts), A
 ///
 /// # Errors
 /// [`AppError::Validation`] for a bad address or model name.
-pub fn llm_client_snippets_impl(
+pub fn llm_client_snippets(
     state: &AppState,
     client: SnippetClient,
     address: &str,

@@ -1,6 +1,6 @@
 //! Input and output DTOs of the application service layer.
 //!
-//! Single responsibility: define the exact shapes a UI shell sends and
+//! Define the exact shapes a UI shell sends and
 //! receives. They are plain `serde` types with public fields, so the desktop
 //! shell or a test can build them directly.
 
@@ -22,14 +22,13 @@ use spanbay_workbench::mock::MockLiveBucket;
 
 use super::environment_service::effective_variable_id;
 
-/// Input of `environment_save`.
+/// Input of [`crate::app::environment_service::environment_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveEnvironmentInput {
     /// Environment being saved.
     pub id: String,
     /// Workspace that owns it.
     pub workspace_id: String,
-    /// Display name.
     pub name: String,
     /// Optional visual color tag; `None` keeps the stored color.
     #[serde(default)]
@@ -147,14 +146,13 @@ impl EnvironmentVariableInput {
     }
 }
 
-/// Input of `collection_save`.
+/// Input of [`crate::app::workspace_service::collection_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveCollectionInput {
     /// Collection being saved.
     pub id: String,
     /// Workspace that owns it.
     pub workspace_id: String,
-    /// Display name.
     pub name: String,
     /// Markdown description.
     #[serde(default)]
@@ -176,7 +174,7 @@ pub struct SaveCollectionInput {
     pub position: i64,
 }
 
-/// Input of `folder_save`.
+/// Input of [`crate::app::workspace_service::folder_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveFolderInput {
     /// Folder being saved.
@@ -185,7 +183,6 @@ pub struct SaveFolderInput {
     pub collection_id: String,
     /// Parent folder, for nesting.
     pub parent_folder_id: Option<String>,
-    /// Display name.
     pub name: String,
     /// Markdown description.
     #[serde(default)]
@@ -204,7 +201,7 @@ pub struct SaveFolderInput {
     pub position: i64,
 }
 
-/// Input of `request_move`.
+/// Input of [`crate::app::workspace_service::request_move`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MoveRequestInput {
     /// Workspace that owns the request and the destination.
@@ -219,7 +216,7 @@ pub struct MoveRequestInput {
     pub position: Option<i64>,
 }
 
-/// Input of `globals_save`.
+/// Input of [`crate::app::workspace_service::globals_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalsSaveInput {
     /// Workspace whose globals are replaced.
@@ -232,7 +229,8 @@ pub struct GlobalsSaveInput {
     pub base_revision: Option<String>,
 }
 
-/// Input of `request_save`, and the draft body of `request_execute_draft`.
+/// Input of [`crate::app::workspace_service::request_save`], and the draft body of
+/// [`crate::app::execution_service::request_execute_draft`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaveRequestInput {
     /// Request id (stable across saves).
@@ -243,11 +241,9 @@ pub struct SaveRequestInput {
     pub collection_id: Option<String>,
     /// Owning folder, when nested.
     pub folder_id: Option<String>,
-    /// Display name.
     pub name: String,
     /// HTTP, GraphQL, WebSocket or gRPC.
     pub protocol: ProtocolKind,
-    /// HTTP method.
     pub method: HttpMethod,
     /// URL template with `{{variables}}`.
     pub url: String,
@@ -256,11 +252,9 @@ pub struct SaveRequestInput {
     /// Path variables substituted into the URL.
     #[serde(default)]
     pub path_variables: Vec<KeyValue>,
-    /// Headers.
     pub headers: Vec<KeyValue>,
     /// Auth configuration.
     pub auth: AuthConfig,
-    /// Request body.
     pub body: RequestBody,
     /// Timeouts, redirects, TLS and proxy options.
     pub network_options: NetworkOptions,
@@ -307,7 +301,7 @@ pub struct ExecuteRequestInput {
     pub confirmed: Option<bool>,
 }
 
-/// Input of `request_execute_draft`: an unsaved editor buffer.
+/// Input of [`crate::app::execution_service::request_execute_draft`]: an unsaved editor buffer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecuteDraftRequestInput {
     /// The draft request.
@@ -330,7 +324,6 @@ pub struct PostmanImportResult {
     pub workspace_id: String,
     /// Id of the saved collection (unique on import).
     pub collection_id: String,
-    /// Collection name.
     pub collection_name: String,
     /// Folders of the file (created, or for an update or replace written into the collection).
     pub folder_count: usize,
@@ -353,9 +346,8 @@ pub struct PostmanImportResult {
     /// ids (`request_count` counts the file's requests).
     #[serde(default)]
     pub updated: usize,
-    /// After an update or replace: `restore_deleted` with this token puts the collection back as
-    /// it was (and the replaced collections); `commit_delete_undo` once the undo is no longer
-    /// offered.
+    /// After an update or replace: [`crate::app::tree_service::restore_deleted`] with this
+    /// token puts the collection back as it was (and the replaced collections).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_token: Option<spanbay_app_state::undo_store::UndoToken>,
 }
@@ -363,7 +355,6 @@ pub struct PostmanImportResult {
 /// Live status of one mock server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MockServerStatusDto {
-    /// Server id.
     pub server_id: String,
     /// Whether a listener is bound right now.
     pub running: bool,
@@ -375,9 +366,9 @@ pub struct MockServerStatusDto {
     /// when it started while running, the saved one while stopped. A saved prefix edit applies
     /// only after a restart, so the two differ in between.
     pub endpoint_prefix: String,
-    /// When the listener was bound, in Unix milliseconds; `None` while stopped.
+    /// When the listener was bound; `None` while stopped.
     pub started_at_ms: Option<i64>,
-    /// When the server was last stopped in this session (Unix milliseconds); `None` while it runs
+    /// When the server was last stopped in this session; `None` while it runs
     /// and for a server not stopped since the app started (kept in memory only).
     pub stopped_at_ms: Option<i64>,
     /// Requests served since the listener started (0 while stopped). Counts every request,
@@ -417,7 +408,6 @@ pub struct MockRecordingRoutesDto {
 /// the data the user saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MockLiveDataDto {
-    /// Server id.
     pub server_id: String,
     /// Whether the server is running; a stopped one has no live data (it equals the saved data
     /// once started).
@@ -489,7 +479,7 @@ pub struct PostmanExportDto {
     pub warnings: Vec<String>,
 }
 
-/// Input of `run_collection`.
+/// Input of [`crate::app::execution_service::run_collection`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunCollectionInput {
     /// Workspace that owns the collection and environment.
@@ -501,7 +491,7 @@ pub struct RunCollectionInput {
     /// Iteration count; defaults to the data row count.
     #[serde(default)]
     pub iterations: Option<u32>,
-    /// Delay between requests, in milliseconds.
+    /// Delay between requests.
     #[serde(default)]
     pub delay_ms: Option<u64>,
     /// Stop the run after the first failed request.

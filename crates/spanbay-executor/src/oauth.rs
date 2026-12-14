@@ -1,6 +1,6 @@
 //! OAuth 2.0 token card: where fetched tokens live and the PKCE loopback redirect.
 //!
-//! Single responsibility: keys, storage and the browser round trip, with no application state.
+//! Keys, storage and the browser round trip, with no application state.
 //! Tokens live in the [`SecretStore`] under `oauth.<workspace>.<digest>.access` / `.refresh`
 //! (credentials, so [`spanbay_base::secrets::redact_secrets`] scrubs them like every stored secret) and
 //! `.meta` (type, scope, expiry and the last characters: nothing that authorizes a request). No
@@ -108,7 +108,7 @@ pub struct TokenMeta {
     pub last4: String,
     /// The granted scope, as the server stated it.
     pub scope: String,
-    /// Expiry in Unix milliseconds; `None` when the server gave no lifetime.
+    /// Expiry; `None` when the server gave no lifetime.
     pub expires_at_ms: Option<i64>,
 }
 

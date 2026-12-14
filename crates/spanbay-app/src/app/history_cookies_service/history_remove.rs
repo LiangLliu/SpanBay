@@ -18,7 +18,7 @@ use super::clear_stale_history_refs;
 /// The most rows one delete keeps for Undo; a larger delete gets no token.
 pub const HISTORY_UNDO_MAX_ROWS: usize = 200;
 
-/// What `history_entries_delete` answers: the ids really deleted and, when Undo is possible,
+/// What [`history_entries_delete`] answers: the ids really deleted and, when Undo is possible,
 /// its token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryRemoveResult {
@@ -29,7 +29,7 @@ pub struct HistoryRemoveResult {
 
 /// Deletes `ids` of `workspace_id` (unknown or foreign ids are skipped) and holds the full rows
 /// for Undo, unless more than [`HISTORY_UNDO_MAX_ROWS`] went.
-pub fn history_entries_delete_impl(
+pub fn history_entries_delete(
     state: &AppState,
     workspace_id: String,
     ids: Vec<String>,
@@ -72,7 +72,7 @@ pub(crate) fn history_entries_delete_at(
 
 /// Puts back the rows of `token`, which must belong to `workspace_id`; returns the restored ids.
 /// An unknown, expired or foreign token is `NotFound` and restores nothing.
-pub fn history_entries_undo_impl(
+pub fn history_entries_undo(
     state: &AppState,
     workspace_id: String,
     token: UndoToken,

@@ -1,6 +1,6 @@
 //! The `send_request` tool: send a saved or ad-hoc HTTP request from the chat.
 //!
-//! Single responsibility: resolve the target (saved id, `request_path` or draft; the environment
+//! Resolve the target (saved id, `request_path` or draft; the environment
 //! by name, in the chat's SpanBay workspace), refuse what the host rules forbid (link-local
 //! always, private and loopback hosts only when SpanBay already knows them, secrets and
 //! credentials, inherited auth included, only to declared hosts), ask for approval with the
@@ -69,8 +69,7 @@ const SEND_TIMEOUT_SECS: u64 = 120;
 const MAX_HEADERS: usize = 30;
 /// Most body text the model sees.
 const BODY_CAP: usize = 16 * 1024;
-/// Cap of the whole result text.
-const RESULT_CAP: usize = 24 * 1024;
+const SEND_REQUEST_RESULT_CAP_BYTES: usize = 24 * 1024;
 /// Hosts the approval card lists for a secret, before it says "and more".
 const CARD_HOSTS: usize = 8;
 /// Error text of a 4xx or 5xx response the model sees when it only gets the shape.
@@ -910,7 +909,7 @@ async fn send(
     let secrets = with_sent_credentials(&prepared.secrets, carried);
     crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |_| {
         let value = result_json(&prepared, &result, history_id.as_deref(), &secrets);
-        json_output(&value, &secrets, RESULT_CAP).external()
+        json_output(&value, &secrets, SEND_REQUEST_RESULT_CAP_BYTES).external()
     })
     .await
 }

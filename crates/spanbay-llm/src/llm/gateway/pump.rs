@@ -1,6 +1,6 @@
 //! Streaming a model answer to a gateway client.
 //!
-//! Single responsibility: pull chunks from the upstream, forward them (verbatim for a
+//! Pull chunks from the upstream, forward them (verbatim for a
 //! same-protocol upstream, re-encoded for a different one), and watch the events for the figures
 //! the request log needs: time to first token, token usage, in-stream errors, the text generated.
 //! It records the attempt's health and ends the call's [`Journal`] exactly once: when the stream

@@ -41,7 +41,7 @@ fn usable(divisor: f64) -> bool {
 /// and the adapter shows the raw number. Only a cancel stops the check.
 ///
 /// # Errors
-/// [`super::BalanceErrorKind::Cancelled`] only.
+/// [`spanbay_llm_domain::llm::balance_state::BalanceErrorKind::Cancelled`] only.
 pub(super) async fn read_facts(
     session: &mut Session<'_>,
     target: &BalanceTarget<'_>,

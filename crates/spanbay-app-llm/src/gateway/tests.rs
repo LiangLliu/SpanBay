@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use spanbay_app_state::settings_update_impl;
+use spanbay_app_state::settings_update;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::gateway::{GatewayManager, GatewayState, tests::free_port};
@@ -19,13 +19,13 @@ use spanbay_model::settings::SettingsSection;
 
 use crate::uc_support::{Fx, upstream_saying, wait_status, watch_status};
 use crate::{
-    llm_gateway_autostart_impl, llm_gateway_client_create_impl, llm_gateway_reset_circuits_impl,
-    llm_gateway_restart_impl, llm_gateway_start_impl, llm_gateway_status_impl,
-    llm_gateway_stop_impl, llm_health_reset_impl, llm_subscribe_impl, llm_unsubscribe_impl,
+    llm_gateway_autostart, llm_gateway_client_create, llm_gateway_reset_circuits,
+    llm_gateway_restart, llm_gateway_start, llm_gateway_status, llm_gateway_stop, llm_health_reset,
+    llm_subscribe, llm_unsubscribe,
 };
 
 fn any_client(fx: &Fx) {
-    llm_gateway_client_create_impl(
+    llm_gateway_client_create(
         &fx.state,
         ClientInput {
             name: "Codex".to_owned(),
@@ -38,23 +38,23 @@ fn any_client(fx: &Fx) {
 }
 
 fn patch_gateway(fx: &Fx, patch: serde_json::Value) -> Result<(), AppError> {
-    settings_update_impl(&fx.state, SettingsSection::Ai, &json!({"gateway": patch})).map(|_| ())
+    settings_update(&fx.state, SettingsSection::Ai, &json!({"gateway": patch})).map(|_| ())
 }
 
 #[test]
 fn status_starts_stopped_and_start_stop_publish_their_states_in_order() {
     let fx = Fx::new();
     let heard = watch_status(&fx);
-    let before = llm_gateway_status_impl(&fx.state);
+    let before = llm_gateway_status(&fx.state);
     assert_eq!(before.state, GatewayState::Stopped);
     assert!(!before.running && before.port == 0 && before.base_url.is_empty());
-    let started = llm_gateway_start_impl(&fx.state).unwrap();
+    let started = llm_gateway_start(&fx.state).unwrap();
     assert_eq!(started.state, GatewayState::Running);
     assert_eq!(
         started.base_url,
         format!("http://127.0.0.1:{}", started.port)
     );
-    let stopped = llm_gateway_stop_impl(&fx.state);
+    let stopped = llm_gateway_stop(&fx.state);
     assert_eq!(stopped.state, GatewayState::Stopped);
     let states: Vec<GatewayState> = heard.try_iter().map(|status| status.state).collect();
     let running = states
@@ -75,8 +75,8 @@ fn status_starts_stopped_and_start_stop_publish_their_states_in_order() {
 #[test]
 fn starting_a_running_gateway_is_a_no_op_and_stop_now_stops_it() {
     let fx = Fx::new();
-    let first = llm_gateway_start_impl(&fx.state).unwrap();
-    let again = llm_gateway_start_impl(&fx.state).unwrap();
+    let first = llm_gateway_start(&fx.state).unwrap();
+    let again = llm_gateway_start(&fx.state).unwrap();
     assert_eq!(
         (first.port, first.started_at_ms),
         (again.port, again.started_at_ms)
@@ -104,7 +104,7 @@ fn restart_returns_the_number_of_connections_it_dropped() {
         .unwrap();
     assert_eq!(health.status(), 200);
     health.bytes().unwrap();
-    let report = llm_gateway_restart_impl(&fx.state).unwrap();
+    let report = llm_gateway_restart(&fx.state).unwrap();
     assert!(report.dropped_connections >= 1, "{report:?}");
     assert_eq!(report.status.state, GatewayState::Running);
     assert_eq!(report.status.port, port, "the same configured port");
@@ -113,7 +113,7 @@ fn restart_returns_the_number_of_connections_it_dropped() {
 #[test]
 fn restarting_a_stopped_gateway_starts_it_and_drops_nothing() {
     let fx = Fx::new();
-    let report = llm_gateway_restart_impl(&fx.state).unwrap();
+    let report = llm_gateway_restart(&fx.state).unwrap();
     assert_eq!(report.dropped_connections, 0);
     assert!(report.status.running);
 }
@@ -124,9 +124,9 @@ fn a_port_in_use_is_kept_as_the_error_until_the_next_good_start() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
     patch_gateway(&fx, json!({"port": busy})).unwrap();
-    let error = llm_gateway_start_impl(&fx.state).unwrap_err();
+    let error = llm_gateway_start(&fx.state).unwrap_err();
     assert!(matches!(error, AppError::Conflict { .. }), "{error:?}");
-    let status = llm_gateway_status_impl(&fx.state);
+    let status = llm_gateway_status(&fx.state);
     assert_eq!(status.state, GatewayState::Error);
     assert_eq!(
         status.message.as_deref(),
@@ -135,33 +135,28 @@ fn a_port_in_use_is_kept_as_the_error_until_the_next_good_start() {
     let last = status.last_error.expect("last error");
     assert_eq!((last.code.as_str(), last.port), ("port_in_use", busy));
     // The error stays on later reads, and the next successful start clears it.
-    assert!(llm_gateway_status_impl(&fx.state).last_error.is_some());
+    assert!(llm_gateway_status(&fx.state).last_error.is_some());
     drop(taken);
-    assert!(
-        llm_gateway_start_impl(&fx.state)
-            .unwrap()
-            .last_error
-            .is_none()
-    );
+    assert!(llm_gateway_start(&fx.state).unwrap().last_error.is_none());
 }
 
 #[test]
 fn autostart_is_off_by_default_and_reports_a_failed_start_without_failing() {
     let fx = Fx::new();
-    assert_eq!(llm_gateway_autostart_impl(&fx.state), None);
-    assert!(!llm_gateway_status_impl(&fx.state).running);
+    assert_eq!(llm_gateway_autostart(&fx.state), None);
+    assert!(!llm_gateway_status(&fx.state).running);
 
     patch_gateway(&fx, json!({"enabled_on_start": true})).unwrap();
-    assert_eq!(llm_gateway_autostart_impl(&fx.state), None);
-    assert!(llm_gateway_status_impl(&fx.state).running);
-    let _ = llm_gateway_stop_impl(&fx.state);
+    assert_eq!(llm_gateway_autostart(&fx.state), None);
+    assert!(llm_gateway_status(&fx.state).running);
+    let _ = llm_gateway_stop(&fx.state);
 
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
     patch_gateway(&fx, json!({"port": busy})).unwrap();
-    let error = llm_gateway_autostart_impl(&fx.state).expect("the failure is returned");
+    let error = llm_gateway_autostart(&fx.state).expect("the failure is returned");
     assert_eq!((error.code.as_str(), error.port), ("port_in_use", busy));
-    let status = llm_gateway_status_impl(&fx.state);
+    let status = llm_gateway_status(&fx.state);
     assert_eq!(status.state, GatewayState::Error, "kept in the manager");
     assert_eq!(status.last_error, Some(error));
 }
@@ -248,9 +243,9 @@ async fn reset_circuits_clears_the_breakers_and_health_calls_pass_through() {
         config,
     );
     assert_eq!(fx.state.llm().health.snapshot().len(), 2);
-    llm_health_reset_impl(&fx.state, Some("other-key"));
+    llm_health_reset(&fx.state, Some("other-key"));
     assert_eq!(fx.state.llm().health.snapshot().len(), 1);
-    llm_gateway_reset_circuits_impl(&fx.state);
+    llm_gateway_reset_circuits(&fx.state);
     assert!(fx.state.llm().health.snapshot().is_empty());
 }
 
@@ -262,7 +257,7 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
     fx.state.llm().emit(LlmEvent::ClientsChanged);
     fx.state.llm().emit(LlmEvent::ProvidersChanged);
     let (replayed, replay_rx) = std::sync::mpsc::channel();
-    llm_subscribe_impl(
+    llm_subscribe(
         &fx.state,
         Arc::new(move |event: Sequenced<LlmEvent>| replayed.send(event).is_ok()),
         Some(first),
@@ -274,7 +269,7 @@ fn a_subscriber_gets_the_events_after_from_seq_and_a_live_one_only_new_ones() {
         [LlmEvent::ClientsChanged, LlmEvent::ProvidersChanged]
     );
     let (live, live_rx) = std::sync::mpsc::channel();
-    llm_subscribe_impl(
+    llm_subscribe(
         &fx.state,
         Arc::new(move |event: Sequenced<LlmEvent>| live.send(event).is_ok()),
         None,
@@ -297,7 +292,7 @@ fn resuming_from_a_sequence_the_hub_no_longer_holds_announces_a_gap_first() {
     }
     let first = fx.state.llm().events().first_seq();
     let (sender, receiver) = std::sync::mpsc::channel();
-    llm_subscribe_impl(
+    llm_subscribe(
         &fx.state,
         Arc::new(move |event: Sequenced<LlmEvent>| sender.send(event).is_ok()),
         Some(1),
@@ -317,14 +312,14 @@ fn resuming_from_a_sequence_the_hub_no_longer_holds_announces_a_gap_first() {
 fn unsubscribing_ends_one_subscription_and_reports_a_stale_id() {
     let fx = Fx::new();
     let (sender, receiver) = std::sync::mpsc::channel();
-    let id = llm_subscribe_impl(
+    let id = llm_subscribe(
         &fx.state,
         Arc::new(move |event: Sequenced<LlmEvent>| sender.send(event).is_ok()),
         None,
     )
     .unwrap();
-    assert!(llm_unsubscribe_impl(&fx.state, id));
-    assert!(!llm_unsubscribe_impl(&fx.state, id));
+    assert!(llm_unsubscribe(&fx.state, id));
+    assert!(!llm_unsubscribe(&fx.state, id));
     fx.state.llm().emit(LlmEvent::ClientsChanged);
     assert!(receiver.try_recv().is_err());
 }

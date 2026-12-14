@@ -61,9 +61,7 @@ use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::model::{Folder, Request, SidebarRequest};
 use spanbay_desktop::core::snippets::SnippetLanguage;
 use spanbay_desktop::core::{
-    app::{
-        CollectionDto, EnvironmentDto, ProviderView, ResolvedVariable, UndoToken, settings_get_impl,
-    },
+    app::{CollectionDto, EnvironmentDto, ProviderView, ResolvedVariable, UndoToken, settings_get},
     time,
 };
 
@@ -264,7 +262,7 @@ impl RequestsView {
 
     /// Refreshes environments, settings, and AI provider/model catalogs when entering Requests.
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        let next = settings_get_impl(runtime(cx).state());
+        let next = settings_get(runtime(cx).state());
         self.sync_settings(next, cx);
         self.reload_ai_catalog(cx);
         if let Some(ws) = self.workspace_id.clone() {

@@ -5,10 +5,9 @@ use std::time::Duration;
 use gpui_kit::{Context, Task, WeakEntity, Window};
 use spanbay_desktop::core::agent::dto::{BoardEvent, BoardEventKind};
 use spanbay_desktop::core::app::{
-    agent_board_get_impl, agent_board_node_changes_impl, agent_board_node_retry_impl,
-    agent_board_node_skip_impl, agent_board_node_stop_impl, agent_board_pause_impl,
-    agent_board_resume_impl, agent_board_stop_impl, agent_change_diff_impl, agent_run_steer_impl,
-    agent_run_topology_impl, agent_tool_output_read_impl,
+    agent_board_get, agent_board_node_changes, agent_board_node_retry, agent_board_node_skip,
+    agent_board_node_stop, agent_board_pause, agent_board_resume, agent_board_stop,
+    agent_change_diff, agent_run_steer, agent_run_topology, agent_tool_output_read,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::agent::board::{BoardStatus, BoardTaskStatus};
@@ -39,7 +38,7 @@ impl WorkflowMonitorModal {
             cx,
             move |state| {
                 (
-                    agent_board_get_impl(state, &sid),
+                    agent_board_get(state, &sid),
                     state.settings().ai.agent.board_concurrency,
                 )
             },
@@ -113,8 +112,8 @@ impl WorkflowMonitorModal {
         self.tasks.detail_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let detail = agent_run_topology_impl(state, &run_id);
-                let changes = agent_board_node_changes_impl(state, &sid, &task_id);
+                let detail = agent_run_topology(state, &run_id);
+                let changes = agent_board_node_changes(state, &sid, &task_id);
                 (detail, changes)
             },
             move |this, (detail, changes), cx| {
@@ -163,7 +162,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_board_pause_impl(&state, &sid).await },
+            move |state| async move { agent_board_pause(&state, &sid).await },
             move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
         );
     }
@@ -173,7 +172,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_board_resume_impl(&state, &sid).await },
+            move |state| async move { agent_board_resume(&state, &sid).await },
             move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
         );
     }
@@ -185,7 +184,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_board_stop_impl(&state, &sid).await },
+            move |state| async move { agent_board_stop(&state, &sid).await },
             move |this, res, cx| this.after_action(&sid_cb, res.map(|_| None), cx),
         );
     }
@@ -196,7 +195,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_board_node_stop_impl(state, &sid, &task_id),
+            move |state| agent_board_node_stop(state, &sid, &task_id),
             move |this, stopped, cx| {
                 let msg = stopped.then(|| crate::ui::tr(cx).chat().board_node_stopped().to_owned());
                 this.after_action(&sid_cb, Ok(msg), cx);
@@ -222,7 +221,7 @@ impl WorkflowMonitorModal {
             .is_some_and(|d| d.pending_approval.is_some());
         self.tasks.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_run_steer_impl(state, &run_id, &text, &[], Vec::new(), &[]),
+            move |state| agent_run_steer(state, &run_id, &text, &[], Vec::new(), &[]),
             move |this, res, cx| {
                 let ch = crate::ui::tr(cx).chat();
                 let msg = if waiting {
@@ -260,7 +259,7 @@ impl WorkflowMonitorModal {
         self.tasks.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_board_node_retry_impl(&state, &sid, &task_id, guidance, undo).await
+                agent_board_node_retry(&state, &sid, &task_id, guidance, undo).await
             },
             move |this, res, cx| {
                 let ch = crate::ui::tr(cx).chat();
@@ -280,7 +279,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_board_node_skip_impl(&state, &sid, &task_id).await },
+            move |state| async move { agent_board_node_skip(&state, &sid, &task_id).await },
             move |this, res, cx| {
                 let msg = crate::ui::tr(cx).chat().board_node_skipped().to_owned();
                 this.after_action(&sid_cb, res.map(|()| Some(msg)), cx);
@@ -311,7 +310,7 @@ impl WorkflowMonitorModal {
         let sid_cb = sid.clone();
         self.tasks.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_tool_output_read_impl(state, &sid, &call_id, 0, 32_768),
+            move |state| agent_tool_output_read(state, &sid, &call_id, 0, 32_768),
             move |this, res, cx| match res {
                 _ if this.session_id != sid_cb => {}
                 Ok(page) => {
@@ -331,7 +330,7 @@ impl WorkflowMonitorModal {
         let sid_cb = self.session_id.clone();
         self.tasks.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_change_diff_impl(state, &change_id),
+            move |state| agent_change_diff(state, &change_id),
             move |this, res, cx| match res {
                 _ if this.session_id != sid_cb => {}
                 Ok(dto) => this.open_text_dialog(path.clone(), dto.unified_diff, cx),

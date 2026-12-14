@@ -13,9 +13,8 @@ use spanbay_store::{workspace, write};
 use super::support::{TestServer, cancel_when_registered};
 use crate::app::oauth_service::{BrowserOpener, fetch_with};
 use crate::app::{
-    ExecuteRequestInput, OAuthTokenInput, oauth_token_clear_impl, oauth_token_refresh_impl,
-    oauth_token_status_impl, oauth_token_store_as_impl, request_execute_impl,
-    workspace_create_impl,
+    ExecuteRequestInput, OAuthTokenInput, oauth_token_clear, oauth_token_refresh,
+    oauth_token_status, oauth_token_store_as, request_execute, workspace_create,
 };
 
 const CC_TOKEN: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 94\r\n\r\n{\"access_token\":\"cc_access_token_1234\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"read\"}";
@@ -91,7 +90,7 @@ fn input(auth: AuthConfig) -> OAuthTokenInput {
 
 fn state() -> AppState {
     let state = AppState::open_in_memory().expect("state");
-    workspace_create_impl(&state, "ws_oauth".into(), "OAuth".into()).expect("workspace");
+    workspace_create(&state, "ws_oauth".into(), "OAuth".into()).expect("workspace");
     state
 }
 
@@ -132,10 +131,7 @@ async fn client_credentials_fetch_stores_the_token_and_reports_only_facts() {
         OAuth2GrantType::ClientCredentials,
         &format!("{}/token", server.base_url),
     ));
-    assert_eq!(
-        oauth_token_status_impl(&state, &input).expect("status"),
-        None
-    );
+    assert_eq!(oauth_token_status(&state, &input).expect("status"), None);
 
     let info = fetch_with(
         &state,
@@ -156,14 +152,11 @@ async fn client_credentials_fetch_stores_the_token_and_reports_only_facts() {
     assert!(sent.contains("grant_type=client_credentials") && sent.contains("client_secret=shh"));
 
     assert_eq!(
-        oauth_token_status_impl(&state, &input).expect("status"),
+        oauth_token_status(&state, &input).expect("status"),
         Some(info)
     );
-    oauth_token_clear_impl(&state, &input).expect("clear");
-    assert_eq!(
-        oauth_token_status_impl(&state, &input).expect("status"),
-        None
-    );
+    oauth_token_clear(&state, &input).expect("clear");
+    assert_eq!(oauth_token_status(&state, &input).expect("status"), None);
     assert!(
         state
             .secrets()
@@ -208,7 +201,7 @@ async fn pkce_fetch_sends_a_s256_challenge_and_proves_it_with_the_verifier() {
     assert!(query("redirect_uri").is_some_and(|uri| uri.starts_with("http://127.0.0.1:")));
 
     // Refresh uses the stored refresh token and keeps it when the server omits a new one.
-    let refreshed = oauth_token_refresh_impl(&state, input.clone(), None)
+    let refreshed = oauth_token_refresh(&state, input.clone(), None)
         .await
         .expect("refresh");
     assert_eq!(refreshed.last4, "3456");
@@ -264,7 +257,7 @@ async fn a_pkce_wait_ends_on_cancel_and_on_timeout() {
 async fn the_commands_validate_the_configuration() {
     let state = state();
     let not_oauth = input(AuthConfig::None);
-    assert!(oauth_token_status_impl(&state, &not_oauth).is_err());
+    assert!(oauth_token_status(&state, &not_oauth).is_err());
     let relative = input(auth(OAuth2GrantType::ClientCredentials, "/token"));
     let error = fetch_with(&state, relative, None, nothing(), Duration::from_secs(1))
         .await
@@ -285,7 +278,7 @@ async fn the_commands_validate_the_configuration() {
         .expect_err("no authorization url");
     assert!(error.message().contains("Authorization URL"));
     assert!(
-        oauth_token_refresh_impl(
+        oauth_token_refresh(
             &state,
             input(auth(
                 OAuth2GrantType::ClientCredentials,
@@ -329,8 +322,8 @@ async fn store_as_variable_writes_a_secret_and_keeps_every_other_variable() {
     )
     .await
     .expect("fetch");
-    oauth_token_store_as_impl(&state, &input, "access").expect("stored as variable");
-    oauth_token_store_as_impl(&state, &input, "fresh").expect("stored as new variable");
+    oauth_token_store_as(&state, &input, "access").expect("stored as variable");
+    oauth_token_store_as(&state, &input, "fresh").expect("stored as new variable");
 
     let saved = workspace::get_environment(
         &state.db().conn().unwrap(),
@@ -359,7 +352,7 @@ async fn store_as_variable_writes_a_secret_and_keeps_every_other_variable() {
 
     let mut without_environment = input;
     without_environment.environment_id = None;
-    assert!(oauth_token_store_as_impl(&state, &without_environment, "x").is_err());
+    assert!(oauth_token_store_as(&state, &without_environment, "x").is_err());
 }
 
 #[tokio::test]
@@ -384,7 +377,7 @@ async fn a_send_uses_the_stored_token_and_history_never_holds_it() {
         .write(|tx| workspace::save_request(tx, &request))
         .expect("saved");
     let send = || {
-        request_execute_impl(
+        request_execute(
             &state,
             ExecuteRequestInput {
                 workspace_id: "ws_oauth".into(),
@@ -505,13 +498,13 @@ fn the_token_card_resolves_collection_variables_like_the_send_path() {
     }
 
     let plain = input(config.clone());
-    assert!(oauth_token_status_impl(&state, &plain).is_err());
+    assert!(oauth_token_status(&state, &plain).is_err());
     let by_request = OAuthTokenInput {
         request_id: Some("req_scoped".into()),
         ..plain.clone()
     };
     assert_eq!(
-        oauth_token_status_impl(&state, &by_request).expect("status"),
+        oauth_token_status(&state, &by_request).expect("status"),
         None
     );
     let by_collection = OAuthTokenInput {
@@ -519,7 +512,7 @@ fn the_token_card_resolves_collection_variables_like_the_send_path() {
         ..plain
     };
     assert_eq!(
-        oauth_token_status_impl(&state, &by_collection).expect("status"),
+        oauth_token_status(&state, &by_collection).expect("status"),
         None
     );
 }

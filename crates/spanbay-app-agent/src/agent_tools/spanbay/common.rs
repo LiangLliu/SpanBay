@@ -1,6 +1,6 @@
 //! Plumbing shared by the six SpanBay tools.
 //!
-//! Single responsibility: the chat's SpanBay scope (workspace and default environment),
+//! The chat's SpanBay scope (workspace and default environment),
 //! environments by name, the secret values of a workspace for the redaction step, the
 //! collection and folder paths requests are listed under, the per-run call limits, and the
 //! shape of a tool result (JSON text through [`redact_for_model`], errors as results).

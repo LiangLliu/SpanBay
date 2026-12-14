@@ -10,8 +10,7 @@ use gpui_kit::{
 };
 
 use spanbay_desktop::core::app::{
-    mock_server_delete_with_undo_impl, mock_server_duplicate_impl, mock_server_state_reset_impl,
-    restore_deleted_impl,
+    mock_server_delete_with_undo, mock_server_duplicate, mock_server_state_reset, restore_deleted,
 };
 use spanbay_desktop::core::model::MockTransactionLog;
 use spanbay_desktop::i18n::Tr;
@@ -62,7 +61,7 @@ impl MockView {
         };
         self.run_blocking(
             cx,
-            move |state| mock_server_duplicate_impl(state, ws_id, sid),
+            move |state| mock_server_duplicate(state, ws_id, sid),
             |this, res, cx| {
                 match res {
                     Ok(copy) => {
@@ -114,7 +113,7 @@ impl MockView {
         let deleted_id = id.clone();
         self.run_blocking(
             cx,
-            move |state| mock_server_delete_with_undo_impl(state, ws_id, id),
+            move |state| mock_server_delete_with_undo(state, ws_id, id),
             move |this, res, cx| {
                 match res {
                     Ok(token) => {
@@ -153,7 +152,7 @@ impl MockView {
         let ws_reload = ws_id.clone();
         self.run_blocking(
             cx,
-            move |state| restore_deleted_impl(state, ws_id, token),
+            move |state| restore_deleted(state, ws_id, token),
             move |this, res, cx| {
                 match res {
                     Ok(report) if report.failed.is_empty() => {
@@ -181,7 +180,7 @@ impl MockView {
         };
         self.run_blocking(
             cx,
-            move |state| mock_server_state_reset_impl(state, ws_id, sid),
+            move |state| mock_server_state_reset(state, ws_id, sid),
             |this, res, cx| {
                 match res {
                     Ok(st) => {

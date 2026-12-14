@@ -1,7 +1,7 @@
 //! Cooperative cancellation: a cloneable token, a future that resolves when it
 //! fires, a race helper, and the registry that maps UI-supplied ids to tokens.
 //!
-//! Single responsibility: let a caller abort an in-flight operation promptly.
+//! Let a caller abort an in-flight operation promptly.
 //! The token wraps `tokio_util`'s `CancellationToken`, which needs no runtime to
 //! poll; the operations it interrupts (`reqwest`) still need a Tokio reactor.
 

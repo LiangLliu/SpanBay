@@ -56,7 +56,7 @@ pub(super) fn render_permissions(
         }
     };
 
-    // ── Section 1: Fixed 6-step evaluation order (`.perm-order`) ─────────────
+    // Section 1: Fixed 6-step evaluation order (`.perm-order`)
     let steps: [(usize, &str, String, String, Tone); 6] = [
         (
             1,
@@ -183,7 +183,7 @@ pub(super) fn render_permissions(
                 .child(Tr(lang).settings().perm_order_full().to_owned()),
         );
 
-    // ── Section 2: Defaults, timeouts & safety rules ─────────────────────────
+    // Section 2: Defaults, timeouts & safety rules
     let mode_idx = usize::from(ag.default_permission_mode != ToolApproval::Ask);
     let ent_mode = cx.entity().clone();
     let mode_labels = [
@@ -329,7 +329,7 @@ pub(super) fn render_permissions(
         cx,
     );
 
-    // ── Section 3: Remembered rules ──────────────────────────────────────────
+    // Section 3: Remembered rules
     let sec_rules = render_remembered_rules(view, lang, cx);
 
     v_col()

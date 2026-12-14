@@ -1,6 +1,6 @@
 //! SSRF guard shared by every surface that connects to a user- or model-supplied host.
 //!
-//! Single responsibility: classify IP addresses and host names ([`HostClass`]), resolve a host
+//! Classify IP addresses and host names ([`HostClass`]), resolve a host
 //! and refuse it when any resolved address is in a class the caller does not allow, and match
 //! hosts against `NetworkSettings.no_proxy`. Two refusal tiers: [`HostClass::LinkLocalOrMetadata`]
 //! (link-local, cloud metadata, multicast, unspecified, reserved and documentation ranges,

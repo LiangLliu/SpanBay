@@ -5,12 +5,12 @@ use super::support::*;
 #[gpui_kit::test]
 fn runs_module_cards_and_board_modal_node_controls(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton};
-    use spanbay_desktop::core::app::{agent_board_get_impl, agent_session_create_impl};
+    use spanbay_desktop::core::app::agent_board_get;
+    use spanbay_desktop::core::model::agent::NodeFunction;
     use spanbay_desktop::core::model::agent::board::{
         BoardCaps, BoardCardGroup, BoardDraft, BoardOrigin, BoardSessionCard, BoardStageDraft,
         BoardStatus, BoardTaskDraft, BoardTaskStatus,
     };
-    use spanbay_desktop::core::model::agent::{AgentSessionInput, NodeFunction};
     use spanbay_desktop::core::store;
 
     use crate::views::runs::{RunsHandoff, RunsView, WorkflowMonitorModal};
@@ -91,8 +91,7 @@ fn runs_module_cards_and_board_modal_node_controls(cx: &mut TestAppContext) {
     });
 
     // 2. Board modal over a stored board: stages, a node card, and the skip control.
-    let session =
-        agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+    let session = seed_chat_session(&rt, None, None, None);
     let node = |key: &str, deps: &[&str]| BoardTaskDraft {
         key: key.to_owned(),
         title: format!("Do {key}"),
@@ -171,7 +170,7 @@ fn runs_module_cards_and_board_modal_node_controls(cx: &mut TestAppContext) {
     visual.simulate_mouse_down(skip, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(skip, MouseButton::Left, Modifiers::none());
     let skipped = |rt: &DesktopRuntime| {
-        agent_board_get_impl(rt.state(), &session.id)
+        agent_board_get(rt.state(), &session.id)
             .expect("read")
             .expect("board")
     };
@@ -201,11 +200,10 @@ fn runs_module_cards_and_board_modal_node_controls(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_late_has_board_read_cannot_undo_a_board_event(cx: &mut TestAppContext) {
     use spanbay_desktop::core::agent::dto::{BoardEvent, BoardEventKind};
-    use spanbay_desktop::core::app::agent_session_create_impl;
+    use spanbay_desktop::core::model::agent::NodeFunction;
     use spanbay_desktop::core::model::agent::board::{
         BoardCaps, BoardDraft, BoardOrigin, BoardStageDraft, BoardTaskDraft,
     };
-    use spanbay_desktop::core::model::agent::{AgentSessionInput, NodeFunction};
     use spanbay_desktop::core::store;
 
     use crate::views::chat::ChatView;
@@ -234,8 +232,7 @@ fn a_late_has_board_read_cannot_undo_a_board_event(cx: &mut TestAppContext) {
 
     // A read for a chat that has a board, overtaken by switching to a new (empty) chat, must
     // not light the new chat's button.
-    let session =
-        agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+    let session = seed_chat_session(&rt, None, None, None);
     let draft = BoardDraft {
         title: "Fix".to_owned(),
         goal: String::new(),

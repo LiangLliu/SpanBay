@@ -5,9 +5,8 @@ use std::path::PathBuf;
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::postman_export_filename;
 use spanbay_desktop::core::app::{
-    UndoToken, collection_import_text_impl, environment_export_impl, environment_import_text_impl,
-    import_preview_impl, postman_export_save_to_path_impl, postman_import_text_impl,
-    request_curl_import_impl,
+    UndoToken, collection_import_text, environment_export, environment_import_text, import_preview,
+    postman_export_save_to_path, postman_import_text, request_curl_import,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
@@ -84,7 +83,7 @@ impl ImportExportModal {
         let fmt = self.io_format.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| import_preview_impl(state, ws_id, fmt, payload),
+            move |state| import_preview(state, ws_id, fmt, payload),
             |this, res, cx| {
                 match res {
                     Ok(prev) => {
@@ -113,7 +112,7 @@ impl ImportExportModal {
 
         // cURL opens directly as an unsaved request draft in Requests (docs/product.md §1).
         if fmt == "curl" {
-            match request_curl_import_impl(ws_id, payload) {
+            match request_curl_import(ws_id, payload) {
                 Ok(req) => {
                     self.io_preview = None;
                     self.pending_outcome
@@ -136,15 +135,15 @@ impl ImportExportModal {
             move |state| -> Result<(String, Option<UndoToken>), AppError> {
                 match fmt.as_str() {
                     "postman" => {
-                        let res = postman_import_text_impl(state, ws_id, payload, conflict)?;
+                        let res = postman_import_text(state, ws_id, payload, conflict)?;
                         Ok((u.io_imported_postman(res.request_count), res.undo_token))
                     }
                     "environment" => {
-                        let env = environment_import_text_impl(state, ws_id, payload, conflict)?;
+                        let env = environment_import_text(state, ws_id, payload, conflict)?;
                         Ok((u.io_imported_env(env.name), None))
                     }
                     other => {
-                        let res = collection_import_text_impl(
+                        let res = collection_import_text(
                             state,
                             ws_id,
                             other.to_owned(),
@@ -211,7 +210,7 @@ impl ImportExportModal {
         self.run_blocking(
             cx,
             move |state| {
-                postman_export_save_to_path_impl(
+                postman_export_save_to_path(
                     state,
                     ws_id,
                     col_id,
@@ -274,7 +273,7 @@ impl ImportExportModal {
         self.run_blocking(
             cx,
             move |state| {
-                let json = environment_export_impl(state, ws_id, env_id, include_secrets)?;
+                let json = environment_export(state, ws_id, env_id, include_secrets)?;
                 spanbay_desktop::core::platform::write_private_file(&path, json)
                     .map_err(|e| AppError::io(e.to_string()))
             },

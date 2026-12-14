@@ -1,7 +1,7 @@
 //! Headless run board view-models (D-394..D-398): the Runs module's four card groups and the
 //! board modal (serial stages, each a dependency graph of nodes, plus the node inspector).
 //!
-//! Single responsibility: state and pure derivation over `spanbay-model` board types. Loading is
+//! State and pure derivation over `spanbay-model` board types. Loading is
 //! the bridge's job: opening takes a loader closure, and every board change reloads the board and
 //! hands it to [`BoardViewState::apply_snapshot`].
 

@@ -1,6 +1,6 @@
 //! Reading the body of an AI answer: an event stream decoded frame by frame, or a plain body.
 //!
-//! Single responsibility: pull chunks from the opened response until it ends, a limit passes or
+//! Pull chunks from the opened response until it ends, a limit passes or
 //! the run is stopped, keeping everything seen so far (a partial answer is a result). For a
 //! stream it parses the SSE frames, decodes them with the protocol's stream
 //! decoder, notes the first content event (the TTFT mark), and sends the frames to the sink
@@ -36,7 +36,6 @@ pub(super) enum Ending {
     BadStream(String),
 }
 
-/// What was read.
 pub(super) struct Reading {
     /// The body is an event stream.
     pub streamed: bool,
@@ -56,7 +55,6 @@ pub(super) struct Reading {
     pub first_content: Option<Instant>,
     /// When the last byte was read.
     pub last_byte: Instant,
-    /// How it ended.
     pub ending: Ending,
 }
 

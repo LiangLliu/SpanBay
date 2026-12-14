@@ -1,6 +1,6 @@
 //! Argument validation against a tool's JSON Schema.
 //!
-//! Single responsibility: check the model's arguments object against the small schema subset the
+//! Check the model's arguments object against the small schema subset the
 //! SpanBay tools use (`type`, `enum`, `properties`, `required`, `additionalProperties: false`,
 //! `items`, numeric and size bounds) and turn the first fault into a validation error that names
 //! the argument. `null` members are dropped first, so an optional argument the model sends as

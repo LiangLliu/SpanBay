@@ -1,6 +1,6 @@
 //! The gateway's HTTP plumbing: accept loop, drain, per-request context, response helpers.
 //!
-//! Single responsibility: move bytes between sockets and the request handlers. It follows the
+//! Move bytes between sockets and the request handlers. It follows the
 //! mock server's connection discipline (bounded connections, header-read timeout, keep-alive) but
 //! streams response bodies instead of buffering them and accepts large request bodies (bounded
 //! together by a global byte budget). A client that stops accepting response bytes loses its
@@ -598,7 +598,6 @@ pub(super) fn fixed(
     response
 }
 
-/// A JSON response.
 pub(super) fn json(status: u16, value: &serde_json::Value) -> Response<GatewayBody> {
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     fixed(

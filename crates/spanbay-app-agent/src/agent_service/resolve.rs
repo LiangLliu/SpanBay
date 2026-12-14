@@ -1,7 +1,7 @@
 //! What a run is built from, resolved at its start and again at every step boundary where it can
 //! change.
 //!
-//! Single responsibility: turn a chat row, the settings and the machine into the run's tool list,
+//! Turn a chat row, the settings and the machine into the run's tool list,
 //! system prompt and folder ([`Resolved`]), and say cheaply whether anything that feeds them
 //! changed since ([`Fingerprint`]). A Folder chosen, cleared or trusted mid-run, Plan switched on
 //! or off, a tool or skill toggled in the Details panel: the next model call carries the new

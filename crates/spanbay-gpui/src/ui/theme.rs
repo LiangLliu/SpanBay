@@ -202,7 +202,7 @@ pub fn apply_palette(
     let editor = cx
         .try_global::<crate::bridge::CoreBridge>()
         .map_or_else(EditorSettings::default, |rt| {
-            spanbay_desktop::core::app::settings_get_impl(rt.runtime().state()).editor
+            spanbay_desktop::core::app::settings_get(rt.runtime().state()).editor
         });
     apply_theme(
         ThemePreferences {
@@ -218,7 +218,7 @@ pub fn apply_palette(
 
 /// Applies the full SpanBay visual theme (`palette` × `accent` × `syntax_theme` × light/dark) and
 /// global [`EditorSettings`] to [`SpanBayPalette`], `SpanBayCodePrefs`, and `gpui-component`'s
-/// global [`Theme`] (including [`HighlightTheme`], `mono_font_family`, and `mono_font_size`)
+/// global [`Theme`] (including its syntax highlight theme, `mono_font_family`, and `mono_font_size`)
 /// atomically so every surface, code editor, viewer, diff, and Markdown code block updates in
 /// a single frame.
 pub fn apply_theme(

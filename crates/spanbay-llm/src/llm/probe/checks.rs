@@ -1,7 +1,7 @@
 //! Chat-family checks that send a model request: chat, tools, JSON schema, vision, reasoning
 //! and prompt caching.
 //!
-//! Single responsibility: one function per check; each fills the [`ProbeResult`] and returns
+//! One function per check; each fills the [`ProbeResult`] and returns
 //! `Ok` for a verdict (pass or content failure) or an [`AttemptError`] for a failed call.
 
 use std::time::Instant;

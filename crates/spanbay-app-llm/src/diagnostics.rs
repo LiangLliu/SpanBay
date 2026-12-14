@@ -1,6 +1,6 @@
 //! "Copy diagnostics": the telemetry-free JSON bundle.
 //!
-//! Single responsibility: collect the snapshots the bundle is made of — app, gateway, providers,
+//! Collect the snapshots the bundle is made of — app, gateway, providers,
 //! gateway fallback rules, clients, circuits, the last 24 hours of the log and the newest rows — redact the
 //! free text, and hand them to `capture::build_diagnostics`, whose last gate refuses (fail
 //! closed) to produce text that redaction would still change. No network request is made.
@@ -238,7 +238,7 @@ fn provider_diags(
 /// [`AppError::Validation`] with "Diagnostics could not be made safe. Nothing was copied." (or
 /// the 256 KB message), [`AppError::NotFound`] when `include_bodies_of` names a pruned row,
 /// [`AppError::Database`] on failure.
-pub fn llm_diagnostics_bundle_impl(
+pub fn llm_diagnostics_bundle(
     state: &AppState,
     input: DiagnosticsBundleInput,
 ) -> Result<String, AppError> {
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn the_bundle_names_the_resolved_language_over_the_system_preference() {
         let state = AppState::open_in_memory().unwrap();
-        let json_text = llm_diagnostics_bundle_impl(
+        let json_text = llm_diagnostics_bundle(
             &state,
             DiagnosticsBundleInput {
                 include_provider_addresses: false,

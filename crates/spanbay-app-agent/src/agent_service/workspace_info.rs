@@ -1,7 +1,7 @@
 //! What the composer asks about a chat's folder: its git branch, project instructions and skill
 //! folders, and a fuzzy file search for `@` mentions.
 //!
-//! Single responsibility: cheap, read-only looks at a folder. Nothing runs a process: the branch
+//! Cheap, read-only looks at a folder. Nothing runs a process: the branch
 //! comes from `.git/HEAD`. Everything here blocks on the disk, so a shell calls it from the
 //! blocking pool.
 
@@ -49,7 +49,7 @@ const DEFAULT_LIMIT: u32 = 50;
 /// Most results one search returns.
 const MAX_LIMIT: u32 = 200;
 
-/// Longest query accepted, in characters.
+/// Longest query accepted.
 const MAX_QUERY_CHARS: usize = 200;
 
 /// A folder of skills inside the workspace.
@@ -69,7 +69,7 @@ pub enum WorkspaceEntryKind {
     Dir,
 }
 
-/// One file or directory hit from [`workspace_search_files_impl`].
+/// One file or directory hit from [`workspace_search_files`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSearchEntry {
     /// Workspace-relative path with `/` separators (no leading or trailing `/`).
@@ -81,7 +81,7 @@ pub struct WorkspaceSearchEntry {
     pub size: Option<u64>,
 }
 
-/// What `agent_workspace_info` reports about a folder.
+/// What [`agent_workspace_info`] reports about a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     /// The folder as given.
@@ -140,7 +140,7 @@ fn skill_dirs(root: &Path) -> Vec<WorkspaceSkillDir> {
 ///
 /// # Errors
 /// [`AppError::Validation`] when `path` is not absolute.
-pub fn agent_workspace_info_impl(state: &AppState, path: &str) -> Result<WorkspaceInfo, AppError> {
+pub fn agent_workspace_info(state: &AppState, path: &str) -> Result<WorkspaceInfo, AppError> {
     let folder = require_absolute(path)?;
     let mut info = WorkspaceInfo {
         path: path.to_owned(),
@@ -280,7 +280,7 @@ pub(super) fn is_dir_ignored(root: &Path, dir: &Path) -> bool {
         .is_some_and(|matcher| matcher.matched(relative, true).is_ignore())
 }
 
-/// Parsed search mode for `workspace_search_files_impl`.
+/// Parsed search mode for `workspace_search_files`.
 enum SearchPlan {
     /// Direct children of `dir` (empty rest after trailing `/`), sorted directories first.
     DirectChildren { dir: PathBuf },
@@ -522,7 +522,7 @@ fn run_walk(
 /// # Errors
 /// [`AppError::Validation`] for a relative, missing, unbound, disallowed or denied folder, or a
 /// query over 200 chars.
-pub fn workspace_search_files_impl(
+pub fn workspace_search_files(
     state: &AppState,
     path: &str,
     query: &str,
@@ -605,7 +605,7 @@ mod tests {
     /// A fresh state that trusts `path` (only a trusted folder reports its branch).
     fn trusting(path: &str) -> AppState {
         let state = AppState::open_in_memory().unwrap();
-        crate::agent_service::agent_folder_trust_set_impl(&state, path, true).unwrap();
+        crate::agent_service::agent_folder_trust_set(&state, path, true).unwrap();
         state
     }
 
@@ -614,9 +614,9 @@ mod tests {
         let folder = Folder::new();
         folder.file(".git/HEAD", "ref: refs/heads/main\n");
         let state = AppState::open_in_memory().unwrap();
-        let info = agent_workspace_info_impl(&state, folder.path()).unwrap();
+        let info = agent_workspace_info(&state, folder.path()).unwrap();
         assert!(!info.trusted && info.git_branch.is_none());
-        let info = agent_workspace_info_impl(&trusting(folder.path()), folder.path()).unwrap();
+        let info = agent_workspace_info(&trusting(folder.path()), folder.path()).unwrap();
         assert_eq!(info.git_branch.as_deref(), Some("main"));
     }
 
@@ -629,7 +629,7 @@ mod tests {
             ".agents/skills/alpha/SKILL.md",
             "---\nname: alpha\n---\nbody",
         );
-        let info = agent_workspace_info_impl(&trusting(folder.path()), folder.path()).unwrap();
+        let info = agent_workspace_info(&trusting(folder.path()), folder.path()).unwrap();
         assert!(info.exists);
         assert_eq!(info.git_branch.as_deref(), Some("feature/chat"));
         assert!(!info.git_detached);
@@ -644,7 +644,7 @@ mod tests {
 
         folder.file("AGENTS.md", "more rules");
         folder.file(".git/HEAD", "0123456789abcdef0123456789abcdef01234567\n");
-        let info = agent_workspace_info_impl(&trusting(folder.path()), folder.path()).unwrap();
+        let info = agent_workspace_info(&trusting(folder.path()), folder.path()).unwrap();
         assert_eq!(info.instructions_file.as_deref(), Some("AGENTS.md"));
         assert_eq!(info.git_branch.as_deref(), Some("0123456"));
         assert!(info.git_detached);
@@ -656,17 +656,15 @@ mod tests {
         folder.file("real/HEAD", "ref: refs/heads/wt\n");
         folder.file("tree/.git", "gitdir: ../real\n");
         let tree = folder.0.join("tree");
-        let info =
-            agent_workspace_info_impl(&trusting(tree.to_str().unwrap()), tree.to_str().unwrap())
-                .unwrap();
+        let info = agent_workspace_info(&trusting(tree.to_str().unwrap()), tree.to_str().unwrap())
+            .unwrap();
         assert_eq!(info.git_branch.as_deref(), Some("wt"));
 
         folder.file(".git/HEAD", "ref: refs/heads/main\n");
         folder.file("pkg/src/lib.rs", "");
         let src = folder.0.join("pkg/src");
         let info =
-            agent_workspace_info_impl(&trusting(src.to_str().unwrap()), src.to_str().unwrap())
-                .unwrap();
+            agent_workspace_info(&trusting(src.to_str().unwrap()), src.to_str().unwrap()).unwrap();
         assert_eq!(info.git_branch.as_deref(), Some("main"));
     }
 
@@ -674,7 +672,7 @@ mod tests {
     fn info_of_a_missing_folder_says_so_and_a_relative_path_is_refused() {
         let folder = Folder::new();
         let missing = folder.0.join("gone");
-        let info = agent_workspace_info_impl(
+        let info = agent_workspace_info(
             &AppState::open_in_memory().unwrap(),
             missing.to_str().unwrap(),
         )
@@ -682,7 +680,7 @@ mod tests {
         assert!(!info.exists);
         assert!(info.git_branch.is_none() && info.skill_dirs.is_empty());
         assert!(matches!(
-            agent_workspace_info_impl(&AppState::open_in_memory().unwrap(), "relative/dir"),
+            agent_workspace_info(&AppState::open_in_memory().unwrap(), "relative/dir"),
             Err(AppError::Validation { .. })
         ));
     }
@@ -695,7 +693,7 @@ mod tests {
         fs::create_dir_all(folder.0.join(".claude")).unwrap();
         symlink(outside.0.join("skills"), folder.0.join(".claude/skills")).unwrap();
         assert!(
-            agent_workspace_info_impl(&AppState::open_in_memory().unwrap(), folder.path())
+            agent_workspace_info(&AppState::open_in_memory().unwrap(), folder.path())
                 .unwrap()
                 .skill_dirs
                 .is_empty()
@@ -704,7 +702,7 @@ mod tests {
 
     fn bound_state(folder: &Folder) -> AppState {
         let state = AppState::open_in_memory().unwrap();
-        crate::agent_service::agent_session_create_impl(
+        crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 workspace_dir: Some(folder.path().to_owned()),
@@ -717,7 +715,7 @@ mod tests {
 
     fn search(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<WorkspaceSearchEntry> {
         let state = bound_state(folder);
-        workspace_search_files_impl(&state, folder.path(), query, limit).unwrap()
+        workspace_search_files(&state, folder.path(), query, limit).unwrap()
     }
 
     fn search_paths(folder: &Folder, query: &str, limit: Option<u32>) -> Vec<String> {
@@ -878,12 +876,12 @@ mod tests {
         let state = AppState::open_in_memory().unwrap();
         let folder = Folder::new();
         assert!(matches!(
-            workspace_search_files_impl(&state, folder.path(), &"x".repeat(201), None),
+            workspace_search_files(&state, folder.path(), &"x".repeat(201), None),
             Err(AppError::Validation { .. })
         ));
         let gone = folder.0.join("gone");
         assert!(matches!(
-            workspace_search_files_impl(&state, gone.to_str().unwrap(), "a", None),
+            workspace_search_files(&state, gone.to_str().unwrap(), "a", None),
             Err(AppError::Validation { .. })
         ));
     }
@@ -895,17 +893,17 @@ mod tests {
         folder.file("src/main.rs", "fn main() {}");
         // Unbound folder is rejected.
         assert!(matches!(
-            workspace_search_files_impl(&state, folder.path(), "", None),
+            workspace_search_files(&state, folder.path(), "", None),
             Err(AppError::Validation { .. })
         ));
         // Filesystem root and $HOME are always rejected by check_workspace.
         assert!(matches!(
-            workspace_search_files_impl(&state, "/", "", None),
+            workspace_search_files(&state, "/", "", None),
             Err(AppError::Validation { .. })
         ));
         if let Some(home) = std::env::var_os("HOME").and_then(|v| v.into_string().ok()) {
             assert!(matches!(
-                workspace_search_files_impl(&state, &home, "", None),
+                workspace_search_files(&state, &home, "", None),
                 Err(AppError::Validation { .. })
             ));
         }
@@ -1024,7 +1022,7 @@ mod tests {
         let sub = fs::canonicalize(repo.0.join("sub")).unwrap();
         let sub_str = sub.to_str().unwrap();
         let state = AppState::open_in_memory().unwrap();
-        crate::agent_service::agent_session_create_impl(
+        crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 workspace_dir: Some(sub_str.to_owned()),
@@ -1038,7 +1036,7 @@ mod tests {
         assert!(is_dir_ignored(&sub, &sub.join("private_dir")));
         assert!(!is_dir_ignored(&sub, &sub.join("src")));
 
-        let all: Vec<String> = workspace_search_files_impl(&state, sub_str, "", None)
+        let all: Vec<String> = workspace_search_files(&state, sub_str, "", None)
             .unwrap()
             .into_iter()
             .map(|entry| entry.path)
@@ -1051,22 +1049,22 @@ mod tests {
         );
         // Drilling directly into ancestor-ignored dirs yields nothing.
         assert!(
-            workspace_search_files_impl(&state, sub_str, "secrets/", None)
+            workspace_search_files(&state, sub_str, "secrets/", None)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            workspace_search_files_impl(&state, sub_str, "secrets/x", None)
+            workspace_search_files(&state, sub_str, "secrets/x", None)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            workspace_search_files_impl(&state, sub_str, "secrets/nested/", None)
+            workspace_search_files(&state, sub_str, "secrets/nested/", None)
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            workspace_search_files_impl(&state, sub_str, "private_dir/", None)
+            workspace_search_files(&state, sub_str, "private_dir/", None)
                 .unwrap()
                 .is_empty()
         );

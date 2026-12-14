@@ -1,6 +1,6 @@
 //! The three free checks: connectivity, authentication and the model list.
 //!
-//! Single responsibility: HTTP-only probes that spend no model tokens.
+//! HTTP-only probes that spend no model tokens.
 
 use serde_json::json;
 

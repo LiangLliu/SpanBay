@@ -1,6 +1,6 @@
 //! The `task` tool: hand a self-contained job to a sub-agent and use its report.
 //!
-//! Single responsibility: the tool's contract: arguments and their limits, the model role a job
+//! The tool's contract: arguments and their limits, the model role a job
 //! runs with (`role`, offered only for the base roles `ai.agent.role_models` sets; an `explore`
 //! job without one takes `fast` when it is set, any other job the `task` purpose role, which
 //! follows `fast`), the images a vision job looks at, the per-run budget
@@ -25,16 +25,16 @@ use spanbay_model::settings::RoleModels;
 
 /// The tool's function name.
 pub const TASK: &str = "task";
-/// Shortest `description`, in characters.
+/// Shortest `description`.
 pub const MIN_DESCRIPTION_CHARS: usize = 3;
-/// Longest `description`, in characters.
+/// Longest `description`.
 pub const MAX_DESCRIPTION_CHARS: usize = 60;
-/// Longest `prompt`, in characters.
+/// Longest `prompt`.
 pub const MAX_PROMPT_CHARS: usize = 16_000;
 /// Most images one vision job is handed.
 pub const MAX_IMAGES: usize = 10;
 
-/// Longest `resume` agent id, in characters.
+/// Longest `resume` agent id.
 pub const MAX_RESUME_ID_CHARS: usize = 128;
 
 /// What a sub-agent may do.
@@ -173,7 +173,6 @@ pub struct ChildRequest {
     pub parent: Arc<ActiveRun>,
     /// The parent's `task` call.
     pub call_id: String,
-    /// What to do.
     pub brief: TaskBrief,
     /// The model role the child runs with; `None` for the parent's model.
     pub role: Option<AgentModelRole>,
@@ -199,7 +198,6 @@ pub enum ChildEnd {
 /// What a finished child leaves for the parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildReport {
-    /// How it ended.
     pub end: ChildEnd,
     /// The child's last assistant text (empty when it never wrote one).
     pub text: String,

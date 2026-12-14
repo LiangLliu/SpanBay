@@ -356,11 +356,8 @@ pub fn render_response_branches(
         );
     }
 
-    // Response Headers
     box_el = box_el.child(render_resp_headers(view, &resp.headers, cx));
-    // Matching Rules
     box_el = box_el.child(render_matching_rules(view, resp, cx));
-    // Attached Callbacks
     if !srv.callbacks.is_empty() {
         let mut cb_row = h_row().gap(px(6.0)).flex_wrap().child(
             div()

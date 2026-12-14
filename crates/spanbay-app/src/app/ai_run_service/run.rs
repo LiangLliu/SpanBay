@@ -1,6 +1,6 @@
-//! `ai_request_run`: one AI request, through the HTTP pipeline's stages.
+//! [`ai_request_run`]: one AI request, through the HTTP pipeline's stages.
 //!
-//! Single responsibility: variable resolution, collection/folder/request pre-request scripts,
+//! Variable resolution, collection/folder/request pre-request scripts,
 //! the run in the core, the test scripts with `pm.response.ai`, the assertions (HTTP kinds on the
 //! raw response, AI kinds on the merged reply), the console line and one history entry. The
 //! production guard keyed on the call's environment and `ensure_sendable` run before anything
@@ -38,7 +38,7 @@ use crate::app::execution_service::{
 use crate::app::new_run_id;
 
 /// Runs a saved request or draft and records its history entry; `cancel_token` lets
-/// [`ai_request_cancel_impl`] stop it. A stop keeps the partial result (status `Stopped`); only a
+/// [`ai_request_cancel`] stop it. A stop keeps the partial result (status `Stopped`); only a
 /// stop during the scripts is [`AppError::Cancelled`].
 ///
 /// `Started`, the coalesced `Frames` and, last, `Done` go to `sink`.
@@ -48,7 +48,7 @@ use crate::app::new_run_id;
 /// sent), [`AppError::Validation`] for a request that is not an AI request, still holds the
 /// provider-key placeholder, has an unresolved variable or a failing script,
 /// [`AppError::Unsupported`] naming a missing endpoint, [`AppError::NotFound`].
-pub async fn ai_request_run_impl(
+pub async fn ai_request_run(
     state: &AppState,
     input: AiRequestRunInput,
     cancel_token: Option<String>,
@@ -99,7 +99,7 @@ pub async fn ai_request_run_impl(
 /// history row goes to `failure_slot`. A run stopped by `cancel` is [`AppError::Cancelled`].
 ///
 /// # Errors
-/// As [`ai_request_run_impl`], plus the ones above.
+/// As [`ai_request_run`], plus the ones above.
 pub(crate) async fn run_in_pipeline(
     state: &AppState,
     mut request: Request,
@@ -152,7 +152,7 @@ pub(crate) async fn run_in_pipeline(
 
 /// Stops the run registered under `cancel_token` (also a compare run, or one row of it as
 /// `<token>#<index>`); `false` when none is running.
-pub fn ai_request_cancel_impl(state: &AppState, cancel_token: String) -> bool {
+pub fn ai_request_cancel(state: &AppState, cancel_token: String) -> bool {
     state.cancellations.cancel(&cancel_token)
 }
 

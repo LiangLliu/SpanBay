@@ -1,10 +1,8 @@
 //! The connection layer: the database handle [`Db`] and its pool, configuring SQLite
 //! connections, the baseline schema, the secret vault attachment, whole-file maintenance and the
-//! transaction API ([`write`], [`read`], [`Tx`]).
+//! transaction API ([`fn@write`], [`read`], [`Tx`]).
 //!
-//! Tests: a module's own suite lives in `<module>/tests.rs`, suites spanning several modules in
-//! `tests/`, shared fixtures in a `#[cfg(test)]` `test_support.rs`.
-//! Here `tests.rs` checks that no other crate holds DDL.
+//! `tests.rs` also checks that no other crate holds DDL.
 
 mod functions;
 mod maintenance;
@@ -76,11 +74,11 @@ impl Db {
         Ok(Self::new(None, connection))
     }
 
-    /// [`write`] on a connection borrowed for the call. Do not call while this thread holds a
+    /// [`fn@write`] on a connection borrowed for the call. Do not call while this thread holds a
     /// connection of a single handle (that is [`StorageError::NestedBorrow`]).
     ///
     /// # Errors
-    /// As [`Db::conn`] and [`write`].
+    /// As [`Db::conn`] and [`fn@write`].
     pub fn write<T, E: From<StorageError>>(
         &self,
         work: impl FnOnce(&Tx<'_>) -> Result<T, E>,

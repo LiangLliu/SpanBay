@@ -1,6 +1,6 @@
 //! Validation messages as data: every issue the save use-cases would reject, not just the first.
 //!
-//! Single responsibility: let a form pre-check its input and show the exact texts the save
+//! Let a form pre-check its input and show the exact texts the save
 //! use-cases return. The save paths themselves call into this module (mock servers and flows) or
 //! the same domain validators (names, variables), so the first issue of each list is always the
 //! error the matching save returns.
@@ -18,7 +18,7 @@ use spanbay_model::items::{
 use spanbay_workbench::flows::{check_condition, check_flow_dag_cycles, has_dag_topology};
 use spanbay_workbench::mock::route_method_supported;
 
-/// Longest latency or flow-step delay, in milliseconds.
+/// Longest latency or flow-step delay.
 const MAX_LATENCY_MS: u64 = 60_000;
 
 /// One rejected input: the field it belongs to and the message to show.

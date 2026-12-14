@@ -1,6 +1,6 @@
 //! Bounded in-memory LRU store for large response bodies.
 //!
-//! Single responsibility: keep the full bytes of big responses keyed by an opaque handle while the
+//! Keep the full bytes of big responses keyed by an opaque handle while the
 //! execution result carries a compact text preview and size metadata. The store is an LRU bounded
 //! by total size only (no entry count), so a run of moderately large bodies stays retrievable until
 //! the byte budget is spent; an evicted handle yields a clear `NotFound`.

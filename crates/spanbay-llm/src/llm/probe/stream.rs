@@ -1,6 +1,6 @@
 //! The stream check: time to first token and throughput in one streamed call.
 //!
-//! Single responsibility: [`test_stream`], the only check that reads an event stream.
+//! [`test_stream`], the only check that reads an event stream.
 
 use std::time::{Duration, Instant};
 

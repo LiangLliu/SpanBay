@@ -490,7 +490,7 @@ pub(super) fn render_preview(appr: &LiveApproval, cx: &App) -> AnyElement {
     }
 }
 
-/// Converts character-indexed [`OperatorHit`] entries into sorted, non-overlapping UTF-8 byte
+/// Converts character-indexed [`spanbay_desktop::core::model::agent::permissions::OperatorHit`] entries into sorted, non-overlapping UTF-8 byte
 /// ranges within `cmd`, clamping and merging any overlapping spans.
 pub(super) fn operator_highlight_ranges(
     cmd: &str,

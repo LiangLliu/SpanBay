@@ -1,6 +1,6 @@
 //! The in-progress answer of a run, rebuilt from the run's own events.
 //!
-//! Single responsibility: fold the events of one top-level run into what no stored message holds
+//! Fold the events of one top-level run into what no stored message holds
 //! yet (text, reasoning, tool calls and their state), so a client that reattaches after the replay
 //! ring evicted those events can still show them. `ActiveRun::emit` feeds it under the same lock a
 //! snapshot takes, which makes a snapshot and its `seq` consistent with every emit.

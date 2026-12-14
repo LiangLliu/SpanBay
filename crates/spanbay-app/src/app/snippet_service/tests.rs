@@ -13,17 +13,62 @@ use spanbay_workbench::snippets::{
     PROVIDER_KEY_VARIABLE, SnippetLanguage, SnippetMode, SnippetOptions, request_code_snippet,
 };
 
-use super::request_code_snippet_impl;
+use super::request_code_snippet_render;
 #[derive(Deserialize)]
+struct FixtureFile {
+    base_request: serde_json::Value,
+    cases: Vec<RawCase>,
+}
+
+#[derive(Deserialize)]
+struct RawCase {
+    name: String,
+    request: serde_json::Value,
+    snippets: BTreeMap<String, String>,
+}
+
 struct Case {
     name: String,
     request: Request,
     snippets: BTreeMap<String, String>,
 }
 
+fn merge_request(base: &serde_json::Value, patch: &serde_json::Value) -> serde_json::Value {
+    let mut merged = base.clone();
+    let out = merged.as_object_mut().expect("base_request object");
+    for (key, value) in patch.as_object().expect("request patch object") {
+        if key == "network_options"
+            && let (Some(base_opts), Some(patch_opts)) = (
+                out.get_mut(key).and_then(serde_json::Value::as_object_mut),
+                value.as_object(),
+            )
+        {
+            for (nk, nv) in patch_opts {
+                base_opts.insert(nk.clone(), nv.clone());
+            }
+        } else {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    merged
+}
+
 fn fixture() -> Vec<Case> {
     let source = include_str!("../../../../../fixtures/snippet-cases.json");
-    serde_json::from_str(source).expect("fixture parses")
+    let file: FixtureFile = serde_json::from_str(source).expect("fixture parses");
+    file.cases
+        .into_iter()
+        .map(|case| {
+            let merged = merge_request(&file.base_request, &case.request);
+            let request: Request = serde_json::from_value(merged)
+                .unwrap_or_else(|err| panic!("{}: invalid request: {err}", case.name));
+            Case {
+                name: case.name,
+                request,
+                snippets: case.snippets,
+            }
+        })
+        .collect()
 }
 
 fn snippet(request: &Request, language: SnippetLanguage) -> String {
@@ -59,9 +104,9 @@ fn shared_fixture_pins_every_case_in_every_language() {
 
 #[test]
 fn language_serde_ids_round_trip() {
+    spanbay_model::test_support::assert_serde_names(SnippetLanguage::ALL, SnippetLanguage::id);
     for language in SnippetLanguage::ALL {
         let wire = serde_json::to_string(&language).expect("serializes");
-        assert_eq!(wire, format!("\"{}\"", language.id()));
         let parsed: SnippetLanguage = serde_json::from_str(&wire).expect("parses back");
         assert_eq!(parsed, language);
     }
@@ -144,7 +189,7 @@ fn oauth2_sends_a_bearer_placeholder_in_both_modes() {
         template.contains("-H 'Authorization: Bearer {{access_token}}'"),
         "{template}"
     );
-    let values = request_code_snippet_impl(
+    let values = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Curl,
@@ -228,7 +273,7 @@ fn provider_request(provider_id: &str) -> Request {
 fn a_provider_target_snippet_is_the_plain_export_with_the_key_variable() {
     let (state, provider_id) = provider_state();
     let request = provider_request(&provider_id);
-    let curl = request_code_snippet_impl(
+    let curl = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Curl,
@@ -251,7 +296,7 @@ fn a_provider_target_snippet_is_the_plain_export_with_the_key_variable() {
     assert!(!curl.contains("sk-live-123"), "{curl}");
     assert!(!curl.contains("provider.invalid"), "{curl}");
 
-    let python = request_code_snippet_impl(
+    let python = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Python,
@@ -279,7 +324,7 @@ fn a_provider_target_without_its_provider_or_endpoint_fails() {
         };
     }
     assert!(matches!(
-        request_code_snippet_impl(
+        request_code_snippet_render(
             &state,
             &request,
             SnippetLanguage::Curl,
@@ -297,7 +342,7 @@ fn a_provider_target_without_its_provider_or_endpoint_fails() {
         };
         ai.protocol = spanbay_llm::llm::wire::Protocol::AnthropicMessages;
     }
-    let error = request_code_snippet_impl(
+    let error = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Curl,
@@ -324,7 +369,7 @@ fn an_ai_custom_target_still_renders_its_own_request() {
         builder: None,
         compare_models: Vec::new(),
     });
-    let curl = request_code_snippet_impl(
+    let curl = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Curl,
@@ -429,13 +474,13 @@ const SECRET: &str = "env-secret-value-456";
 /// `base_url` and a secret `api_secret`, and a request inheriting the collection's auth.
 fn inherited_auth_request() -> (AppState, Request) {
     let state = AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws".into(), "W".into()).expect("workspace");
+    crate::app::workspace_create(&state, "ws".into(), "W".into()).expect("workspace");
     let collection = serde_json::from_value(serde_json::json!({
         "id": "col", "workspace_id": "ws", "name": "Billing",
         "auth": { "Bearer": { "token_ref": TOKEN } },
     }))
     .expect("collection input");
-    crate::app::collection_save_impl(&state, collection).expect("collection saves");
+    crate::app::collection_save(&state, collection).expect("collection saves");
     let environment = serde_json::from_value(serde_json::json!({
         "id": "env", "workspace_id": "ws", "name": "Staging",
         "variables": [
@@ -444,7 +489,7 @@ fn inherited_auth_request() -> (AppState, Request) {
         ],
     }))
     .expect("environment input");
-    crate::app::environment_save_impl(&state, environment).expect("environment saves");
+    crate::app::environment_save(&state, environment).expect("environment saves");
     let mut request = Request::new("req", "ws", "List", "{{base_url}}/x?key=literal-key-789")
         .expect("request")
         .with_collection("col")
@@ -465,7 +510,7 @@ fn values_mode_expands_plain_variables_and_never_writes_a_secret_value() {
         mode: SnippetMode::Values,
         environment_id: Some("env".into()),
     };
-    let curl = request_code_snippet_impl(&state, &request, SnippetLanguage::Curl, &options)
+    let curl = request_code_snippet_render(&state, &request, SnippetLanguage::Curl, &options)
         .expect("snippet");
     for value in [TOKEN, SECRET, "literal-key-789"] {
         assert!(!curl.contains(value), "{value} leaked into:\n{curl}");
@@ -481,7 +526,7 @@ fn values_mode_expands_plain_variables_and_never_writes_a_secret_value() {
 #[test]
 fn template_mode_resolves_inherited_auth_into_a_placeholder_header() {
     let (state, request) = inherited_auth_request();
-    let curl = request_code_snippet_impl(
+    let curl = request_code_snippet_render(
         &state,
         &request,
         SnippetLanguage::Curl,

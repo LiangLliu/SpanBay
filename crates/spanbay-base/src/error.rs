@@ -1,6 +1,6 @@
 //! The structured error every `spanbay_core::app` use-case returns.
 //!
-//! Single responsibility: give a UI shell a stable, machine-readable failure
+//! Give a UI shell a stable, machine-readable failure
 //! category (`kind`) next to the human-readable `message`, so it can branch on
 //! "cancelled" or "not found" without matching text. Serializes as
 //! `{"kind": "NotFound", "message": "…"}`; the message is exactly the text the

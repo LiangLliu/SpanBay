@@ -16,7 +16,7 @@ use crate::{StorageError, Tx};
 pub struct ChatUsage {
     /// Chats that are not deleted.
     pub chats: u64,
-    /// Bytes of the stored message content (text, reasoning, tool calls and results).
+    /// Size of the stored message content (text, reasoning, tool calls and results).
     pub bytes: u64,
 }
 
@@ -24,7 +24,7 @@ pub struct ChatUsage {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CaptureUsage {
     pub count: u64,
-    /// Bytes of the stored captures (the sum of `bytes_total`).
+    /// Size of the stored captures (the sum of `bytes_total`).
     pub bytes: u64,
 }
 

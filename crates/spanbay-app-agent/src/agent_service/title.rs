@@ -57,7 +57,7 @@ Rules:
 /// # Errors
 /// Returns an error if the session does not exist, a store write fails, or (in explicit mode)
 /// the model call fails.
-pub async fn agent_session_generate_title_impl(
+pub async fn agent_session_generate_title(
     state: &AppState,
     session_id: &str,
     expected_current_title: Option<&str>,

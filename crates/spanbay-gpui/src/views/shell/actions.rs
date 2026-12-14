@@ -3,7 +3,7 @@
 
 use gpui_kit::{AppContext as _, Context, Focusable as _, Window};
 use spanbay_desktop::core::app::{
-    network_proxy_test_impl, settings_update_impl, workspace_create_impl, workspace_touch_impl,
+    network_proxy_test, settings_update, workspace_create, workspace_touch,
 };
 use spanbay_desktop::core::model::settings::{
     Language, SettingsSection as CoreSettingsSection, Theme as SettingsTheme,
@@ -129,11 +129,7 @@ impl AppShell {
         self.new_workspace_sub = None;
         self.refresh_running_work(cx);
         self.persist_local(cx);
-        self.run_blocking(
-            cx,
-            move |state| workspace_touch_impl(state, id),
-            |_, _, _| {},
-        );
+        self.run_blocking(cx, move |state| workspace_touch(state, id), |_, _, _| {});
         cx.notify();
     }
     pub fn toggle_theme_mode(&mut self, cx: &mut Context<Self>) {
@@ -155,7 +151,7 @@ impl AppShell {
         });
         self.run_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSettingsSection::Appearance, &patch),
+            move |state| settings_update(state, CoreSettingsSection::Appearance, &patch),
             |this, res, cx| match res {
                 Ok(settings) => {
                     this.state.settings = settings;
@@ -178,7 +174,7 @@ impl AppShell {
         let patch = serde_json::json!({ "language": next });
         self.run_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSettingsSection::General, &patch),
+            move |state| settings_update(state, CoreSettingsSection::General, &patch),
             |this, res, cx| match res {
                 Ok(settings) => {
                     apply_language(resolve_language(settings.general.language), cx);
@@ -274,7 +270,7 @@ impl AppShell {
         let id = format!("ws-{}", spanbay_desktop::core::time::now_ms());
         self.run_blocking(
             cx,
-            move |state| workspace_create_impl(state, id, name),
+            move |state| workspace_create(state, id, name),
             |this, res, cx| match res {
                 Ok(ws) => {
                     let ws_id = ws.id.as_str().to_owned();
@@ -315,7 +311,7 @@ impl AppShell {
         let patch = serde_json::json!({ "proxy_url": url });
         self.run_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSettingsSection::Network, &patch),
+            move |state| settings_update(state, CoreSettingsSection::Network, &patch),
             move |this, res, cx| match res {
                 Ok(settings) => {
                     this.state.settings = settings;
@@ -357,7 +353,7 @@ impl AppShell {
         cx.notify();
         self.run_async(
             cx,
-            move |state| async move { network_proxy_test_impl(&state, &target_url).await },
+            move |state| async move { network_proxy_test(&state, &target_url).await },
             |this, res, cx| {
                 this.proxy_testing = false;
                 match res {

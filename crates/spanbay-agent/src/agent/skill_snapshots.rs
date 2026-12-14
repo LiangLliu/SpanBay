@@ -1,6 +1,6 @@
 //! Content-addressed copies of the skill texts users attach to messages.
 //!
-//! Single responsibility: the layout `<data dir>/skill-snapshots/<sha256>`, writing a text once
+//! The layout `<data dir>/skill-snapshots/<sha256>`, writing a text once
 //! under its hash, reading it back only when the name is a well-formed hash and the bytes still
 //! hash to it, and removing the copies no message references. A message keeps reading the text
 //! it was sent with, so the prompt prefix the provider caches stays the same when the skill's
@@ -135,7 +135,10 @@ mod tests {
         assert_eq!(read_snapshot(&root, &sha), None);
         // Too large to be a snapshot.
         let big = "x".repeat(MAX_SNAPSHOT_BYTES as usize + 1);
-        assert!(write_snapshot(&root, &big).is_err());
+        assert_eq!(
+            write_snapshot(&root, &big).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[cfg(unix)]

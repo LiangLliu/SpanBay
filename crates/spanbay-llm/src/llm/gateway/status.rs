@@ -1,6 +1,6 @@
 //! The gateway's status as the UI reads it.
 //!
-//! Single responsibility: [`GatewayStatus`], its [`GatewayState`] vocabulary and the
+//! [`GatewayStatus`], its [`GatewayState`] vocabulary and the
 //! [`GatewayError`] a failed start leaves behind. Assembling a status from the
 //! manager's internals lives in `GatewayManager::status`.
 
@@ -87,9 +87,9 @@ pub struct GatewayStatus {
     /// Names that reach the gateway when listening on the LAN, private-range first (empty
     /// otherwise).
     pub addresses: Vec<LanAddress>,
-    /// Start time in Unix milliseconds (0 when not running).
+    /// Start time (0 when not running).
     pub started_at_ms: i64,
-    /// Seconds since the start.
+    /// Time since the start.
     pub uptime_s: u64,
     /// Requests handled since the start (refusals are counted in `auth_failures` and the log).
     pub requests: u64,

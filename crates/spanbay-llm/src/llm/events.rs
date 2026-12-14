@@ -1,6 +1,6 @@
 //! The push events of the LLM layer and the hub that numbers and replays them.
 //!
-//! Single responsibility: define [`LlmEvent`], the one event enum the shell subscribes to for
+//! Define [`LlmEvent`], the one event enum the shell subscribes to for
 //! providers, keys, models, aliases, balances, health and the gateway, and the hub constructor.
 //! Producers call [`crate::llm::runtime::LlmRuntime::emit`]; consumers subscribe through
 //! [`crate::llm::runtime::LlmRuntime::events`] and get replay-without-gaps from [`EventHub`].

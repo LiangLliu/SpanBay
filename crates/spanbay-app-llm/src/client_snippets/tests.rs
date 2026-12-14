@@ -133,7 +133,7 @@ fn gemini_cli_gets_the_dotenv_pair_and_the_api_key_auth() {
 #[test]
 fn file_clients_name_the_files_to_edit_and_ui_clients_none() {
     let fx = Fx::new();
-    let set = |client| llm_client_snippets_impl(&fx.state, client, ADDRESS, None, None).unwrap();
+    let set = |client| llm_client_snippets(&fx.state, client, ADDRESS, None, None).unwrap();
     assert_eq!(set(SnippetClient::Codex).files, ["~/.codex/config.toml"]);
     assert_eq!(set(SnippetClient::GeminiCli).files.len(), 2);
     assert!(set(SnippetClient::CherryStudio).files.is_empty());
@@ -146,13 +146,12 @@ fn file_clients_name_the_files_to_edit_and_ui_clients_none() {
 fn a_missing_model_shows_the_placeholder_and_bad_input_is_refused() {
     let fx = Fx::new();
     let generic =
-        llm_client_snippets_impl(&fx.state, SnippetClient::GenericEnv, ADDRESS, None, None)
-            .unwrap();
+        llm_client_snippets(&fx.state, SnippetClient::GenericEnv, ADDRESS, None, None).unwrap();
     assert_eq!(generic.notes[0].code, "generic_docker");
     assert_eq!(generic.blocks[1].text, MODEL_PLACEHOLDER);
     for (address, model) in [("ftp://x", Some("a/b")), (ADDRESS, Some("a\"b"))] {
         assert!(
-            llm_client_snippets_impl(&fx.state, SnippetClient::Zed, address, model, None).is_err(),
+            llm_client_snippets(&fx.state, SnippetClient::Zed, address, model, None).is_err(),
             "{address} {model:?}"
         );
     }
@@ -162,16 +161,16 @@ fn a_missing_model_shows_the_placeholder_and_bad_input_is_refused() {
 fn a_model_reference_resolves_to_its_name_form_with_its_context() {
     let fx = Fx::new();
     let wired = fx.wire_without_upstream();
-    let mut model = crate::llm_model_list_impl(&fx.state, Some(&wired.provider_id))
+    let mut model = crate::llm_model_list(&fx.state, Some(&wired.provider_id))
         .unwrap()
         .into_iter()
         .find(|model| model.model_id == "m")
         .unwrap();
     model.context = Some(200_000);
-    crate::llm_model_save_impl(&fx.state, model).unwrap();
+    crate::llm_model_save(&fx.state, model).unwrap();
     let by_id = format!("{}/m", wired.provider_id);
-    let zed = llm_client_snippets_impl(&fx.state, SnippetClient::Zed, ADDRESS, Some(&by_id), None)
-        .unwrap();
+    let zed =
+        llm_client_snippets(&fx.state, SnippetClient::Zed, ADDRESS, Some(&by_id), None).unwrap();
     let settings: serde_json::Value = serde_json::from_str(&zed.blocks[0].text).unwrap();
     let entry = &settings["language_models"]["openai_compatible"]["spanbay"]["available_models"][0];
     assert_eq!(entry["name"], "Relay/m");

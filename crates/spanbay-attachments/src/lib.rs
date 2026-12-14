@@ -123,7 +123,7 @@ impl AttachmentStore {
         self.limits.image_bytes.max(self.limits.file_bytes)
     }
 
-    /// The image cap, in bytes.
+    /// The image cap.
     #[must_use]
     pub fn max_image_bytes(&self) -> u64 {
         self.limits.image_bytes

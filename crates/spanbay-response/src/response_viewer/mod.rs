@@ -1,6 +1,6 @@
 //! Native response-body formatting (JSON, XML, HTML, YAML) and JSONPath filtering.
 //!
-//! Single responsibility: turn a captured response body into the exact text the
+//! Turn a captured response body into the exact text the
 //! workbench shows for one view format and evaluate JSONPath filters over it.
 //!
 //! JSON is handled by a strict RFC 8259 parser of our own ([`Json`]) instead of
@@ -420,6 +420,4 @@ fn format_yaml(body_text: &str) -> FormattedBodyDto {
     }
 }
 
-/* ------------------------------------------------------------------ *
- * Lexical JSON tree: strict RFC 8259, document order, raw lexemes.
- * ------------------------------------------------------------------ */
+// Lexical JSON tree: strict RFC 8259, document order, raw lexemes.

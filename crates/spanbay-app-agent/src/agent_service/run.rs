@@ -1,12 +1,12 @@
 //! The run lifecycle: start, subscribe, stop, steer, list, continue, edit, retry, compact, queue.
 //!
-//! Single responsibility: create runs in the registry, drive each on its own task and end each with
+//! Create runs in the registry, drive each on its own task and end each with
 //! exactly one `Done` or `Error` event, persisting its row at every transition. A start returns at
 //! once with the ids; everything the model does reaches the shell through the run's replayable
-//! event stream (`agent_run_subscribe_impl`). Top-level runs wait `Queued` for one of
+//! event stream (`agent_run_subscribe`). Top-level runs wait `Queued` for one of
 //! `ai.agent.max_concurrent_runs` slots; a run waiting for approval holds none. The per-chat queue
 //! (persisted by the store) runs on when a run ends `Completed` and pauses (in memory) when one
-//! ends any other way, until `agent_queue_resume_impl`.
+//! ends any other way, until `agent_queue_resume`.
 
 use std::sync::Arc;
 
@@ -46,8 +46,8 @@ use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, st
 use super::model_info::resolve_model;
 use super::resolve::{Resolved, resolve};
 use super::sessions::{
-    DEFAULT_TITLE, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
-    ensure_model_usable, ensure_ready, load_session, validate_user_parts,
+    DEFAULT_TITLE, agent_message_prepare_edit, agent_message_prepare_retry, ensure_model_usable,
+    ensure_ready, load_session, validate_user_parts,
 };
 use super::tools::Role;
 
@@ -143,7 +143,8 @@ enum Turn {
         /// The SpanBay workspace and environment to bind a chat that has none yet.
         bind: Option<(String, Option<String>)>,
     },
-    /// A message `prepare_edit` or `prepare_retry` already stored.
+    /// A message [`super::sessions::agent_message_prepare_edit`] or
+    /// [`super::sessions::agent_message_prepare_retry`] already stored.
     Stored(Box<AgentMessage>),
 }
 
@@ -350,14 +351,14 @@ async fn launch(
 /// Starts a run that answers a new message in a chat.
 ///
 /// Returns as soon as the run is registered and the message stored; the run executes on its own
-/// task (`Queued` until a concurrency slot is free) and reports through `agent_run_subscribe_impl`.
+/// task (`Queued` until a concurrency slot is free) and reports through `agent_run_subscribe`.
 /// A blank message without attachments, a chat without a model and attachments the model cannot
 /// take are validation errors; a chat that already has an active run is a conflict. The chat is
 /// titled from the message's first words unless the user named it.
 ///
 /// # Errors
 /// [`AppError::NotFound`], [`AppError::Validation`], [`AppError::Conflict`] as above.
-pub async fn agent_run_start_impl(
+pub async fn agent_run_start(
     state: &AppState,
     input: AgentRunInput,
 ) -> Result<AgentRunStarted, AppError> {
@@ -422,7 +423,7 @@ pub async fn agent_run_start_impl(
 
 /// Binds the chat to the SpanBay workspace and environment that are active now when it has none
 /// yet (its first message). A bound chat keeps its binding whatever the user opens later; only
-/// `agent_session_bind_spanbay` changes it, while the chat is idle.
+/// [`super::sessions::agent_session_bind_spanbay`] changes it, while the chat is idle.
 fn bind_workspace(
     state: &AppState,
     session_id: &str,
@@ -447,7 +448,7 @@ fn bind_workspace(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat.
-pub fn agent_turn_changes_impl(
+pub fn agent_turn_changes(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -470,14 +471,14 @@ pub fn agent_turn_changes_impl(
 /// Undoes the pending changes of the turn first (the "Undo and retry" choice). Stops at a file
 /// that changed since, naming it, so the retry never starts on a half-undone folder.
 fn undo_turn_changes(state: &AppState, session_id: &str, message_id: &str) -> Result<(), AppError> {
-    let ids: Vec<String> = agent_turn_changes_impl(state, session_id, message_id)?
+    let ids: Vec<String> = agent_turn_changes(state, session_id, message_id)?
         .into_iter()
         .map(|row| row.id)
         .collect();
     if ids.is_empty() {
         return Ok(());
     }
-    let touched = super::changes::agent_change_undo_impl(state, &ids, false)?;
+    let touched = super::changes::agent_change_undo(state, &ids, false)?;
     match touched
         .iter()
         .find(|row| row.status == FileChangeStatus::Conflict)
@@ -506,9 +507,9 @@ fn undo_before_truncation(
 /// that stops at a changed file leaves the chat untouched.
 ///
 /// # Errors
-/// As [`agent_message_prepare_edit_impl`] and [`agent_run_start_impl`]; [`AppError::Conflict`]
+/// As [`agent_message_prepare_edit`] and [`agent_run_start`]; [`AppError::Conflict`]
 /// when an undo stops at a changed file.
-pub async fn agent_message_edit_impl(
+pub async fn agent_message_edit(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -534,7 +535,7 @@ pub async fn agent_message_edit_impl(
             }
             undo_before_truncation(state, &id, &message)?;
         }
-        agent_message_prepare_edit_impl(&owner, &id, &message, parts)
+        agent_message_prepare_edit(&owner, &id, &message, parts)
     })
     .await??;
     launch_stored(state, session_id, user).await
@@ -545,9 +546,9 @@ pub async fn agent_message_edit_impl(
 /// undone first; an undo that stops at a changed file leaves the chat untouched.
 ///
 /// # Errors
-/// As [`agent_message_prepare_retry_impl`] and [`agent_run_start_impl`]; [`AppError::Conflict`]
+/// As [`agent_message_prepare_retry`] and [`agent_run_start`]; [`AppError::Conflict`]
 /// when an undo stops at a changed file.
-pub async fn agent_message_retry_impl(
+pub async fn agent_message_retry(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -559,7 +560,7 @@ pub async fn agent_message_retry_impl(
         if undo_first {
             undo_before_truncation(state, &id, &message)?;
         }
-        agent_message_prepare_retry_impl(&owner, &id, &message)
+        agent_message_prepare_retry(&owner, &id, &message)
     })
     .await??;
     launch_stored(state, session_id, user).await
@@ -581,7 +582,7 @@ async fn launch_stored(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown or expired run; see `RunRegistry::subscribe`.
-pub fn agent_run_subscribe_impl(
+pub fn agent_run_subscribe(
     state: &AppState,
     target: &AgentSubscribeTarget,
     from_seq: Option<u64>,
@@ -594,7 +595,7 @@ pub fn agent_run_subscribe_impl(
 }
 
 /// Ends a subscription; returns whether it existed.
-pub fn agent_run_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+pub fn agent_run_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     let existed = state.agent.runs.unsubscribe(subscription_id);
     state.agent.publish_attention();
     existed
@@ -604,7 +605,7 @@ pub fn agent_run_unsubscribe_impl(state: &AppState, subscription_id: u64) -> boo
 ///
 /// # Errors
 /// [`AppError::Conflict`] when the hub has too many subscribers.
-pub fn agent_attention_subscribe_impl(
+pub fn agent_attention_subscribe(
     state: &AppState,
     from_seq: Option<u64>,
     sink: Arc<dyn EventSink<Sequenced<spanbay_agent::agent::attention::AgentAttention>>>,
@@ -619,7 +620,7 @@ pub fn agent_attention_subscribe_impl(
 /// ends `Cancelled`: open tool calls are answered, shell commands are killed with their process
 /// groups, a pending approval or cost pause is released. A run board's root run stops its
 /// board: its nodes go back to pending and the board is paused (Resume continues it).
-pub fn agent_run_stop_impl(state: &AppState, run_id: &str) -> bool {
+pub fn agent_run_stop(state: &AppState, run_id: &str) -> bool {
     let Some(run) = state
         .agent
         .runs
@@ -633,7 +634,7 @@ pub fn agent_run_stop_impl(state: &AppState, run_id: &str) -> bool {
 }
 
 /// Stops every active top-level run (run boards are paused); returns how many were stopped.
-pub fn agent_run_stop_all_impl(state: &AppState) -> u32 {
+pub fn agent_run_stop_all(state: &AppState) -> u32 {
     let mut stopped = 0;
     for run in state.agent.runs.active_runs() {
         if run.kind != AgentRunKind::Subagent && run.status().is_active() {
@@ -660,7 +661,7 @@ fn cancel(state: &AppState, run: &ActiveRun) {
 ///
 /// # Errors
 /// [`AppError::Validation`] for a blank message or an attachment the model cannot take.
-pub fn agent_run_steer_impl(
+pub fn agent_run_steer(
     state: &AppState,
     run_id: &str,
     text: &str,
@@ -738,7 +739,7 @@ pub fn agent_run_steer_impl(
 
 /// Answers the cost-cap pause of a run: `proceed` runs on (the next pause comes one more cap
 /// later), otherwise the run ends. `false` when the run is not paused.
-pub fn agent_run_continue_impl(state: &AppState, run_id: &str, proceed: bool) -> bool {
+pub fn agent_run_continue(state: &AppState, run_id: &str, proceed: bool) -> bool {
     let decision = if proceed {
         CostDecision::Continue
     } else {
@@ -755,7 +756,7 @@ pub fn agent_run_continue_impl(state: &AppState, run_id: &str, proceed: bool) ->
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat.
-pub async fn agent_queue_resume_impl(
+pub async fn agent_queue_resume(
     state: &AppState,
     session_id: &str,
 ) -> Result<Vec<QueuedTurn>, AppError> {
@@ -1314,7 +1315,7 @@ async fn record_end(state: &AppState, run: &Arc<ActiveRun>, status: AgentRunStat
 /// # Errors
 /// [`AppError::Conflict`] while the chat has an active run, [`AppError::Validation`] when there
 /// is nothing older to summarise, the summarising call's error otherwise.
-pub async fn agent_context_compact_impl(
+pub async fn agent_context_compact(
     state: &AppState,
     session_id: &str,
 ) -> Result<AgentRunSummary, AppError> {

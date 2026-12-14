@@ -15,7 +15,6 @@ use spanbay_model::model_catalog::{
 pub struct Offer {
     /// The catalog family (models.dev provider id).
     pub family: String,
-    /// Its display name.
     pub family_name: String,
     /// The id that family lists the model under.
     pub model_id: String,

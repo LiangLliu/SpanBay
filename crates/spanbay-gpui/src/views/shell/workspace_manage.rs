@@ -9,8 +9,8 @@ use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    workspace_bound_chat_count_impl, workspace_delete_impl, workspace_item_counts_impl,
-    workspace_list_impl, workspace_rename_impl,
+    workspace_bound_chat_count, workspace_delete, workspace_item_counts, workspace_list,
+    workspace_rename,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::state::ToastKind;
@@ -42,7 +42,7 @@ impl AppShell {
     ) {
         self.run_blocking(
             cx,
-            move |state| workspace_rename_impl(state, id, name),
+            move |state| workspace_rename(state, id, name),
             |this, res, cx| match res {
                 Ok(renamed) => {
                     if let Some(ws) = this
@@ -85,8 +85,8 @@ impl AppShell {
         self.run_blocking(
             cx,
             move |state| -> Result<WorkspaceDelete, AppError> {
-                let (requests, mocks) = workspace_item_counts_impl(state, &id)?;
-                let chats = workspace_bound_chat_count_impl(state, &id)?;
+                let (requests, mocks) = workspace_item_counts(state, &id)?;
+                let chats = workspace_bound_chat_count(state, &id)?;
                 Ok(WorkspaceDelete {
                     id,
                     name,
@@ -145,7 +145,7 @@ impl AppShell {
                 let _guard = session_lock
                     .as_ref()
                     .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
-                workspace_delete_impl(state, id)
+                workspace_delete(state, id)
             },
             move |this, res, cx| match res {
                 Ok(()) => {
@@ -204,7 +204,7 @@ impl AppShell {
     }
 
     fn reload_workspaces(&mut self, cx: &mut Context<Self>) {
-        self.run_blocking(cx, workspace_list_impl, |this, res, cx| {
+        self.run_blocking(cx, workspace_list, |this, res, cx| {
             if let Ok(list) = res {
                 this.state.workspaces = list;
                 cx.notify();

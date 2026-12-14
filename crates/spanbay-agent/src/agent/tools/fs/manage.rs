@@ -1,6 +1,6 @@
 //! The journaled delete and move of the file tools: `delete_file` and `move_file`.
 //!
-//! Single responsibility: the blocking work behind those two tools, on paths that [`super::Env`]
+//! The blocking work behind those two tools, on paths that [`super::Env`]
 //! already confined. A delete keeps the file's bytes in its journal record (an edit that leaves no
 //! file), so the Changes tab can restore it; a move writes the destination through held directory
 //! handles with the source's mode and then removes the source, recorded as a create and a delete

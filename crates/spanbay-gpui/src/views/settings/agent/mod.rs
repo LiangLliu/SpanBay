@@ -30,7 +30,7 @@ use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::{
     app::{
         AgentRoleStatus, AgentSkillEntry, AgentToolEntry, AiConfigDto, BlockedRule,
-        PermissionRuleView, SearchTestResultDto, SkillFolderDto, WorkspaceInfo, settings_get_impl,
+        PermissionRuleView, SearchTestResultDto, SkillFolderDto, WorkspaceInfo, settings_get,
     },
     model::settings::policy::SettingsSecret,
 };
@@ -119,7 +119,7 @@ pub struct AgentSettingsView {
 }
 impl AgentSettingsView {
     pub fn new(initial: SettingsSection, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let ag = &settings.ai.agent;
         let search = &settings.ai.search;
 

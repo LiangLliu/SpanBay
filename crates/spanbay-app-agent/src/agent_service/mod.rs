@@ -1,9 +1,9 @@
 //! Agent harness use-cases: chat sessions, the tool-calling run lifecycle, approvals, the queue,
 //! MCP servers, skills, tools.
 //!
-//! Single responsibility: connect the pure pieces in `crate::agent` (runner, registry, MCP client,
-//! search, skills) to the store, the LLM client and the settings. A shell calls only the `*_impl`
-//! functions re-exported from `app`.
+//! Connect the pure pieces in `crate::agent` (runner, registry, MCP client,
+//! search, skills) to the store, the LLM client and the settings. A shell calls only the
+//! use-case functions re-exported from `app`.
 
 mod approval;
 mod attachments;
@@ -43,81 +43,75 @@ mod untracked;
 mod work;
 mod workspace_info;
 
-pub use approval::{agent_approval_answer_impl, agent_question_answer_impl};
+pub use approval::{agent_approval_answer, agent_question_answer};
 pub(crate) use attachments::store_for;
 pub use attachments::{
-    PickedFile, PickedKind, agent_attachment_describe_path_impl, agent_attachment_gc_impl,
-    agent_attachment_get_bytes_impl, agent_attachment_get_impl, agent_attachment_put_bytes_impl,
-    agent_attachment_put_path_impl, agent_attachment_read_image_impl, agent_blob_put_impl,
-    agent_blob_read_impl,
+    PickedFile, PickedKind, agent_attachment_describe_path, agent_attachment_gc,
+    agent_attachment_get, agent_attachment_get_bytes, agent_attachment_put_bytes,
+    agent_attachment_put_path, agent_attachment_read_image, agent_blob_put, agent_blob_read,
 };
-pub use board::agent_board_impl;
+pub use board::agent_board;
 pub use board_controls::{
-    BoardView, agent_board_cards_impl, agent_board_get_impl, agent_board_node_changes_impl,
-    agent_board_node_retry_impl, agent_board_node_skip_impl, agent_board_node_stop_impl,
-    agent_board_pause_impl, agent_board_resume_impl, agent_board_stop_impl,
-    agent_board_subscribe_impl, agent_board_unsubscribe_impl,
+    BoardView, agent_board_cards, agent_board_get, agent_board_node_changes,
+    agent_board_node_retry, agent_board_node_skip, agent_board_node_stop, agent_board_pause,
+    agent_board_resume, agent_board_stop, agent_board_subscribe, agent_board_unsubscribe,
 };
 pub use catalog::tool_entries;
 pub use catalog::{
     AgentSkillEntry, AgentToolEntry, PermissionRuleView, RuleInactive,
-    agent_permission_rule_views_all_impl, agent_skill_entries_impl, agent_tool_entries_impl,
+    agent_permission_rule_views_all, agent_skill_entries, agent_tool_entries,
 };
-pub use change_diff::{ChangeDiff, agent_change_diff_impl, agent_change_net_diff_impl};
+pub use change_diff::{ChangeDiff, agent_change_diff, agent_change_net_diff};
 pub use changes::{
-    agent_change_keep_impl, agent_change_revert_hunk_impl, agent_change_undo_impl,
-    agent_changes_list_impl,
+    agent_change_keep, agent_change_revert_hunk, agent_change_undo, agent_changes_list,
 };
 pub use config::{
-    agent_mcp_last_seq, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,
-    agent_mcp_server_log_impl, agent_mcp_server_restart_impl, agent_mcp_server_save_from_sync_impl,
-    agent_mcp_server_save_impl, agent_mcp_server_test_impl, agent_mcp_subscribe_impl,
-    agent_mcp_tool_review_impl, agent_mcp_unsubscribe_impl, agent_skill_import_impl,
-    agent_skill_list_impl, agent_skill_refs_discover, agent_skill_remove_impl,
-    agent_skill_set_enabled_impl, agent_tool_list_impl,
+    agent_mcp_last_seq, agent_mcp_server_delete, agent_mcp_server_list, agent_mcp_server_log,
+    agent_mcp_server_restart, agent_mcp_server_save, agent_mcp_server_save_from_sync,
+    agent_mcp_server_test, agent_mcp_subscribe, agent_mcp_tool_review, agent_mcp_unsubscribe,
+    agent_skill_import, agent_skill_list, agent_skill_refs_discover, agent_skill_remove,
+    agent_skill_set_enabled, agent_tool_list,
 };
-pub use context_breakdown::{ContextBreakdown, agent_context_breakdown_impl};
+pub use context_breakdown::{ContextBreakdown, agent_context_breakdown};
 pub use context_payload::{
     FILE_INLINE_MAX_BYTES, MAX_CONTEXTS_PER_MESSAGE, MESSAGE_FILE_INLINE_BUDGET,
 };
-pub use open::{agent_attachment_open_impl, agent_image_open_impl};
-pub use plan::{agent_plan_approve_impl, agent_plan_set_impl};
+pub use open::{agent_attachment_open, agent_image_open};
+pub use plan::{agent_plan_approve, agent_plan_set};
 pub use policies::{
-    BlockedRule, agent_blocked_rules_impl, agent_permission_rule_delete_impl,
-    agent_permission_rule_list_impl, agent_tool_policy_list_impl, agent_tool_policy_set_impl,
+    BlockedRule, agent_blocked_rules, agent_permission_rule_delete, agent_permission_rule_list,
+    agent_tool_policy_list, agent_tool_policy_set,
 };
-pub use processes::{agent_process_kill_impl, agent_process_list_impl};
+pub use processes::{agent_process_kill, agent_process_list};
 pub use queue::{
-    agent_queue_add_impl, agent_queue_clear_impl, agent_queue_list_impl, agent_queue_remove_impl,
-    agent_queue_steer_impl, agent_queue_update_impl,
+    agent_queue_add, agent_queue_clear, agent_queue_list, agent_queue_remove, agent_queue_steer,
+    agent_queue_update,
 };
-pub use roles::{AgentRoleStatus, RoleWarning, agent_roles_get_impl};
+pub use roles::{AgentRoleStatus, RoleWarning, agent_roles_get};
 pub use run::{
-    agent_attention_subscribe_impl, agent_context_compact_impl, agent_message_edit_impl,
-    agent_message_retry_impl, agent_queue_resume_impl, agent_run_continue_impl,
-    agent_run_start_impl, agent_run_steer_impl, agent_run_stop_all_impl, agent_run_stop_impl,
-    agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_turn_changes_impl, queue_changed,
+    agent_attention_subscribe, agent_context_compact, agent_message_edit, agent_message_retry,
+    agent_queue_resume, agent_run_continue, agent_run_start, agent_run_steer, agent_run_stop,
+    agent_run_stop_all, agent_run_subscribe, agent_run_unsubscribe, agent_turn_changes,
+    queue_changed,
 };
-pub use search_check::{SearchTestResultDto, ai_search_test_impl};
+pub use search_check::{SearchTestResultDto, ai_search_test};
 #[cfg(test)]
-pub(crate) use sessions::agent_session_delete_message_preview_impl;
+pub(crate) use sessions::agent_session_delete_message_preview;
 pub use sessions::{
-    AgentPageRequest, agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
-    agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_delete_impl,
-    agent_session_delete_message_impl, agent_session_dismiss_notice_impl,
-    agent_session_export_redacted_impl, agent_session_get_impl, agent_session_list_impl,
-    agent_session_restore_impl, agent_session_search_impl, agent_session_update_impl,
+    AgentPageRequest, agent_message_prepare_edit, agent_message_prepare_retry,
+    agent_session_bind_spanbay, agent_session_create, agent_session_delete,
+    agent_session_delete_message, agent_session_dismiss_notice, agent_session_export_redacted,
+    agent_session_get, agent_session_list, agent_session_restore, agent_session_search,
+    agent_session_update,
 };
 pub(crate) use subagent::run_subagent;
-pub use title::agent_session_generate_title_impl;
-pub(crate) use tool_output::agent_tool_output_read_all_impl;
-pub use tool_output::agent_tool_output_read_impl;
-pub use topology::agent_run_topology_impl;
-pub use trust::{
-    agent_folder_trust_list_impl, agent_folder_trust_revoke_impl, agent_folder_trust_set_impl,
-};
-pub use work::{RunningWork, agent_work_stop_impl, app_running_work_impl};
+pub use title::agent_session_generate_title;
+pub use tool_output::agent_tool_output_read;
+pub(crate) use tool_output::agent_tool_output_read_all;
+pub use topology::agent_run_topology;
+pub use trust::{agent_folder_trust_list, agent_folder_trust_revoke, agent_folder_trust_set};
+pub use work::{RunningWork, agent_work_stop, app_running_work};
 pub use workspace_info::{
     WorkspaceEntryKind, WorkspaceInfo, WorkspaceSearchEntry, WorkspaceSkillDir,
-    agent_workspace_info_impl, workspace_search_files_impl,
+    agent_workspace_info, workspace_search_files,
 };

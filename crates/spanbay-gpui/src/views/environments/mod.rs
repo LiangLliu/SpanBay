@@ -31,7 +31,7 @@ use gpui_kit::{
     AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window, div, px,
 };
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::settings_get;
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
@@ -50,7 +50,7 @@ use state::{EnvDetailTab, EnvModal, EnvResourceTab, VarEditTarget};
 
 impl EnvironmentsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         let e_tr = crate::ui::tr(cx).environments();
         let sh = crate::ui::tr(cx).shared();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {

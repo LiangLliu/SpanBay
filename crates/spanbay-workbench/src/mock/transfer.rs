@@ -1,6 +1,6 @@
 //! The SpanBay mock-server export file and identity re-issuing.
 //!
-//! Single responsibility: serialise mock servers to the portable
+//! Serialise mock servers to the portable
 //! `{ "format": "spanbay-mock-servers", "version": 1, … }` document, parse and validate such a
 //! document, leave literal credentials out of an export, and give a server (or a copy of one)
 //! fresh ids with every internal reference rewritten. Storage, port choice and naming are the

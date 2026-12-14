@@ -1,6 +1,6 @@
 //! Request routing and the small endpoints of the gateway.
 //!
-//! Single responsibility: turn an HTTP request into a [`Route`], run the guards and the token
+//! Turn an HTTP request into a [`Route`], run the guards and the token
 //! check in the documented order (Host, Origin, route 404 or a known endpoint the gateway does
 //! not serve 501, token 401, an expired client token 401 on every route, the client's limits on
 //! spending routes (`quota`), allow-list 403 once the body is parsed and the model is known, body

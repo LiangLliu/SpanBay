@@ -1,6 +1,6 @@
 //! Embeddings probe helpers for the OpenAI-style and Gemini `embedContent` endpoints.
 //!
-//! Single responsibility: build the smallest valid request body and read the vector dimension and
+//! Build the smallest valid request body and read the vector dimension and
 //! token usage from the response. Pure functions; the HTTP call lives with the probe.
 
 use serde_json::{Value, json};

@@ -1,6 +1,6 @@
 //! The failover driver of one in-process call.
 //!
-//! Single responsibility: walk the plan of a call with the shared failover rules (`failover`): ask
+//! Walk the plan of a call with the shared failover rules (`failover`): ask
 //! the circuit for each key, wait out the one `Retry-After`, record every attempt in the call's
 //! [`Journal`] and in the health book, and turn the end of the walk into the typed error the
 //! caller sees. The attempt itself (JSON or stream) is the caller's.

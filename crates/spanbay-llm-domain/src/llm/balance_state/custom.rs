@@ -70,7 +70,6 @@ pub struct CustomBalanceQuery {
     /// JSONPath of the granted total.
     #[serde(default)]
     pub total_path: Option<String>,
-    /// Unit of the numbers.
     pub unit: UnitName,
     /// Whether the number is about the key or the account. Required: a query without a scope
     /// cannot be saved ([`Self::validate`]).

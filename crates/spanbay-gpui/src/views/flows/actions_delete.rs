@@ -8,7 +8,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use spanbay_desktop::core::app::{flow_delete_with_undo_impl, restore_deleted_impl};
+use spanbay_desktop::core::app::{flow_delete_with_undo, restore_deleted};
 use spanbay_desktop::i18n::Tr;
 
 use super::state::{FlowModal, FlowsView};
@@ -46,7 +46,7 @@ impl FlowsView {
         let deleted_id = flow_id.clone();
         self.run_blocking(
             cx,
-            move |state| flow_delete_with_undo_impl(state, ws_id, flow_id),
+            move |state| flow_delete_with_undo(state, ws_id, flow_id),
             move |this, res, cx| {
                 match res {
                     Ok(token) => {
@@ -85,7 +85,7 @@ impl FlowsView {
         let ws_reload = ws_id.clone();
         self.run_blocking(
             cx,
-            move |state| restore_deleted_impl(state, ws_id, token),
+            move |state| restore_deleted(state, ws_id, token),
             move |this, res, cx| {
                 match res {
                     Ok(report) if report.failed.is_empty() => {

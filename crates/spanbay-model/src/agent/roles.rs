@@ -1,6 +1,6 @@
 //! The model-role registry (D-399) and the board node function templates (D-400).
 //!
-//! Single responsibility: the static tables. A model role names which configured model does a
+//! The static tables. A model role names which configured model does a
 //! kind of work (`ai.agent.role_models`): the three base roles each carry a model and a fallback
 //! chain; a purpose role without a model of its own follows its base role, and a base role
 //! without one leaves the work to the chat's model. A node function is a prompt template with a

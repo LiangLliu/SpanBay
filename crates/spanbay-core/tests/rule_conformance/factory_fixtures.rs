@@ -12,9 +12,47 @@ use spanbay_core::{
     model::items::{FlowStep, MockRoute, MockServer, MockTransactionLog},
 };
 
+fn expand(value: Value, templates: &serde_json::Map<String, Value>) -> Value {
+    match value {
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(|v| expand(v, templates)).collect())
+        }
+        Value::Object(mut map) => {
+            if let Some(Value::String(name)) = map.remove("$base") {
+                let mut base = templates
+                    .get(&name)
+                    .unwrap_or_else(|| panic!("unknown $base template `{name}`"))
+                    .as_object()
+                    .expect("template is an object")
+                    .clone();
+                for (key, item) in map {
+                    base.insert(key, expand(item, templates));
+                }
+                Value::Object(base)
+            } else {
+                Value::Object(
+                    map.into_iter()
+                        .map(|(k, v)| (k, expand(v, templates)))
+                        .collect(),
+                )
+            }
+        }
+        other => other,
+    }
+}
+
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/factories-cases.json");
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    let mut root: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let templates = root
+        .as_object_mut()
+        .expect("fixture root object")
+        .remove("$templates")
+        .expect("fixture $templates")
+        .as_object()
+        .expect("$templates is an object")
+        .clone();
+    expand(root, &templates)
 }
 
 fn collect_ids(value: &Value, out: &mut HashSet<String>) {

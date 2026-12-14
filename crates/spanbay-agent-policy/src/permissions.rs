@@ -1,6 +1,6 @@
 //! Decides whether one tool call runs, asks the user first, or is refused.
 //!
-//! Single responsibility: the one permission decision of the PRD ("The decision order")
+//! The one permission decision of the PRD ("The decision order")
 //! and what the approval card shows about it. [`evaluate_permission`] takes the call and its
 //! context and returns [`Outcome::Allow`], [`Outcome::Ask`] or [`Outcome::Block`] with the deciding
 //! [`DecisionLayer`] and a plain-language reason. The first layer that matches decides:
@@ -126,7 +126,7 @@ pub struct PermissionDecision {
     /// Why, in plain words ("Allowed by Approve reads", "Asks because: …").
     pub reason: String,
     /// A stored rule matched the call but could not be used: the card shows "Saved rule not used:
-    /// <this>".
+    /// `<this>`".
     pub rule_not_used: Option<String>,
     /// The audit's `decided_by` (`hard_block:<rule>`, `block:tool`, `block:rule:<id>`,
     /// `forced:<code>`, `rule:<id>`, `tool_allow`, `mode`).

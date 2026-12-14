@@ -4,7 +4,7 @@
 use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::agent_context_breakdown_impl;
+use spanbay_desktop::core::app::agent_context_breakdown;
 use spanbay_desktop::state::ChatNotice;
 
 use crate::bridge::runtime;
@@ -29,7 +29,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_context_breakdown_impl(&state, &sid).await },
+            move |state| async move { agent_context_breakdown(&state, &sid).await },
             move |this, res, cx| {
                 if this.thread.session_id == sid_check {
                     this.context_breakdown = res.ok();

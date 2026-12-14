@@ -1,7 +1,7 @@
 //! Provider status and health use-cases: the one word on every card, the Overview health card and
 //! the push event when either changes.
 //!
-//! Single responsibility: gather the stored evidence ([`store::provider_status_facts`]), merge the
+//! Gather the stored evidence ([`store::provider_status_facts`]), merge the
 //! in-memory circuit book into it and hand it to the pure [`provider_status`]; remember the last
 //! status per provider so a recompute can tell a change and push
 //! [`LlmEvent::ProviderStatusChanged`]. The UI never re-derives a status.
@@ -24,10 +24,9 @@ use spanbay_llm::llm::store::{self, ProviderLogStats};
 /// requests yet").
 pub const MIN_HEALTH_REQUESTS: u64 = 10;
 
-/// The Overview health card of one provider, "Last 24 h" (`llm_provider_health`).
+/// The Overview health card of one provider, "Last 24 h" ([`llm_provider_health`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderHealthDto {
-    /// The provider.
     pub provider_id: String,
     /// Forwarded requests of the window (gateway, agent and api sources).
     pub requests: u64,
@@ -134,11 +133,8 @@ async fn statuses(state: &AppState, now_ms: i64) -> Result<Vec<ProviderStatusDto
 
 /// The status of every provider, in display order: stored probe, sniff, balance and
 /// gateway evidence plus the live circuits. The result becomes the baseline
-/// [`llm_status_recompute_impl`] compares with.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub async fn llm_provider_status_list_impl(
+/// [`llm_status_recompute`] compares with.
+pub async fn llm_provider_status_list(
     state: &AppState,
 ) -> Result<Vec<ProviderStatusDto>, AppError> {
     let list = statuses(state, time::now_ms()).await?;
@@ -160,13 +156,7 @@ pub async fn llm_provider_status_list_impl(
 ///
 /// Computing reads the evidence of every provider (the facts are gathered in one pass); it is
 /// cheap enough to call after each such event.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub async fn llm_status_recompute_impl(
-    state: &AppState,
-    provider_id: &str,
-) -> Result<(), AppError> {
+pub async fn llm_status_recompute(state: &AppState, provider_id: &str) -> Result<(), AppError> {
     let current = statuses(state, time::now_ms())
         .await?
         .into_iter()
@@ -268,7 +258,7 @@ fn health_dto(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider, [`AppError::Database`] on SQLite failure.
-pub async fn llm_provider_health_impl(
+pub async fn llm_provider_health(
     state: &AppState,
     provider_id: &str,
 ) -> Result<ProviderHealthDto, AppError> {

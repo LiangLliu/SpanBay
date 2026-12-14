@@ -32,7 +32,7 @@ use gpui_kit::{
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
     FallbackCandidate, GatewayOverviewDto, GatewayRule, ProviderModelView, ProviderView,
-    RoutePreview, settings_get_impl,
+    RoutePreview, settings_get,
 };
 use spanbay_desktop::core::llm::capture::ApiClientDraft;
 use spanbay_desktop::core::llm::records::{GatewayClient, ModelRef, RequestLogEntry};
@@ -160,7 +160,7 @@ pub struct GatewayView {
 
 impl GatewayView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let gw_settings = settings.ai.gateway.clone();
         let pr = crate::ui::tr(cx).providers();
 

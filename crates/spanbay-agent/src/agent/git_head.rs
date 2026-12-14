@@ -105,7 +105,7 @@ pub fn read_branch(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::test_dir::TempDir;
+    use spanbay_base::test_support::TempDir;
 
     #[test]
     fn saf3_unsafe_head_text_is_no_branch() {

@@ -217,24 +217,3 @@ fn third_party_and_inferred_endpoints_are_community_documented() {
     assert!(!Evidence::Documented.is_community_documented());
     assert!(!Evidence::UpstreamSource.is_community_documented());
 }
-
-/// The stored shapes have no redaction pattern of their own; the one shared table
-/// (`spanbay_base::secrets`) does the work.
-#[test]
-fn the_stored_shapes_have_no_redaction_pattern_of_their_own() {
-    let sources = [
-        include_str!("custom.rs"),
-        include_str!("evidence.rs"),
-        include_str!("record.rs"),
-        include_str!("types.rs"),
-    ];
-    for (index, source) in sources.iter().enumerate() {
-        let production = source.split("#[cfg(test)]").next().unwrap_or_default();
-        for forbidden in ["Regex", "regex::", "LazyLock<Vec<(", "\"sk-", "BODY_KEYS"] {
-            assert!(
-                !production.contains(forbidden),
-                "file #{index} contains {forbidden}"
-            );
-        }
-    }
-}

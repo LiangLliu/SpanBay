@@ -1,6 +1,6 @@
 //! Keyboard shortcuts dispatched through the full shell and the key recorder.
 
-use super::support::*;
+use super::support::{wait_for_ticking as wait_until, *};
 
 #[gpui_kit::test]
 fn all_shortcut_specs_parse_cleanly_in_gpui_on_mac_and_linux(cx: &mut TestAppContext) {
@@ -47,33 +47,17 @@ fn all_shortcut_specs_parse_cleanly_in_gpui_on_mac_and_linux(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput};
+    use spanbay_desktop::core::model::agent::AgentRunStatus;
     use spanbay_desktop::state::provisional_run_summary;
 
     use crate::app::actions::bind_keys_and_menus;
     use gpui_kit::{EntityInputHandler as _, Focusable as _};
     use std::collections::BTreeMap;
 
-    let sec = |tail: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{tail}")
-        } else {
-            format!("ctrl-{tail}")
-        }
-    };
-
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-shortcuts".into(), "Shortcuts WS".into())
+    workspace_create(rt.state(), "ws-shortcuts".into(), "Shortcuts WS".into())
         .expect("create workspace");
-    let created_chat = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Steer Shortcut Test".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create chat session");
+    let created_chat = seed_chat_session(&rt, Some("Steer Shortcut Test"), None, None);
 
     cx.update(|cx| {
         bind_keys_and_menus(&BTreeMap::new(), cx);
@@ -82,29 +66,22 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
 
-    let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
-        visual.update(|window, cx| {
-            let fh = shell.read(cx).focus_handle(cx);
-            fh.focus(window, cx);
-            redraw(window, cx);
-        });
-    };
     draw(visual);
 
     // 1. Sidebar-aligned module digits: ⌘7=Runs, ⌘8=Providers, ⌘9=Gateway; ⌘[ / ⌘] back/forward.
-    visual.simulate_keystrokes(&sec("7"));
+    visual.simulate_keystrokes(&sec_key("7"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
         NavModule::Runs
     );
-    visual.simulate_keystrokes(&sec("8"));
+    visual.simulate_keystrokes(&sec_key("8"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
         NavModule::Providers
     );
-    visual.simulate_keystrokes(&sec("9"));
+    visual.simulate_keystrokes(&sec_key("9"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
@@ -134,19 +111,19 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // 2. ⌘, toggles Settings open and returns to previous module on second press.
-    visual.simulate_keystrokes(&sec("3"));
+    visual.simulate_keystrokes(&sec_key("3"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
         NavModule::Flows
     );
-    visual.simulate_keystrokes(&sec(","));
+    visual.simulate_keystrokes(&sec_key(","));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
         NavModule::Settings
     );
-    visual.simulate_keystrokes(&sec(","));
+    visual.simulate_keystrokes(&sec_key(","));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
@@ -154,7 +131,7 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // 3. ⌘/ toggles shortcuts overlay state flag and Esc dismisses it.
-    visual.simulate_keystrokes(&sec("/"));
+    visual.simulate_keystrokes(&sec_key("/"));
     draw(visual);
     assert!(visual.update(|_, cx| shell.read(cx).state.shortcuts_overlay_open));
     visual.simulate_keystrokes("escape");
@@ -162,13 +139,13 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     assert!(!visual.update(|_, cx| shell.read(cx).state.shortcuts_overlay_open));
 
     // 4. ⇧⌘P opens palette pre-seeded with `>` command mode; palette open blocks ⌘1.
-    visual.simulate_keystrokes(&sec("6"));
+    visual.simulate_keystrokes(&sec_key("6"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
         NavModule::Chat
     );
-    visual.simulate_keystrokes(&sec("shift-p"));
+    visual.simulate_keystrokes(&sec_key("shift-p"));
     draw(visual);
     visual.update(|_, cx| {
         assert!(shell.read(cx).state.palette_open);
@@ -181,7 +158,7 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
                 .starts_with('>')
         );
     });
-    visual.simulate_keystrokes(&sec("1"));
+    visual.simulate_keystrokes(&sec_key("1"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.active_module),
@@ -193,10 +170,10 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     assert!(!visual.update(|_, cx| shell.read(cx).state.palette_open));
 
     // 5. Esc with palette over Requests module modal closes ONLY palette first, then modal.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("1"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("1"));
     draw(visual);
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     visual.run_until_parked();
     draw(visual);
@@ -252,7 +229,7 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
         );
     });
     // Open palette over Requests modal, then Esc must close palette ONLY.
-    visual.simulate_keystrokes(&sec("k"));
+    visual.simulate_keystrokes(&sec_key("k"));
     draw(visual);
     assert!(visual.update(|_, cx| shell.read(cx).state.palette_open));
     visual.simulate_keystrokes("escape");
@@ -268,7 +245,7 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
         );
     });
     // Second Esc closes the Requests modal.
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     visual.simulate_keystrokes("escape");
     draw(visual);
     assert!(
@@ -277,8 +254,8 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // 6. Chat composer ⌘↵ steers active run (Conflict #1: Requests RunPrimary must NOT swallow).
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("6"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("6"));
     draw(visual);
     let chat_view = visual.update(|window, cx| {
         let cv = shell
@@ -306,7 +283,7 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
         redraw(window, cx);
         cv
     });
-    visual.simulate_keystrokes(&sec("enter"));
+    visual.simulate_keystrokes(&sec_key("enter"));
     let steered = poll_until_ticking(visual, |visual| {
         visual.update(|_, cx| chat_view.read(cx).status_msg.is_some())
     });
@@ -316,15 +293,15 @@ fn shortcuts_dispatch_through_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // 7. Zoom In / Out / Reset respects AppearanceSettings bounds (10..=26 / 10..=24).
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     let base_ui = visual.update(|_, cx| shell.read(cx).state.settings.appearance.ui_font_size);
-    visual.simulate_keystrokes(&sec("="));
+    visual.simulate_keystrokes(&sec_key("="));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.settings.appearance.ui_font_size),
         (base_ui + 1).min(26)
     );
-    visual.simulate_keystrokes(&sec("0"));
+    visual.simulate_keystrokes(&sec_key("0"));
     draw(visual);
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.settings.appearance.ui_font_size),
@@ -340,13 +317,6 @@ fn stale_shortcut_rebinding_silences_previous_override(cx: &mut TestAppContext) 
     use gpui_kit::Focusable as _;
     use std::collections::BTreeMap;
 
-    let sec = |rest: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{rest}")
-        } else {
-            format!("ctrl-{rest}")
-        }
-    };
     let rt = open_runtime(cx);
     cx.update(|cx| {
         bind_keys_and_menus(&BTreeMap::new(), cx);
@@ -366,13 +336,13 @@ fn stale_shortcut_rebinding_silences_previous_override(cx: &mut TestAppContext) 
         bind_app_shortcuts(&ov, cx);
     });
     let initial = visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed);
-    visual.simulate_keystrokes(&sec("b"));
+    visual.simulate_keystrokes(&sec_key("b"));
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         initial,
         "old default secondary-b must not dispatch after override"
     );
-    visual.simulate_keystrokes(&sec("shift-k"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
     assert_ne!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         initial,
@@ -386,13 +356,13 @@ fn stale_shortcut_rebinding_silences_previous_override(cx: &mut TestAppContext) 
         bind_app_shortcuts(&ov, cx);
     });
     let after_first = visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed);
-    visual.simulate_keystrokes(&sec("shift-k"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         after_first,
         "stale previous override secondary-shift-k must NOT dispatch after rebinding to C"
     );
-    visual.simulate_keystrokes(&sec("shift-m"));
+    visual.simulate_keystrokes(&sec_key("shift-m"));
     assert_ne!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         after_first,
@@ -408,16 +378,8 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
 
     use crate::app::actions::bind_keys_and_menus;
     use crate::views::settings::page_shortcuts::{RecorderDraft, RecorderValidation};
-    use gpui_kit::Focusable as _;
     use std::collections::BTreeMap;
 
-    let sec = |rest: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{rest}")
-        } else {
-            format!("ctrl-{rest}")
-        }
-    };
     let rt = open_runtime(cx);
     cx.update(|cx| {
         bind_keys_and_menus(&BTreeMap::new(), cx);
@@ -425,13 +387,6 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
 
-    let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
-        visual.update(|window, cx| {
-            let fh = shell.read(cx).focus_handle(cx);
-            fh.focus(window, cx);
-            redraw(window, cx);
-        });
-    };
     let wait_until = |visual: &mut gpui_kit::VisualTestContext,
                       pred: &dyn Fn(&mut gpui_kit::App) -> bool| {
         poll_until_ticking(visual, |visual| {
@@ -475,7 +430,7 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
         settings_view.update(cx, |v, cx| v.start_edit_shortcut("app.sidebar", window, cx));
         redraw(window, cx);
     });
-    visual.simulate_keystrokes(&sec("k"));
+    visual.simulate_keystrokes(&sec_key("k"));
     visual.update(|_, cx| {
         let rec = settings_view
             .read(cx)
@@ -489,7 +444,7 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
         assert!(!rec.can_save());
         assert!(!settings_view.update(cx, |v, cx| v.save_shortcut_recorder(cx)));
     });
-    visual.simulate_keystrokes(&sec("c"));
+    visual.simulate_keystrokes(&sec_key("c"));
     visual.update(|_, cx| {
         let rec = settings_view
             .read(cx)
@@ -517,7 +472,7 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
     });
 
     // 3. Record unique key `secondary-shift-k` -> persisted -> live rebinding in AppShell.
-    visual.simulate_keystrokes(&sec("shift-k"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
     visual.update(|_, cx| {
         assert!(settings_view.update(cx, |v, cx| v.save_shortcut_recorder(cx)));
     });
@@ -538,15 +493,15 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
     visual.update(|_, cx| {
         shell.update(cx, |s, cx| s.leave_settings(cx));
     });
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     let before_toggle = visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed);
-    visual.simulate_keystrokes(&sec("b"));
+    visual.simulate_keystrokes(&sec_key("b"));
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         before_toggle,
         "old default secondary-b must not toggle sidebar"
     );
-    visual.simulate_keystrokes(&sec("shift-k"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
     assert_ne!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         before_toggle,
@@ -586,10 +541,10 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
     visual.update(|_, cx| {
         shell.update(cx, |s, cx| s.leave_settings(cx));
     });
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     let before_unbound = visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed);
-    visual.simulate_keystrokes(&sec("shift-k"));
-    visual.simulate_keystrokes(&sec("b"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
+    visual.simulate_keystrokes(&sec_key("b"));
     assert_eq!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         before_unbound,
@@ -612,8 +567,8 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
         }),
         "restore default must remove override"
     );
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("b"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("b"));
     assert_ne!(
         visual.update(|_, cx| shell.read(cx).state.sidebar_collapsed),
         before_unbound,
@@ -626,7 +581,7 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
         settings_view.update(cx, |v, cx| v.start_edit_shortcut("app.palette", window, cx));
         redraw(window, cx);
     });
-    visual.simulate_keystrokes(&sec("shift-m"));
+    visual.simulate_keystrokes(&sec_key("shift-m"));
     visual.update(|_, cx| {
         assert!(settings_view.update(cx, |v, cx| v.save_shortcut_recorder(cx)));
     });
@@ -659,24 +614,16 @@ fn the_key_recorder_records_clears_and_restores_shortcuts_live(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::settings_update_impl;
+    use spanbay_desktop::core::app::settings_update;
     use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
     use spanbay_desktop::shortcuts::{ShortcutCategory, ShortcutOs, format_key_display};
     use spanbay_desktop::state::{NavModule, SettingsSection};
 
     use crate::app::actions::bind_keys_and_menus;
     use crate::views::shell::shortcuts_overlay::CheatsheetGroup;
-    use gpui_kit::Focusable as _;
     use std::collections::BTreeMap;
 
     let os = ShortcutOs::current();
-    let sec = |rest: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{rest}")
-        } else {
-            format!("ctrl-{rest}")
-        }
-    };
     let rt = open_runtime(cx);
     cx.update(|cx| {
         bind_keys_and_menus(&BTreeMap::new(), cx);
@@ -684,17 +631,9 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
 
-    let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
-        visual.update(|window, cx| {
-            let fh = shell.read(cx).focus_handle(cx);
-            fh.focus(window, cx);
-            redraw(window, cx);
-        });
-    };
-
     // 1. Cmd+/ opens ShortcutsOverlayView with Requests first, and Esc closes it from search focus.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("/"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("/"));
     draw(visual);
     visual.update(|_, cx| {
         assert!(shell.read(cx).state.shortcuts_overlay_open);
@@ -718,15 +657,15 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
 
     // 2. Switching to Chat prioritizes Chat + Structural first; pressing Cmd+/ again closes it.
     visual.update(|_, cx| shell.update(cx, |s, cx| s.navigate(NavModule::Chat, cx)));
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("/"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("/"));
     draw(visual);
     visual.update(|_, cx| {
         let groups = shell.read(cx).shortcuts_overlay.read(cx).ordered_groups();
         assert_eq!(groups[0], CheatsheetGroup::Category(ShortcutCategory::Chat));
         assert_eq!(groups[1], CheatsheetGroup::Structural);
     });
-    visual.simulate_keystrokes(&sec("/"));
+    visual.simulate_keystrokes(&sec_key("/"));
     draw(visual);
     assert!(
         visual.update(|_, cx| !shell.read(cx).state.shortcuts_overlay_open),
@@ -734,7 +673,7 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
     );
 
     // 3. Rebinding app.sidebar updates both ShortcutsOverlayView and CommandPaletteView chips.
-    settings_update_impl(
+    settings_update(
         rt.state(),
         CoreSection::Shortcuts,
         &serde_json::json!({ "overrides": { "app.sidebar": "secondary-shift-k" } }),
@@ -760,8 +699,8 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
 
     let expected_sidebar = format_key_display("secondary-shift-k", os);
     let expected_cheatsheet = format_key_display("secondary-/", os);
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("/"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("/"));
     draw(visual);
     visual.update(|_, cx| {
         assert!(shell.read(cx).state.shortcuts_overlay_open);
@@ -778,7 +717,7 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
     });
 
     // Open Command Palette (> mode via Shift+Cmd+P): closes overlay and reflects overridden chip.
-    visual.simulate_keystrokes(&sec("shift-p"));
+    visual.simulate_keystrokes(&sec_key("shift-p"));
     draw(visual);
     visual.update(|_, cx| {
         assert!(!shell.read(cx).state.shortcuts_overlay_open);
@@ -815,78 +754,28 @@ fn the_cheatsheet_and_palette_reflect_live_shortcut_overrides(cx: &mut TestAppCo
     rt.shutdown_blocking();
 }
 
-/// Chat full-shell contracts: ApprovalCard (Tab/Enter/Shift+Enter/Esc) and GateCard
-/// (1-9/Enter/Esc on Question, Plan, Cost) win under real `AppShell + Root + bind_app_shortcuts`;
-/// Chat verbs (`⌘L`, `⌃O`, `⇧⌘D`, `⇧⌘O`, `⇧⌘A`, `⌘F`, `⌃Tab`, `F2`, `⌘N`, `⌘.`, `⇧⌘↵`) work
-/// end to end; Esc in composer never stops a running turn.
-#[gpui_kit::test]
-fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::approvals::RuleContext;
-    use spanbay_desktop::core::model::agent::{
-        AgentRunStatus, AgentSessionInput, ApprovalDecision, ApprovalScope, HumanGateBody,
-        HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
-    };
-    use spanbay_desktop::core::model::settings::ToolApproval;
-    use spanbay_desktop::state::TranscriptDensity;
-    use spanbay_desktop::state::{LiveApproval, LiveCostPause, provisional_run_summary};
-
-    use crate::app::actions::bind_app_shortcuts;
-    use crate::views::chat::ChatModal;
-    use gpui_kit::Focusable as _;
-    use std::collections::BTreeMap;
-
-    let sec = |tail: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{tail}")
-        } else {
-            format!("ctrl-{tail}")
-        }
-    };
-
+/// Mounts the full shell with default shortcuts, enters Chat via ⌘6 and opens the first of two
+/// stored sessions, so chat keys dispatch through real `AppShell + Root + bind_app_shortcuts`.
+fn chat_in_full_shell(
+    cx: &mut TestAppContext,
+) -> (
+    Arc<DesktopRuntime>,
+    [String; 2],
+    gpui_kit::Entity<AppShell>,
+    gpui_kit::Entity<crate::views::chat::ChatView>,
+    &mut gpui_kit::VisualTestContext,
+) {
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-w3-chat".into(), "W3 Chat WS".into())
+    workspace_create(rt.state(), "ws-w3-chat".into(), "W3 Chat WS".into())
         .expect("create workspace");
-    let s1 = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session Alpha".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create s1");
-    let s2 = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session Beta".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create s2");
-
-    cx.update(|cx| {
-        bind_app_shortcuts(&BTreeMap::new(), cx);
-    });
+    let s1 = seed_chat_session(&rt, Some("Session Alpha"), None, None).id;
+    let s2 = seed_chat_session(&rt, Some("Session Beta"), None, None).id;
+    bind_default_shortcuts(cx);
 
     let (shell, visual) = mount_shell(cx);
-    let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
-        visual.update(|window, cx| {
-            let fh = shell.read(cx).focus_handle(cx);
-            fh.focus(window, cx);
-            redraw(window, cx);
-        });
-    };
-    let wait_until = |visual: &mut gpui_kit::VisualTestContext,
-                      pred: &dyn Fn(&gpui_kit::App) -> bool| {
-        poll_until_ticking(visual, |visual| visual.read(pred))
-    };
     visual.run_until_parked();
-    draw(visual);
-
-    // Enter Chat via ⌘6 and open Session Alpha.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("6"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("6"));
     draw(visual);
     let chat = visual.update(|_, cx| {
         let cv = shell
@@ -897,72 +786,43 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
             .expect("mounted ChatView");
         cv.update(cx, |v, cx| {
             v.reload_sessions(cx);
-            v.open_session(s1.id.clone(), cx);
+            v.open_session(s1.clone(), cx);
         });
         cv
     });
     assert!(
         wait_until(visual, &|cx| {
             let v = chat.read(cx);
-            v.thread.session_id == s1.id && v.session.is_some() && v.sessions.len() >= 2
+            v.thread.session_id == s1 && v.session.is_some() && v.sessions.len() >= 2
         }),
         "chat session s1 must load with >= 2 sessions"
     );
     draw(visual);
+    (rt, [s1, s2], shell, chat, visual)
+}
 
-    // 1. Approval card under full AppShell + Root: ⇧↵ scope, Esc closes modal, Tab opens deny
-    //    feedback (beats Root Tab!), Esc closes deny feedback (beats AppShell Esc!), ↵ allows
-    //    once, and Esc on a second card denies it.
-    let _t1 = rt
-        .state()
-        .agent
-        .approvals
-        .register(
-            PendingApprovalSummary {
-                run_id: "r-w3-appr-1".into(),
-                session_id: s1.id.clone(),
-                call_id: "c-w3-appr-1".into(),
-                tool: "shell".into(),
-                reason: "mode".into(),
-                preview: None,
-                requested_ms: 1_000,
-                risk: "medium".into(),
-                summary: "Run cargo test".into(),
-                full_text: None,
-                card: None,
-            },
-            RuleContext {
-                session_id: s1.id.clone(),
-                workspace_dir: None,
-                tool: "shell".into(),
-                pattern: Some("cargo test".into()),
-                offered: vec![ApprovalScope::Once, ApprovalScope::Session],
-            },
-        )
-        .expect("register approval 1");
-    let mk_appr = |rid: &str, cid: &str| {
-        LiveApproval::new(
-            rid.to_owned(),
-            cid.to_owned(),
-            "shell".to_owned(),
-            LiveApprovalRequest {
-                arguments: r#"{"command":"cargo test"}"#.to_owned(),
-                class: ToolClass::Exec,
-                read_only: false,
-                destructive: false,
-                reason: "mode".to_owned(),
-                preview: None,
-                risk: RiskLevel::Medium,
-                summary: "Run cargo test".to_owned(),
-                full_text: None,
-                card: None,
-                requested_at_ms: 1_000,
-            },
-        )
-    };
+/// ApprovalCard keys win under the full shell: ⇧↵ scope, Esc closes the modal, Tab opens deny
+/// feedback (beats Root Tab), Esc closes it (beats AppShell Esc), ↵ allows once, and Esc on a
+/// second card denies it.
+#[gpui_kit::test]
+fn chat_approval_card_keys_win_in_the_full_shell(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::agent::{ApprovalDecision, ApprovalScope};
+
+    use crate::views::chat::ChatModal;
+    use gpui_kit::Focusable as _;
+
+    let (rt, [s1, _], _shell, chat, visual) = chat_in_full_shell(cx);
+    let (_t1, card1) = register_shell_approval(
+        &rt,
+        &s1,
+        "r-w3-appr-1",
+        "c-w3-appr-1",
+        Some("cargo test"),
+        vec![ApprovalScope::Once, ApprovalScope::Session],
+    );
     visual.update(|window, cx| {
         chat.update(cx, |v, cx| {
-            v.thread.pending_approvals = vec![mk_appr("r-w3-appr-1", "c-w3-appr-1")];
+            v.thread.pending_approvals = vec![card1];
             v.last_approval_notice = None;
             window.focus(&v.approval_focus, cx);
             cx.notify();
@@ -1019,36 +879,17 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         "Enter on approval card under AppShell+Root must approve once"
     );
     // Esc directly on approval_focus denies the approval and returns focus to composer.
-    let _t2 = rt
-        .state()
-        .agent
-        .approvals
-        .register(
-            PendingApprovalSummary {
-                run_id: "r-w3-appr-2".into(),
-                session_id: s1.id.clone(),
-                call_id: "c-w3-appr-2".into(),
-                tool: "shell".into(),
-                reason: "mode".into(),
-                preview: None,
-                requested_ms: 2_000,
-                risk: "medium".into(),
-                summary: "Run rm".into(),
-                full_text: None,
-                card: None,
-            },
-            RuleContext {
-                session_id: s1.id.clone(),
-                workspace_dir: None,
-                tool: "shell".into(),
-                pattern: None,
-                offered: vec![ApprovalScope::Once],
-            },
-        )
-        .expect("register approval 2");
+    let (_t2, card2) = register_shell_approval(
+        &rt,
+        &s1,
+        "r-w3-appr-2",
+        "c-w3-appr-2",
+        None,
+        vec![ApprovalScope::Once],
+    );
     visual.update(|window, cx| {
         chat.update(cx, |v, cx| {
-            v.thread.pending_approvals = vec![mk_appr("r-w3-appr-2", "c-w3-appr-2")];
+            v.thread.pending_approvals = vec![card2];
             v.last_approval_notice = None;
             window.focus(&v.approval_focus, cx);
             cx.notify();
@@ -1075,8 +916,19 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         );
     });
 
-    // 2. Gate cards under full AppShell + Root: Question (digits 1-9, Esc out of other, Enter
-    //    submit), Plan (Esc -> keep planning), Cost pause (Esc -> stop).
+    rt.shutdown_blocking();
+}
+
+/// GateCard keys win under the full shell: Question (digits 1-9, Esc out of Other), Plan (Esc ->
+/// keep planning), Cost pause (Esc -> stop).
+#[gpui_kit::test]
+fn chat_gate_card_keys_win_in_the_full_shell(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::agent::{
+        HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
+    };
+    use spanbay_desktop::state::LiveCostPause;
+
+    let (rt, _, _shell, chat, visual) = chat_in_full_shell(cx);
     visual.update(|window, cx| {
         chat.update(cx, |v, cx| {
             v.thread.open_gates = vec![(
@@ -1194,10 +1046,23 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         "Esc on Cost ChatGateCard must dismiss/stop cost pause"
     );
 
-    // 3. Chat verbs under AppShell + Root: ⌃O density, ⇧⌘D review, ⇧⌘O cycle mode (skips
-    //    Full access), ⌘L focus composer, ⇧⌘A workflow modal (Chat-only), ⌘F search,
-    //    ⌃Tab recent sessions, F2 rename, ⌘N new session.
-    focus_shell(visual);
+    rt.shutdown_blocking();
+}
+
+/// Chat verbs under the full shell: ⌃O density, ⇧⌘D review, ⇧⌘O cycle mode (skips Full access),
+/// ⌘L composer, ⌘F search, F2 rename, ⇧⌘A board modal (Chat-only), ⌃Tab recent sessions, Esc in
+/// the composer never stops a running turn, ⇧⌘↵ stops and sends, ⌘N new session.
+#[gpui_kit::test]
+fn chat_verbs_work_in_the_full_shell(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::agent::AgentRunStatus;
+    use spanbay_desktop::core::model::settings::ToolApproval;
+    use spanbay_desktop::state::{TranscriptDensity, provisional_run_summary};
+
+    use crate::views::chat::ChatModal;
+    use gpui_kit::Focusable as _;
+
+    let (rt, [s1, s2], shell, chat, visual) = chat_in_full_shell(cx);
+    focus_shell(&shell, visual);
     assert_eq!(
         visual.read(|cx| chat.read(cx).density),
         TranscriptDensity::Normal
@@ -1215,10 +1080,10 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         TranscriptDensity::Compact
     );
 
-    visual.simulate_keystrokes(&sec("shift-d"));
+    visual.simulate_keystrokes(&sec_key("shift-d"));
     draw(visual);
     assert!(visual.read(|cx| chat.read(cx).review_open));
-    visual.simulate_keystrokes(&sec("shift-d"));
+    visual.simulate_keystrokes(&sec_key("shift-d"));
     draw(visual);
     assert!(!visual.read(|cx| chat.read(cx).review_open));
 
@@ -1228,21 +1093,21 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         visual.read(|cx| chat.read(cx).session.as_ref().map(|s| s.permission_mode)),
         Some(ToolApproval::AutoReadOnly)
     );
-    visual.simulate_keystrokes(&sec("shift-o"));
+    visual.simulate_keystrokes(&sec_key("shift-o"));
     draw(visual);
     assert!(!visual.read(|cx| chat.read(cx).plan_mode));
     assert_eq!(
         visual.read(|cx| chat.read(cx).session.as_ref().map(|s| s.permission_mode)),
         Some(ToolApproval::Ask)
     );
-    visual.simulate_keystrokes(&sec("shift-o"));
+    visual.simulate_keystrokes(&sec_key("shift-o"));
     draw(visual);
     assert!(visual.read(|cx| chat.read(cx).plan_mode));
     assert_ne!(
         visual.read(|cx| chat.read(cx).session.as_ref().map(|s| s.permission_mode)),
         Some(ToolApproval::AutoAll)
     );
-    visual.simulate_keystrokes(&sec("shift-o"));
+    visual.simulate_keystrokes(&sec_key("shift-o"));
     draw(visual);
     assert!(!visual.read(|cx| chat.read(cx).plan_mode));
     assert_eq!(
@@ -1251,7 +1116,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
     );
 
     // ⌘L focuses composer; ⌘F focuses session search; F2 opens RenameSession modal.
-    visual.simulate_keystrokes(&sec("l"));
+    visual.simulate_keystrokes(&sec_key("l"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(
@@ -1262,7 +1127,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
                 .is_focused(window)
         );
     });
-    visual.simulate_keystrokes(&sec("f"));
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(
@@ -1273,7 +1138,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
                 .is_focused(window)
         );
     });
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     visual.simulate_keystrokes("f2");
     draw(visual);
     assert!(
@@ -1290,33 +1155,33 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
     // ⇧⌘A opens the board modal in Chat once the chat has a board; Esc closes it; in Requests
     // ⇧⌘A does not open it.
     visual.update(|_, cx| chat.update(cx, |c, _| c.has_board = true));
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("shift-a"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("shift-a"));
     draw(visual);
     assert!(visual.read(|cx| shell.read(cx).workflow_modal.read(cx).is_open()));
     visual.simulate_keystrokes("escape");
     draw(visual);
     assert!(!visual.read(|cx| shell.read(cx).workflow_modal.read(cx).is_open()));
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("1"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("1"));
     draw(visual);
-    visual.simulate_keystrokes(&sec("shift-a"));
+    visual.simulate_keystrokes(&sec_key("shift-a"));
     draw(visual);
     assert!(
         !visual.read(|cx| shell.read(cx).workflow_modal.read(cx).is_open()),
         "⇧⌘A must be Chat-only and not open workflow modal in Requests"
     );
-    visual.simulate_keystrokes(&sec("6"));
+    visual.simulate_keystrokes(&sec_key("6"));
     draw(visual);
 
     // ⌃Tab cycles between recent chat sessions (s1 <-> s2).
     let before_sid = visual.read(|cx| chat.read(cx).thread.session_id.clone());
-    assert_eq!(before_sid, s1.id);
+    assert_eq!(before_sid, s1);
     visual.simulate_keystrokes("ctrl-tab");
     assert!(
         wait_until(visual, &|cx| {
             let v = chat.read(cx);
-            v.thread.session_id == s2.id && v.session.is_some()
+            v.thread.session_id == s2 && v.session.is_some()
         }),
         "Ctrl+Tab in Chat must cycle to next recent session"
     );
@@ -1324,7 +1189,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
     assert!(
         wait_until(visual, &|cx| {
             let v = chat.read(cx);
-            v.thread.session_id == s1.id && v.session.is_some()
+            v.thread.session_id == s1 && v.session.is_some()
         }),
         "Ctrl+Shift+Tab in Chat must cycle back to previous session"
     );
@@ -1334,7 +1199,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
         chat.update(cx, |v, cx| {
             v.thread.active_run = Some(provisional_run_summary(
                 "r-w3-live".into(),
-                s1.id.clone(),
+                s1.clone(),
                 AgentRunStatus::Running,
                 None,
                 None,
@@ -1372,7 +1237,7 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
             }
         })
     });
-    visual.simulate_keystrokes(&sec("shift-enter"));
+    visual.simulate_keystrokes(&sec_key("shift-enter"));
     draw(visual);
     assert_eq!(
         *stop_send_capture.borrow(),
@@ -1387,8 +1252,8 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
 
     // ⌘N creates a brand new chat session.
     let before_count = visual.read(|cx| chat.read(cx).sessions.len());
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("n"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("n"));
     assert!(
         wait_until(visual, &|cx| chat.read(cx).sessions.len() > before_count),
         "⌘N in Chat must create a new session"
@@ -1397,95 +1262,27 @@ fn chat_shortcuts_drive_cards_composer_and_verbs_in_the_full_shell(cx: &mut Test
     rt.shutdown_blocking();
 }
 
-/// Requests, Flows, Mock, Environments, Gateway, and Providers full-shell shortcut contracts.
+/// Requests full-shell shortcut contracts.
 #[gpui_kit::test]
-fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{
-        SaveEnvironmentInput, environment_save_impl, flow_save_impl, mock_server_save_impl,
-    };
-    use spanbay_desktop::core::app::{flow_new, mock_server_new};
-    use spanbay_desktop::core::mock::routes::mock_server_add_route;
-    use spanbay_desktop::core::model::HttpMethod;
-    use spanbay_desktop::core::model::factories::{environment_new, flow_step_new};
-
-    use crate::app::actions::bind_app_shortcuts;
-    use crate::views::environments::state::EnvModal;
-    use crate::views::flows::state::FlowModal;
-    use crate::views::gateway::GatewayTab;
-    use crate::views::mock::state::{MockModal, MockSubTab};
+fn requests_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     use crate::views::requests::ActiveModal as ReqModal;
     use gpui_kit::Focusable as _;
-    use std::collections::BTreeMap;
-
-    let sec = |tail: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{tail}")
-        } else {
-            format!("ctrl-{tail}")
-        }
-    };
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-w3-mod".into(), "W3 Modules WS".into())
+    workspace_create(rt.state(), "ws-w3-mod".into(), "W3 Modules WS".into())
         .expect("create workspace");
-    // Seed one Flow, one Mock Server with a route, and one Environment.
-    let mut flow = flow_new(rt.state(), "ws-w3-mod").expect("flow_new");
-    flow.name = "Smoke Flow".into();
-    let mut step = flow_step_new(&flow);
-    step.method_override = Some(HttpMethod::Get);
-    step.url_override = Some("http://127.0.0.1:1/unreachable".into());
-    flow.steps.push(step);
-    flow_save_impl(rt.state(), flow).expect("save flow");
-
-    let srv = mock_server_new(rt.state(), "ws-w3-mod").expect("mock_new");
-    let srv = mock_server_add_route(srv, "GET").expect("add route");
-    mock_server_save_impl(rt.state(), srv).expect("save mock");
-
-    let env = environment_new("ws-w3-mod").expect("env_new");
-    environment_save_impl(
-        rt.state(),
-        SaveEnvironmentInput {
-            id: env.id.as_str().to_owned(),
-            workspace_id: "ws-w3-mod".into(),
-            name: "Staging".into(),
-            color: None,
-            proxy_url: None,
-            variables: Vec::new(),
-            confirm_before_send: Some(false),
-            confirm_safe_methods: Some(false),
-            declared_hosts: Some(Vec::new()),
-            base_revision: None,
-        },
-    )
-    .expect("save env");
-
-    cx.update(|cx| {
-        bind_app_shortcuts(&BTreeMap::new(), cx);
-    });
-
+    bind_default_shortcuts(cx);
     let (shell, visual) = mount_shell(cx);
-    let focus_shell = |visual: &mut gpui_kit::VisualTestContext| {
-        visual.update(|window, cx| {
-            let fh = shell.read(cx).focus_handle(cx);
-            fh.focus(window, cx);
-            redraw(window, cx);
-        });
-    };
-    let wait_until = |visual: &mut gpui_kit::VisualTestContext,
-                      pred: &dyn Fn(&gpui_kit::App) -> bool| {
-        poll_until_ticking(visual, |visual| visual.read(pred))
-    };
     visual.run_until_parked();
-    draw(visual);
 
-    // ── 1. Requests: ⌘T, ⌘L (focus+select URL), ⌃Tab/⌃⇧Tab, ⇧⌘C (cURL+toast), ⇧⌘S (Save As),
+    // Requests: ⌘T, ⌘L (focus+select URL), ⌃Tab/⌃⇧Tab, ⇧⌘C (cURL+toast), ⇧⌘S (Save As),
     //       ⌘D (duplicate), F2 (rename), ⌘W (unsaved guard), ⌘F (sidebar vs searchable editor).
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("1"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("1"));
     draw(visual);
-    visual.simulate_keystrokes(&sec("t"));
+    visual.simulate_keystrokes(&sec_key("t"));
     draw(visual);
-    visual.simulate_keystrokes(&sec("t"));
+    visual.simulate_keystrokes(&sec_key("t"));
     draw(visual);
     let req = visual.read(|cx| {
         shell
@@ -1498,7 +1295,7 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     assert!(visual.read(|cx| req.read(cx).tabs.len() >= 2));
 
     // ⌘L focuses and selects URL text.
-    visual.simulate_keystrokes(&sec("l"));
+    visual.simulate_keystrokes(&sec_key("l"));
     draw(visual);
     visual.update(|window, cx| {
         let rv = req.read(cx);
@@ -1523,7 +1320,7 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
 
     // ⇧⌘C copies redacted cURL + shows toast.
     let toasts_before = visual.read(|cx| shell.read(cx).state.toasts.len());
-    visual.simulate_keystrokes(&sec("shift-c"));
+    visual.simulate_keystrokes(&sec_key("shift-c"));
     draw(visual);
     assert!(
         visual.read(|cx| shell.read(cx).state.toasts.len() > toasts_before),
@@ -1531,8 +1328,8 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // ⇧⌘S opens Save As modal.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("shift-s"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("shift-s"));
     draw(visual);
     assert!(visual.read(|cx| matches!(req.read(cx).active_modal, Some(ReqModal::SaveAs { .. }))));
     visual.simulate_keystrokes("escape");
@@ -1540,9 +1337,9 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     assert!(visual.read(|cx| req.read(cx).active_modal.is_none()));
 
     // ⌘D duplicates selected draft tab (non-input focus).
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     let tabs_before_dup = visual.read(|cx| req.read(cx).tabs.len());
-    visual.simulate_keystrokes(&sec("d"));
+    visual.simulate_keystrokes(&sec_key("d"));
     draw(visual);
     assert_eq!(
         visual.read(|cx| req.read(cx).tabs.len()),
@@ -1550,7 +1347,7 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // F2 focuses name input on unsaved draft (non-input focus).
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     visual.simulate_keystrokes("f2");
     draw(visual);
     visual.update(|window, cx| {
@@ -1564,11 +1361,11 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     });
 
     // ⌘W on dirty tab opens unsaved guard modal.
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     visual.update(|_, cx| {
         req.update(cx, |r, cx| r.mark_active_dirty(cx));
     });
-    visual.simulate_keystrokes(&sec("w"));
+    visual.simulate_keystrokes(&sec_key("w"));
     draw(visual);
     assert!(
         visual.read(|cx| matches!(
@@ -1582,8 +1379,8 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
 
     // ⌘F focuses sidebar filter when outside code editor; inside response_editor (.searchable),
     // editor ⌘F wins and opens in-editor search panel instead of focusing sidebar search_input.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("f"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(
@@ -1612,7 +1409,7 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
         });
         redraw(window, cx);
     });
-    visual.simulate_keystrokes(&sec("f"));
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         let rv = req.read(cx);
@@ -1626,26 +1423,64 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
         );
     });
 
+    rt.shutdown_blocking();
+}
+
+/// Flows, Mock, Environments, Gateway, and Providers full-shell shortcut contracts.
+#[gpui_kit::test]
+fn workbench_module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::mock_server_save;
+    use spanbay_desktop::core::app::{flow_new, flow_save, mock_server_new};
+    use spanbay_desktop::core::mock::routes::mock_server_add_route;
+    use spanbay_desktop::core::model::HttpMethod;
+    use spanbay_desktop::core::model::factories::flow_step_new;
+
+    use crate::views::environments::state::EnvModal;
+    use crate::views::flows::state::FlowModal;
+    use crate::views::gateway::GatewayTab;
+    use crate::views::mock::state::{MockModal, MockSubTab};
+    use gpui_kit::Focusable as _;
+
+    let rt = open_runtime(cx);
+    workspace_create(rt.state(), "ws-w3-mod".into(), "W3 Modules WS".into())
+        .expect("create workspace");
+    // Seed one Flow, one Mock Server with a route, and one Environment.
+    let mut flow = flow_new(rt.state(), "ws-w3-mod").expect("flow_new");
+    flow.name = "Smoke Flow".into();
+    let mut step = flow_step_new(&flow);
+    step.method_override = Some(HttpMethod::Get);
+    step.url_override = Some("http://127.0.0.1:1/unreachable".into());
+    flow.steps.push(step);
+    flow_save(rt.state(), flow).expect("save flow");
+    let srv = mock_server_new(rt.state(), "ws-w3-mod").expect("mock_new");
+    let srv = mock_server_add_route(srv, "GET").expect("add route");
+    mock_server_save(rt.state(), srv).expect("save mock");
+    seed_environment(&rt, "env-w3-staging", "ws-w3-mod", "Staging", None);
+
+    bind_default_shortcuts(cx);
+    let (shell, visual) = mount_shell(cx);
+    visual.run_until_parked();
+
     // ── 2. Flows: ⌘N new, ⌘D duplicate, ⌘S save, ⌘F find, ⌘↵ run, ⌘. stop.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("3"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("3"));
     draw(visual);
     let flows = visual.read(|cx| shell.read(cx).modules.flows.clone().expect("FlowsView"));
     assert!(wait_until(visual, &|cx| flows.read(cx).draft.is_some()));
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.read(|cx| matches!(flows.read(cx).active_modal, Some(FlowModal::CreateFlow))));
     visual.simulate_keystrokes("escape");
     draw(visual);
-    focus_shell(visual);
+    focus_shell(&shell, visual);
     let flows_before = visual.read(|cx| flows.read(cx).entries.len());
-    visual.simulate_keystrokes(&sec("d"));
+    visual.simulate_keystrokes(&sec_key("d"));
     assert!(
         wait_until(visual, &|cx| flows.read(cx).entries.len() > flows_before),
         "⌘D in Flows must duplicate selected flow"
     );
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("f"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(
@@ -1657,32 +1492,32 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
                 .is_focused(window)
         );
     });
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("s"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("s"));
     assert!(
         wait_until(visual, &|cx| flows.read(cx).status_msg.is_some()),
         "⌘S in Flows must save active flow"
     );
     // ⌘↵ runs flow; ⌘. stops an active flow run.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("enter"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("enter"));
     draw(visual);
     assert!(
         visual.read(|cx| flows.read(cx).running || flows.read(cx).last_result.is_some()),
         "⌘↵ in Flows must start flow execution"
     );
     if visual.read(|cx| flows.read(cx).running) {
-        visual.simulate_keystrokes(&sec("."));
+        visual.simulate_keystrokes(&sec_key("."));
         draw(visual);
     }
 
     // ── 3. Mock: ⌘N new, ⌘S save, ⌘D duplicate route, ⌘F search; NO start/stop keys!
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("2"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("2"));
     draw(visual);
     let mock = visual.read(|cx| shell.read(cx).modules.mock.clone().expect("MockView"));
     assert!(wait_until(visual, &|cx| mock.read(cx).draft.is_some()));
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.read(|cx| matches!(mock.read(cx).active_modal, Some(MockModal::CreateServer))));
     visual.simulate_keystrokes("escape");
@@ -1693,22 +1528,22 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
         assert_eq!(m.active_tab, MockSubTab::Routes);
         m.draft.as_ref().map_or(0, |d| d.routes.len())
     });
-    visual.simulate_keystrokes(&sec("d"));
+    visual.simulate_keystrokes(&sec_key("d"));
     draw(visual);
     assert_eq!(
         visual.read(|cx| mock.read(cx).draft.as_ref().map_or(0, |d| d.routes.len())),
         routes_before + 1,
         "⌘D on Mock Routes tab must duplicate selected route"
     );
-    visual.simulate_keystrokes(&sec("s"));
+    visual.simulate_keystrokes(&sec_key("s"));
     assert!(
         wait_until(visual, &|cx| !mock.read(cx).dirty),
         "⌘S in Mock must save server draft"
     );
     // NO start/stop keys for Mock!
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("enter"));
-    visual.simulate_keystrokes(&sec("."));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("enter"));
+    visual.simulate_keystrokes(&sec_key("."));
     draw(visual);
     let mock_running = visual.read(|cx| {
         let m = mock.read(cx);
@@ -1718,8 +1553,8 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
 
     // ── 4. Environments: ⌘N opens CreateEnv, Enter submits new-env name, ⌘D duplicates env,
     //       ⌘S saves, ⌘F focuses search.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("5"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("5"));
     draw(visual);
     let envs = visual.read(|cx| {
         shell
@@ -1734,7 +1569,7 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
         .environments
         .is_empty()));
     let env_count_0 = visual.read(|cx| envs.read(cx).environments.len());
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.read(|cx| matches!(envs.read(cx).active_modal, Some(EnvModal::CreateEnv))));
     visual.update(|window, cx| {
@@ -1754,15 +1589,15 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
         }),
         "Enter in Environments new-env name input must submit and create the environment"
     );
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("d"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("d"));
     assert!(
         wait_until(visual, &|cx| envs.read(cx).environments.len()
             == env_count_0 + 2),
         "⌘D in Environments must duplicate selected environment"
     );
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("f"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(
@@ -1775,17 +1610,17 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     });
 
     // ── 5. Gateway: ⌘N opens token form, ⌘F focuses Traffic search; NO start/stop keys!
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("9"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("9"));
     draw(visual);
     let gw = visual.read(|cx| shell.read(cx).modules.gateway.clone().expect("GatewayView"));
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.read(|cx| gw.read(cx).custom_token_open));
     visual.simulate_keystrokes("escape");
     draw(visual);
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("f"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         let g = gw.read(cx);
@@ -1797,9 +1632,9 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
                 .is_focused(window)
         );
     });
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("enter"));
-    visual.simulate_keystrokes(&sec("."));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("enter"));
+    visual.simulate_keystrokes(&sec_key("."));
     draw(visual);
     assert!(
         !visual.read(|cx| gw
@@ -1811,8 +1646,8 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
     );
 
     // ── 6. Providers: ⌘N opens add-provider sheet, ⌘F focuses provider search.
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("8"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("8"));
     draw(visual);
     let prov = visual.read(|cx| {
         shell
@@ -1822,14 +1657,14 @@ fn module_shortcuts_work_in_the_full_shell(cx: &mut TestAppContext) {
             .clone()
             .expect("ProvidersView")
     });
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.read(|cx| prov.read(cx).sniff_modal.is_some()));
     visual.simulate_keystrokes("escape");
     draw(visual);
     assert!(visual.read(|cx| prov.read(cx).sniff_modal.is_none()));
-    focus_shell(visual);
-    visual.simulate_keystrokes(&sec("f"));
+    focus_shell(&shell, visual);
+    visual.simulate_keystrokes(&sec_key("f"));
     draw(visual);
     visual.update(|window, cx| {
         assert!(

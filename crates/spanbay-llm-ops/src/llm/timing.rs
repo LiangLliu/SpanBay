@@ -1,6 +1,6 @@
 //! Per-attempt connection facts of the shared pooled HTTP clients.
 //!
-//! Single responsibility: tell, for one upstream attempt, whether it reused a pooled connection and
+//! Tell, for one upstream attempt, whether it reused a pooled connection and
 //! how long DNS and connect took, without owning the clients. Three hooks of reqwest 0.13 do it:
 //! a custom DNS resolver ([`TimedResolver`]), a connector layer ([`ConnectTimer`]) that times the
 //! connect future (which includes TLS for `https`, and the name lookup the connector makes), and

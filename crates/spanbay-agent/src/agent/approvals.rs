@@ -1,8 +1,8 @@
-//! Pending tool approvals: the approval facade over [`HumanGate`](super::gate::HumanGate) (the
+//! Pending tool approvals: the approval facade over [`HumanGate`] (the
 //! registry, the wait and the timeout rule of `docs/architecture.md` §11.2, `docs/decisions.md`
 //! §5 D-119).
 //!
-//! Single responsibility: hand one [`ApprovalAnswer`] from `agent_approval_answer` to the run
+//! Hand one [`ApprovalAnswer`] from `agent_approval_answer` to the run
 //! waiting for it. A watched run (a live subscriber and a focused window) never times out; an
 //! unwatched run, or a sub-agent whose parent chat is unwatched, times out after
 //! `ai.agent.approval_timeout_s`. Writing permission rules for the answer's scope is the
@@ -44,7 +44,6 @@ pub struct ApprovalAnswer {
 /// How a wait for an approval ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalOutcome {
-    /// The user answered.
     Answered(ApprovalAnswer),
     /// Nobody answered in time (only an unwatched run can time out).
     TimedOut,

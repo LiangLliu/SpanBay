@@ -64,7 +64,7 @@ pub(super) fn render_skills(
             })),
         );
 
-    // ── Section 1: Skill folders ─────────────────────────────────────────────
+    // Section 1: Skill folders
     let mono = mono_font_family(cx);
     let mut folder_rows = v_col();
     let folders = &view.skill_folders;
@@ -194,7 +194,7 @@ pub(super) fn render_skills(
                 .child(Tr(lang).settings().sec_skills_folders_d().to_owned())
         }));
 
-    // ── Section 2: Discovered & imported skills table ────────────────────────
+    // Section 2: Discovered & imported skills table
     let table_section = if view.skill_entries.is_empty()
         && (view.loading_block || view.load_error().is_some())
     {

@@ -1,6 +1,6 @@
 //! XML/HTML re-indentation for the response viewer.
 //!
-//! Single responsibility: split markup into tokens (tags, comments, CDATA, declarations,
+//! Split markup into tokens (tags, comments, CDATA, declarations,
 //! processing instructions, raw-text elements and text) and write them back one per line,
 //! two spaces per nesting level. It is a formatter, not a validating parser: malformed
 //! input never fails, it just produces the nearest sensible layout.

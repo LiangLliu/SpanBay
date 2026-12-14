@@ -18,9 +18,9 @@ use common::{
 use serde_json::{Value, json};
 
 use spanbay_core::app::{
-    AppState, ProbeEvent, ProbeItem, ProbeRunInput, SaveProviderKeyInput, llm_gateway_start_impl,
-    llm_gateway_status_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl, llm_log_list_impl,
-    llm_probe_results_impl, llm_probe_run_impl,
+    AppState, ProbeEvent, ProbeItem, ProbeRunInput, SaveProviderKeyInput, llm_gateway_start,
+    llm_gateway_status, llm_gateway_stop, llm_key_save_guarded, llm_log_list, llm_probe_results,
+    llm_probe_run,
 };
 use spanbay_core::llm::probe::ProbeTest;
 use spanbay_core::llm::probe::plan::CheckSelection;
@@ -40,7 +40,7 @@ fn gateway_translates_every_client_protocol_and_guards_access() {
     configure_llm(&state, upstream.port);
     let port = configure_gateway(&state);
     let events = gateway_events(&state);
-    let status = llm_gateway_start_impl(&state).unwrap();
+    let status = llm_gateway_start(&state).unwrap();
     println!("gateway status: {status:?}");
     assert!(status.running && status.port == port && status.token_required);
     let bearer = format!("Bearer {TOKEN}");
@@ -208,9 +208,9 @@ fn gateway_translates_every_client_protocol_and_guards_access() {
         assert_eq!((entry.status, entry.outcome.as_str()), (200, "success"));
         assert_eq!(entry.requested_model, ALIAS);
     }
-    let stored = llm_log_list_impl(&state, None, Some(50), None).unwrap();
+    let stored = llm_log_list(&state, None, Some(50), None).unwrap();
     assert_eq!(stored.len(), 6);
-    assert_eq!(llm_gateway_status_impl(&state).requests, 6);
+    assert_eq!(llm_gateway_status(&state).requests, 6);
 
     // --- Access control: token styles, then Host and Origin.
     let models = |headers: &[(&str, &str)], query: &str| {
@@ -255,7 +255,7 @@ fn gateway_translates_every_client_protocol_and_guards_access() {
     health.print("health without token");
     assert_eq!(health.status, 200);
 
-    let stopped = llm_gateway_stop_impl(&state);
+    let stopped = llm_gateway_stop(&state);
     println!("stopped: {stopped:?}");
     assert!(!stopped.running);
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
@@ -276,7 +276,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     });
     let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
     let setup = configure_llm(&state, upstream.port);
-    let bad_key = llm_key_save_guarded_impl(
+    let bad_key = llm_key_save_guarded(
         &state,
         SaveProviderKeyInput {
             id: "bad-key".into(),
@@ -300,7 +300,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
         pushed.lock().unwrap().push(event);
         true
     };
-    let summary = llm_probe_run_impl(
+    let summary = llm_probe_run(
         &state,
         ProbeRunInput {
             items: vec![ProbeItem {
@@ -324,7 +324,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     println!("good key summary: {summary:?}");
     assert_eq!((summary.total, summary.passed, summary.failed), (3, 3, 0));
 
-    let rows = llm_probe_results_impl(&state, Some(&setup.key.id)).unwrap();
+    let rows = llm_probe_results(&state, Some(&setup.key.id)).unwrap();
     for row in &rows {
         println!("persisted: {}", serde_json::to_string(row).unwrap());
     }
@@ -368,7 +368,7 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     }
 
     // The wrong key fails, and the failure is persisted and listed too.
-    let summary = llm_probe_run_impl(
+    let summary = llm_probe_run(
         &state,
         ProbeRunInput {
             items: vec![ProbeItem {
@@ -391,18 +391,18 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
     .unwrap();
     println!("bad key summary: {summary:?}");
     assert_eq!((summary.total, summary.passed, summary.failed), (1, 0, 1));
-    let failed = llm_probe_results_impl(&state, Some("bad-key")).unwrap();
+    let failed = llm_probe_results(&state, Some("bad-key")).unwrap();
     println!("persisted: {}", serde_json::to_string(&failed[0]).unwrap());
     assert_eq!(failed.len(), 1);
     assert!(!failed[0].ok);
     assert_eq!(failed[0].status, Some(401));
     assert!(failed[0].failure_kind.is_some());
-    assert_eq!(llm_probe_results_impl(&state, None).unwrap().len(), 4);
+    assert_eq!(llm_probe_results(&state, None).unwrap().len(), 4);
 
     // A reopened state still has the rows (they are in the database file, not in memory).
     drop(state);
     let reopened = AppState::open(root.join("spanbay.sqlite3")).unwrap();
-    assert_eq!(llm_probe_results_impl(&reopened, None).unwrap().len(), 4);
+    assert_eq!(llm_probe_results(&reopened, None).unwrap().len(), 4);
 }
 
 /// G4: a provider at a fake upstream lists its models, the listed model is taken in,
@@ -411,9 +411,8 @@ async fn model_test_bench_runs_against_the_fake_upstream_and_persists_every_row(
 async fn golden_g4_provider_models_in_app_call_usage_and_log() {
     use common::{openai_reply, request_input};
     use spanbay_core::app::{
-        AiRequestRunInput, ai_request_run_impl, llm_model_list_impl, llm_models_drift_apply_impl,
-        llm_models_refresh_impl, llm_provider_save_impl, llm_usage_summary_impl,
-        workspace_create_impl,
+        AiRequestRunInput, ai_request_run, llm_model_list, llm_models_drift_apply,
+        llm_models_refresh, llm_provider_save, llm_usage_summary, workspace_create,
     };
     use spanbay_core::llm::ai_run::AiRunStatus;
     use spanbay_core::llm::usage::UsageQuery;
@@ -434,20 +433,20 @@ async fn golden_g4_provider_models_in_app_call_usage_and_log() {
         _ => Reply::Json(404, json!({"error": {"message": "no such route"}})),
     });
     let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
-    workspace_create_impl(&state, "ws_golden".into(), "Golden".into()).unwrap();
+    workspace_create(&state, "ws_golden".into(), "Golden".into()).unwrap();
     let mut provider = configure_llm(&state, upstream.port).provider;
     provider.models_endpoint = Some("/v1/models".into());
-    let provider = llm_provider_save_impl(&state, provider).unwrap();
+    let provider = llm_provider_save(&state, provider).unwrap();
 
     // --- Model list: the unknown listed model is offered, then taken in.
-    let drift = llm_models_refresh_impl(&state, &provider.id, None, None)
+    let drift = llm_models_refresh(&state, &provider.id, None, None)
         .await
         .unwrap();
     println!("drift: {drift:?}");
     assert_eq!(drift.added, [LISTED]);
     assert!(drift.removed.is_empty() && drift.key_failures.is_empty());
-    llm_models_drift_apply_impl(&state, &provider.id, None).unwrap();
-    let mut stored: Vec<String> = llm_model_list_impl(&state, Some(&provider.id))
+    llm_models_drift_apply(&state, &provider.id, None).unwrap();
+    let mut stored: Vec<String> = llm_model_list(&state, Some(&provider.id))
         .unwrap()
         .into_iter()
         .map(|model| model.model_id)
@@ -475,7 +474,7 @@ async fn golden_g4_provider_models_in_app_call_usage_and_log() {
         builder: None,
         compare_models: Vec::new(),
     });
-    let result = ai_request_run_impl(
+    let result = ai_request_run(
         &state,
         AiRequestRunInput {
             workspace_id: "ws_golden".into(),
@@ -509,7 +508,7 @@ async fn golden_g4_provider_models_in_app_call_usage_and_log() {
     );
 
     // --- The request log and usage both have the call.
-    let logged = llm_log_list_impl(&state, None, Some(10), None).unwrap();
+    let logged = llm_log_list(&state, None, Some(10), None).unwrap();
     assert_eq!(logged.len(), 1, "{logged:?}");
     let row = &logged[0];
     assert_eq!(Some(row.id), result.log_row_id);
@@ -533,7 +532,7 @@ async fn golden_g4_provider_models_in_app_call_usage_and_log() {
             Some(7)
         )
     );
-    let usage = llm_usage_summary_impl(
+    let usage = llm_usage_summary(
         &state,
         UsageQuery {
             provider_id: None,

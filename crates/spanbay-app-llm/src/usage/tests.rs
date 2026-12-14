@@ -12,7 +12,7 @@ use spanbay_llm::llm::{
 
 use super::super::test_support::{add_provider, open, provider_template};
 use super::*;
-use crate::llm_provider_save_impl;
+use crate::llm_provider_save;
 
 const DAY: i64 = 86_400_000;
 
@@ -107,7 +107,7 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
     let remote = add_provider(&state, "Remote", "https://remote.example.net", None);
     let mut local = provider_template("Ollama", "http://127.0.0.1:11434", None);
     local.auth = spanbay_llm::llm::wire::AuthStyle::None;
-    let local = llm_provider_save_impl(&state, local).expect("local");
+    let local = llm_provider_save(&state, local).expect("local");
     state
         .db()
         .write(|tx| {
@@ -121,7 +121,7 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
         })
         .unwrap();
 
-    let summary = llm_usage_summary_impl(&state, range("2026-11-03", 1, 0))
+    let summary = llm_usage_summary(&state, range("2026-11-03", 1, 0))
         .await
         .expect("summary");
     assert_eq!(summary.models_without_price, ["m1"]);
@@ -138,17 +138,15 @@ async fn summary_latency_and_failures_aggregate_daily_and_minute_buckets() {
         bucket_minutes: Some(5),
         ..range("2026-11-09", 1, tz)
     };
-    let bucketed = llm_usage_summary_impl(&state, query.clone())
+    let bucketed = llm_usage_summary(&state, query.clone())
         .await
         .expect("bucketed");
     assert_eq!((bucketed.totals.requests, bucketed.totals.failed), (2, 1));
-    let latency = llm_usage_latency_impl(&state, query.clone())
+    let latency = llm_usage_latency(&state, query.clone())
         .await
         .expect("latency");
     assert_eq!(latency[0].timed_requests, 1);
-    let failures = llm_usage_failures_impl(&state, query)
-        .await
-        .expect("failures");
+    let failures = llm_usage_failures(&state, query).await.expect("failures");
     assert_eq!(failures[0].kind, "provider_error");
 }
 
@@ -160,12 +158,12 @@ async fn usage_prune_now_removes_expired_daily_rows_and_keeps_recent_ones() {
         .db()
         .write(|tx| upsert_rollup_batch(tx, &[delta("2020-01-01", "gateway", &remote.id, "", 0)]))
         .unwrap();
-    let preview = llm_usage_retention_preview_impl(&state, 365).expect("preview");
+    let preview = llm_usage_retention_preview(&state, 365).expect("preview");
     assert!(preview.rows_to_delete >= 1);
 
-    let pruned = llm_usage_prune_now_impl(&state).expect("prune now");
+    let pruned = llm_usage_prune_now(&state).expect("prune now");
     assert!(pruned >= 1, "expected at least one expired row pruned");
 
-    let after = llm_usage_retention_preview_impl(&state, 365).expect("preview after");
+    let after = llm_usage_retention_preview(&state, 365).expect("preview after");
     assert_eq!(after.rows_to_delete, 0);
 }

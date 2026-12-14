@@ -1,6 +1,6 @@
 //! Byte-exact forwarding of a same-protocol request.
 //!
-//! Single responsibility: replace the value of the top-level `"model"` key (and an output cap above
+//! Replace the value of the top-level `"model"` key (and an output cap above
 //! the target's) inside the client's JSON text and touch nothing else, so key order, spacing,
 //! number spelling, unknown fields and `cache_control` blocks reach the upstream exactly as the
 //! client sent them. A parsed [`serde_json::Value`] cannot do that (it reorders keys), and prompt

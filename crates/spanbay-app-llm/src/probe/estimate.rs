@@ -1,6 +1,6 @@
 //! The one cost estimate of a bench run.
 //!
-//! Single responsibility: price the plan a [`ProbeRunInput`] would run. The bench header, the
+//! Price the plan a [`ProbeRunInput`] would run. The bench header, the
 //! Models selection bar, the cost dialog and the run's own confirmation rule all call this, so
 //! they show the same string and the same decision.
 
@@ -50,9 +50,9 @@ pub(super) async fn estimate_input(
 /// and the string every surface shows. Writes and sends nothing.
 ///
 /// # Errors
-/// As [`super::llm_probe_run_impl`] before it starts a run: [`AppError::Validation`] for a bad
+/// As [`super::llm_probe_run`] before it starts a run: [`AppError::Validation`] for a bad
 /// input, [`AppError::NotFound`] for a key, run or alias that does not exist.
-pub async fn llm_probe_estimate_impl(
+pub async fn llm_probe_estimate(
     state: &AppState,
     input: ProbeRunInput,
 ) -> Result<ProbeEstimateDto, AppError> {

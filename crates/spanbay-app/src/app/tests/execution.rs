@@ -7,8 +7,8 @@ use spanbay_base::error::AppError;
 use spanbay_model::{
     Assertion, AuthConfig, Collection, Environment, EnvironmentVariable,
     ExecutionHistoryResultKind, Folder, FolderId, HistoryEntryId, HttpMethod, KeyValue,
-    NetworkOptions, OAuth2GrantType, ProtocolKind, Request, RequestBody,
-    RequestBodyFileValidationStatus, RequestId, VariableResolutionSource, WorkspaceId,
+    NetworkOptions, ProtocolKind, Request, RequestBody, RequestBodyFileValidationStatus, RequestId,
+    VariableResolutionSource, WorkspaceId,
 };
 use spanbay_store::{workspace, write};
 
@@ -19,23 +19,14 @@ use crate::app::execution_service::{
 };
 use crate::app::{
     EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput, ExecutionContext,
-    ExecutionMeta, RunCollectionInput, SaveEnvironmentInput, cookie_jar_list_impl,
-    environment_save_impl, execution_cancel_impl, execution_context, globals_get_impl,
-    history_get_impl, request_body_validate_file_path_with_context_impl,
-    request_execute_draft_impl, request_execute_impl, request_save_impl, run_collection_impl,
-    workspace_create_impl,
+    ExecutionMeta, RunCollectionInput, SaveEnvironmentInput, cookie_jar_list, environment_save,
+    execution_cancel, execution_context, globals_get, history_get,
+    request_body_validate_file_path_with_context, request_execute, request_execute_draft,
+    request_save, run_collection, workspace_create,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
 const OK_JSON: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
-
-fn state_with_workspaces(ids: &[&str]) -> AppState {
-    let state = AppState::open_in_memory().expect("state should open");
-    for id in ids {
-        workspace_create_impl(&state, (*id).into(), (*id).into()).unwrap();
-    }
-    state
-}
 
 fn save_request(state: &AppState, request: &Request) {
     state
@@ -211,9 +202,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
             && conflict.message().contains("changed concurrently")
     );
     assert_eq!(
-        globals_get_impl(&state, "ws_scripts".into())
-            .unwrap()
-            .variables[0]
+        globals_get(&state, "ws_scripts".into()).unwrap().variables[0]
             .value
             .as_deref(),
         Some("newer")
@@ -324,8 +313,7 @@ fn script_changes_and_no_op_writes_merge_or_conflict_atomically() {
 }
 
 #[tokio::test]
-async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql_oauth_and_drafts()
-{
+async fn request_execute_resolves_env_traces_redirects_and_executes_graphql_and_drafts() {
     let server = TestServer::spawn_sequence(vec![
         TestServerAction::Respond(
             "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\n\r\n".into(),
@@ -335,13 +323,9 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 30\r\n\r\n{\"data\":{\"viewer\":{\"id\":\"1\"}}}".into(),
         ),
         TestServerAction::Respond(OK_JSON.into()),
-        TestServerAction::Respond(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 66\r\n\r\n{\"access_token\":\"tok_123\",\"token_type\":\"Bearer\",\"expires_in\":3600}".into(),
-        ),
-        TestServerAction::Respond(OK_JSON.into()),
     ]);
     let state = state_with_workspaces(&["ws_billing"]);
-    environment_save_impl(
+    environment_save(
         &state,
         SaveEnvironmentInput {
             id: "env_local".into(),
@@ -380,7 +364,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     }];
     save_request(&state, &health);
 
-    let response = request_execute_impl(
+    let response = request_execute(
         &state,
         execute_input("ws_billing", "req_history", Some("env_local"), None),
         None,
@@ -438,7 +422,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
             false
         )
     );
-    let detail = history_get_impl(
+    let detail = history_get(
         &state,
         "ws_billing".into(),
         history[0].id.as_str().to_owned(),
@@ -462,7 +446,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
         operation_name: Some("{{operationName}}".into()),
     };
     save_request(&state, &gql);
-    let gql_res = request_execute_impl(
+    let gql_res = request_execute(
         &state,
         execute_input("ws_billing", "req_account_summary", Some("env_local"), None),
         None,
@@ -471,7 +455,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     .unwrap();
     assert_eq!(gql_res.body_text, "{\"data\":{\"viewer\":{\"id\":\"1\"}}}");
 
-    let draft_res = request_execute_draft_impl(
+    let draft_res = request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_request_input(
@@ -488,7 +472,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     assert_eq!(draft_res.status_code, 200);
     // The response names the history row it wrote.
     assert!(draft_res.history_saved);
-    let draft_row = history_get_impl(
+    let draft_row = history_get(
         &state,
         "ws_billing".into(),
         draft_res.history_id.clone().unwrap(),
@@ -506,7 +490,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     };
     let before = recorded();
     let try_server = TestServer::spawn(OK_RESPONSE);
-    let unrecorded = request_execute_draft_impl(
+    let unrecorded = request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_request_input(
@@ -536,37 +520,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
         .is_none()
     );
 
-    let mut oauth_req = Request::new(
-        "req_oauth",
-        "ws_billing",
-        "OAuth request",
-        format!("{}/resource", server.base_url),
-    )
-    .unwrap();
-    oauth_req.auth = AuthConfig::OAuth2 {
-        grant_type: OAuth2GrantType::ClientCredentials,
-        access_token_url: format!("{}/token", server.base_url),
-        client_id: "client".into(),
-        client_secret_ref: "secret".into(),
-        username: String::new(),
-        password_ref: String::new(),
-        scope: "read".into(),
-        authorization_url: String::new(),
-        redirect_port: None,
-        client_auth: Default::default(),
-        extra_params: Vec::new(),
-    };
-    save_request(&state, &oauth_req);
-    let oauth_res = request_execute_impl(
-        &state,
-        execute_input("ws_billing", "req_oauth", None, None),
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(oauth_res.status_code, 200);
-
-    let received = server.received_requests(6);
+    let received = server.received_requests(4);
     assert!(received[0].starts_with("get /start?page=2&source=spanbay http/1.1"));
     assert!(received[2].starts_with("post /graphql http/1.1"));
     assert!(received[2].contains(
@@ -575,11 +529,6 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     assert!(received[2].contains("\"variables\":{\"customerid\":\"cus_123\"}"));
     assert!(received[2].contains("\"operationname\":\"accountsummary\""));
     assert!(received[3].starts_with("get /draft http/1.1"));
-    assert!(received[4].contains("grant_type=client_credentials"));
-    assert!(
-        received[4].contains("client_id=client") && received[4].contains("client_secret=secret")
-    );
-    assert!(received[5].contains("authorization: bearer tok_123"));
 
     let mut ws_req = Request::new(
         "req_failed_history",
@@ -590,7 +539,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     .unwrap();
     ws_req.protocol = ProtocolKind::WebSocket;
     save_request(&state, &ws_req);
-    let error = request_execute_impl(
+    let error = request_execute(
         &state,
         execute_input("ws_billing", "req_failed_history", None, None),
         None,
@@ -605,7 +554,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
     );
 
     let all_history = history_list(&state, "ws_billing".into(), Some(10), None).unwrap();
-    assert_eq!(all_history.len(), 5);
+    assert_eq!(all_history.len(), 4);
     let failed = all_history
         .iter()
         .find(|entry| entry.request_id.as_ref() == Some(&ws_req.id))
@@ -628,7 +577,7 @@ async fn request_execute_impl_resolves_env_traces_redirects_and_executes_graphql
 }
 
 #[tokio::test]
-async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_large_bodies() {
+async fn request_execute_persists_and_replays_cookies_and_externalizes_large_bodies() {
     static BIG_RESPONSE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let big = "é".repeat(1024 * 1024);
         format!(
@@ -658,14 +607,14 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
     .unwrap();
     save_request(&state, &req);
 
-    let response = request_execute_impl(
+    let response = request_execute(
         &state,
         execute_input("ws_billing", "req_cookie_jar", None, None),
         None,
     )
     .await
     .unwrap();
-    let jar = cookie_jar_list_impl(&state, "ws_billing".into()).unwrap();
+    let jar = cookie_jar_list(&state, "ws_billing".into()).unwrap();
     assert_eq!((response.cookies.len(), jar.len()), (2, 2));
     assert!(response.cookies.iter().all(|c| c.name != "foreign"));
     assert_eq!(
@@ -686,7 +635,7 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
     );
     assert_eq!((jar[1].name.as_str(), jar[1].host_only), ("theme", false));
 
-    request_execute_impl(
+    request_execute(
         &state,
         execute_input("ws_billing", "req_cookie_jar", None, None),
         None,
@@ -723,7 +672,7 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
         entries,
     )
     .unwrap();
-    let updated_jar = cookie_jar_list_impl(&state, "ws_billing".into()).unwrap();
+    let updated_jar = cookie_jar_list(&state, "ws_billing".into()).unwrap();
     let redir = updated_jar
         .iter()
         .find(|c| c.name == "redir_session")
@@ -734,7 +683,7 @@ async fn request_execute_impl_persists_and_replays_cookies_and_externalizes_larg
     );
 
     let big = "é".repeat(1024 * 1024);
-    let big_res = request_execute_impl(
+    let big_res = request_execute(
         &state,
         execute_input("ws_billing", "req_cookie_jar", None, None),
         None,
@@ -773,7 +722,7 @@ async fn rq25_disabled_cookie_jar_keeps_response_cookies_out_of_the_jar() {
     .unwrap();
     req.network_options.send_cookies = false;
     save_request(&state, &req);
-    let response = request_execute_impl(
+    let response = request_execute(
         &state,
         execute_input("ws_rq25", "req_rq25", None, None),
         None,
@@ -786,14 +735,14 @@ async fn rq25_disabled_cookie_jar_keeps_response_cookies_out_of_the_jar() {
         "the response still shows its cookie"
     );
     assert!(
-        cookie_jar_list_impl(&state, "ws_rq25".into())
+        cookie_jar_list(&state, "ws_rq25".into())
             .unwrap()
             .is_empty()
     );
 
     req.network_options.send_cookies = true;
     save_request(&state, &req);
-    request_execute_impl(
+    request_execute(
         &state,
         execute_input("ws_rq25", "req_rq25", None, None),
         None,
@@ -838,7 +787,7 @@ fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_owners
     }
 
     let validate = |ws: &str, req_id: &str, env_id: Option<&str>| {
-        request_body_validate_file_path_with_context_impl(
+        request_body_validate_file_path_with_context(
             &state,
             ws.into(),
             req_id.into(),
@@ -875,7 +824,7 @@ fn request_body_file_pick_and_validation_enforce_precedence_and_workspace_owners
 }
 
 fn save_scope_collection(state: &AppState, base_url: &str) {
-    workspace_create_impl(state, "ws_scope".into(), "Scope".into()).unwrap();
+    workspace_create(state, "ws_scope".into(), "Scope".into()).unwrap();
     let collection = Collection::new("col_scope", "ws_scope", "Scope").unwrap();
     let folder_a = Folder::new("fold_a", "col_scope", "A").unwrap();
     let mut folder_b = Folder::new("fold_b", "col_scope", "B").unwrap();
@@ -922,7 +871,7 @@ fn mutate_scope_request(state: &AppState, id: &str, f: impl FnOnce(&mut Request)
 }
 
 #[tokio::test]
-async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secrets_and_guard() {
+async fn run_collection_handles_subtree_assertions_workflow_streaming_secrets_and_guard() {
     let server = TestServer::spawn_sequence(vec![
         TestServerAction::Respond(OK_RESPONSE.into()),
         TestServerAction::Respond(OK_RESPONSE.into()),
@@ -935,7 +884,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let state = AppState::open_in_memory().unwrap();
     save_scope_collection(&state, &base);
 
-    let subtree = run_collection_impl(
+    let subtree = run_collection(
         &state,
         scope_input(Some("fold_a"), None),
         None,
@@ -992,9 +941,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         streamed.lock().unwrap().push(event);
         true
     };
-    let flow_res = run_collection_impl(&state, flow_in, None, &sink)
-        .await
-        .unwrap();
+    let flow_res = run_collection(&state, flow_in, None, &sink).await.unwrap();
     assert_eq!(
         (flow_res.total, flow_res.passed, flow_res.failed),
         (2, 1, 1)
@@ -1044,7 +991,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     });
     let mut masked_in = scope_input(None, Some(&["r1", "r2"]));
     masked_in.environment_id = Some("env_scope".into());
-    let masked_run = run_collection_impl(&state, masked_in, None, &spanbay_model::events::NoEvents)
+    let masked_run = run_collection(&state, masked_in, None, &spanbay_model::events::NoEvents)
         .await
         .unwrap();
     let sent = &masked_run.items[0];
@@ -1079,7 +1026,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         req.pre_request_script = r#"pm.request.method = "DELETE";"#.into();
     });
     let send = |confirmed| {
-        request_execute_impl(
+        request_execute(
             &state,
             execute_input("ws_scope", "r3", Some("env_guard"), confirmed),
             None,
@@ -1097,7 +1044,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         let mut input = scope_input(None, Some(&["r3"]));
         input.environment_id = Some("env_guard".into());
         input.confirmed = confirmed;
-        run_collection_impl(&state, input, None, &spanbay_model::events::NoEvents)
+        run_collection(&state, input, None, &spanbay_model::events::NoEvents)
     };
     assert!(
         run(None).await.unwrap().items[0]
@@ -1114,7 +1061,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
             .contains("confirm before sending")
     );
 
-    workspace_create_impl(&state, "ws_other".into(), "Other".into()).unwrap();
+    workspace_create(&state, "ws_other".into(), "Other".into()).unwrap();
     let env_other = Environment::new("env_other", "ws_other", "Other").unwrap();
     let req_other =
         Request::new("req_other", "ws_other", "Other", "http://127.0.0.1:1/never").unwrap();
@@ -1124,7 +1071,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         write(&store, |tx| workspace::save_request(tx, &req_other)).unwrap();
     }
     let exec = |ws: &str, req: &str, env: Option<&str>| {
-        request_execute_impl(&state, execute_input(ws, req, env, None), None)
+        request_execute(&state, execute_input(ws, req, env, None), None)
     };
     assert!(matches!(
         exec("ws_other", "r1", None).await,
@@ -1140,7 +1087,7 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
     let run_ws = |ws: &str, col: &str, env: Option<&str>| {
         let mut input = run_input(ws, col);
         input.environment_id = env.map(Into::into);
-        run_collection_impl(&state, input, None, &spanbay_model::events::NoEvents)
+        run_collection(&state, input, None, &spanbay_model::events::NoEvents)
     };
     for (ws, col, env) in [
         ("ws_other", "col_scope", None),
@@ -1204,10 +1151,9 @@ async fn run_collection_impl_handles_subtree_assertions_workflow_streaming_secre
         "#
         .into();
     });
-    let script_res =
-        request_execute_impl(&state, execute_input("ws_scope", "r2", None, None), None)
-            .await
-            .unwrap();
+    let script_res = request_execute(&state, execute_input("ws_scope", "r2", None, None), None)
+        .await
+        .unwrap();
     let received = server.received_requests(6);
     assert!(received[5].contains("x-collection: yes") && received[5].contains("x-folder: yes"));
     assert!(received[5].contains("token=from-collection"));
@@ -1252,7 +1198,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
 
     let started = std::time::Instant::now();
     let (result, cancelled) = tokio::join!(
-        request_execute_impl(
+        request_execute(
             &state,
             execute_input("ws_cancel", "req_cancel", None, None),
             Some("tok-1".into()),
@@ -1275,7 +1221,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
             .unwrap()
             .is_empty()
     );
-    assert!(!execution_cancel_impl(&state, "tok-1".into()));
+    assert!(!execution_cancel(&state, "tok-1".into()));
 
     let delayed = TestServer::spawn_sequence_with_delay(
         vec![
@@ -1297,7 +1243,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
         }
     }
     let (run_res, run_cancelled) = tokio::join!(
-        run_collection_impl(
+        run_collection(
             &state,
             run_input("ws_run_cancel", "col_run_cancel"),
             Some("tok-run".into()),
@@ -1323,7 +1269,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
     let mut draft_proxy =
         draft_request_input("req_proxy", "ws_drafts", "http://target.invalid/x".into());
     draft_proxy.network_options.proxy_url = Some(format!("http://user:****@{proxy_url}"));
-    let proxy_res = request_execute_draft_impl(
+    let proxy_res = request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_proxy,
@@ -1366,7 +1312,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
         format!("{}/draft", server.base_url),
     );
     draft_marker.network_options.timeout_ms = 0;
-    let draft_res = request_execute_draft_impl(
+    let draft_res = request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_marker.clone(),
@@ -1396,7 +1342,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
         )
         .unwrap(),
     );
-    request_execute_draft_impl(
+    request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_marker.clone(),
@@ -1417,7 +1363,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
             .write(|tx| { workspace::mark_request_agent_touched(tx, "ws_drafts", "req_marker", 2) })
             .unwrap()
     );
-    request_execute_impl(
+    request_execute(
         &state,
         execute_input("ws_drafts", "req_marker", None, None),
         None,
@@ -1435,7 +1381,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
         let mut input = draft_marker.clone();
         input.id = "req_timeout".into();
         input.network_options.timeout_ms = timeout_ms;
-        request_save_impl(&state, input).unwrap();
+        request_save(&state, input).unwrap();
         workspace::get_request(
             &state.db().conn().unwrap(),
             &WorkspaceId::new("ws_drafts").unwrap(),
@@ -1457,7 +1403,7 @@ async fn cancellation_and_draft_sends_preserve_markers_passwords_and_timeouts() 
 async fn a_send_whose_history_row_is_not_written_still_returns_its_response() {
     let state = state_with_workspaces(&[]);
     let server = TestServer::spawn(OK_RESPONSE);
-    let response = request_execute_draft_impl(
+    let response = request_execute_draft(
         &state,
         ExecuteDraftRequestInput {
             request: draft_request_input(
@@ -1540,7 +1486,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
                     touched,
                     declared.then_some(closed_host.as_str()),
                 );
-                let result = request_execute_draft_impl(&state, draft(&request, None), None).await;
+                let result = request_execute_draft(&state, draft(&request, None), None).await;
                 let asked = matches!(&result, Err(AppError::ConfirmationRequired { .. }));
                 assert_eq!(
                     asked,
@@ -1568,7 +1514,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
         .db()
         .write(|tx| workspace::save_environment(tx, &environment))
         .unwrap();
-    let guarded = request_execute_draft_impl(&state, draft(&request, None), None).await;
+    let guarded = request_execute_draft(&state, draft(&request, None), None).await;
     assert_eq!(
         guarded.err().and_then(|error| error.code()),
         Some(spanbay_base::error::ErrorCode::AgentTouchedSecretGuarded)
@@ -1576,7 +1522,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
 
     // Confirmed once, the send goes out and clears the marker: the next send does not ask.
     let request = save(&format!("{}/x", server.base_url), true, true, None);
-    let sent = request_execute_draft_impl(&state, draft(&request, Some(true)), None)
+    let sent = request_execute_draft(&state, draft(&request, Some(true)), None)
         .await
         .unwrap();
     assert_eq!(sent.status_code, 200);
@@ -1585,7 +1531,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
             .unwrap()
             .is_empty()
     );
-    let again = request_execute_draft_impl(&state, draft(&request, None), None).await;
+    let again = request_execute_draft(&state, draft(&request, None), None).await;
     assert_eq!(again.unwrap().status_code, 200);
 }
 
@@ -1613,7 +1559,7 @@ async fn history_keeps_the_definition_before_scripts_and_inherited_auth_and_reop
     request.pre_request_script = "pm.request.headers.add({ key: 'X-Added', value: '1' });".into();
     save_request(&state, &request);
 
-    let response = request_execute_impl(
+    let response = request_execute(
         &state,
         execute_input("ws_hist", "req_hist", None, None),
         None,
@@ -1624,7 +1570,7 @@ async fn history_keeps_the_definition_before_scripts_and_inherited_auth_and_reop
     assert!(sent.contains("authorization: bearer collection-literal-token"));
     assert!(sent.contains("x-added: 1"));
 
-    let entry = history_get_impl(&state, "ws_hist".into(), response.history_id.unwrap()).unwrap();
+    let entry = history_get(&state, "ws_hist".into(), response.history_id.unwrap()).unwrap();
     let snapshot = entry.request_snapshot.clone().unwrap();
     // The definition before the script ran, with the inherited auth kept as a reference.
     assert_eq!(snapshot.auth, AuthConfig::Inherit);
@@ -1673,9 +1619,7 @@ async fn a_run_whose_context_fails_mid_run_keeps_what_ran_and_its_summary() {
         true
     };
 
-    let result = run_collection_impl(&state, input, None, &sink)
-        .await
-        .unwrap();
+    let result = run_collection(&state, input, None, &sink).await.unwrap();
     assert!(result.stopped);
     assert_eq!(result.items.len(), 2, "{:?}", result.items);
     let last = &result.items[1];

@@ -1,6 +1,6 @@
 //! The agent's saved-request writes in the change journal.
 //!
-//! Single responsibility: record a `create_request` write as an `agent_file_changes` row in the
+//! Record a `create_request` write as an `agent_file_changes` row in the
 //! same transaction as the write, and take it back on undo. A request row is told apart from a file
 //! row by its folder, `spanbay-request://<workspace id>/<request id>`, which no file system path
 //! can be; its path is the place the request is shown at (`SpanBay: Collection/Folder/Name`).
@@ -22,12 +22,12 @@ use spanbay_model::models::Request;
 use spanbay_model::{FolderId, RequestId, WorkspaceId};
 use spanbay_store::{agent, workspace, write};
 
-use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
+use super::attachments::{agent_blob_put, agent_blob_read};
 use super::change_diff::ChangeDiff;
 
 /// The folder prefix of a saved-request journal row.
 const SCHEME: &str = "spanbay-request://";
-/// Largest diff text of a request change, in bytes.
+/// Largest diff text of a request change.
 const MAX_DIFF_BYTES: usize = 512 * 1024;
 
 /// Who made a write: the journal key of the tool call.
@@ -96,7 +96,7 @@ pub(crate) fn put_before(
         .map(|request| {
             let mut copy = request.clone();
             copy.revision = None;
-            agent_blob_put_impl(state, &to_bytes(&copy)?)
+            agent_blob_put(state, &to_bytes(&copy)?)
         })
         .transpose()
 }
@@ -121,7 +121,7 @@ pub(crate) fn journal_request_write(
         request: normalized(after)?,
         created_folders: created_folders.to_vec(),
     };
-    let Ok(after_sha256) = agent_blob_put_impl(state, &to_bytes(&after_state)?) else {
+    let Ok(after_sha256) = agent_blob_put(state, &to_bytes(&after_state)?) else {
         return Ok(None);
     };
     let (added, removed) = line_counts(before, after)?;
@@ -165,7 +165,7 @@ fn read_after(state: &AppState, row: &FileChange) -> Result<AfterState, AppError
         .after_sha256
         .as_deref()
         .ok_or_else(|| AppError::not_found("the change has no recorded after state"))?;
-    serde_json::from_slice(&agent_blob_read_impl(state, sha256)?)
+    serde_json::from_slice(&agent_blob_read(state, sha256)?)
         .map_err(|error| AppError::internal(format!("the recorded change is unreadable: {error}")))
 }
 
@@ -173,9 +173,9 @@ fn read_before(state: &AppState, row: &FileChange) -> Result<Option<Request>, Ap
     row.before_sha256
         .as_deref()
         .map(|sha256| {
-            serde_json::from_slice::<Request>(&agent_blob_read_impl(state, sha256)?).map_err(
-                |error| AppError::internal(format!("the recorded request is unreadable: {error}")),
-            )
+            serde_json::from_slice::<Request>(&agent_blob_read(state, sha256)?).map_err(|error| {
+                AppError::internal(format!("the recorded request is unreadable: {error}"))
+            })
         })
         .transpose()
 }

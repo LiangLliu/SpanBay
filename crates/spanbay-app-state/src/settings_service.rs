@@ -1,11 +1,11 @@
 //! Global settings use-cases: read, patch, reset, the search keys the settings point at,
 //! subscribe.
 //!
-//! Single responsibility: tie the in-memory [`SettingsHub`](spanbay_model::settings::SettingsHub) to the
+//! Tie the in-memory [`SettingsHub`] to the
 //! `app_settings` rows and the `ai.search.*` secrets. An update validates first, persists second and
 //! only then swaps the snapshot and notifies subscribers, so a failed write never leaves readers
 //! on unsaved values. The search keys live in the secret store; the settings keep only masked
-//! hints, which [`settings_secret_set_impl`] (and nothing else) writes.
+//! hints, which [`settings_secret_set`] (and nothing else) writes.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -266,14 +266,14 @@ fn commit(
 
 /// The current settings of every section.
 #[must_use]
-pub fn settings_get_impl(state: &AppState) -> Settings {
+pub fn settings_get(state: &AppState) -> Settings {
     (*state.settings()).clone()
 }
 
 /// Merge-patches one section (RFC 7396: nested objects merge, `null` removes a key so it reads
 /// as its default) and returns all settings. Fails with a validation error naming the field,
 /// leaving the stored settings untouched.
-pub fn settings_update_impl(
+pub fn settings_update(
     state: &AppState,
     section: SettingsSection,
     patch: &Value,
@@ -302,7 +302,7 @@ pub fn settings_update_impl(
 
 /// Replaces one section with `value` (fields it lacks take their defaults), validated like an
 /// update; used by config sync, where the file is the whole section.
-pub fn settings_replace_section_impl(
+pub fn settings_replace_section(
     state: &AppState,
     section: SettingsSection,
     value: &Value,
@@ -319,7 +319,7 @@ pub fn settings_replace_section_impl(
     commit(state, section, next)
 }
 
-/// Longest secret value accepted, in bytes.
+/// Longest secret value accepted.
 const MAX_SECRET_BYTES: usize = 4096;
 
 /// Stores `value` as `secret` (an empty value deletes it), updates the matching key hint through
@@ -328,7 +328,7 @@ const MAX_SECRET_BYTES: usize = 4096;
 ///
 /// # Errors
 /// A validation error for a value that is too long or holds control characters.
-pub fn settings_secret_set_impl(
+pub fn settings_secret_set(
     state: &AppState,
     secret: SettingsSecret,
     value: &str,
@@ -364,8 +364,8 @@ pub fn settings_secret_set_impl(
     Ok(hint)
 }
 
-/// Pushes every later change to `sink`; returns the id for [`settings_unsubscribe_impl`].
-pub fn settings_subscribe_impl(
+/// Pushes every later change to `sink`; returns the id for [`settings_unsubscribe`].
+pub fn settings_subscribe(
     state: &AppState,
     sink: Arc<dyn EventSink<SettingsEvent>>,
 ) -> Result<u64, AppError> {
@@ -373,7 +373,7 @@ pub fn settings_subscribe_impl(
 }
 
 /// Ends a settings subscription; returns whether it was still active.
-pub fn settings_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+pub fn settings_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     state.settings.unsubscribe(subscription_id)
 }
 
@@ -392,7 +392,7 @@ pub fn keep_local_fields(local: &Settings, section: SettingsSection, value: &mut
 /// Puts one section back to its defaults, or only the dotted `keys` of it (relative to the
 /// section, e.g. `gateway.port`) when given, and returns all settings. The `ai` section keeps the
 /// stored search keys (and so their hints): only settings fields reset.
-pub fn settings_reset_section_impl(
+pub fn settings_reset_section(
     state: &AppState,
     section: SettingsSection,
     keys: Option<Vec<String>>,
@@ -408,8 +408,8 @@ pub fn settings_reset_section_impl(
 /// Puts every section back to its defaults in one write and returns all settings. Like a section
 /// reset it keeps the stored search keys, and it touches no record, secret, chat or history:
 /// the retention limits (whose lowering deletes data) and the sync folder binding stay.
-/// The settings before it stay in memory for [`settings_undo_last_reset_impl`].
-pub fn settings_reset_all_impl(state: &AppState) -> Result<Settings, AppError> {
+/// The settings before it stay in memory for [`settings_undo_last_reset`].
+pub fn settings_reset_all(state: &AppState) -> Result<Settings, AppError> {
     let _updating = state.settings.lock_updates();
     let current = state.settings();
     let mut next = (*current).clone();
@@ -434,7 +434,7 @@ pub fn settings_reset_all_impl(state: &AppState) -> Result<Settings, AppError> {
 /// # Errors
 /// [`AppError::Conflict`] when there is nothing to undo, the window passed, or settings changed
 /// after the reset.
-pub fn settings_undo_last_reset_impl(state: &AppState) -> Result<Settings, AppError> {
+pub fn settings_undo_last_reset(state: &AppState) -> Result<Settings, AppError> {
     let _updating = state.settings.lock_updates();
     let undo = &state.settings_undo;
     let snapshot = undo
@@ -469,12 +469,12 @@ fn keep_data_bindings_of(next: &mut Settings, from: &Settings) {
 ///
 /// # Errors
 /// A validation error when a section of `previous` is not valid any more.
-pub fn settings_restore_impl(state: &AppState, previous: &Settings) -> Result<Settings, AppError> {
+pub fn settings_restore(state: &AppState, previous: &Settings) -> Result<Settings, AppError> {
     let _updating = state.settings.lock_updates();
     restore_locked(state, previous)
 }
 
-/// [`settings_restore_impl`] for a caller that holds the update lock.
+/// [`settings_restore`] for a caller that holds the update lock.
 fn restore_locked(state: &AppState, previous: &Settings) -> Result<Settings, AppError> {
     let current = state.settings();
     let mut previous = previous.clone();

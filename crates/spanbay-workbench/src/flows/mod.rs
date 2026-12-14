@@ -2,7 +2,7 @@
 //! feeding extracted variables into the next step and evaluating per-step
 //! assertions.
 //!
-//! Single responsibility: flow concerns only (step order, conditions, overrides, delays,
+//! Flow concerns only (step order, conditions, overrides, delays,
 //! retries, extraction, result assembly, cancellation, failure explanations and progress
 //! events). Sending a step, including collection/folder/request scripts and inherited auth, is
 //! delegated to the caller's step executor, which the app layer backs with the same pipeline as
@@ -73,7 +73,7 @@ impl From<ExecutionResult> for StepOutput {
 pub struct FlowRun<'a> {
     /// Id of this run, reported back on the result (the app layer generates it).
     pub run_id: String,
-    /// When the run started, in Unix milliseconds, reported back on the result.
+    /// When the run started reported back on the result.
     pub started_at_ms: i64,
     /// Checked before every step and raced against delays and retry waits.
     pub cancel: Option<&'a CancelToken>,

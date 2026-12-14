@@ -1,6 +1,6 @@
 //! Composes the non-editable system prompt of an agent run.
 //!
-//! Single responsibility: the parts of the system prompt, in this order, joined by blank lines:
+//! The parts of the system prompt, in this order, joined by blank lines:
 //! (1) base instructions, then the sub-agent paragraph and a board node's function instruction
 //! for a child run, (2) the user's global instructions (`ai.agent.global_instructions`, capped at
 //! [`MAX_GLOBAL_INSTRUCTION_CHARS`]) and then the chat's own instructions (capped at
@@ -349,7 +349,7 @@ pub fn build_system_prompt(input: &PromptInput<'_>) -> String {
     parts.join("\n\n")
 }
 
-/// Longest folder path the environment block shows, in characters.
+/// Longest folder path the environment block shows.
 const MAX_FOLDER_CHARS: usize = 300;
 
 /// Whether `c` is a Unicode format character (category Cf: soft hyphen, zero-width and

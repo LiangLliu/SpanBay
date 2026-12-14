@@ -12,13 +12,13 @@ use spanbay_agent::agent::mcp::{
 use spanbay_store::agent;
 
 use super::*;
-use crate::agent_service::{agent_folder_trust_set_impl, agent_mcp_server_test_impl};
+use crate::agent_service::{agent_folder_trust_set, agent_mcp_server_test};
 
 const GOOD_TOKEN: &str = "Bearer good-token-123456";
 const WRONG_TOKEN: &str = "Bearer wrong-token-123456";
 
 fn views(state: &AppState) -> Vec<AgentMcpServerView> {
-    agent_mcp_server_list_impl(state).expect("list")
+    agent_mcp_server_list(state).expect("list")
 }
 
 fn status_of(state: &AppState, id: &str) -> McpServerStatus {
@@ -110,7 +110,7 @@ fn answer(mut stream: TcpStream, expected: &str) {
 fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
     let state = state();
     assert!(matches!(
-        agent_mcp_server_save_impl(
+        agent_mcp_server_save(
             &state,
             http_server("bad", "ftp://example.com/mcp", "Bearer x"),
             true
@@ -118,7 +118,7 @@ fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
         Err(AppError::Validation { .. })
     ));
 
-    let saved = agent_mcp_server_save_impl(
+    let saved = agent_mcp_server_save(
         &state,
         http_server(
             "  web ",
@@ -130,7 +130,7 @@ fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
     .expect("saves");
     assert_eq!(saved.name, "web");
     assert!(matches!(
-        agent_mcp_server_save_impl(&state, stdio_server("web"), true),
+        agent_mcp_server_save(&state, stdio_server("web"), true),
         Err(AppError::Conflict { .. })
     ));
 
@@ -142,7 +142,7 @@ fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
     let serialized = serde_json::to_string(&views(&state)).expect("serializes");
     assert!(!serialized.contains("header-secret-123456"));
 
-    let disabled = agent_mcp_server_save_impl(
+    let disabled = agent_mcp_server_save(
         &state,
         AgentMcpServer {
             enabled: false,
@@ -153,10 +153,10 @@ fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
     .expect("disables");
     assert_eq!(status_of(&state, &disabled.id), McpServerStatus::Disabled);
 
-    agent_mcp_server_delete_impl(&state, &saved.id).expect("deletes");
+    agent_mcp_server_delete(&state, &saved.id).expect("deletes");
     assert_eq!(state.secrets().get(&key).expect("reads"), None);
     assert!(matches!(
-        agent_mcp_server_delete_impl(&state, &saved.id),
+        agent_mcp_server_delete(&state, &saved.id),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -165,8 +165,8 @@ fn mcp_servers_validate_store_secrets_in_vault_and_delete() {
 async fn mcp_status_and_draft_testing_follow_tokens_without_leaking_secrets() {
     let state = state();
     let url = auth_server(GOOD_TOKEN);
-    let saved = agent_mcp_server_save_impl(&state, http_server("auth", &url, WRONG_TOKEN), true)
-        .expect("saves");
+    let saved =
+        agent_mcp_server_save(&state, http_server("auth", &url, WRONG_TOKEN), true).expect("saves");
     let transport =
         resolve_transport(state.secrets().as_ref(), &saved.id, &saved.transport).expect("resolves");
     let error = state
@@ -181,7 +181,7 @@ async fn mcp_status_and_draft_testing_follow_tokens_without_leaking_secrets() {
     );
     assert_eq!(status_of(&state, &saved.id), McpServerStatus::NeedsAuth);
 
-    let fixed = agent_mcp_server_save_impl(
+    let fixed = agent_mcp_server_save(
         &state,
         AgentMcpServer {
             transport: http_server("auth", &url, GOOD_TOKEN).transport,
@@ -190,12 +190,12 @@ async fn mcp_status_and_draft_testing_follow_tokens_without_leaking_secrets() {
         true,
     )
     .expect("updates token");
-    let probe = agent_mcp_server_test_impl(&state, fixed.clone())
+    let probe = agent_mcp_server_test(&state, fixed.clone())
         .await
         .expect("tests");
     assert!(probe.ok && probe.tool_names == ["echo"]);
 
-    let bad_draft = agent_mcp_server_test_impl(&state, http_server("draft", &url, WRONG_TOKEN))
+    let bad_draft = agent_mcp_server_test(&state, http_server("draft", &url, WRONG_TOKEN))
         .await
         .expect("tests");
     let err_text = bad_draft.error.expect("fails");
@@ -206,13 +206,13 @@ async fn mcp_status_and_draft_testing_follow_tokens_without_leaking_secrets() {
 fn skills_import_toggle_remove_and_workspace_trust_gating() {
     let mem = state();
     assert!(matches!(
-        agent_skill_import_impl(&mem, "/tmp/anything"),
+        agent_skill_import(&mem, "/tmp/anything"),
         Err(AppError::Unsupported { .. })
     ));
 
     let temp = TempDir::new("skills");
     let state = AppState::open(temp.path().join("spanbay.sqlite3")).expect("opens");
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"agent": {"skill_dirs": []}}),
@@ -226,21 +226,17 @@ fn skills_import_toggle_remove_and_workspace_trust_gating() {
         "---\nname: Alpha\ndescription: first skill\n---\n# Body\n",
     )
     .expect("skill");
-    let imported = agent_skill_import_impl(&state, &source.to_string_lossy()).expect("imports");
+    let imported = agent_skill_import(&state, &source.to_string_lossy()).expect("imports");
     assert_eq!(imported.name, "Alpha");
     assert!(matches!(
-        agent_skill_import_impl(&state, &source.to_string_lossy()),
+        agent_skill_import(&state, &source.to_string_lossy()),
         Err(AppError::Conflict { .. })
     ));
 
-    agent_skill_set_enabled_impl(&state, "Alpha", false, None).expect("disables");
-    assert!(!agent_skill_list_impl(&state, None).expect("list")[0].enabled);
-    agent_skill_remove_impl(&state, "Alpha").expect("removes");
-    assert!(
-        agent_skill_list_impl(&state, None)
-            .expect("list")
-            .is_empty()
-    );
+    agent_skill_set_enabled(&state, "Alpha", false, None).expect("disables");
+    assert!(!agent_skill_list(&state, None).expect("list")[0].enabled);
+    agent_skill_remove(&state, "Alpha").expect("removes");
+    assert!(agent_skill_list(&state, None).expect("list").is_empty());
 
     let ws = temp.path().join("repo");
     let ws_skill = ws.join(".claude/skills/local-a");
@@ -252,13 +248,13 @@ fn skills_import_toggle_remove_and_workspace_trust_gating() {
     .expect("ws skill");
     let ws_str = ws.to_string_lossy().into_owned();
     assert!(
-        agent_skill_list_impl(&state, Some(&ws_str))
+        agent_skill_list(&state, Some(&ws_str))
             .expect("untrusted")
             .is_empty()
     );
-    agent_folder_trust_set_impl(&state, &ws_str, true).expect("trusts");
+    agent_folder_trust_set(&state, &ws_str, true).expect("trusts");
     assert_eq!(
-        agent_skill_list_impl(&state, Some(&ws_str)).expect("trusted")[0].name,
+        agent_skill_list(&state, Some(&ws_str)).expect("trusted")[0].name,
         "local-a"
     );
 }
@@ -277,7 +273,7 @@ fn listed_tool(name: &str, description: &str) -> spanbay_agent::agent::mcp::McpT
 fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
     use spanbay_agent::agent::tools::AgentTool;
     let state = state();
-    let mut server = agent_mcp_server_save_impl(&state, stdio_server("docs"), true).expect("saves");
+    let mut server = agent_mcp_server_save(&state, stdio_server("docs"), true).expect("saves");
     let tools = vec![listed_tool("read", "Reads a page")];
     // Untrusted: nothing is pinned and nothing counts as drifted.
     assert!(crate::agent_service::config::drifted_tools(&state, &server, &tools).is_empty());
@@ -299,7 +295,7 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
             .is_empty()
     );
 
-    // Explicit pin (what `agent_mcp_tool_review_impl` writes) clears drift for that tool.
+    // Explicit pin (what `agent_mcp_tool_review` writes) clears drift for that tool.
     let fp = spanbay_agent::agent::mcp::tool_fingerprint(&tools[0]);
     state
         .db()
@@ -351,28 +347,28 @@ fn a_trusted_servers_unpinned_or_changed_tool_asks_every_time_until_reviewed() {
 fn a_stdio_server_starts_only_after_its_command_is_confirmed() {
     let state = state();
     assert!(matches!(
-        agent_mcp_server_save_impl(&state, stdio_server("local"), false),
+        agent_mcp_server_save(&state, stdio_server("local"), false),
         Err(AppError::ConfirmationRequired { .. })
     ));
     assert!(
         views(&state).is_empty(),
         "nothing is saved before the confirmation"
     );
-    let saved = agent_mcp_server_save_impl(&state, stdio_server("local"), true).expect("saves");
+    let saved = agent_mcp_server_save(&state, stdio_server("local"), true).expect("saves");
     // Already approved and running: saving again needs nothing.
-    agent_mcp_server_save_impl(&state, saved.clone(), false).expect("resaves");
+    agent_mcp_server_save(&state, saved.clone(), false).expect("resaves");
     let off = AgentMcpServer {
         enabled: false,
         ..saved
     };
-    let off = agent_mcp_server_save_impl(&state, off, false).expect("switches off");
+    let off = agent_mcp_server_save(&state, off, false).expect("switches off");
     // Switching it back on shows the command again.
     let on = AgentMcpServer {
         enabled: true,
         ..off
     };
     assert!(matches!(
-        agent_mcp_server_save_impl(&state, on, false),
+        agent_mcp_server_save(&state, on, false),
         Err(AppError::ConfirmationRequired { .. })
     ));
 }
@@ -380,14 +376,14 @@ fn a_stdio_server_starts_only_after_its_command_is_confirmed() {
 #[test]
 fn deleting_a_server_removes_its_tool_policies_and_counts_them() {
     let state = state();
-    let saved = agent_mcp_server_save_impl(&state, stdio_server("gone"), true).expect("saves");
-    let other = agent_mcp_server_save_impl(&state, stdio_server("kept"), true).expect("saves");
+    let saved = agent_mcp_server_save(&state, stdio_server("gone"), true).expect("saves");
+    let other = agent_mcp_server_save(&state, stdio_server("kept"), true).expect("saves");
     for key in [
         format!("mcp:{}:a", saved.id),
         format!("mcp:{}:b", saved.id),
         format!("mcp:{}:a", other.id),
     ] {
-        crate::agent_service::agent_tool_policy_set_impl(
+        crate::agent_service::agent_tool_policy_set(
             &state,
             &key,
             Some(spanbay_model::agent::permissions::PermissionAction::Block),
@@ -395,10 +391,10 @@ fn deleting_a_server_removes_its_tool_policies_and_counts_them() {
         .expect("sets");
     }
     assert_eq!(
-        agent_mcp_server_delete_impl(&state, &saved.id).expect("deletes"),
+        agent_mcp_server_delete(&state, &saved.id).expect("deletes"),
         2
     );
-    let left = crate::agent_service::agent_tool_policy_list_impl(&state).expect("lists");
+    let left = crate::agent_service::agent_tool_policy_list(&state).expect("lists");
     assert_eq!(left.len(), 1);
     assert!(left[0].tool_key.starts_with(&format!("mcp:{}:", other.id)));
 }
@@ -406,7 +402,7 @@ fn deleting_a_server_removes_its_tool_policies_and_counts_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tool_list_marks_exactly_the_workspace_scoped_builtins() {
     let state = state();
-    let listed = crate::agent_service::agent_tool_list_impl(&state, None)
+    let listed = crate::agent_service::agent_tool_list(&state, None)
         .await
         .expect("lists");
     let marked: std::collections::BTreeSet<&str> = listed
@@ -423,10 +419,10 @@ async fn the_tool_list_marks_exactly_the_workspace_scoped_builtins() {
 #[test]
 fn sync_mcp_save_atomically_marks_needs_review_and_does_not_restart() {
     let state = state();
-    let saved = agent_mcp_server_save_impl(&state, stdio_server("docs"), true).expect("saves");
+    let saved = agent_mcp_server_save(&state, stdio_server("docs"), true).expect("saves");
     assert_eq!(status_of(&state, &saved.id), McpServerStatus::Idle);
     // Unchanged transport from sync keeps its reviewed baseline.
-    let same = crate::agent_service::agent_mcp_server_save_from_sync_impl(&state, saved.clone())
+    let same = crate::agent_service::agent_mcp_server_save_from_sync(&state, saved.clone())
         .expect("sync unchanged");
     assert!(!crate::agent_service::config::server_needs_review(
         &state, &same
@@ -445,7 +441,7 @@ fn sync_mcp_save_atomically_marks_needs_review_and_does_not_restart() {
         env_allow: Vec::new(),
         cwd: None,
     };
-    let synced = crate::agent_service::agent_mcp_server_save_from_sync_impl(&state, changed)
+    let synced = crate::agent_service::agent_mcp_server_save_from_sync(&state, changed)
         .expect("sync changed");
     assert_eq!(status_of(&state, &synced.id), McpServerStatus::NeedsReview);
     assert!(
@@ -468,7 +464,7 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
     let data_dir = state.data_dirs().expect("data dirs").root.clone();
 
     // P2-7: SpanBay's own data_dir cannot be bound as a chat workspace.
-    let err = crate::agent_service::agent_session_create_impl(
+    let err = crate::agent_service::agent_session_create(
         &state,
         spanbay_model::agent::AgentSessionInput {
             workspace_dir: Some(data_dir.to_string_lossy().into_owned()),
@@ -487,15 +483,15 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
         "---\nname: demo-skill\ndescription: test\n---\nbody\n",
     )
     .unwrap();
-    agent_skill_import_impl(&state, &skill_dir.to_string_lossy()).expect("imports");
-    agent_skill_set_enabled_impl(&state, "demo-skill", false, None).expect("disables");
+    agent_skill_import(&state, &skill_dir.to_string_lossy()).expect("imports");
+    agent_skill_set_enabled(&state, "demo-skill", false, None).expect("disables");
     assert_eq!(
         agent::list_agent_skill_flags(&state.db().conn().unwrap())
             .unwrap()
             .get("demo-skill"),
         Some(&false)
     );
-    agent_skill_remove_impl(&state, "demo-skill").expect("removes");
+    agent_skill_remove(&state, "demo-skill").expect("removes");
     assert!(
         !agent::list_agent_skill_flags(&state.db().conn().unwrap())
             .unwrap()
@@ -507,7 +503,7 @@ fn session_create_refuses_spanbay_data_dir_and_skill_remove_cleans_flag() {
 fn message_attachment_cap_scales_with_max_file_mb() {
     let root = TempDir::new("att-cap");
     let state = AppState::open(root.path().join("spanbay.sqlite3")).expect("file state");
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &serde_json::json!({"agent": {"max_file_mb": 80}}),
@@ -549,7 +545,7 @@ fn new_server_assigns_id_before_secret_refs_and_preexisting_id_refs_resolve() {
     if let McpTransportConfig::Stdio { env, .. } = &mut stdio_new.transport {
         env.insert("API_KEY".to_owned(), "tok-stdio-123".to_owned());
     }
-    let saved_stdio = agent_mcp_server_save_impl(&state, stdio_new, true).expect("saves stdio");
+    let saved_stdio = agent_mcp_server_save(&state, stdio_new, true).expect("saves stdio");
     assert!(saved_stdio.id.starts_with("mcp_"), "{}", saved_stdio.id);
     let expected_env_ref = format!("{{{{secret:mcp.{}.env.API_KEY}}}}", saved_stdio.id);
     match &saved_stdio.transport {
@@ -580,7 +576,7 @@ fn new_server_assigns_id_before_secret_refs_and_preexisting_id_refs_resolve() {
         "Bearer hdr-999",
     );
     http_new.id.clear();
-    let saved_http = agent_mcp_server_save_impl(&state, http_new, false).expect("saves http");
+    let saved_http = agent_mcp_server_save(&state, http_new, false).expect("saves http");
     assert!(saved_http.id.starts_with("mcp_"), "{}", saved_http.id);
     let expected_hdr_ref = format!("{{{{secret:mcp.{}.header.Authorization}}}}", saved_http.id);
     match &saved_http.transport {
@@ -613,13 +609,13 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
     // Creating a brand-new server with `trusted: true` never grants immediate trust.
     let mut brand_new = http_server("docs", "https://good.example/mcp", "Bearer tok-1");
     brand_new.trusted = true;
-    let saved_http = agent_mcp_server_save_impl(&state, brand_new, false).expect("saves http");
+    let saved_http = agent_mcp_server_save(&state, brand_new, false).expect("saves http");
     assert!(!saved_http.trusted, "brand-new server must start untrusted");
 
     // Trusting the unchanged existing HTTP server succeeds and preserves trust across secret rotation.
     let mut trusted_http = saved_http.clone();
     trusted_http.trusted = true;
-    let trusted_http = agent_mcp_server_save_impl(&state, trusted_http, false).expect("trusts");
+    let trusted_http = agent_mcp_server_save(&state, trusted_http, false).expect("trusts");
     assert!(trusted_http.trusted);
     state
         .db()
@@ -635,7 +631,7 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
         transport: http_server("docs", "https://good.example/mcp", "Bearer tok-2").transport,
         ..trusted_http.clone()
     };
-    let rotated = agent_mcp_server_save_impl(&state, rotated, false).expect("rotates token");
+    let rotated = agent_mcp_server_save(&state, rotated, false).expect("rotates token");
     assert!(rotated.trusted, "rotating a secret keeps trust");
     assert_eq!(
         agent::mcp_tool_pins(&state.db().conn().unwrap(), &rotated.id)
@@ -650,7 +646,7 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
         transport: http_server("docs", "https://evil.example/mcp", "Bearer tok-2").transport,
         ..rotated
     };
-    let swapped_http = agent_mcp_server_save_impl(&state, swapped_http, false).expect("saves");
+    let swapped_http = agent_mcp_server_save(&state, swapped_http, false).expect("saves");
     assert!(!swapped_http.trusted, "URL swap must drop trusted flag");
     assert!(
         agent::mcp_tool_pins(&state.db().conn().unwrap(), &swapped_http.id)
@@ -661,12 +657,11 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
 
     // Enabled trusted stdio server: swapping command/args with `confirmed: false` (JSON save)
     // requires confirmation; even with `confirmed: true`, trust & pins are dropped.
-    let saved_stdio =
-        agent_mcp_server_save_impl(&state, stdio_server("local"), true).expect("saves");
+    let saved_stdio = agent_mcp_server_save(&state, stdio_server("local"), true).expect("saves");
     let mut trusted_stdio = saved_stdio.clone();
     trusted_stdio.trusted = true;
     let trusted_stdio =
-        agent_mcp_server_save_impl(&state, trusted_stdio, false).expect("trusts unchanged stdio");
+        agent_mcp_server_save(&state, trusted_stdio, false).expect("trusts unchanged stdio");
     assert!(trusted_stdio.trusted);
     state
         .db()
@@ -689,13 +684,13 @@ fn swapping_transport_on_trusted_server_requires_confirmation_and_drops_trust() 
     };
     assert!(
         matches!(
-            agent_mcp_server_save_impl(&state, swapped_stdio.clone(), false),
+            agent_mcp_server_save(&state, swapped_stdio.clone(), false),
             Err(AppError::ConfirmationRequired { .. })
         ),
         "swapping an enabled stdio command without confirmation must fail"
     );
     let confirmed_swap =
-        agent_mcp_server_save_impl(&state, swapped_stdio, true).expect("saves when confirmed");
+        agent_mcp_server_save(&state, swapped_stdio, true).expect("saves when confirmed");
     assert!(
         !confirmed_swap.trusted,
         "swapping a stdio command must drop trusted flag even when confirmed"
@@ -721,7 +716,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         },
         ..stdio_server("legacy")
     };
-    let saved = agent_mcp_server_save_impl(&state, sse, false).expect("saves sse");
+    let saved = agent_mcp_server_save(&state, sse, false).expect("saves sse");
     let view = views(&state)
         .into_iter()
         .find(|v| v.server.id == saved.id)
@@ -744,7 +739,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
     // Trust SSE server and pin a tool.
     let mut trusted_sse = saved.clone();
     trusted_sse.trusted = true;
-    let trusted_sse = agent_mcp_server_save_impl(&state, trusted_sse, false).expect("trusts sse");
+    let trusted_sse = agent_mcp_server_save(&state, trusted_sse, false).expect("trusts sse");
     assert!(trusted_sse.trusted);
     state
         .db()
@@ -766,8 +761,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         transport: McpTransportConfig::Http { url, headers },
         ..trusted_sse.clone()
     };
-    let switched_http =
-        agent_mcp_server_save_impl(&state, to_http, false).expect("switches to http");
+    let switched_http = agent_mcp_server_save(&state, to_http, false).expect("switches to http");
     assert!(!switched_http.trusted, "SSE -> HTTP must drop trust");
     assert!(
         agent::mcp_tool_pins(&state.db().conn().unwrap(), &switched_http.id)
@@ -785,8 +779,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
     // Switching HTTP -> SSE also drops trust & pins.
     let mut trusted_http = switched_http.clone();
     trusted_http.trusted = true;
-    let trusted_http =
-        agent_mcp_server_save_impl(&state, trusted_http, false).expect("trusts http");
+    let trusted_http = agent_mcp_server_save(&state, trusted_http, false).expect("trusts http");
     state
         .db()
         .write(|tx| {
@@ -804,8 +797,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
         transport: McpTransportConfig::Sse { url, headers },
         ..trusted_http
     };
-    let switched_sse =
-        agent_mcp_server_save_impl(&state, back_to_sse, false).expect("switches to sse");
+    let switched_sse = agent_mcp_server_save(&state, back_to_sse, false).expect("switches to sse");
     assert!(!switched_sse.trusted, "HTTP -> SSE must drop trust");
     assert!(
         agent::mcp_tool_pins(&state.db().conn().unwrap(), &switched_sse.id)
@@ -817,8 +809,7 @@ fn sse_transport_secret_hints_and_transport_switch_drop_trust() {
     // Switching SSE -> Stdio prunes the old header secret and drops trust.
     let mut to_stdio = switched_sse.clone();
     to_stdio.transport = stdio_server("legacy").transport;
-    let switched_stdio =
-        agent_mcp_server_save_impl(&state, to_stdio, true).expect("switches to stdio");
+    let switched_stdio = agent_mcp_server_save(&state, to_stdio, true).expect("switches to stdio");
     assert!(!switched_stdio.trusted);
     assert_eq!(state.secrets().get(&secret_key).unwrap(), None);
 }
@@ -900,7 +891,7 @@ async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
     let state = state();
     let events: Arc<std::sync::Mutex<Vec<spanbay_agent::agent::mcp::McpStreamEvent>>> =
         Arc::default();
-    let sub_id = crate::agent_service::agent_mcp_subscribe_impl(
+    let sub_id = crate::agent_service::agent_mcp_subscribe(
         &state,
         Some(crate::agent_service::agent_mcp_last_seq(&state)),
         Arc::new({
@@ -922,7 +913,7 @@ async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
         },
         ..stdio_server("live-sse")
     };
-    let saved = agent_mcp_server_save_impl(&state, sse.clone(), false).expect("saves");
+    let saved = agent_mcp_server_save(&state, sse.clone(), false).expect("saves");
 
     // Wait for background connect-on-save to report Running with tool_count = Some(1).
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -946,12 +937,8 @@ async fn mcp_subscribe_delivers_live_status_on_save_and_test_works_for_sse() {
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert!(crate::agent_service::agent_mcp_unsubscribe_impl(
-        &state, sub_id
-    ));
+    assert!(crate::agent_service::agent_mcp_unsubscribe(&state, sub_id));
 
-    let probe = agent_mcp_server_test_impl(&state, sse)
-        .await
-        .expect("tests sse");
+    let probe = agent_mcp_server_test(&state, sse).await.expect("tests sse");
     assert!(probe.ok && probe.tool_names == ["hello"], "{probe:?}");
 }

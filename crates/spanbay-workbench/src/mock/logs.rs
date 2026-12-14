@@ -18,7 +18,7 @@ use super::server::ServerState;
 /// Default in-memory request log cap per running server (`mock.log_capacity` overrides it).
 pub const MOCK_LOG_CAPACITY: usize = 200;
 
-/// Milliseconds since `started`, saturating.
+/// Time since `started`, saturating.
 pub(super) fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

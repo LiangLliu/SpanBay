@@ -1,6 +1,6 @@
 //! Compacting a chat's history into a summary, proactively, reactively and on demand.
 //!
-//! Single responsibility: ask the run's own model for a summary of the older history
+//! Ask the run's own model for a summary of the older history
 //! (`context::compaction_cut` picks the cut so a tool call and its results stay together and the
 //! last `keep_recent_turns` turns stay verbatim, or, when one turn holds everything, its last tool
 //! steps), store it as the chat's compaction summary through

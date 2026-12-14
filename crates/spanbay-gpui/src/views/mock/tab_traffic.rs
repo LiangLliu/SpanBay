@@ -478,7 +478,6 @@ fn render_log_inspector(
     }
     content = content.child(resp_card);
 
-    // Callbacks delivered
     if !log.callbacks.is_empty() {
         let mut cb_card = card(cx).p(px(12.0)).gap(px(6.0)).child(section_header(
             Tr(view.lang).mock().tab_traffic_callbacks_delivered(),

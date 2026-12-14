@@ -25,8 +25,7 @@ use gpui_kit::{
     Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    GlobalContextSnapshotDto, ProxyTestDto, set_window_focused, settings_get_impl,
-    workspace_list_impl,
+    GlobalContextSnapshotDto, ProxyTestDto, set_window_focused, settings_get, workspace_list,
 };
 use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::core::proxy_url;
@@ -112,8 +111,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = runtime(cx);
-        let settings = settings_get_impl(rt.state());
-        let workspaces = workspace_list_impl(rt.state()).unwrap_or_default();
+        let settings = settings_get(rt.state());
+        let workspaces = workspace_list(rt.state()).unwrap_or_default();
         let local_ui = initial_ui.unwrap_or_else(|| rt.load_ui_state());
         apply_language(resolve_language(settings.general.language), cx);
         let state = ShellState::new(&local_ui, settings, workspaces);

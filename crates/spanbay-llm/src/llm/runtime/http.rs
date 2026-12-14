@@ -1,6 +1,6 @@
 //! The shared upstream HTTP clients of [`LlmRuntime`]: proxy routing and the CA bundle.
 //!
-//! Single responsibility: pick (and lazily build) the `reqwest` client for one upstream URL. The
+//! Pick (and lazily build) the `reqwest` client for one upstream URL. The
 //! routing rule is the one of every outbound client (`proxy_url::route`): a provider's
 //! own proxy first (`direct`: none); otherwise a local host or a host on `network.no_proxy` goes
 //! direct; every other host uses the global `network.proxy_url` (`direct`: none), else the

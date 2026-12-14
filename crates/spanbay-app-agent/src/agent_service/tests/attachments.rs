@@ -12,9 +12,9 @@ use spanbay_model::agent::{AgentAttachment, AttachmentKind};
 use spanbay_store::agent;
 
 use super::super::attachments::{
-    agent_attachment_gc_impl, agent_attachment_get_bytes_impl, agent_attachment_get_impl,
-    agent_attachment_put_bytes_impl, agent_attachment_put_path_impl, agent_blob_put_impl,
-    agent_blob_read_impl, ensure_extracted_text, load_sendable, resolve_for_model, store_for,
+    agent_attachment_gc, agent_attachment_get, agent_attachment_get_bytes,
+    agent_attachment_put_bytes, agent_attachment_put_path, agent_blob_put, agent_blob_read,
+    ensure_extracted_text, load_sendable, resolve_for_model, store_for,
 };
 use super::*;
 
@@ -42,7 +42,7 @@ pub(super) fn disk_state(dir: &TempDir) -> AppState {
 }
 
 pub(super) fn put(state: &AppState, name: &str, media_type: &str, bytes: &[u8]) -> AgentAttachment {
-    agent_attachment_put_bytes_impl(state, name, media_type, bytes, None).expect("attachment puts")
+    agent_attachment_put_bytes(state, name, media_type, bytes, None).expect("attachment puts")
 }
 
 fn pdf_with_text(pages: &[&str]) -> Vec<u8> {
@@ -72,7 +72,7 @@ fn pdf_with_text(pages: &[&str]) -> Vec<u8> {
 fn put_bytes_and_path_sniff_dedupe_validate_limits_and_thumbnails() {
     let mem = state();
     assert!(matches!(
-        agent_attachment_put_bytes_impl(&mem, "a.txt", "", b"x", None),
+        agent_attachment_put_bytes(&mem, "a.txt", "", b"x", None),
         Err(AppError::Unsupported { .. })
     ));
 
@@ -83,7 +83,7 @@ fn put_bytes_and_path_sniff_dedupe_validate_limits_and_thumbnails() {
     assert_eq!(first.media_type, "image/png");
     assert_eq!((first.width, first.height), (Some(1), Some(1)));
 
-    let with_thumb = agent_attachment_put_bytes_impl(
+    let with_thumb = agent_attachment_put_bytes(
         &state,
         "other.png",
         "image/png",
@@ -94,27 +94,27 @@ fn put_bytes_and_path_sniff_dedupe_validate_limits_and_thumbnails() {
     assert_eq!(with_thumb.id, first.id);
     assert_eq!(with_thumb.thumb_data_url.as_deref(), Some(THUMB));
     assert_eq!(
-        agent_attachment_get_bytes_impl(&state, &first.id).expect("bytes"),
+        agent_attachment_get_bytes(&state, &first.id).expect("bytes"),
         PNG_1X1
     );
 
     let file = dir.path().join("notes.md");
     fs::write(&file, "# notes").expect("write");
     let from_path =
-        agent_attachment_put_path_impl(&state, &file.display().to_string(), None).expect("path");
+        agent_attachment_put_path(&state, &file.display().to_string(), None).expect("path");
     assert_eq!(
         (from_path.name.as_str(), from_path.kind),
         ("notes.md", AttachmentKind::Text)
     );
     assert!(matches!(
-        agent_attachment_put_path_impl(&state, "relative/notes.md", None),
+        agent_attachment_put_path(&state, "relative/notes.md", None),
         Err(AppError::Validation { .. })
     ));
 
     let tricky = put(&state, "../../etc/pa\nsswd.txt", "", b"one");
     assert_eq!(tricky.name, "passwd.txt");
 
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"agent": {"max_image_mb": 1, "max_file_mb": 2}}),
@@ -122,7 +122,7 @@ fn put_bytes_and_path_sniff_dedupe_validate_limits_and_thumbnails() {
     .expect("limits");
     let mut big_img = png(100, 100);
     big_img.resize(MIB + 1, 0);
-    let err = agent_attachment_put_bytes_impl(&state, "p.png", "image/png", &big_img, None)
+    let err = agent_attachment_put_bytes(&state, "p.png", "image/png", &big_img, None)
         .expect_err("over image cap");
     assert!(err.message().contains("image limit is 1 MB"));
 }
@@ -143,7 +143,7 @@ fn pdf_extraction_sendable_validation_and_model_resolution() {
 
     let derived = ensure_extracted_text(&state, &pdf.id).expect("text layer");
     assert_eq!(
-        agent_attachment_get_bytes_impl(&state, &derived.id).expect("bytes"),
+        agent_attachment_get_bytes(&state, &derived.id).expect("bytes"),
         b"Quarterly numbers\n\nAppendix"
     );
     assert_eq!(ensure_extracted_text(&state, &pdf.id), Some(derived));
@@ -207,18 +207,18 @@ fn gc_drops_skill_snapshots_once_no_stored_message_names_them() {
     }];
     append(&state, &sent);
 
-    agent_attachment_gc_impl(&state).expect("gc");
+    agent_attachment_gc(&state).expect("gc");
     assert!(read_snapshot(&root, &kept).is_some());
     assert!(read_snapshot(&root, &stray).is_none());
     // A deleted chat can be restored, so its snapshots stay until it is purged.
-    agent_session_delete_impl(&state, &chat.id).expect("deletes");
-    agent_attachment_gc_impl(&state).expect("gc");
+    agent_session_delete(&state, &chat.id).expect("deletes");
+    agent_attachment_gc(&state).expect("gc");
     assert!(read_snapshot(&root, &kept).is_some());
     state
         .db()
         .write(|tx| agent::purge_deleted_sessions(tx, i64::MAX))
         .expect("purges");
-    agent_attachment_gc_impl(&state).expect("gc");
+    agent_attachment_gc(&state).expect("gc");
     assert!(read_snapshot(&root, &kept).is_none());
 }
 
@@ -238,11 +238,11 @@ fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
         })
         .expect("link");
 
-    let before = agent_blob_put_impl(&state, b"original").expect("blob");
-    let unused = agent_blob_put_impl(&state, b"unused").expect("blob");
-    assert_eq!(agent_blob_read_impl(&state, &before).unwrap(), b"original");
+    let before = agent_blob_put(&state, b"original").expect("blob");
+    let unused = agent_blob_put(&state, b"unused").expect("blob");
+    assert_eq!(agent_blob_read(&state, &before).unwrap(), b"original");
     assert!(matches!(
-        agent_blob_read_impl(&state, "../../etc/passwd"),
+        agent_blob_read(&state, "../../etc/passwd"),
         Err(AppError::Validation { .. })
     ));
     state
@@ -269,10 +269,10 @@ fn gc_keeps_linked_attachments_derived_text_and_journal_blobs() {
         })
         .expect("journal row");
 
-    assert_eq!(agent_attachment_gc_impl(&state).expect("gc"), 2);
-    assert!(agent_attachment_get_impl(&state, &pdf.id).is_ok());
-    assert!(agent_attachment_get_impl(&state, &derived.id).is_ok());
-    assert!(agent_attachment_get_impl(&state, &unsent.id).is_err());
-    assert!(agent_blob_read_impl(&state, &before).is_ok());
-    assert!(agent_blob_read_impl(&state, &unused).is_err());
+    assert_eq!(agent_attachment_gc(&state).expect("gc"), 2);
+    assert!(agent_attachment_get(&state, &pdf.id).is_ok());
+    assert!(agent_attachment_get(&state, &derived.id).is_ok());
+    assert!(agent_attachment_get(&state, &unsent.id).is_err());
+    assert!(agent_blob_read(&state, &before).is_ok());
+    assert!(agent_blob_read(&state, &unused).is_err());
 }

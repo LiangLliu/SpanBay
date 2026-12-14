@@ -1,6 +1,6 @@
 //! One AI API call, end to end: plan, send, read, assemble, log.
 //!
-//! Single responsibility: run ONE call of an AI API request and say what happened. The use case
+//! Run ONE call of an AI API request and say what happened. The use case
 //! (`app::ai_run_service`) resolves variables and scripts and hands over an [`AiRunSpec`]; this
 //! module fixes URL and credential of a provider target (the real wire: no protocol translation),
 //! sends through the runtime's client or, for a custom URL, the guarded streaming transport,

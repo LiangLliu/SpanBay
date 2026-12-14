@@ -25,7 +25,7 @@ use super::scripts::script_sources;
 
 /// Most iterations a single collection run executes.
 const RUNNER_MAX_ITERATIONS: u32 = 1000;
-/// Longest per-request delay in milliseconds.
+/// Longest per-request delay.
 const RUNNER_MAX_DELAY_MS: u64 = 60_000;
 /// Runs every request of a collection per iteration; `cancel_token` stops it early.
 ///
@@ -33,7 +33,7 @@ const RUNNER_MAX_DELAY_MS: u64 = 60_000;
 ///
 /// Every finished request is also pushed to `events` as it completes; the returned
 /// [`RunnerResult`] still carries all items.
-pub async fn run_collection_impl(
+pub async fn run_collection(
     state: &AppState,
     input: RunCollectionInput,
     cancel_token: Option<String>,

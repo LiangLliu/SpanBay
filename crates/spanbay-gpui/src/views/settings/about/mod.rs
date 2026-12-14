@@ -14,7 +14,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    AppInfoDto, ShellInfo, app_info_impl, llm_provider_list_impl, system_open_external_impl,
+    AppInfoDto, ShellInfo, app_info, llm_provider_list, system_open_external,
 };
 use spanbay_desktop::core::llm::gateway::GatewayState;
 use spanbay_desktop::core::model::settings::Language;
@@ -91,10 +91,10 @@ impl AboutSettingsView {
         self.refresh_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let info = app_info_impl(state, &shell)?;
+                let info = app_info(state, &shell)?;
                 let gateway = state.llm().gateway.status(state.llm());
                 let gateway_running = matches!(gateway.state, GatewayState::Running);
-                let providers = llm_provider_list_impl(state).unwrap_or_default();
+                let providers = llm_provider_list(state).unwrap_or_default();
                 let total_providers = providers.len();
                 let enabled_providers = providers.iter().filter(|p| p.enabled).count();
                 Ok::<AboutSnapshot, spanbay_desktop::core::error::AppError>(AboutSnapshot {
@@ -157,7 +157,7 @@ impl AboutSettingsView {
         self.link_error = None;
         self.link_task = Some(spawn_blocking_into(
             cx,
-            move |_| system_open_external_impl(&url),
+            move |_| system_open_external(&url),
             |this, res, cx| {
                 this.link_task = None;
                 if let Err(err) = res {

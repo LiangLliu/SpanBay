@@ -1,6 +1,6 @@
 //! The file-change journal of the agent.
 //!
-//! Single responsibility: record every successful `write_file` / `edit_file` / `delete_file` /
+//! Record every successful `write_file` / `edit_file` / `delete_file` /
 //! `move_file` of a run as `agent_file_changes` rows (a delete is an edit row without an after
 //! hash; a move is a create row plus such a delete row; the bytes before the change go to the
 //! attachment blob store under their hash), and offer the Changes tab its three use-cases: list,
@@ -33,7 +33,7 @@ use spanbay_model::agent::{
 };
 use spanbay_store::agent;
 
-use super::attachments::{agent_blob_put_impl, agent_blob_read_impl};
+use super::attachments::{agent_blob_put, agent_blob_read};
 use super::request_changes::{is_request_change, undo_request_change};
 use super::sessions::load_session;
 
@@ -48,7 +48,7 @@ fn journal(
     let before_sha256 = change
         .before_bytes
         .as_deref()
-        .map(|bytes| agent_blob_put_impl(state, bytes))
+        .map(|bytes| agent_blob_put(state, bytes))
         .transpose()?;
     let row = FileChange {
         id: prefixed_uuid("fc"),
@@ -215,10 +215,7 @@ pub(super) async fn apply_journaled(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat.
-pub fn agent_changes_list_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<Vec<FileChange>, AppError> {
+pub fn agent_changes_list(state: &AppState, session_id: &str) -> Result<Vec<FileChange>, AppError> {
     load_session(state, session_id)?;
     let mut rows = agent::list_chat_file_changes(&*state.db().conn()?, session_id)?;
     rows.reverse();
@@ -231,7 +228,7 @@ pub fn agent_changes_list_impl(
 ///
 /// # Errors
 /// [`AppError::Database`] when the journal cannot be read or written.
-pub fn agent_change_keep_impl(state: &AppState, change_ids: &[String]) -> Result<u32, AppError> {
+pub fn agent_change_keep(state: &AppState, change_ids: &[String]) -> Result<u32, AppError> {
     // The status filter and the update are one transaction: a change undone meanwhile stays undone.
     let kept = state.db().write(|tx| -> Result<usize, AppError> {
         let mut by_session: HashMap<String, Vec<String>> = HashMap::new();
@@ -270,7 +267,7 @@ fn chat_of(state: &AppState, session_id: &str) -> Result<String, AppError> {
 /// [`AppError::Conflict`] while the chat has an active run, [`AppError::Validation`] for a path
 /// outside the recorded folder or a change without a recorded folder (refused before any file is
 /// written), I/O errors of the file system.
-pub fn agent_change_undo_impl(
+pub fn agent_change_undo(
     state: &AppState,
     change_ids: &[String],
     force: bool,
@@ -395,7 +392,7 @@ fn undo_one(state: &AppState, row: &FileChange, force: bool) -> Result<FileChang
     let before = row
         .before_sha256
         .as_deref()
-        .map(|sha256| agent_blob_read_impl(state, sha256))
+        .map(|sha256| agent_blob_read(state, sha256))
         .transpose()?;
     let outcome = undo_file_change(
         Path::new(workspace),
@@ -421,7 +418,7 @@ fn undo_one(state: &AppState, row: &FileChange, force: bool) -> Result<FileChang
 /// [`AppError::NotFound`] for an unknown change or missing blob, [`AppError::Conflict`] while a
 /// run is active or when the file on disk changed since the diff was computed,
 /// [`AppError::Validation`] for an unsafe path, missing folder, binary file, or out-of-range hunk.
-pub fn agent_change_revert_hunk_impl(
+pub fn agent_change_revert_hunk(
     state: &AppState,
     change_id: &str,
     hunk_index: usize,
@@ -463,7 +460,7 @@ pub fn agent_change_revert_hunk_impl(
     let before = row
         .before_sha256
         .as_deref()
-        .map(|sha256| agent_blob_read_impl(state, sha256))
+        .map(|sha256| agent_blob_read(state, sha256))
         .transpose()?;
     let outcome = revert_file_hunk(
         Path::new(workspace),

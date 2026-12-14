@@ -1,6 +1,6 @@
 //! Re-importing a collection into the one it came from without changing ids.
 //!
-//! Single responsibility: pair the imported tree with the stored collection of the same name
+//! Pair the imported tree with the stored collection of the same name
 //! and compute what to save, so flow steps, history rows and open tabs that name a request keep
 //! working. Folders pair by their path of names; requests by method and URL path (in the same
 //! folder first, then anywhere), and failing that by name in the same folder. Nothing here

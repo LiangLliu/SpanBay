@@ -15,13 +15,11 @@ use serde_json::{Value, json};
 use spanbay_core::agent::mcp::McpConnection;
 use spanbay_core::app::{
     AppState, EnvironmentVariableInput, ExecuteDraftRequestInput, ExecuteRequestInput,
-    SaveEnvironmentInput, agent_mcp_server_restart_impl, agent_mcp_server_save_impl,
-    agent_mcp_server_test_impl, agent_tool_list_impl, environment_list_impl, environment_save_impl,
-    flow_run_impl, flow_save_impl, history_get_impl, history_page_impl, mock_server_logs_impl,
-    mock_server_save_impl, mock_server_start_impl, mock_server_stop_impl,
-    request_execute_draft_impl, request_execute_impl, request_save_impl, settings_get_impl,
-    settings_update_impl, sync_export_impl, sync_import_impl, sync_preview_impl,
-    workspace_create_impl, workspace_list_impl,
+    SaveEnvironmentInput, agent_mcp_server_restart, agent_mcp_server_save, agent_mcp_server_test,
+    agent_tool_list, environment_list, environment_save, flow_run, flow_save, history_get,
+    history_page, mock_server_logs, mock_server_save, mock_server_start, mock_server_stop,
+    request_execute, request_execute_draft, request_save, settings_get, settings_update,
+    sync_export, sync_import, sync_preview, workspace_create, workspace_list,
 };
 use spanbay_core::model::events::NoEvents;
 use spanbay_core::model::items::{
@@ -46,14 +44,14 @@ fn golden_g8_data_survives_a_reopen_and_the_current_schema_takes_no_snapshot() {
     let root = TempDir::new("g8");
     let db = root.join("spanbay.sqlite3");
     let state = AppState::open(&db).unwrap();
-    workspace_create_impl(&state, "ws_g8".to_owned(), "Kept".to_owned()).unwrap();
-    settings_update_impl(&state, SettingsSection::Editor, &json!({ "tab_size": 8 })).unwrap();
+    workspace_create(&state, "ws_g8".to_owned(), "Kept".to_owned()).unwrap();
+    settings_update(&state, SettingsSection::Editor, &json!({ "tab_size": 8 })).unwrap();
     state.secrets().put("g8.token", "g8-plaintext").unwrap();
     drop(state);
 
     let reopened = AppState::open(&db).unwrap();
-    assert_eq!(settings_get_impl(&reopened).editor.tab_size, 8);
-    let workspaces = workspace_list_impl(&reopened).unwrap();
+    assert_eq!(settings_get(&reopened).editor.tab_size, 8);
+    let workspaces = workspace_list(&reopened).unwrap();
     assert!(workspaces.iter().any(|workspace| workspace.name == "Kept"));
     let token = reopened.secrets().get("g8.token").unwrap();
     assert_eq!(token.as_deref(), Some("g8-plaintext"));
@@ -76,7 +74,7 @@ fn files_and_directories_are_created_owner_only() {
     let db = root.join("data/spanbay.sqlite3");
     create_private_dir_all(db.parent().unwrap()).unwrap();
     let state = AppState::open(&db).unwrap();
-    workspace_create_impl(&state, "ws1".to_owned(), "Main".to_owned()).unwrap();
+    workspace_create(&state, "ws1".to_owned(), "Main".to_owned()).unwrap();
     for entry in fs::read_dir(db.parent().unwrap()).unwrap() {
         let path = entry.unwrap().path();
         println!("{} mode {:o}", path.display(), mode_of(&path));
@@ -107,7 +105,7 @@ async fn mcp_stdio_server_is_listed_tested_and_callable() {
         env_allow: Vec::new(),
         cwd: None,
     };
-    let server = agent_mcp_server_save_impl(
+    let server = agent_mcp_server_save(
         &state,
         AgentMcpServer {
             id: String::new(),
@@ -122,17 +120,15 @@ async fn mcp_stdio_server_is_listed_tested_and_callable() {
     .unwrap();
 
     let server_id = server.id.clone();
-    let tested = agent_mcp_server_test_impl(&state, server).await.unwrap();
+    let tested = agent_mcp_server_test(&state, server).await.unwrap();
     println!("mcp test: {tested:?}");
     assert!(tested.ok, "{tested:?}");
     assert_eq!(tested.server.as_deref(), Some("smoke-fake 0.1"));
     assert_eq!(tested.tool_names, ["echo"]);
 
     // Reading the tool list never starts a server: "Refresh tools" connects it.
-    agent_mcp_server_restart_impl(&state, &server_id)
-        .await
-        .unwrap();
-    let tools = agent_tool_list_impl(&state, None).await.unwrap();
+    agent_mcp_server_restart(&state, &server_id).await.unwrap();
+    let tools = agent_tool_list(&state, None).await.unwrap();
     let mcp: Vec<_> = tools.iter().filter(|tool| tool.source == "smoke").collect();
     println!(
         "tool list: {} tools, mcp: {:?}",
@@ -195,8 +191,8 @@ fn variable(key: &str, value: &str, secret: bool) -> EnvironmentVariableInput {
 fn sync_export_edit_preview_import_round_trip() {
     let root = TempDir::new("sync");
     let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
-    workspace_create_impl(&state, "ws1".to_owned(), "Main".to_owned()).unwrap();
-    environment_save_impl(
+    workspace_create(&state, "ws1".to_owned(), "Main".to_owned()).unwrap();
+    environment_save(
         &state,
         SaveEnvironmentInput {
             id: "env1".to_owned(),
@@ -217,7 +213,7 @@ fn sync_export_edit_preview_import_round_trip() {
     .unwrap();
 
     let sync_dir = root.join("synced");
-    let exported = sync_export_impl(&state, Some(sync_dir.display().to_string())).unwrap();
+    let exported = sync_export(&state, Some(sync_dir.display().to_string())).unwrap();
     println!("export: {exported:?}");
     let file = environment_file(&sync_dir);
     let text = fs::read_to_string(&file).unwrap();
@@ -232,7 +228,7 @@ fn sync_export_edit_preview_import_round_trip() {
     }
     fs::write(&file, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
 
-    let preview = sync_preview_impl(&state, Some(sync_dir.display().to_string())).unwrap();
+    let preview = sync_preview(&state, Some(sync_dir.display().to_string())).unwrap();
     for entry in &preview.entries {
         println!("preview entry: {entry:?}");
     }
@@ -244,7 +240,7 @@ fn sync_export_edit_preview_import_round_trip() {
     );
     assert_eq!(entry.change, SyncChange::Changed);
 
-    let result = sync_import_impl(
+    let result = sync_import(
         &state,
         Some(sync_dir.display().to_string()),
         &SyncImportOptions::default(),
@@ -253,7 +249,7 @@ fn sync_export_edit_preview_import_round_trip() {
     println!("import: {result:?}");
     assert_eq!(result.updated, 1);
 
-    let environments = environment_list_impl(&state, "ws1".to_owned()).unwrap();
+    let environments = environment_list(&state, "ws1".to_owned()).unwrap();
     let value_of = |key: &str| {
         environments[0]
             .variables
@@ -279,7 +275,7 @@ const GOLDEN_WS: &str = "ws_golden";
 /// A state over a temp database with the golden workspace.
 fn golden_state(root: &TempDir) -> AppState {
     let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
-    workspace_create_impl(&state, GOLDEN_WS.into(), "Golden".into()).unwrap();
+    workspace_create(&state, GOLDEN_WS.into(), "Golden".into()).unwrap();
     state
 }
 
@@ -287,11 +283,11 @@ fn golden_state(root: &TempDir) -> AppState {
 fn golden_request(state: &AppState, id: &str, url: String, assertions: Vec<Assertion>) {
     let mut input = request_input(GOLDEN_WS, id, url);
     input.assertions = assertions;
-    request_save_impl(state, input).unwrap();
+    request_save(state, input).unwrap();
 }
 
 async fn send_saved(state: &AppState, request_id: &str) -> spanbay_core::executor::ExecutionResult {
-    request_execute_impl(
+    request_execute(
         state,
         ExecuteRequestInput {
             workspace_id: GOLDEN_WS.into(),
@@ -330,7 +326,7 @@ async fn golden_g1_send_writes_a_full_history_record() {
         ("GET", "/users/7?expand=1")
     );
 
-    let page = history_page_impl(
+    let page = history_page(
         &state,
         GOLDEN_WS.into(),
         HistoryFilter::default(),
@@ -348,7 +344,7 @@ async fn golden_g1_send_writes_a_full_history_record() {
         ),
         (Some("req_g1"), 200, r#"{"id":7}"#)
     );
-    let detail = history_get_impl(&state, GOLDEN_WS.into(), entry.id.as_str().to_owned()).unwrap();
+    let detail = history_get(&state, GOLDEN_WS.into(), entry.id.as_str().to_owned()).unwrap();
     assert_eq!(detail.request_snapshot.unwrap().id.as_str(), "req_g1");
     assert_eq!(
         (response.history_id.as_deref(), response.history_saved),
@@ -396,7 +392,7 @@ async fn golden_g2_request_assertions_single_send_and_flow() {
     };
     assert_eq!(verdicts(&single.assertion_results), [true, false]);
 
-    flow_save_impl(
+    flow_save(
         &state,
         Flow {
             id: "flow_g2".into(),
@@ -418,7 +414,7 @@ async fn golden_g2_request_assertions_single_send_and_flow() {
         },
     )
     .unwrap();
-    let run = flow_run_impl(
+    let run = flow_run(
         &state,
         GOLDEN_WS.into(),
         "flow_g2".into(),
@@ -525,12 +521,12 @@ async fn golden_g3_mock_route_selects_the_response_by_rule() {
         updated_at_ms: 0,
         environment_id: None,
     };
-    mock_server_save_impl(&state, server).unwrap();
-    let started = mock_server_start_impl(&state, GOLDEN_WS.into(), "mock_g3".into()).unwrap();
+    mock_server_save(&state, server).unwrap();
+    let started = mock_server_start(&state, GOLDEN_WS.into(), "mock_g3".into()).unwrap();
     assert!(started.running && started.port == port);
 
     for (tier, status, plan) in [("gold", 200, "gold"), ("silver", 202, "basic")] {
-        let response = request_execute_draft_impl(
+        let response = request_execute_draft(
             &state,
             ExecuteDraftRequestInput {
                 request: request_input(
@@ -553,7 +549,7 @@ async fn golden_g3_mock_route_selects_the_response_by_rule() {
         );
     }
 
-    let logs = mock_server_logs_impl(&state, GOLDEN_WS.into(), "mock_g3".into()).unwrap();
+    let logs = mock_server_logs(&state, GOLDEN_WS.into(), "mock_g3".into()).unwrap();
     let mut matched: Vec<(String, Option<String>, Option<String>)> = logs
         .into_iter()
         .map(|log| (log.query, log.matched_route_id, log.matched_response_id))
@@ -575,7 +571,7 @@ async fn golden_g3_mock_route_selects_the_response_by_rule() {
         ]
     );
     assert!(
-        !mock_server_stop_impl(&state, GOLDEN_WS.into(), "mock_g3".into())
+        !mock_server_stop(&state, GOLDEN_WS.into(), "mock_g3".into())
             .unwrap()
             .running
     );

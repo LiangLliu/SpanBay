@@ -1,7 +1,7 @@
 //! Mock server use-cases.
 //!
-//! Single responsibility: CRUD, lifecycle, logs, import and export of a workspace's mock servers,
-//! delegating serving to [`crate::mock`].
+//! CRUD, lifecycle, logs, import and export of a workspace's mock servers,
+//! delegating serving to [`spanbay_workbench::mock`].
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -112,7 +112,7 @@ fn unique_mock_server_id(
 }
 
 /// Lists the mock servers of a workspace.
-pub fn mock_server_list_impl(
+pub fn mock_server_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<MockServer>, AppError> {
@@ -121,10 +121,7 @@ pub fn mock_server_list_impl(
 }
 
 /// Validates and persists a mock server, refusing port changes while it runs.
-pub fn mock_server_save_impl(
-    state: &AppState,
-    mut server: MockServer,
-) -> Result<MockServer, AppError> {
+pub fn mock_server_save(state: &AppState, mut server: MockServer) -> Result<MockServer, AppError> {
     server.workspace_id = WorkspaceId::new(server.workspace_id.as_str())?;
     validate_mock_server(&server)?;
     if let Some(bound) = state.mocks.bound_addr(&server.id)
@@ -150,7 +147,7 @@ pub fn mock_server_save_impl(
 }
 
 /// Deletes a mock server and stops its listener if a row was actually removed.
-pub fn mock_server_delete_impl(
+pub fn mock_server_delete(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -168,13 +165,13 @@ pub fn mock_server_delete_impl(
 }
 
 /// Deletes a mock server from the Mock pane and stops its listener. The definition stays
-/// restorable with `restore_deleted_impl` until it expires (60 s) and comes back stopped.
-pub fn mock_server_delete_with_undo_impl(
+/// restorable with `restore_deleted` until it expires (60 s) and comes back stopped.
+pub fn mock_server_delete_with_undo(
     state: &AppState,
     workspace_id: String,
     server_id: String,
 ) -> Result<spanbay_app_state::undo_store::UndoToken, AppError> {
-    let token = super::tree_service::delete_impl(
+    let token = super::tree_service::delete_with_undo(
         state,
         &workspace_id,
         super::tree_service::DeletedKind::MockServer,
@@ -185,7 +182,7 @@ pub fn mock_server_delete_with_undo_impl(
 }
 
 /// Starts the listener of a stored mock server and returns its bound status.
-pub fn mock_server_start_impl(
+pub fn mock_server_start(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -210,7 +207,7 @@ pub fn mock_server_start_impl(
 
 /// Stops a mock server's listener and returns its stopped status; unknown or foreign servers
 /// are `NotFound` and their listener is left running.
-pub fn mock_server_stop_impl(
+pub fn mock_server_stop(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -222,7 +219,7 @@ pub fn mock_server_stop_impl(
 }
 
 /// Returns the running status of every mock server in a workspace.
-pub fn mock_server_status_list_impl(
+pub fn mock_server_status_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<MockServerStatusDto>, AppError> {
@@ -239,7 +236,7 @@ pub fn mock_server_status_list_impl(
 
 /// Returns the recorded transaction log of a mock server (empty while it is stopped);
 /// unknown or foreign servers are `NotFound`.
-pub fn mock_server_logs_impl(
+pub fn mock_server_logs(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -249,11 +246,11 @@ pub fn mock_server_logs_impl(
 }
 
 /// Pushes every new transaction of a running mock server to `sink` and returns the subscription
-/// id for [`mock_server_logs_unsubscribe_impl`].
+/// id for [`mock_server_logs_unsubscribe`].
 ///
-/// Entries logged before subscribing are not replayed: call [`mock_server_logs_impl`] afterwards and
+/// Entries logged before subscribing are not replayed: call [`mock_server_logs`] afterwards and
 /// de-duplicate by entry id. Errors when the server is unknown, foreign to `workspace_id`, or stopped.
-pub fn mock_server_logs_subscribe_impl(
+pub fn mock_server_logs_subscribe(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -281,7 +278,7 @@ pub fn mock_server_logs_subscribe_impl(
 }
 
 /// Ends a log subscription; returns whether it was still active.
-pub fn mock_server_logs_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+pub fn mock_server_logs_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     state.mocks.unsubscribe_logs(subscription_id)
 }
 
@@ -290,7 +287,7 @@ pub fn mock_server_logs_unsubscribe_impl(state: &AppState, subscription_id: u64)
 ///
 /// # Errors
 /// `NotFound` for an unknown or foreign server, or one that is not running.
-pub fn mock_server_state_reset_impl(
+pub fn mock_server_state_reset(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -306,7 +303,7 @@ pub fn mock_server_state_reset_impl(
 
 /// Clears a running mock server's transaction log; unknown or foreign servers are `NotFound`,
 /// and so is an owned server that is not running.
-pub fn mock_server_clear_logs_impl(
+pub fn mock_server_clear_logs(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -326,7 +323,7 @@ pub fn mock_server_clear_logs_impl(
 ///
 /// # Errors
 /// `NotFound` for a server that is unknown or belongs to another workspace.
-pub fn mock_server_data_get_impl(
+pub fn mock_server_data_get(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -345,7 +342,7 @@ pub fn mock_server_data_get_impl(
 ///
 /// # Errors
 /// `NotFound` for an unknown or foreign server, a stopped server or an unknown bucket.
-pub fn mock_server_data_reset_impl(
+pub fn mock_server_data_reset(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -364,11 +361,11 @@ pub fn mock_server_data_reset_impl(
                 bucket_id.as_deref().unwrap_or_default()
             )),
         })?;
-    mock_server_data_get_impl(state, workspace_id, server_id)
+    mock_server_data_get(state, workspace_id, server_id)
 }
 
 /// Imports a Mockoon environment as a new mock server with a collision-free ID.
-pub fn mock_server_import_mockoon_impl(
+pub fn mock_server_import_mockoon(
     state: &AppState,
     workspace_id: String,
     json_text: String,
@@ -392,7 +389,7 @@ pub fn mock_server_import_mockoon_impl(
 /// Creates a stopped mock server from an OpenAPI document: one route per operation with
 /// example responses, the base URL path as the endpoint prefix, the first free port from
 /// `mock.first_port` and new ids. No proxy, no callbacks.
-pub fn mock_openapi_import_impl(
+pub fn mock_openapi_import(
     state: &AppState,
     workspace_id: String,
     text: String,
@@ -418,7 +415,7 @@ pub fn mock_openapi_import_impl(
 /// The first loopback port from `from_port` up that no saved mock server of any workspace uses
 /// and that binds right now. The probe is a hint: the port may be taken before the
 /// server starts, and starting then reports a port in use.
-pub fn mock_port_suggest_impl(
+pub fn mock_port_suggest(
     state: &AppState,
     workspace_id: String,
     from_port: u16,
@@ -426,7 +423,7 @@ pub fn mock_port_suggest_impl(
     mock_port_suggest_with(state, &workspace_id, from_port, port_is_bindable)
 }
 
-/// [`mock_port_suggest_impl`] with the bind probe injected, so tests do not depend on which
+/// [`mock_port_suggest`] with the bind probe injected, so tests do not depend on which
 /// ports the machine has free.
 pub(crate) fn mock_port_suggest_with(
     state: &AppState,
@@ -445,7 +442,7 @@ pub(crate) fn mock_port_suggest_with(
 /// Copies a mock server: every id is new and the references between its parts are
 /// rewritten, the name is `"<name> copy"` (`copy 2`, ... when taken), the port is the first free
 /// one above the original's, and the copy is saved stopped.
-pub fn mock_server_duplicate_impl(
+pub fn mock_server_duplicate(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -453,7 +450,7 @@ pub fn mock_server_duplicate_impl(
     mock_server_duplicate_with(state, &workspace_id, &server_id, port_is_bindable)
 }
 
-/// [`mock_server_duplicate_impl`] with the bind probe injected.
+/// [`mock_server_duplicate`] with the bind probe injected.
 pub(crate) fn mock_server_duplicate_with(
     state: &AppState,
     workspace_id: &str,
@@ -506,7 +503,7 @@ pub fn mock_server_export_suggested_filename() -> String {
 /// that counts them, unless `include_credentials` asks for them (D-272). The path is checked
 /// first, so a canceled dialog (`None`) builds and writes nothing. A server that is unknown or
 /// belongs to another workspace is `NotFound`; an empty selection is a validation error.
-pub fn mock_server_export_save_to_path_impl(
+pub fn mock_server_export_save_to_path(
     state: &AppState,
     workspace_id: String,
     server_ids: Option<Vec<String>>,
@@ -579,7 +576,7 @@ pub fn mock_server_export_save_to_path_impl(
 /// Switches recording of proxied exchanges on a running server of the workspace; switching it
 /// on starts an empty session. Recordings live in memory until the server stops. A stopped
 /// server is a validation error.
-pub fn mock_recording_set_impl(
+pub fn mock_recording_set(
     state: &AppState,
     workspace_id: String,
     server_id: String,
@@ -596,7 +593,7 @@ pub fn mock_recording_set_impl(
 /// Routes for the exchanges `server` (the caller's working copy of a running server of the
 /// workspace) recorded that none of its routes answers yet; the caller appends and saves them.
 /// The recordings stay, so a save that fails can be retried.
-pub fn mock_recording_routes_impl(
+pub fn mock_recording_routes(
     state: &AppState,
     workspace_id: String,
     server: MockServer,
@@ -610,7 +607,7 @@ pub fn mock_recording_routes_impl(
 /// A route made from a log row of `server`: from the recorded exchange with its whole body when
 /// the server recorded that row, else from the row (whose body may be cut at 64 KiB).
 #[must_use]
-pub fn mock_route_from_log_impl(
+pub fn mock_route_build_from_log(
     state: &AppState,
     server: &MockServer,
     log: &MockTransactionLog,
@@ -627,7 +624,7 @@ pub fn mock_route_from_log_impl(
 /// start outbound traffic by itself. A warning names every local file a response serves as its
 /// body. Callbacks are kept. Nothing is saved when any server is
 /// invalid. A file of a newer version is `Unsupported`.
-pub fn mock_server_import_json_impl(
+pub fn mock_server_import_json(
     state: &AppState,
     workspace_id: String,
     json_text: String,
@@ -635,7 +632,7 @@ pub fn mock_server_import_json_impl(
     mock_server_import_json_with(state, &workspace_id, &json_text, port_is_bindable)
 }
 
-/// [`mock_server_import_json_impl`] with the bind probe injected.
+/// [`mock_server_import_json`] with the bind probe injected.
 pub(crate) fn mock_server_import_json_with(
     state: &AppState,
     workspace_id: &str,

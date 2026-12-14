@@ -1,6 +1,6 @@
 //! Wire facts about upstream protocols: endpoint suffixes, authentication, URL building.
 //!
-//! Single responsibility: everything needed to address one provider endpoint, and nothing about
+//! Everything needed to address one provider endpoint, and nothing about
 //! message conversion (that lives in `adapters`). The identifiers serialize exactly as the
 //! provider presets (`fixtures/llm-presets.json`) spell them.
 //!
@@ -24,9 +24,7 @@ pub const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
 pub enum Protocol {
     /// OpenAI Chat Completions.
     OpenaiChat,
-    /// OpenAI Responses.
     OpenaiResponses,
-    /// Anthropic Messages.
     AnthropicMessages,
     /// Gemini native (`generateContent`, `embedContent`).
     Gemini,
@@ -151,7 +149,6 @@ pub struct Quirks {
     /// Pinned `anthropic-version` header value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anthropic_version: Option<String>,
-    /// How reasoning is requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_request: Option<ReasoningStyle>,
     /// Name of the response field carrying reasoning text (`reasoning_content`, `reasoning`,

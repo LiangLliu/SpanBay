@@ -1,6 +1,6 @@
 //! Workspace scan for `{{variables}}` that nothing defines.
 //!
-//! Single responsibility: read the saved requests, collections, folders, flows and the chosen
+//! Read the saved requests, collections, folders, flows and the chosen
 //! environment, and report which `{{name}}` tokens would fail to resolve at send time. Nothing
 //! is written. Names a script assigns or a flow step extracts are only known at run time, so
 //! they count as defined; runner data columns are unknown and can show up here.
@@ -28,7 +28,6 @@ pub struct UnresolvedRequestDto {
     pub id: String,
     /// Request name.
     pub name: String,
-    /// HTTP method.
     pub method: HttpMethod,
 }
 
@@ -74,7 +73,7 @@ static SCRIPT_SET_REGEX: LazyLock<Result<Regex, regex::Error>> =
 /// script of the workspace, or is extracted by any flow step. Scanned: URL, path variables,
 /// query, headers (enabled rows), the body, and the auth the request ends up with after
 /// inheritance (so collection and folder auth count for the requests that use them).
-pub fn environment_unresolved_scan_impl(
+pub fn environment_unresolved_scan(
     state: &AppState,
     workspace_id: String,
     environment_id: Option<String>,

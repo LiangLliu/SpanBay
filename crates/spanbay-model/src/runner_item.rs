@@ -13,7 +13,6 @@ use crate::{
 pub struct RunnerItem {
     pub request_id: String,
     pub request_name: String,
-    /// HTTP method.
     pub method: HttpMethod,
     /// The URL that was sent, with secret variable values masked; for a request that failed
     /// before sending, its URL with the known variables filled in.
@@ -103,9 +102,7 @@ pub struct CollectionRunSummary {
     pub environment_id: Option<String>,
     /// Environment name when the run started.
     pub environment_name: Option<String>,
-    /// Unix milliseconds.
     pub started_at_ms: i64,
-    /// Unix milliseconds.
     pub finished_at_ms: i64,
     /// How it ended.
     pub status: CollectionRunStatus,

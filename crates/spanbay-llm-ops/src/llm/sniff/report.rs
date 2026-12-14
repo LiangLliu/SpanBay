@@ -181,7 +181,6 @@ fn sniffed_models(
     models
 }
 
-/// The route results in plan order.
 fn ordered_routes(plan: &Plan, mut routes: Vec<RouteResult>) -> Vec<RouteResult> {
     routes.sort_by_key(|route| {
         plan.routes

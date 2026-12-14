@@ -1,7 +1,7 @@
 //! The few `multipart/form-data` facts the gateway reads of a body it forwards as it is: the
 //! boundary of the content type and, per part, its form `name` and the byte range of its content.
 //!
-//! Single responsibility: a bounded `memchr` scan (RFC 7578 / RFC 2046 §5.1.1) with no copy of
+//! A bounded `memchr` scan (RFC 7578 / RFC 2046 §5.1.1) with no copy of
 //! the body; the callers (OpenAI image and audio uploads, System One image requests) change one
 //! part's bytes and keep every other byte.
 

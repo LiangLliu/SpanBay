@@ -1,7 +1,7 @@
 //! The provider sniff use cases of the Add-provider wizard: address normaliser, endpoint preview
 //! and the scan with its report cache.
 //!
-//! Single responsibility: glue `llm::sniff` to the app: pick the transport, resolve what a
+//! Glue `llm::sniff` to the app: pick the transport, resolve what a
 //! re-sniff of a saved provider needs (its stored key stays inside core), register the cancel
 //! token, map sniff errors, and keep the finished report in the cache. A scan writes nothing to
 //! the database: a cancelled or discarded scan leaves no trace.
@@ -58,7 +58,7 @@ pub struct NormalizedUrlDto {
 ///
 /// # Errors
 /// [`AppError::Validation`] with the code `invalid_input: <reason>` for an unusable address.
-pub fn llm_url_normalize_impl(input: &str) -> Result<NormalizedUrlDto, AppError> {
+pub fn llm_url_normalize(input: &str) -> Result<NormalizedUrlDto, AppError> {
     let url = normalize_base_url(input).map_err(sniff_error)?;
     Ok(NormalizedUrlDto {
         typed: url.typed,
@@ -155,7 +155,7 @@ fn resolve_stored(
 /// `blocked_address` in the message), [`AppError::NotFound`] for an unknown `provider_id`,
 /// [`AppError::ConfirmationRequired`] for a public name that resolves privately,
 /// [`AppError::Network`] when nothing answered, [`AppError::Cancelled`].
-pub async fn llm_provider_sniff_impl(
+pub async fn llm_provider_sniff(
     state: &AppState,
     input: SniffInput,
     cancel_token: Option<String>,
@@ -185,7 +185,7 @@ pub async fn llm_provider_sniff_impl(
     llm_provider_sniff_in(state, &http, http.uses_proxy(), input, cancel_token, sink).await
 }
 
-/// [`llm_provider_sniff_impl`] over an explicit transport (tests script it).
+/// [`llm_provider_sniff`] over an explicit transport (tests script it).
 pub(crate) async fn llm_provider_sniff_in(
     state: &AppState,
     http: &dyn SafeHttp,
@@ -283,14 +283,14 @@ mod tests {
 
     use serde_json::json;
 
-    use spanbay_app_state::settings_update_impl;
+    use spanbay_app_state::settings_update;
     use spanbay_model::settings::SettingsSection;
 
     use super::*;
 
     fn state(proxy: &str, no_proxy: &[&str]) -> AppState {
         let state = AppState::open_in_memory().expect("state");
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Network,
             &json!({"proxy_url": proxy, "no_proxy": no_proxy}),

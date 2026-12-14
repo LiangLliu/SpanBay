@@ -27,8 +27,8 @@ use spanbay_store::agent;
 use super::super::host::session_mode;
 use super::super::run::initial_summary;
 use super::super::{
-    agent_run_continue_impl, agent_run_start_impl, agent_run_stop_impl, agent_run_subscribe_impl,
-    agent_run_unsubscribe_impl, agent_session_list_impl,
+    agent_run_continue, agent_run_start, agent_run_stop, agent_run_subscribe,
+    agent_run_unsubscribe, agent_session_list,
 };
 use super::run::{
     Seen, World, answer, chat, collector, events, input, wait_terminal, wait_until, watch,
@@ -116,7 +116,7 @@ fn price_a_call_at_18_dollars(world: &World) {
 
 async fn run_to_end(world: &World, session: &AgentSession, text: &str) -> (AgentRunStarted, Seen) {
     let seen = watch(world, session);
-    let started = agent_run_start_impl(&world.state, input(session, text))
+    let started = agent_run_start(&world.state, input(session, text))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -161,7 +161,7 @@ async fn task_runs_hidden_child_enforces_tool_sets_and_caps_output() {
             call_answer("child_read", "read_file", r#"{"path":"note.txt"}"#)
         }
     }));
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"max_concurrent_runs": 1}}),
@@ -191,7 +191,7 @@ async fn task_runs_hidden_child_enforces_tool_sets_and_caps_output() {
         Some(started.run_id.as_str())
     );
     assert_eq!(
-        agent_session_list_impl(&world.state, None, None, None)
+        agent_session_list(&world.state, None, None, None)
             .unwrap()
             .sessions
             .len(),
@@ -242,7 +242,7 @@ async fn subagent_limits_depth_and_permission_mode_ceiling() {
             _ => text_answer("parent done"),
         }
     });
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"max_subagents": 1}}),
@@ -254,7 +254,7 @@ async fn subagent_limits_depth_and_permission_mode_ceiling() {
     let evs = events(&seen);
     assert_eq!(tool_result(&evs, "call_one").0, ToolCallStatus::Ok);
     assert_eq!(tool_result(&evs, "call_two").0, ToolCallStatus::Error);
-    let children = agent_session_list_impl(
+    let children = agent_session_list(
         &world.state,
         Some(AgentSessionFilter {
             parent_session_id: Some(session.id.clone()),
@@ -326,7 +326,7 @@ async fn child_approvals_watcher_gate_and_stopping_child_vs_parent() {
     let workspace = workspace_with("a", "b");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "delegate"))
+    agent_run_start(&world.state, input(&session, "delegate"))
         .await
         .unwrap();
 
@@ -441,7 +441,7 @@ async fn subagent_watcher_timeout_stop_isolation_and_shared_cost_cap() {
     };
 
     let (_, sink) = collector();
-    let sub = agent_run_subscribe_impl(
+    let sub = agent_run_subscribe(
         &state,
         &AgentSubscribeTarget::Session {
             session_id: parent_chat.id.clone(),
@@ -458,16 +458,16 @@ async fn subagent_watcher_timeout_stop_isolation_and_shared_cost_cap() {
         .await
         .is_err()
     );
-    assert!(agent_run_unsubscribe_impl(&state, sub));
+    assert!(agent_run_unsubscribe(&state, sub));
     assert_eq!(
         ticket("unwatched")
             .wait(&gate, &child.cancel, Duration::from_secs(60))
             .await,
         ApprovalOutcome::TimedOut
     );
-    assert!(agent_run_stop_impl(&state, &child.run_id));
+    assert!(agent_run_stop(&state, &child.run_id));
     assert!(child.cancel.is_cancelled() && !sibling.cancel.is_cancelled());
-    assert!(agent_run_stop_impl(&state, &parent.run_id));
+    assert!(agent_run_stop(&state, &parent.run_id));
     assert!(sibling.cancel.is_cancelled());
 
     let world = world(delegates("general", |request| {
@@ -478,7 +478,7 @@ async fn subagent_watcher_timeout_stop_isolation_and_shared_cost_cap() {
         }
     }));
     price_a_call_at_18_dollars(&world);
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"cost_cap_usd": 30.0}}),
@@ -487,7 +487,7 @@ async fn subagent_watcher_timeout_stop_isolation_and_shared_cost_cap() {
     let workspace = workspace_with("note.txt", "hello file");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "delegate"))
+    let started = agent_run_start(&world.state, input(&session, "delegate"))
         .await
         .unwrap();
 
@@ -505,13 +505,13 @@ async fn subagent_watcher_timeout_stop_isolation_and_shared_cost_cap() {
     wait_until("the child's cost pause", || paused_child().is_some()).await;
     let (child_run_id, cost) = paused_child().unwrap();
     assert_eq!(cost, 36_000_000);
-    assert!(agent_run_continue_impl(&world.state, &child_run_id, false));
+    assert!(agent_run_continue(&world.state, &child_run_id, false));
 
     wait_until("the parent's cost pause", || {
         events(&seen).iter().any(|e| matches!(e, AgentEvent::CostLimitReached { run_id, .. } if *run_id == started.run_id))
     })
     .await;
-    assert!(agent_run_continue_impl(&world.state, &started.run_id, true));
+    assert!(agent_run_continue(&world.state, &started.run_id, true));
     wait_terminal(&seen, 1).await;
     assert_eq!(
         tool_result(&events(&seen), "call_task").0,
@@ -580,7 +580,7 @@ async fn subagent_resume_preserves_child_history_and_rolls_up_parent_usage() {
     );
 
     // Resuming reused the same child session rather than creating a second hidden chat.
-    let children = agent_session_list_impl(
+    let children = agent_session_list(
         &world.state,
         Some(AgentSessionFilter {
             parent_session_id: Some(session.id.clone()),
@@ -665,7 +665,7 @@ async fn subagent_inherits_parent_block_rules_and_plan_mode_restricts_kind() {
         }
     });
     let plan_session = chat(&world_plan, ToolApproval::AutoAll, Some(workspace.path()));
-    super::super::agent_plan_set_impl(&world_plan.state, &plan_session.id, true)
+    super::super::agent_plan_set(&world_plan.state, &plan_session.id, true)
         .await
         .unwrap();
     let (_, plan_seen) = run_to_end(&world_plan, &plan_session, "plan with subagent").await;
@@ -719,7 +719,7 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
             )
         })
     };
-    settings_update_impl(
+    settings_update(
         &world.state,
         SettingsSection::Ai,
         &json!({"agent": {"max_concurrent_runs": 1}}),
@@ -731,7 +731,7 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
     let seen1 = watch(&world, &session1);
     let seen2 = watch(&world, &session2);
 
-    let run1 = agent_run_start_impl(&world.state, input(&session1, "delegate"))
+    let run1 = agent_run_start(&world.state, input(&session1, "delegate"))
         .await
         .unwrap();
     wait_until("child approval releases tree slot", || {
@@ -741,7 +741,7 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
     let (child_run_id, _) = started_child(&events(&seen1)).unwrap();
 
     // Start Run 2, which acquires the sole concurrency slot while Run 1's child waits for approval.
-    agent_run_start_impl(&world.state, input(&session2, "hold-sole-slot"))
+    agent_run_start(&world.state, input(&session2, "hold-sole-slot"))
         .await
         .unwrap();
     wait_until("run2 occupies the sole slot", || {
@@ -750,15 +750,17 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
     .await;
 
     // Cancel only the waiting child; parent must NOT resume calling the model while Run 2 holds the slot.
-    assert!(agent_run_stop_impl(&world.state, &child_run_id));
+    assert!(agent_run_stop(&world.state, &child_run_id));
     wait_until("the cancelled child finishes", || {
         events(&seen1).iter().any(|event| {
             matches!(event, AgentEvent::SubagentFinished { child_run, .. } if child_run.run_id == child_run_id)
         })
     })
     .await;
-    // shortcut: no observable "waiting for a slot" signal, so the parent's attempt is assumed after 200ms; add a test-support signal in ActiveRun::ensure_slot if this flakes.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_until("the parent blocks on the sole concurrency slot", || {
+        world.state.agent.runs.slot_waiters() == 1
+    })
+    .await;
     assert!(
         !parent_resumed.load(Ordering::SeqCst),
         "parent must wait for a concurrency slot instead of running alongside Run 2"

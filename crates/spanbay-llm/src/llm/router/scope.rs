@@ -1,7 +1,7 @@
 //! Which keys of a provider may call which model, over which protocols
 //! (D-258).
 //!
-//! Single responsibility: answer "does this key serve this model" and "which protocols may this
+//! Answer "does this key serve this model" and "which protocols may this
 //! key use for it" from what each key's own model list returned. Relays such as sub2api and
 //! new-api bind a key to a group; the group decides the models, so a model only some keys list
 //! is routed only to those keys, and the keys of one group form the candidates the provider's key

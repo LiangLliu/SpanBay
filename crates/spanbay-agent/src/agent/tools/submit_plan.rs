@@ -1,7 +1,7 @@
 //! `submit_plan`: the model hands its finished plan (Markdown, plus a run board draft for a
 //! complex task) to the user.
 //!
-//! Single responsibility: the tool's spec, its arguments (the draft is checked like
+//! The tool's spec, its arguments (the draft is checked like
 //! `board_create`'s), the gate card built from them and the texts the model reads back. Offered
 //! only to a main run in Plan mode. The run host opens a `Plan` gate with [`plan_card`] and waits
 //! ([`super::super::gate`]); approving replaces the chat's board with the draft in one write
@@ -27,7 +27,7 @@ use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 pub const SUBMIT_PLAN: &str = "submit_plan";
 /// Longest plan, in bytes of Markdown.
 pub const MAX_PLAN_BYTES: usize = 16 * 1024;
-/// Longest title, in characters.
+/// Longest title.
 const MAX_TITLE_CHARS: usize = 120;
 
 /// The tool result of an approved plan; the run ends after it.

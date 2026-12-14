@@ -3,7 +3,7 @@
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft_impl, settings_get_impl,
+    ExecuteDraftRequestInput, SaveRequestInput, request_execute_draft, settings_get,
 };
 use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::mock::routes::mock_route_test_request;
@@ -65,7 +65,7 @@ impl MockView {
         self.try_it_busy = true;
         self.try_it_result = None;
         cx.notify();
-        let network_options = NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
+        let network_options = NetworkOptions::from(&settings_get(runtime(cx).state()).network);
         let input = ExecuteDraftRequestInput {
             request: quick_draft_input(
                 ws_id,
@@ -82,7 +82,7 @@ impl MockView {
         };
         self.run_async(
             cx,
-            move |state| async move { Box::pin(request_execute_draft_impl(&state, input, None)).await },
+            move |state| async move { Box::pin(request_execute_draft(&state, input, None)).await },
             move |this, res, cx| {
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str())
                     || this.selected_id.as_deref() != Some(expected_server.as_str())
@@ -140,7 +140,7 @@ impl MockView {
                 content: cb.body.clone(),
             }
         };
-        let network_options = NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
+        let network_options = NetworkOptions::from(&settings_get(runtime(cx).state()).network);
         let input = ExecuteDraftRequestInput {
             request: quick_draft_input(
                 ws_id,
@@ -157,7 +157,7 @@ impl MockView {
         };
         self.run_async(
             cx,
-            move |state| async move { Box::pin(request_execute_draft_impl(&state, input, None)).await },
+            move |state| async move { Box::pin(request_execute_draft(&state, input, None)).await },
             move |this, res, cx| {
                 if this.selected_id != expected_id {
                     return;
@@ -172,13 +172,11 @@ impl MockView {
                         };
                         this.status_msg = Some((
                             tone,
-                            Tr(this.lang)
-                                .mock()
-                                .actions_try_callback_returned_ms(
-                                    exec.status_code,
-                                    exec.status_text,
-                                    exec.elapsed_ms,
-                                ),
+                            Tr(this.lang).mock().actions_try_callback_returned_ms(
+                                exec.status_code,
+                                exec.status_text,
+                                exec.elapsed_ms,
+                            ),
                         ));
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),

@@ -2,9 +2,7 @@
 //! synchronization, and live `EnvironmentsChanged` / `GlobalContextChanged` event fan-out.
 
 use gpui_kit::{Context, ParentElement as _, SharedString, Styled as _, Window, div, px};
-use spanbay_desktop::core::app::{
-    ProxyTestOutcome, global_context_get_impl, global_profile_activate_impl,
-};
+use spanbay_desktop::core::app::{ProxyTestOutcome, global_context_get, global_profile_activate};
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
 use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, SettingsSection, ToastKind};
@@ -26,7 +24,7 @@ impl AppShell {
     pub fn refresh_global_context(&mut self, cx: &mut Context<Self>) {
         self.global_context_task = Some(spawn_blocking_into(
             cx,
-            global_context_get_impl,
+            global_context_get,
             |this, res, cx| {
                 this.global_context_task = None;
                 if let Ok(snap) = res {
@@ -47,7 +45,7 @@ impl AppShell {
         self.proxy_test_result = None;
         self.run_blocking(
             cx,
-            move |state| global_profile_activate_impl(state, profile_id, false),
+            move |state| global_profile_activate(state, profile_id, false),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.refresh_global_context(cx);

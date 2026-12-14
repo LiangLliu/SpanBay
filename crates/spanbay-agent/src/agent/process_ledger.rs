@@ -2,7 +2,7 @@
 //! process or an MCP stdio server is recorded when it starts and removed when it ends, so a
 //! group a crash left behind is stopped at the next start.
 //!
-//! Single responsibility: identify a process ([`process_start_time`]: its start time, which tells
+//! Identify a process ([`process_start_time`]: its start time, which tells
 //! a recycled process id from the original), keep the table in step with the live groups
 //! ([`LedgerHandle`]) and reap leftovers ([`reap_leftover_processes`]). A recorded group is killed
 //! when its leader's process id still exists with the same start time, or when the leader is gone

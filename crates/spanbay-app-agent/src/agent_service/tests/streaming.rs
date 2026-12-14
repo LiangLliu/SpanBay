@@ -11,7 +11,7 @@ use spanbay_app::test_upstream::sse;
 use spanbay_model::agent::{AgentEnvelope, AgentEvent};
 use spanbay_model::settings::ToolApproval;
 
-use super::super::{agent_run_start_impl, agent_run_subscribe_impl};
+use super::super::{agent_run_start, agent_run_subscribe};
 use super::run::{chat, input, wait_until, world};
 use super::upstream::Reply;
 
@@ -59,7 +59,7 @@ async fn thinking_and_text_leave_the_run_while_the_upstream_is_still_sending() {
             true
         }
     };
-    agent_run_subscribe_impl(
+    agent_run_subscribe(
         &world.state,
         &AgentSubscribeTarget::Session {
             session_id: session.id.clone(),
@@ -68,7 +68,7 @@ async fn thinking_and_text_leave_the_run_while_the_upstream_is_still_sending() {
         Arc::new(sink),
     )
     .unwrap();
-    agent_run_start_impl(&world.state, input(&session, "hello"))
+    agent_run_start(&world.state, input(&session, "hello"))
         .await
         .unwrap();
     wait_until("the run's end", || {

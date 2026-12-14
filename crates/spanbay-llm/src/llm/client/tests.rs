@@ -1423,31 +1423,8 @@ async fn failed_canceled_and_circuit_blocked_calls_keep_their_provider_and_key()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn in_process_stream_redacts_or_withholds_mid_stream_error_secrets() {
-    use spanbay_base::secrets::{SecretHint, SecretStore};
-
-    struct BrokenNeedles {
-        inner: spanbay_store::secrets::SqliteSecretStore,
-    }
-    impl SecretStore for BrokenNeedles {
-        fn get(&self, r: &str) -> Result<Option<String>, AppError> {
-            self.inner.get(r)
-        }
-        fn put(&self, r: &str, p: &str) -> Result<SecretHint, AppError> {
-            self.inner.put(r, p)
-        }
-        fn delete(&self, r: &str) -> Result<bool, AppError> {
-            self.inner.delete(r)
-        }
-        fn hint(&self, r: &str) -> Result<SecretHint, AppError> {
-            self.inner.hint(r)
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-    }
+    use spanbay_base::secrets::SecretStore;
+    use spanbay_base::test_support::NeedlesUnavailable;
 
     let leaked = "opaque-client-password/part+123456789";
     let up = Fake::start(move |_, _| {
@@ -1467,7 +1444,7 @@ async fn in_process_stream_redacts_or_withholds_mid_stream_error_secrets() {
         let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("stream-secret", leaked).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
-            Arc::new(BrokenNeedles { inner })
+            Arc::new(NeedlesUnavailable(inner))
         } else {
             Arc::new(inner)
         };

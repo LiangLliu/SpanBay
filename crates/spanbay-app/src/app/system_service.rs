@@ -39,7 +39,7 @@ const fn opener() -> (&'static str, &'static [&'static str]) {
 }
 
 /// Opens `url` in the default browser or mail client. Blocking: call it from a blocking pool.
-pub fn system_open_external_impl(url: &str) -> Result<(), AppError> {
+pub fn system_open_external(url: &str) -> Result<(), AppError> {
     let url = open_external_validate(url)?;
     let (program, args) = opener();
     let mut child = Command::new(program)

@@ -15,7 +15,7 @@ pub mod types;
 use std::cell::Cell;
 
 use gpui_kit::{Context, IntoElement, Render, Task, Window};
-use spanbay_desktop::core::app::agent_board_cards_impl;
+use spanbay_desktop::core::app::agent_board_cards;
 use spanbay_desktop::state::BoardViewState;
 
 use crate::bridge::spawn_blocking_into;
@@ -57,7 +57,7 @@ impl RunsView {
         }
         self.cards_task = Some(spawn_blocking_into(
             cx,
-            agent_board_cards_impl,
+            agent_board_cards,
             |this, res, cx| {
                 this.cards_task = None;
                 if let Ok(cards) = res {

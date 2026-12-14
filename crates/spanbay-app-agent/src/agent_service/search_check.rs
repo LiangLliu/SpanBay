@@ -1,4 +1,4 @@
-//! Web-search backend connectivity check (`ai_search_test_impl`), belonging to the agent domain.
+//! Web-search backend connectivity check (`ai_search_test`), belonging to the agent domain.
 
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,6 @@ pub struct SearchTestResultDto {
     pub ok: bool,
     /// The backend that was called: the chosen one, or what `auto` resolved to.
     pub backend: SearchBackend,
-    /// Results returned.
     pub results: u32,
     /// How long the call took.
     pub elapsed_ms: u64,
@@ -80,7 +79,7 @@ async fn run_search_test(
 ///
 /// # Errors
 /// [`AppError::Internal`] when the secret lookup is interrupted.
-pub async fn ai_search_test_impl(
+pub async fn ai_search_test(
     state: &AppState,
     backend: SearchBackend,
 ) -> Result<SearchTestResultDto, AppError> {
@@ -115,8 +114,8 @@ mod tests {
 
     use serde_json::json;
 
-    use spanbay_app_state::settings_service::settings_secret_set_impl;
-    use spanbay_app_state::settings_update_impl;
+    use spanbay_app_state::settings_service::settings_secret_set;
+    use spanbay_app_state::settings_update;
     use spanbay_model::settings::SettingsSection;
     use spanbay_model::settings::policy::SettingsSecret;
 
@@ -146,13 +145,13 @@ mod tests {
         let url = serve_once(
             r#"{"results":[{"title":"One","url":"https://a.example/1","content":"x"},{"title":"Two","url":"https://a.example/2","content":"y"}]}"#,
         );
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Ai,
             &json!({ "search": { "searxng_base_url": url } }),
         )
         .unwrap();
-        let result = ai_search_test_impl(&state, SearchBackend::Searxng)
+        let result = ai_search_test(&state, SearchBackend::Searxng)
             .await
             .unwrap();
         assert!(result.ok, "{result:?}");
@@ -166,21 +165,18 @@ mod tests {
     #[tokio::test]
     async fn a_missing_key_is_reported_in_the_result_and_never_echoed() {
         let state = AppState::open_in_memory().unwrap();
-        let missing = ai_search_test_impl(&state, SearchBackend::Tavily)
-            .await
-            .unwrap();
+        let missing = ai_search_test(&state, SearchBackend::Tavily).await.unwrap();
         assert!(!missing.ok && missing.results == 0);
         assert!(missing.error.unwrap().contains("Tavily API key"));
 
-        settings_secret_set_impl(&state, SettingsSecret::SearchBrave, "brv-secret-key-123456")
-            .unwrap();
-        settings_update_impl(
+        settings_secret_set(&state, SettingsSecret::SearchBrave, "brv-secret-key-123456").unwrap();
+        settings_update(
             &state,
             SettingsSection::Ai,
             &json!({ "search": { "searxng_base_url": "http://127.0.0.1:9" } }),
         )
         .unwrap();
-        let refused = ai_search_test_impl(&state, SearchBackend::Searxng)
+        let refused = ai_search_test(&state, SearchBackend::Searxng)
             .await
             .unwrap();
         assert!(!refused.ok);

@@ -1,7 +1,7 @@
 //! The run board's scheduler (D-397): dispatches the ready nodes of a chat's board as sub-agent
 //! runs and records what they leave.
 //!
-//! Single responsibility: decide what runs next and carry one node run through. Stages run in
+//! Decide what runs next and carry one node run through. Stages run in
 //! order: a stage starts once every node before it is finished. Inside the current stage a
 //! pending node whose upstream nodes are done or skipped starts when the board has a free node
 //! slot (`ai.agent.board_concurrency`) and no running node declares a file it also writes. Node
@@ -49,11 +49,11 @@ use super::subagent::{ActiveChild, Begun, child_session, end_of, execute, last_t
 use super::tools::Role;
 use crate::agent_tools::subagent::ChildEnd;
 
-/// Longest output summary a node keeps, in characters.
+/// Longest output summary a node keeps.
 const OUTPUT_SUMMARY_CHARS: usize = 600;
-/// Longest report a node keeps in its structured output, in characters.
+/// Longest report a node keeps in its structured output.
 const OUTPUT_REPORT_CHARS: usize = 16_000;
-/// Longest upstream report one downstream brief carries, in characters.
+/// Longest upstream report one downstream brief carries.
 const UPSTREAM_CHARS: usize = 4_000;
 
 /// The running boards' live parts.

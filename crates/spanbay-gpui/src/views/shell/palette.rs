@@ -9,8 +9,8 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    agent_session_list_impl, flow_list_impl, llm_provider_list_impl, mock_server_list_impl,
-    mock_server_status_list_impl, request_list_impl,
+    agent_session_list, flow_list, llm_provider_list, mock_server_list, mock_server_status_list,
+    request_list,
 };
 use spanbay_desktop::core::model::HttpMethod;
 use spanbay_desktop::core::model::settings::Language;
@@ -359,7 +359,7 @@ impl super::AppShell {
         let mut out = PaletteDynamicItems::default();
 
         if let Some(ws_id) = active_ws_id {
-            if let Ok(reqs) = request_list_impl(state, ws_id.to_owned()) {
+            if let Ok(reqs) = request_list(state, ws_id.to_owned()) {
                 out.requests = reqs
                     .into_iter()
                     .take(40)
@@ -376,9 +376,8 @@ impl super::AppShell {
                     })
                     .collect();
             }
-            if let Ok(servers) = mock_server_list_impl(state, ws_id.to_owned()) {
-                let statuses =
-                    mock_server_status_list_impl(state, ws_id.to_owned()).unwrap_or_default();
+            if let Ok(servers) = mock_server_list(state, ws_id.to_owned()) {
+                let statuses = mock_server_status_list(state, ws_id.to_owned()).unwrap_or_default();
                 out.mocks = servers
                     .into_iter()
                     .take(20)
@@ -388,7 +387,7 @@ impl super::AppShell {
                     })
                     .collect();
             }
-            if let Ok(flows) = flow_list_impl(state, ws_id.to_owned()) {
+            if let Ok(flows) = flow_list(state, ws_id.to_owned()) {
                 out.flows = flows
                     .into_iter()
                     .take(20)
@@ -397,7 +396,7 @@ impl super::AppShell {
             }
         }
 
-        if let Ok(page) = agent_session_list_impl(state, None, Some(20), None) {
+        if let Ok(page) = agent_session_list(state, None, Some(20), None) {
             out.chats = page
                 .sessions
                 .into_iter()
@@ -413,7 +412,7 @@ impl super::AppShell {
                 })
                 .collect();
         }
-        if let Ok(providers) = llm_provider_list_impl(state) {
+        if let Ok(providers) = llm_provider_list(state) {
             out.providers = providers
                 .into_iter()
                 .take(20)

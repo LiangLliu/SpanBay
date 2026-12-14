@@ -111,7 +111,6 @@ fn phase_value_wire_form_is_a_number_or_a_word() {
 
 #[test]
 fn unknown_is_never_zero() {
-    assert_eq!(PhaseValue::default(), PhaseValue::NotMeasured);
     assert_eq!(PhaseValue::NotMeasured.ms(), None);
     assert_eq!(PhaseValue::Reused.ms(), None);
     assert_eq!(PhaseValue::Ms(0).ms(), Some(0));

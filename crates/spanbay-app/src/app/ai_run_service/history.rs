@@ -1,7 +1,7 @@
 //! What a finished AI run becomes outside the core call: the response scripts see, the console
 //! line and the history entry.
 //!
-//! Single responsibility: pure conversions from an [`AiResultDto`]. The history entry is one row
+//! Pure conversions from an [`AiResultDto`]. The history entry is one row
 //! per run with the AI protocol, the request snapshot (so `mode` and `ai` are in it),
 //! the phase timing and the merged reply as the response preview, not the raw event stream.
 

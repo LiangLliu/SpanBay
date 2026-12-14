@@ -1,6 +1,6 @@
 //! In-memory hold for deleted things that an Undo toast can still bring back.
 //!
-//! Single responsibility: keep a removed value (an environment, a request subtree), secret
+//! Keep a removed value (an environment, a request subtree), secret
 //! values included, until its hard limit (60 s) or until a restore spends it, and drop it on
 //! time so secrets never outlive the hold. Holds what the `environment_service`,
 //! `tree_service` and `history_cookies_service` use-cases of `spanbay-app` delete.

@@ -1,6 +1,6 @@
 //! Turning a requested model name into an ordered list of upstream targets.
 //!
-//! Single responsibility: given a snapshot of the configuration, resolve what a client asked for
+//! Given a snapshot of the configuration, resolve what a client asked for
 //! (a model reference `<provider name or id>/<model>`, or a legacy alias name) into concrete
 //! [`Target`]s: which provider, which key, which upstream model, which protocol. The snapshot is
 //! immutable and shared (`Arc`), so a request sees one consistent configuration from first to
@@ -51,7 +51,6 @@ const CHAT_PREFERENCE: [Protocol; 4] = [
 #[derive(Clone)]
 pub struct Target {
     pub provider_id: String,
-    /// Provider display name.
     pub provider_name: String,
     pub key_id: String,
     pub secret: String,
@@ -253,11 +252,9 @@ pub struct SnapshotIndexes {
 /// An immutable copy of everything routing needs.
 #[derive(Debug, Clone, Default)]
 pub struct RoutingSnapshot {
-    /// Providers by id.
     pub providers: HashMap<String, Provider>,
     /// Enabled keys per provider id, in configured order.
     pub keys: HashMap<String, Vec<ResolvedKey>>,
-    /// Provider models.
     pub models: Vec<ProviderModel>,
     /// Gateway rules: the fallback chain of a requested model (also for models not stored in the
     /// list). Only gateway requests read them; in-app callers bring their own chain
@@ -348,7 +345,7 @@ pub fn check_fallback(
     }
 }
 
-/// Milliseconds since the epoch (former names expire on the wall clock).
+/// Time since the epoch (former names expire on the wall clock).
 fn wall_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

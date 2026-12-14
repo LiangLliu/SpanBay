@@ -1,6 +1,6 @@
 //! One SpanBay process per data directory (docs/architecture.md §3).
 //!
-//! Single responsibility: hold an exclusive advisory lock on `<root>/spanbay.lock` for the life
+//! Hold an exclusive advisory lock on `<root>/spanbay.lock` for the life
 //! of the process. The desktop shell takes it before it opens the database, so the start-up
 //! recovery (interrupted agent runs, Full access, the file journal, the process ledger) only ever
 //! runs in the process that owns the directory: a second process would otherwise treat the first
@@ -106,5 +106,30 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         drop(again);
+    }
+
+    #[test]
+    fn a_leftover_lock_file_never_blocks_and_a_missing_root_is_created_owner_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::for_database(&temp.path().join("nested/data/spanbay.sqlite3"));
+        assert!(!dirs.root.exists());
+        drop(DataDirLock::acquire(&dirs).unwrap());
+        // A crash leaves the unlocked file behind, possibly readable by others.
+        let lock = dirs.root.join(LOCK_FILE_NAME);
+        std::fs::write(&lock, b"pid 4242").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let again = DataDirLock::acquire(&dirs).unwrap();
+        assert_eq!(again.path(), lock);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dirs.root), 0o700);
+            assert_eq!(mode(&lock), 0o600);
+        }
     }
 }

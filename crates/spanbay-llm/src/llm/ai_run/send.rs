@@ -1,7 +1,7 @@
 //! Opening the response of one AI call: the provider path (the runtime's reqwest client, no
 //! redirects) and the custom path (the guarded streaming transport).
 //!
-//! Single responsibility: send the planned request and return the response head with a chunk
+//! Send the planned request and return the response head with a chunk
 //! stream, or say how the send failed, in the vocabulary of the result (`Cannot reach <host>:
 //! <reason>`, `Timed out`, `Blocked address`). Both paths use a fresh connection for the call as
 //! far as the stack allows and measure what the connection facts allow.
@@ -28,7 +28,7 @@ const CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 pub(super) struct Opened {
     pub stream: SafeStream,
     pub conn: ConnFacts,
-    /// Milliseconds from the send to the response head.
+    /// Time from the send to the response head.
     pub headers_ms: u64,
 }
 

@@ -2,7 +2,7 @@
 //! replayable event hubs, subscriptions, the top-level concurrency slots and the per-chat queue
 //! pause state.
 //!
-//! Single responsibility: shared bookkeeping of runs. It starts nothing and persists nothing; the
+//! Shared bookkeeping of runs. It starts nothing and persists nothing; the
 //! run lifecycle (`app::agent_service::run`) creates [`ActiveRun`]s here and drives them. A run's
 //! event stream is an [`EventHub`] of 4,096 events or 1 MiB with adjacent text deltas merged (a
 //! merged command output keeps its last 16 KiB), so a late subscriber replays what it missed, and one that asks for events already evicted first
@@ -179,7 +179,6 @@ pub struct ActiveRun {
     pub session_id: String,
     /// The run that spawned this one as a sub-agent.
     pub parent_run_id: Option<String>,
-    /// What the run is.
     pub kind: AgentRunKind,
     /// The run's replayable event stream.
     pub hub: RunHub,
@@ -638,7 +637,7 @@ impl ActiveRun {
         lock(&self.spend).clone()
     }
 
-    /// Elapsed run time without machine sleep, in milliseconds (frozen at the end).
+    /// Elapsed run time without machine sleep (frozen at the end).
     #[must_use]
     pub fn awake_ms(&self) -> u64 {
         let end = lock(&self.finished_at).unwrap_or_else(Instant::now);
@@ -792,6 +791,28 @@ struct RunLedger {
 struct Slots {
     used: Mutex<usize>,
     freed: Notify,
+    /// Runs blocked in [`RunRegistry::acquire_slot`], observed by tests instead of sleeping.
+    #[cfg(any(test, feature = "test-support"))]
+    waiting: std::sync::atomic::AtomicUsize,
+}
+
+/// Counts one run blocked in [`RunRegistry::acquire_slot`] until dropped.
+#[cfg(any(test, feature = "test-support"))]
+struct SlotWaiter<'a>(&'a std::sync::atomic::AtomicUsize);
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> SlotWaiter<'a> {
+    fn enter(count: &'a std::sync::atomic::AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for SlotWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// A held concurrency slot; dropping it frees the slot and wakes a waiting run.
@@ -1013,7 +1034,6 @@ impl RunRegistry {
         false
     }
 
-    /// The active run of `session_id`.
     #[must_use]
     pub fn active_for_session(&self, session_id: &str) -> Option<Arc<ActiveRun>> {
         let state = self.state();
@@ -1384,6 +1404,8 @@ impl RunRegistry {
                     });
                 }
             }
+            #[cfg(any(test, feature = "test-support"))]
+            let _waiter = SlotWaiter::enter(&self.slots.waiting);
             tokio::select! {
                 () = freed => {}
                 () = cancel.cancelled() => return None,
@@ -1391,11 +1413,17 @@ impl RunRegistry {
         }
     }
 
-    /// Slots in use.
     #[cfg(test)]
     #[must_use]
     pub fn slots_in_use(&self) -> usize {
         *lock(&self.slots.used)
+    }
+
+    /// How many runs are blocked waiting for a concurrency slot.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn slot_waiters(&self) -> usize {
+        self.slots.waiting.load(Ordering::SeqCst)
     }
 }
 

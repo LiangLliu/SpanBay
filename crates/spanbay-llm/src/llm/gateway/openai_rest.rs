@@ -2,7 +2,7 @@
 //! model-routed calls forwarded verbatim (`/v1/completions`, `/v1/moderations`, `/v1/images/*`,
 //! `/v1/audio/*`), the stored chat completions and the OpenAI families the gateway refuses by name.
 //!
-//! Single responsibility: a model-routed call goes, byte for byte except `model`, to the same path
+//! A model-routed call goes, byte for byte except `model`, to the same path
 //! next to the target's OpenAI chat endpoint (`…/v1/chat/completions` → `…/v1/audio/speech`), with
 //! the chat pipeline's planning, failover, health, log row and capture. A multipart body (audio
 //! transcriptions, image edits) keeps its framing and its `Content-Type`; only the `model` field's
@@ -156,7 +156,7 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-// ------------------------------------------------------------------------------- request body
+// Request body
 
 /// The JSON the gateway reads of a model-routed body: the body itself, or, for a multipart
 /// body, its `model` and `stream` fields; a moderation without a model gets OpenAI's default.
@@ -239,7 +239,7 @@ fn usage_of(json: &Value) -> HubUsage {
     }
 }
 
-// --------------------------------------------------------------------------------- forwarding
+// Forwarding
 
 /// How one provider model takes the request.
 struct Prepared {
@@ -531,7 +531,6 @@ pub(super) async fn create(
     }
 }
 
-/// `body` as an event stream response.
 fn event_stream(body: GatewayBody) -> Response<GatewayBody> {
     let mut response = Response::new(body);
     let headers = response.headers_mut();
@@ -541,7 +540,7 @@ fn event_stream(body: GatewayBody) -> Response<GatewayBody> {
     response
 }
 
-// ------------------------------------------------------------------------ stored completions
+// Stored completions
 
 /// Records that `target` stored chat completion `id` for the calling client.
 fn bind(context: &Context, inbound: &Inbound, target: &Target, id: &str) {

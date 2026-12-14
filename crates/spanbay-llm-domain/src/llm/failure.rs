@@ -1,6 +1,6 @@
 //! Failure taxonomy for model calls.
 //!
-//! Single responsibility: describe one failed call as a [`Failure`] (a [`FailureKind`] and the
+//! Describe one failed call as a [`Failure`] (a [`FailureKind`] and the
 //! [`FailureScope`] it is about), so the probe, the gateway, the client, the circuit, the key
 //! cooldown and the UI read failures the same way. [`assess`] decides in one fixed order;
 //! [`classify`] is its kind for callers that only have a status and a text. Provider error bodies
@@ -151,7 +151,7 @@ pub struct FailureObservation {
     pub transport: Option<Transport>,
     /// Start of the error body (or the in-stream error message).
     pub body: String,
-    /// The upstream's `Retry-After`, in milliseconds.
+    /// The upstream's `Retry-After`.
     pub retry_after_ms: Option<u64>,
 }
 
@@ -186,7 +186,7 @@ pub struct Failure {
     pub scope: FailureScope,
     /// HTTP status, when the upstream answered.
     pub status: Option<u16>,
-    /// The upstream's `Retry-After`, in milliseconds.
+    /// The upstream's `Retry-After`.
     pub retry_after_ms: Option<u64>,
     /// The attempt was an in-place retry of the same target (set by the failover driver).
     pub retried: bool,

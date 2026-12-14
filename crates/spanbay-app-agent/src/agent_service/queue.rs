@@ -1,5 +1,8 @@
 //! Queue use-cases: the messages a chat holds back while a run is active. Whether the queue
 //! runs on or waits for a resume is the run registry's state, not stored here.
+//!
+//! The `agent_queue_*` entry points behave like the queue use-case each wraps (same errors)
+//! and tell the chat's run stream the queue changed.
 
 use spanbay_agent::agent::dto::ContextRef;
 use spanbay_agent::agent::registry::SteerMessage;
@@ -119,21 +122,14 @@ fn clear_queue(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, Ap
 }
 
 /// The chat's queued messages, first to run first.
-pub fn agent_queue_list_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<Vec<QueuedTurn>, AppError> {
+pub fn agent_queue_list(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
     load_session(state, session_id)?;
     queue_of(state, session_id)
 }
 
-/// Same as the queue use-case it wraps, and tells the chat's run stream the queue changed. In an
-/// idle chat whose queue is not paused the message starts at once (a queue that is
+/// In an idle chat whose queue is not paused the message starts at once (a queue that is
 /// neither paused nor empty always has a run going).
-///
-/// # Errors
-/// As the wrapped operation.
-pub async fn agent_queue_add_impl(
+pub async fn agent_queue_add(
     state: &AppState,
     session_id: &str,
     parts: Vec<HubPart>,
@@ -159,11 +155,7 @@ pub async fn agent_queue_add_impl(
     blocking(state, move |state| queue_of(state, &id)).await?
 }
 
-/// Same as the queue use-case it wraps, and tells the chat's run stream the queue changed.
-///
-/// # Errors
-/// As the wrapped operation.
-pub fn agent_queue_update_impl(
+pub fn agent_queue_update(
     state: &AppState,
     session_id: &str,
     queue_id: &str,
@@ -181,11 +173,7 @@ pub fn agent_queue_update_impl(
     Ok(queue)
 }
 
-/// Same as the queue use-case it wraps, and tells the chat's run stream the queue changed.
-///
-/// # Errors
-/// As the wrapped operation.
-pub fn agent_queue_remove_impl(
+pub fn agent_queue_remove(
     state: &AppState,
     session_id: &str,
     queue_id: &str,
@@ -195,14 +183,7 @@ pub fn agent_queue_remove_impl(
     Ok(queue)
 }
 
-/// Same as the queue use-case it wraps, and tells the chat's run stream the queue changed.
-///
-/// # Errors
-/// As the wrapped operation.
-pub fn agent_queue_clear_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<Vec<QueuedTurn>, AppError> {
+pub fn agent_queue_clear(state: &AppState, session_id: &str) -> Result<Vec<QueuedTurn>, AppError> {
     let queue = clear_queue(state, session_id)?;
     queue_changed(state, session_id);
     Ok(queue)
@@ -214,7 +195,7 @@ pub fn agent_queue_clear_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat; the errors of reading the objects it mentions.
-pub async fn agent_queue_steer_impl(
+pub async fn agent_queue_steer(
     state: &AppState,
     session_id: &str,
     queue_id: &str,

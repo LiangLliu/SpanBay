@@ -18,7 +18,7 @@ pub const AUTO_EXPORT_DEBOUNCE: Duration = Duration::from_secs(2);
 /// Outcome of the latest export, shared between the app and the auto-export thread.
 #[derive(Debug, Default)]
 pub struct ExportLog {
-    /// Unix milliseconds when the last export finished successfully.
+    /// When the last export finished successfully.
     pub last_export_at_ms: Option<i64>,
     /// Error message of the last failed export, if any.
     pub last_error: Option<String>,

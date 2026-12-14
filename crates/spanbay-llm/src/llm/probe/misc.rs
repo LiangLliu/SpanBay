@@ -1,6 +1,6 @@
 //! Embedding and decision-API checks.
 //!
-//! Single responsibility: the two checks that do not speak a chat protocol.
+//! The two checks that do not speak a chat protocol.
 
 use serde_json::{Value, json};
 

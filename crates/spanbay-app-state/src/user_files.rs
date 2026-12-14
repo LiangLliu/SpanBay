@@ -1,6 +1,6 @@
 //! Files the user chose in a save dialog and the core wrote.
 //!
-//! Single responsibility: remember the newest saved files so `reveal_path` (in `spanbay-app`)
+//! Remember the newest saved files so `reveal_path` (in `spanbay-app`)
 //! may show them ("Show in Finder" on the export toast); the oldest are forgotten first.
 
 use std::collections::VecDeque;

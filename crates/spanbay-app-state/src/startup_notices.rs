@@ -1,6 +1,6 @@
 //! What the post-paint start routine wants the user to know (docs/architecture.md §3).
 //!
-//! Single responsibility: keep the notices of the second start stage (leftover processes
+//! Keep the notices of the second start stage (leftover processes
 //! stopped, a cleanup step that failed, a gateway that did not start) until the UI shell asks.
 //! The routine finishes after the window is shown, so the shell reads [`StartupNotices::get`]
 //! and also listens for the startup event.

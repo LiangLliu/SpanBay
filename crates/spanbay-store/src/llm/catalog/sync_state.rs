@@ -25,7 +25,7 @@ const MAX_ERROR_CHARS: usize = 500;
 pub struct CatalogStatus {
     /// `models.dev` once a sync succeeded, otherwise `user`.
     pub source: String,
-    /// When the rows were last synced (`0` when only user rows exist), Unix milliseconds.
+    /// When the rows were last synced (`0` when only user rows exist).
     pub fetched_at_ms: i64,
     pub entry_count: u64,
 }
@@ -98,9 +98,6 @@ fn read_sync_state(row: &Row<'_>) -> rusqlite::Result<SyncState> {
 }
 
 /// The stored sync state, or [`SyncState::default`] before anything was stored.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(super) fn sync_state(conn: &Connection) -> Result<SyncState, StorageError> {
     let read = || -> rusqlite::Result<Option<SyncState>> {
         conn.prepare_cached(
@@ -142,9 +139,6 @@ pub(super) fn record_success(tx: &Tx<'_>, report: &ModelCatalogSyncReport) -> ru
 }
 
 /// Records a failed attempt (time and reason); nothing else changes.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn record_failure(tx: &Tx<'_>, message: &str, now_ms: i64) -> Result<(), StorageError> {
     let message: String = message.chars().take(MAX_ERROR_CHARS).collect();
     tx.execute(
@@ -177,18 +171,12 @@ pub fn save_config(tx: &Tx<'_>, days: u16) -> Result<(), StorageError> {
 }
 
 /// Whether the automatic sync is due at `now_ms` (`SyncState::next_due_ms`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn auto_sync_due(conn: &Connection, now_ms: i64) -> Result<bool, StorageError> {
     Ok(now_ms >= sync_state(conn)?.next_due_ms())
 }
 
 /// The full catalog status; `auto_sync` is the live value of the setting
 /// `ai.providers.catalog_auto_refresh`.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogStatus, StorageError> {
     let state = sync_state(conn)?;
     let (models_dev, user): (i64, i64) = conn
@@ -216,9 +204,6 @@ pub fn sync_status(conn: &Connection, auto_sync: bool) -> Result<ModelCatalogSta
 }
 
 /// The stored catalog's provenance and size; `None` when it holds nothing.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn status(conn: &Connection) -> Result<Option<CatalogStatus>, StorageError> {
     let entries: i64 = conn
         .prepare_cached("SELECT COUNT(*) FROM model_catalog")

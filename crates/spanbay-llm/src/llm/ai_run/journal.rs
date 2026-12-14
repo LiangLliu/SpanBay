@@ -1,6 +1,6 @@
 //! The request-log row of one AI run (`source = api`).
 //!
-//! Single responsibility: turn a finished run into one [`RequestLogEntry`] (and, when the user
+//! Turn a finished run into one [`RequestLogEntry`] (and, when the user
 //! keeps the exchange, the bounded raw capture), queue it on the runtime's log writer and learn
 //! the id of the stored row. The writer thread redacts, prices and rolls up; nothing here stores
 //! a secret.

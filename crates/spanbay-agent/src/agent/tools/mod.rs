@@ -1,7 +1,7 @@
 //! What every agent tool, built-in or MCP, looks like to the runner: the [`AgentTool`] trait, the
 //! [`ToolContext`] a call receives, its [`ToolOutput`] and the [`ToolRegistry`] a session resolves.
 //!
-//! Single responsibility: the contract between the run loop and the tools. Built-in tools live in
+//! The contract between the run loop and the tools. Built-in tools live in
 //! the submodules (`fs`, `shell`, `process`, `web`, `skill`, `todo`, `subagent`); MCP tools are
 //! adapted in `agent::mcp`. The runner knows nothing about any tool's inner workings: it asks
 //! [`AgentTool::inspect`] for a classification (read-only, destructive, protected, preview), lets

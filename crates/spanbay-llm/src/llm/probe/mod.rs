@@ -1,7 +1,7 @@
 //! Model diagnostics: one function per capability test of a provider key and model, and the pure
 //! logic of the Test bench around them.
 //!
-//! Single responsibility: run one [`ProbeTest`] against one [`Target`] and describe the outcome
+//! Run one [`ProbeTest`] against one [`Target`] and describe the outcome
 //! as a [`ProbeResult`] (this file and the check modules), and turn results into the Test bench's
 //! vocabulary, plans, estimates, capability bits, apply plans and exports (the pure modules).
 //! Probes are diagnostics, so they bypass the gateway, the circuit breaker and the health book;
@@ -342,9 +342,7 @@ pub async fn run_timed(
     CheckOutput { result, requests }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Small helpers
-// ---------------------------------------------------------------------------------------------
 
 fn pass(result: &mut ProbeResult, message: impl Into<String>) {
     result.ok = true;

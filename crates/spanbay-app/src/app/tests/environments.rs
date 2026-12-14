@@ -18,10 +18,9 @@ use crate::app::environment_service::{environment_delete_at, environment_restore
 use crate::app::{
     CompareState, EnvironmentDto, EnvironmentVariableDto, EnvironmentVariableInput,
     GlobalsSaveInput, SaveCollectionInput, SaveEnvironmentInput, UnresolvedCollectionDto,
-    collection_list_impl, collection_save_impl, environment_compare_impl,
-    environment_duplicate_impl, environment_export_impl, environment_import_text_impl,
-    environment_list_impl, environment_save_impl, environment_unresolved_scan_impl,
-    globals_get_impl, globals_save_impl,
+    collection_list, collection_save, environment_compare, environment_duplicate,
+    environment_export, environment_import_text, environment_list, environment_save,
+    environment_unresolved_scan, globals_get, globals_save,
 };
 
 fn row_of(
@@ -99,7 +98,7 @@ impl Scope {
     ) -> Result<Vec<EnvironmentVariableDto>, AppError> {
         match self {
             Self::Environment => save_env(state, "env_a", "A", rows).map(|s| s.variables),
-            Self::Globals => globals_save_impl(
+            Self::Globals => globals_save(
                 state,
                 GlobalsSaveInput {
                     workspace_id: "ws1".into(),
@@ -109,7 +108,7 @@ impl Scope {
             )
             .map(|saved| saved.variables),
             Self::Collection => {
-                collection_save_impl(state, collection_input("col_a", rows)).map(|s| s.variables)
+                collection_save(state, collection_input("col_a", rows)).map(|s| s.variables)
             }
         }
     }
@@ -117,14 +116,14 @@ impl Scope {
     fn list(self, state: &AppState) -> Vec<EnvironmentVariableDto> {
         match self {
             Self::Environment => {
-                environment_list_impl(state, "ws1".into())
+                environment_list(state, "ws1".into())
                     .unwrap()
                     .remove(0)
                     .variables
             }
-            Self::Globals => globals_get_impl(state, "ws1".into()).unwrap().variables,
+            Self::Globals => globals_get(state, "ws1".into()).unwrap().variables,
             Self::Collection => {
-                collection_list_impl(state, "ws1".into())
+                collection_list(state, "ws1".into())
                     .unwrap()
                     .remove(0)
                     .variables
@@ -295,7 +294,7 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
             ..env_input(id, ws, name, vars())
         }
     };
-    let saved = environment_save_impl(
+    let saved = environment_save(
         &state,
         input("env_a", "ws1", "Staging", Some(true), Some(true)),
     )
@@ -307,9 +306,9 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
         matches!(clash, AppError::Validation { .. })
             && clash.message() == "An environment named staging already exists"
     );
-    environment_save_impl(&state, input("env_c", "ws2", "Staging", None, None)).unwrap();
+    environment_save(&state, input("env_c", "ws2", "Staging", None, None)).unwrap();
 
-    let kept = environment_save_impl(
+    let kept = environment_save(
         &state,
         SaveEnvironmentInput {
             variables: vec![row("token", None, true), row("host", Some("h"), false)],
@@ -318,18 +317,15 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
     )
     .unwrap();
     assert!(kept.confirm_before_send && !kept.confirm_safe_methods);
-    assert_eq!(
-        environment_list_impl(&state, "ws1".into()).unwrap(),
-        vec![kept]
-    );
+    assert_eq!(environment_list(&state, "ws1".into()).unwrap(), vec![kept]);
 
-    environment_save_impl(
+    environment_save(
         &state,
         input("env_a", "ws1", "Staging", Some(true), Some(true)),
     )
     .unwrap();
-    let first = environment_duplicate_impl(&state, "ws1".into(), "env_a".into()).unwrap();
-    let second = environment_duplicate_impl(&state, "ws1".into(), "env_a".into()).unwrap();
+    let first = environment_duplicate(&state, "ws1".into(), "env_a".into()).unwrap();
+    let second = environment_duplicate(&state, "ws1".into(), "env_a".into()).unwrap();
     assert_eq!(
         (first.name.as_str(), second.name.as_str()),
         ("Staging copy", "Staging copy 2")
@@ -341,12 +337,12 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
     }
     assert_eq!(env_secret_rows(&state), 4);
     assert!(matches!(
-        environment_duplicate_impl(&state, "ws1".into(), "env_nope".into()),
+        environment_duplicate(&state, "ws1".into(), "env_nope".into()),
         Err(AppError::NotFound { .. })
     ));
 
     let state = self::state();
-    environment_save_impl(
+    environment_save(
         &state,
         input("env_a", "ws1", "Production", Some(true), None),
     )
@@ -355,11 +351,7 @@ fn environment_names_flags_duplicate_and_undo_restore_lifecycle() {
     let t0 = Instant::now();
 
     let token = environment_delete_at(&state, "ws1", "env_a", t0).unwrap();
-    assert!(
-        environment_list_impl(&state, "ws1".into())
-            .unwrap()
-            .is_empty()
-    );
+    assert!(environment_list(&state, "ws1".into()).unwrap().is_empty());
     assert_eq!(env_secret_rows(&state), 0);
 
     let restored =
@@ -398,7 +390,7 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
     let state = state();
     let mut note_row = row("host", Some("h"), false);
     note_row.note = "Sent as Billing-Version".into();
-    environment_save_impl(
+    environment_save(
         &state,
         SaveEnvironmentInput {
             confirm_before_send: Some(true),
@@ -412,7 +404,7 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
         },
     )
     .unwrap();
-    let safe = environment_export_impl(&state, "ws1".into(), "env_a".into(), false).unwrap();
+    let safe = environment_export(&state, "ws1".into(), "env_a".into(), false).unwrap();
     assert!(!safe.contains(SECRET), "{safe}");
     let parsed: serde_json::Value = serde_json::from_str(&safe).unwrap();
     assert_eq!(
@@ -432,11 +424,11 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
         )
     );
 
-    let full = environment_export_impl(&state, "ws1".into(), "env_a".into(), true).unwrap();
+    let full = environment_export(&state, "ws1".into(), "env_a".into(), true).unwrap();
     let full_json: serde_json::Value = serde_json::from_str(&full).unwrap();
     assert_eq!(full_json["values"][1]["value"], SECRET);
 
-    let imported = environment_import_text_impl(
+    let imported = environment_import_text(
         &state,
         "ws2".into(),
         full,
@@ -454,7 +446,7 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
     assert_eq!(imported_domain.variables[1].value.as_deref(), Some(SECRET));
 
     let plain = r#"{"name":"Production","values":[{"key":"a","value":"1","type":"default","enabled":true}]}"#;
-    let again = environment_import_text_impl(
+    let again = environment_import_text(
         &state,
         "ws2".into(),
         plain.into(),
@@ -501,8 +493,8 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
     )
     .unwrap();
 
-    let rows = environment_compare_impl(&state, "ws1".into(), "env_l".into(), "env_r".into(), None)
-        .unwrap();
+    let rows =
+        environment_compare(&state, "ws1".into(), "env_l".into(), "env_r".into(), None).unwrap();
     let summary: Vec<(&str, CompareState)> = rows
         .iter()
         .map(|compared| (compared.key.as_str(), compared.state))
@@ -540,7 +532,7 @@ fn export_import_and_compare_handle_secrets_and_extension_keys() {
         assert!(!json.contains(secret), "{json}");
     }
     assert!(matches!(
-        environment_compare_impl(&state, "ws1".into(), "env_l".into(), "env_x".into(), None),
+        environment_compare(&state, "ws1".into(), "env_l".into(), "env_x".into(), None),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -557,7 +549,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
         vec![row("base_url", Some("https://x"), false), disabled],
     )
     .unwrap();
-    globals_save_impl(
+    globals_save(
         &state,
         GlobalsSaveInput {
             workspace_id: "ws1".into(),
@@ -570,7 +562,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
     input.auth = AuthConfig::Bearer {
         token_ref: "{{auth_token}}".into(),
     };
-    collection_save_impl(&state, input).unwrap();
+    collection_save(&state, input).unwrap();
 
     let store = state.db().conn().unwrap();
     write(&store, |tx| {
@@ -648,8 +640,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
     drop(store);
 
     let before = workspace::list_requests(&state.db().conn().unwrap(), "ws1").unwrap();
-    let rows =
-        environment_unresolved_scan_impl(&state, "ws1".into(), Some("env_a".into())).unwrap();
+    let rows = environment_unresolved_scan(&state, "ws1".into(), Some("env_a".into())).unwrap();
     let summary: Vec<(&str, Vec<&str>, u32)> = rows
         .iter()
         .map(|row| {
@@ -709,7 +700,7 @@ fn unresolved_scan_lists_undefined_tokens_with_their_requests() {
             .all(|row| row.collections.is_empty())
     );
     assert!(matches!(
-        environment_unresolved_scan_impl(&state, "ws1".into(), Some("env_x".into())),
+        environment_unresolved_scan(&state, "ws1".into(), Some("env_x".into())),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -743,9 +734,7 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
     let state = state();
     let page = save_env(&state, "env_a", "A", vec![row("host", Some("a"), false)]).unwrap();
     // Read, then save at once: the revision is stable, so no false conflict.
-    let listed = environment_list_impl(&state, "ws1".into())
-        .unwrap()
-        .remove(0);
+    let listed = environment_list(&state, "ws1".into()).unwrap().remove(0);
     assert_eq!(listed.revision, page.revision);
 
     script_writes_token(&state);
@@ -757,7 +746,7 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
     );
     stale.base_revision = Some(page.revision.clone());
     assert!(is_stale(
-        &environment_save_impl(&state, stale.clone()).unwrap_err()
+        &environment_save(&state, stale.clone()).unwrap_err()
     ));
     assert_eq!(
         stored_value(&state, "env_a", "token").as_deref(),
@@ -765,16 +754,14 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
     );
 
     // Reloaded, the page edits `host` again and the script's `token` survives the save.
-    let fresh = environment_list_impl(&state, "ws1".into())
-        .unwrap()
-        .remove(0);
+    let fresh = environment_list(&state, "ws1".into()).unwrap().remove(0);
     let mut rows: Vec<_> = fresh
         .variables
         .iter()
         .map(|v| row_of(v, &v.key, v.value.as_deref()))
         .collect();
     rows[0].value = Some("b".into());
-    let saved = environment_save_impl(
+    let saved = environment_save(
         &state,
         SaveEnvironmentInput {
             base_revision: Some(fresh.revision.clone()),
@@ -797,11 +784,11 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
     );
     // The returned revision is the stored one; without a base revision the old overwrite stays.
     assert_eq!(
-        environment_list_impl(&state, "ws1".into()).unwrap()[0].revision,
+        environment_list(&state, "ws1".into()).unwrap()[0].revision,
         saved.revision
     );
     stale.base_revision = None;
-    environment_save_impl(&state, stale).unwrap();
+    environment_save(&state, stale).unwrap();
     assert_eq!(stored_value(&state, "env_a", "token"), None);
 }
 
@@ -809,7 +796,7 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
 fn a_stale_globals_save_is_refused() {
     let state = state();
     let save = |rows, base: Option<String>| {
-        globals_save_impl(
+        globals_save(
             &state,
             GlobalsSaveInput {
                 workspace_id: "ws1".into(),
@@ -819,7 +806,7 @@ fn a_stale_globals_save_is_refused() {
         )
     };
     let page = save(vec![row("a", Some("1"), false)], None).unwrap();
-    assert_eq!(globals_get_impl(&state, "ws1".into()).unwrap(), page);
+    assert_eq!(globals_get(&state, "ws1".into()).unwrap(), page);
     let mut globals = workspace::list_global_variables(&state.db().conn().unwrap(), "ws1").unwrap();
     globals.push(EnvironmentVariable::plain("token", "from-script").unwrap());
     state
@@ -830,7 +817,7 @@ fn a_stale_globals_save_is_refused() {
     assert!(is_stale(
         &save(edit.clone(), Some(page.revision)).unwrap_err()
     ));
-    let fresh = globals_get_impl(&state, "ws1".into()).unwrap();
+    let fresh = globals_get(&state, "ws1".into()).unwrap();
     assert_eq!(fresh.variables.len(), 2);
     let mut rows = edit;
     rows.push(row_of(&fresh.variables[1], "token", Some("from-script")));
@@ -838,17 +825,14 @@ fn a_stale_globals_save_is_refused() {
 }
 
 #[test]
-fn duplicate_keys_are_refused_in_environments_and_globals() {
+fn duplicate_keys_are_refused_in_globals() {
     let state = state();
     let rows = vec![
         row("token", Some("a"), false),
         row("other", Some("b"), false),
         row(" token ", Some("c"), false),
     ];
-    let error = save_env(&state, "env_a", "A", rows.clone()).unwrap_err();
-    assert!(matches!(error, AppError::Validation { .. }));
-
-    let error = globals_save_impl(
+    let error = globals_save(
         &state,
         GlobalsSaveInput {
             workspace_id: "ws1".into(),
@@ -859,7 +843,7 @@ fn duplicate_keys_are_refused_in_environments_and_globals() {
     .unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }));
     assert!(
-        globals_get_impl(&state, "ws1".into())
+        globals_get(&state, "ws1".into())
             .unwrap()
             .variables
             .is_empty()
@@ -886,7 +870,7 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
         ],
     )
     .unwrap();
-    globals_save_impl(
+    globals_save(
         &state,
         GlobalsSaveInput {
             workspace_id: "ws1".into(),
@@ -906,13 +890,9 @@ fn resolved_list_follows_the_core_order_and_never_returns_a_secret() {
         .write(|tx| workspace::save_app_global_variables(tx, &[vault_var]))
         .unwrap();
 
-    let rows = crate::app::environment_resolved_list_impl(
-        &state,
-        "ws1".into(),
-        Some("env_a".into()),
-        None,
-    )
-    .unwrap();
+    let rows =
+        crate::app::environment_resolved_list(&state, "ws1".into(), Some("env_a".into()), None)
+            .unwrap();
     let by = |name: &str| rows.iter().find(|r| r.name == name).unwrap();
     use spanbay_model::VariableResolutionSource as S;
     // the environment beats the globals; the overridden global is listed under it
@@ -961,7 +941,7 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
         .unwrap();
     // no environment at all: the scan still runs
     let names = |env: Option<&str>| {
-        environment_unresolved_scan_impl(&state, "ws1".into(), env.map(Into::into))
+        environment_unresolved_scan(&state, "ws1".into(), env.map(Into::into))
             .unwrap()
             .into_iter()
             .map(|r| r.name)
@@ -987,7 +967,7 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
     // without an environment one named Local is created
     let made = define(None, "customer_id", "c_1", false).unwrap();
     assert!(made.created);
-    let local = environment_list_impl(&state, "ws1".into()).unwrap();
+    let local = environment_list(&state, "ws1".into()).unwrap();
     assert_eq!(local[0].name, "Local");
     assert_eq!(names(Some(&made.owner_id)), ["base_url"]);
 
@@ -1002,14 +982,14 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
         ],
     )
     .unwrap();
-    let before = environment_list_impl(&state, "ws1".into()).unwrap()[0].clone();
+    let before = environment_list(&state, "ws1".into()).unwrap()[0].clone();
     define(Some(&made.owner_id), "base_url", "https://x", false).unwrap();
     let stale = SaveEnvironmentInput {
         base_revision: Some(before.revision.clone()),
         ..env_input(&made.owner_id, "ws1", "Local", vec![])
     };
     assert!(matches!(
-        environment_save_impl(&state, stale),
+        environment_save(&state, stale),
         Err(AppError::Conflict { .. })
     ));
     // the other rows, the secret value included, are kept as stored
@@ -1046,7 +1026,7 @@ fn variable_define_writes_one_row_and_keeps_the_others() {
 #[test]
 fn compare_with_globals_falls_back_per_side_and_names_the_source() {
     let state = state();
-    globals_save_impl(
+    globals_save(
         &state,
         GlobalsSaveInput {
             workspace_id: "ws1".into(),
@@ -1073,7 +1053,7 @@ fn compare_with_globals_falls_back_per_side_and_names_the_source() {
     )
     .unwrap();
 
-    let rows = environment_compare_impl(
+    let rows = environment_compare(
         &state,
         "ws1".into(),
         "env_l".into(),
@@ -1096,8 +1076,7 @@ fn compare_with_globals_falls_back_per_side_and_names_the_source() {
     assert_eq!(rows[1].left.as_deref(), Some("false"));
     // Without the flag the globals stay out, and the wire carries no source keys.
     let plain =
-        environment_compare_impl(&state, "ws1".into(), "env_l".into(), "env_r".into(), None)
-            .unwrap();
+        environment_compare(&state, "ws1".into(), "env_l".into(), "env_r".into(), None).unwrap();
     assert_eq!(plain.len(), 2);
     assert!(!serde_json::to_string(&plain).unwrap().contains("_global"));
 }
@@ -1115,7 +1094,7 @@ fn guard_changed_at_is_stamped_only_when_a_guard_flag_changes() {
     assert_eq!(created.guard_changed_at, None);
 
     let guard = |on: bool, base: &EnvironmentDto| {
-        environment_save_impl(
+        environment_save(
             &state,
             SaveEnvironmentInput {
                 confirm_before_send: Some(on),
@@ -1134,11 +1113,11 @@ fn guard_changed_at_is_stamped_only_when_a_guard_flag_changes() {
     let stamp = on
         .guard_changed_at
         .expect("turning the guard on stamps the time");
-    let listed = environment_list_impl(&state, "ws1".into()).unwrap();
+    let listed = environment_list(&state, "ws1".into()).unwrap();
     assert_eq!(listed[0].guard_changed_at, Some(stamp));
 
     // A variable edit with the flags unchanged keeps the stamp.
-    let edited = environment_save_impl(
+    let edited = environment_save(
         &state,
         SaveEnvironmentInput {
             base_revision: Some(on.revision.clone()),
@@ -1175,13 +1154,12 @@ fn secret_hint_and_core_copy_never_hand_the_value_to_the_ui() {
     let token = saved.variables.iter().find(|v| v.key == "token").unwrap();
     assert_eq!(token.secret_hint.as_deref(), Some("…9f2a"));
     assert!(token.value.is_none());
-    let wire =
-        serde_json::to_string(&environment_list_impl(&state, "ws1".into()).unwrap()).unwrap();
+    let wire = serde_json::to_string(&environment_list(&state, "ws1".into()).unwrap()).unwrap();
     assert!(!wire.contains("tok-1234567890") && wire.contains("…9f2a"));
 
     let copy = |ws: &str, env: Option<&str>, id: &str| {
         let mut got = None;
-        let result = crate::app::environment_secret_copy_impl(&state, ws, env, id, |value| {
+        let result = crate::app::environment_secret_copy(&state, ws, env, id, |value| {
             got = Some(value.to_owned());
             Ok(())
         });

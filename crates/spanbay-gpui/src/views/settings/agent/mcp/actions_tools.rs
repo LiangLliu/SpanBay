@@ -5,8 +5,8 @@
 use gpui_kit::Context;
 use spanbay_desktop::core::agent::mcp::McpServerStatus;
 use spanbay_desktop::core::app::{
-    agent_mcp_server_delete_impl, agent_mcp_server_log_impl, agent_mcp_server_restart_impl,
-    agent_mcp_server_test_impl, agent_mcp_tool_review_impl, agent_tool_policy_set_impl,
+    agent_mcp_server_delete, agent_mcp_server_log, agent_mcp_server_restart, agent_mcp_server_test,
+    agent_mcp_tool_review, agent_tool_policy_set,
 };
 use spanbay_desktop::core::model::agent::AgentMcpServer;
 use spanbay_desktop::core::model::agent::permissions::PermissionAction;
@@ -38,22 +38,20 @@ impl McpSettingsView {
             cx,
             move |state| async move {
                 if can_restart {
-                    agent_mcp_server_restart_impl(&state, &server_id)
+                    agent_mcp_server_restart(&state, &server_id)
                         .await
                         .map(|dto| match dto.status {
                             McpServerStatus::Error { message } => Err(message),
                             _ => Ok(()),
                         })
                 } else {
-                    agent_mcp_server_test_impl(&state, server_clone)
-                        .await
-                        .map(|r| {
-                            if r.ok {
-                                Ok(())
-                            } else {
-                                Err(r.error.unwrap_or_default())
-                            }
-                        })
+                    agent_mcp_server_test(&state, server_clone).await.map(|r| {
+                        if r.ok {
+                            Ok(())
+                        } else {
+                            Err(r.error.unwrap_or_default())
+                        }
+                    })
                 }
             },
             move |this, res, cx| {
@@ -100,7 +98,7 @@ impl McpSettingsView {
             .collect();
         self.run_blocking(
             cx,
-            move |state| agent_mcp_tool_review_impl(state, &server_id, &enabled_tools),
+            move |state| agent_mcp_tool_review(state, &server_id, &enabled_tools),
             |this, res, cx| match res {
                 Ok(sv) => {
                     this.flash = Some((
@@ -128,7 +126,7 @@ impl McpSettingsView {
         let action = (!enabled).then_some(PermissionAction::Block);
         self.run_blocking(
             cx,
-            move |state| agent_tool_policy_set_impl(state, &policy_key, action),
+            move |state| agent_tool_policy_set(state, &policy_key, action),
             |this, res, cx| match res {
                 Ok(_) => this.reload(cx),
                 Err(err) => {
@@ -152,7 +150,7 @@ impl McpSettingsView {
         let sid = server_id.clone();
         self.run_blocking(
             cx,
-            move |state| agent_mcp_server_log_impl(state, &server_id),
+            move |state| agent_mcp_server_log(state, &server_id),
             move |this, res, cx| {
                 if let Ok(lines) = res {
                     if let McpPageRoute::Detail(cur) = &this.route
@@ -188,7 +186,7 @@ impl McpSettingsView {
         self.test_error = None;
         self.run_blocking(
             cx,
-            move |state| agent_mcp_server_delete_impl(state, &server_id),
+            move |state| agent_mcp_server_delete(state, &server_id),
             |this, res, cx| match res {
                 Ok(_) => {
                     this.route = McpPageRoute::List;
@@ -230,7 +228,7 @@ mod mcp_testing_guard_tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::core::model::agent::{AgentMcpServer, McpTransportConfig};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::state::{McpPageRoute, SettingsSection};
@@ -270,7 +268,7 @@ mod mcp_testing_guard_tests {
     ) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

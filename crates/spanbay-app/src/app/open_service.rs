@@ -1,8 +1,7 @@
 //! Files the chat UI hands to the operating system: opening one file of a chat's folder with its
-//! default application (`open_path`) and saving a text the user exports
-//! (`save_text_file`).
+//! default application ([`open_path`]).
 //!
-//! Single responsibility for opening: decide which files may be handed to the operating system and start it.
+//! Decide which files may be handed to the operating system and start it.
 //! Opening is riskier than showing (`reveal_path`), so the rule is strict: only a regular file that
 //! lies inside a folder some chat is bound to (links resolved first, so a link inside the folder
 //! cannot lead out) is considered, and only a document type on an allow-list ([`OPENABLE`]) is
@@ -118,7 +117,7 @@ pub fn launch_confirmed(target: &Path) -> Result<(), AppError> {
 ///
 /// # Errors
 /// As [`open_path_validate`]; [`AppError::Io`] when the opener cannot be started.
-pub fn open_path_impl(state: &AppState, path: &str) -> Result<(), AppError> {
+pub fn open_path(state: &AppState, path: &str) -> Result<(), AppError> {
     let target = open_path_validate(state, path)?;
     launch_confirmed(&target)
 }

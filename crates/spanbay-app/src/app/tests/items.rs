@@ -12,25 +12,15 @@ use spanbay_store::{workspace, write};
 
 use super::support::*;
 use crate::app::{
-    ExecuteDraftRequestInput, SaveCollectionInput, TlsCertificateDto, certificate_delete_impl,
-    certificate_list_impl, certificate_save_impl, collection_save_impl, cookie_jar_list_impl,
-    flow_delete_impl, flow_delete_with_undo_impl, flow_list_impl, flow_run_impl, flow_save_impl,
-    mock_server_clear_logs_impl, mock_server_delete_impl, mock_server_delete_with_undo_impl,
-    mock_server_import_mockoon_impl, mock_server_list_impl, mock_server_logs_impl,
-    mock_server_save_impl, mock_server_start_impl, mock_server_status_list_impl,
-    mock_server_stop_impl, request_execute_draft_impl, restore_deleted_impl, workspace_create_impl,
-    workspace_delete_impl,
+    ExecuteDraftRequestInput, SaveCollectionInput, TlsCertificateDto, certificate_delete,
+    certificate_list, certificate_save, collection_save, cookie_jar_list, flow_delete,
+    flow_delete_with_undo, flow_list, flow_run, flow_save, mock_server_clear_logs,
+    mock_server_delete, mock_server_delete_with_undo, mock_server_import_mockoon, mock_server_list,
+    mock_server_logs, mock_server_save, mock_server_start, mock_server_status_list,
+    mock_server_stop, request_execute_draft, restore_deleted, workspace_delete,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-
-fn state_with_workspaces(ids: &[&str]) -> AppState {
-    let state = AppState::open_in_memory().expect("state should open");
-    for id in ids {
-        workspace_create_impl(&state, (*id).into(), (*id).into()).unwrap();
-    }
-    state
-}
 
 fn request_step(id: &str, position: i64, request_id: &str) -> FlowStep {
     FlowStep {
@@ -79,7 +69,7 @@ async fn run_flow_with(
     max_steps: Option<usize>,
     confirmed: Option<bool>,
 ) -> Result<spanbay_model::FlowRunResult, AppError> {
-    flow_run_impl(
+    flow_run(
         state,
         workspace_id.into(),
         flow_id.into(),
@@ -107,43 +97,43 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
 
     let state = state_with_workspaces(&["ws_mock_cmd", "ws_mock_delete"]);
     let port = free_port();
-    let saved = mock_server_save_impl(&state, mock_server_fixture("ws_mock_cmd", port)).unwrap();
+    let saved = mock_server_save(&state, mock_server_fixture("ws_mock_cmd", port)).unwrap();
     assert!(saved.updated_at_ms > 0);
     assert_eq!(
-        mock_server_list_impl(&state, "ws_mock_cmd".into())
+        mock_server_list(&state, "ws_mock_cmd".into())
             .unwrap()
             .len(),
         1
     );
 
-    let started = mock_server_start_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    let started = mock_server_start(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
     assert!(started.running && started.port == port);
     assert_eq!(started.bound_url, format!("http://127.0.0.1:{port}"));
 
     let (status, body) = http_get(port, "/hello?who=ada");
     assert_eq!((status, body.as_str()), (200, r#"{"hello":"ada"}"#));
 
-    let logs = mock_server_logs_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    let logs = mock_server_logs(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].path, "/hello");
-    assert!(mock_server_status_list_impl(&state, "ws_mock_cmd".into()).unwrap()[0].running);
+    assert!(mock_server_status_list(&state, "ws_mock_cmd".into()).unwrap()[0].running);
 
     let mut reloaded = saved;
     reloaded.routes[0].responses[0].body = r#"{"hello":"reloaded"}"#.into();
-    mock_server_save_impl(&state, reloaded.clone()).unwrap();
+    mock_server_save(&state, reloaded.clone()).unwrap();
     let (status, body) = http_get(port, "/hello?who=ignored");
     assert_eq!((status, body.as_str()), (200, r#"{"hello":"reloaded"}"#));
 
-    mock_server_clear_logs_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    mock_server_clear_logs(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
     assert!(
-        mock_server_logs_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into())
+        mock_server_logs(&state, "ws_mock_cmd".into(), "mock_cmd".into())
             .unwrap()
             .is_empty()
     );
 
     reloaded.routes[0].method = "POST".into();
     reloaded.routes[0].responses[0].body = r#"{"hello":"{{query.who}}"}"#.into();
-    mock_server_save_impl(&state, reloaded).unwrap();
+    mock_server_save(&state, reloaded).unwrap();
     for url in [
         format!("localhost:{port}/hello"),
         format!("127.0.0.1:{port}/hello"),
@@ -151,7 +141,7 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
     ] {
         let mut input = draft_request_input("req_mock_post", "ws_mock_cmd", url.clone());
         input.method = HttpMethod::Post;
-        let response = request_execute_draft_impl(
+        let response = request_execute_draft(
             &state,
             ExecuteDraftRequestInput {
                 request: input,
@@ -166,7 +156,7 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
             (200, r#"{"hello":""}"#)
         );
     }
-    let post_logs = mock_server_logs_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    let post_logs = mock_server_logs(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
     assert_eq!(post_logs.len(), 3);
     assert!(
         post_logs
@@ -176,18 +166,18 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
 
     // A pane delete stops the listener and holds the server; Undo brings it back stopped.
     let token =
-        mock_server_delete_with_undo_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+        mock_server_delete_with_undo(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
     assert!(
-        mock_server_list_impl(&state, "ws_mock_cmd".into())
+        mock_server_list(&state, "ws_mock_cmd".into())
             .unwrap()
             .is_empty()
     );
-    let report = restore_deleted_impl(&state, "ws_mock_cmd".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws_mock_cmd".into(), token).unwrap();
     assert_eq!(report.restored, ["mock_cmd"]);
     assert!(report.failed.is_empty());
-    let statuses = mock_server_status_list_impl(&state, "ws_mock_cmd".into()).unwrap();
+    let statuses = mock_server_status_list(&state, "ws_mock_cmd".into()).unwrap();
     assert!(statuses.iter().all(|status| !status.running));
-    mock_server_delete_impl(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
+    mock_server_delete(&state, "ws_mock_cmd".into(), "mock_cmd".into()).unwrap();
 
     let mockoon = serde_json::json!({
         "name": "Imported",
@@ -200,23 +190,23 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
         }]
     });
     let imported =
-        mock_server_import_mockoon_impl(&state, "ws_mock_cmd".into(), mockoon.to_string()).unwrap();
+        mock_server_import_mockoon(&state, "ws_mock_cmd".into(), mockoon.to_string()).unwrap();
     assert_eq!(imported.server.name, "Imported");
     assert_eq!(
-        mock_server_list_impl(&state, "ws_mock_cmd".into()).unwrap()[0].id,
+        mock_server_list(&state, "ws_mock_cmd".into()).unwrap()[0].id,
         imported.server.id
     );
     let imported_id = imported.server.id.clone();
-    mock_server_start_impl(&state, "ws_mock_cmd".into(), imported_id.clone()).unwrap();
-    let stopped = mock_server_stop_impl(&state, "ws_mock_cmd".into(), imported_id).unwrap();
+    mock_server_start(&state, "ws_mock_cmd".into(), imported_id.clone()).unwrap();
+    let stopped = mock_server_stop(&state, "ws_mock_cmd".into(), imported_id).unwrap();
     assert!(!stopped.running);
 
     let del_port = free_port();
-    mock_server_save_impl(&state, mock_server_fixture("ws_mock_delete", del_port)).unwrap();
-    mock_server_start_impl(&state, "ws_mock_delete".into(), "mock_cmd".into()).unwrap();
+    mock_server_save(&state, mock_server_fixture("ws_mock_delete", del_port)).unwrap();
+    mock_server_start(&state, "ws_mock_delete".into(), "mock_cmd".into()).unwrap();
     assert!(state.mocks.is_running("mock_cmd"));
     assert_eq!(http_get(del_port, "/hello?who=ada").0, 200);
-    workspace_delete_impl(&state, "ws_mock_delete".into()).unwrap();
+    workspace_delete(&state, "ws_mock_delete".into()).unwrap();
     assert!(!state.mocks.is_running("mock_cmd"));
     let refused = (0..50).any(|_| {
         let closed = std::net::TcpStream::connect(("127.0.0.1", del_port)).is_err();
@@ -232,22 +222,21 @@ async fn mock_server_commands_start_hot_reload_log_stop_all_and_delete() {
 async fn mock_and_flow_commands_reject_missing_or_foreign_workspaces_without_side_effects() {
     let state = state_with_workspaces(&["ws_owner", "ws_other"]);
     let port = free_port();
-    mock_server_save_impl(&state, mock_server_fixture("ws_owner", port)).unwrap();
+    mock_server_save(&state, mock_server_fixture("ws_owner", port)).unwrap();
 
-    let absent_start =
-        mock_server_start_impl(&state, "ws_owner".into(), "absent".into()).unwrap_err();
+    let absent_start = mock_server_start(&state, "ws_owner".into(), "absent".into()).unwrap_err();
     assert!(
         matches!(absent_start, AppError::NotFound { .. })
             && absent_start.message() == "mock server absent not found"
     );
     let foreign_start =
-        mock_server_start_impl(&state, "ws_other".into(), "mock_cmd".into()).unwrap_err();
+        mock_server_start(&state, "ws_other".into(), "mock_cmd".into()).unwrap_err();
     assert!(
         matches!(foreign_start, AppError::NotFound { .. })
             && foreign_start.message() == "mock server mock_cmd not found"
     );
     let stopped_clear =
-        mock_server_clear_logs_impl(&state, "ws_owner".into(), "mock_cmd".into()).unwrap_err();
+        mock_server_clear_logs(&state, "ws_owner".into(), "mock_cmd".into()).unwrap_err();
     assert!(
         matches!(stopped_clear, AppError::NotFound { .. })
             && stopped_clear.message() == "mock server mock_cmd is not running"
@@ -260,11 +249,10 @@ async fn mock_and_flow_commands_reject_missing_or_foreign_workspaces_without_sid
             && absent_flow.message() == "flow absent_flow not found"
     );
 
-    mock_server_start_impl(&state, "ws_owner".into(), "mock_cmd".into()).unwrap();
+    mock_server_start(&state, "ws_owner".into(), "mock_cmd".into()).unwrap();
     assert_eq!(http_get(port, "/hello?who=ada").0, 200);
 
-    let del_err =
-        mock_server_delete_impl(&state, "ws_other".into(), "mock_cmd".into()).unwrap_err();
+    let del_err = mock_server_delete(&state, "ws_other".into(), "mock_cmd".into()).unwrap_err();
     assert!(
         matches!(del_err, AppError::NotFound { .. })
             && del_err
@@ -273,30 +261,30 @@ async fn mock_and_flow_commands_reject_missing_or_foreign_workspaces_without_sid
     );
     assert!(state.mocks.is_running("mock_cmd"));
     assert!(matches!(
-        mock_server_stop_impl(&state, "ws_other".into(), "mock_cmd".into()),
+        mock_server_stop(&state, "ws_other".into(), "mock_cmd".into()),
         Err(AppError::NotFound { .. })
     ));
     assert!(matches!(
-        mock_server_logs_impl(&state, "ws_other".into(), "mock_cmd".into()),
+        mock_server_logs(&state, "ws_other".into(), "mock_cmd".into()),
         Err(AppError::NotFound { .. })
     ));
     assert!(matches!(
-        mock_server_clear_logs_impl(&state, "ws_other".into(), "mock_cmd".into()),
+        mock_server_clear_logs(&state, "ws_other".into(), "mock_cmd".into()),
         Err(AppError::NotFound { .. })
     ));
     assert!(matches!(
-        mock_server_stop_impl(&state, "ws_owner".into(), "absent".into()),
+        mock_server_stop(&state, "ws_owner".into(), "absent".into()),
         Err(AppError::NotFound { .. })
     ));
 
     assert_eq!(http_get(port, "/hello?who=ada").0, 200);
     assert_eq!(
-        mock_server_logs_impl(&state, "ws_owner".into(), "mock_cmd".into())
+        mock_server_logs(&state, "ws_owner".into(), "mock_cmd".into())
             .unwrap()
             .len(),
         2
     );
-    mock_server_delete_impl(&state, "ws_owner".into(), "mock_cmd".into()).unwrap();
+    mock_server_delete(&state, "ws_owner".into(), "mock_cmd".into()).unwrap();
     assert!(!state.mocks.is_running("mock_cmd"));
 }
 
@@ -317,21 +305,21 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
         }
     };
     let ca = cert("cert_ca", "ws_pass", TlsCertificateKind::Ca, None);
-    certificate_save_impl(&state, ca.clone()).unwrap();
+    certificate_save(&state, ca.clone()).unwrap();
     assert_eq!(
-        certificate_list_impl(&state, "ws_pass".into()).unwrap(),
+        certificate_list(&state, "ws_pass".into()).unwrap(),
         vec![ca]
     );
-    certificate_delete_impl(&state, "ws_pass".into(), "cert_ca".into()).unwrap();
+    certificate_delete(&state, "ws_pass".into(), "cert_ca".into()).unwrap();
     assert!(
-        certificate_list_impl(&state, "ws_pass".into())
+        certificate_list(&state, "ws_pass".into())
             .unwrap()
             .is_empty()
     );
 
     let secret_ref = "tls.ws_pass.cert_p.passphrase";
     let stored = || state.secrets().get(secret_ref).unwrap();
-    let saved = certificate_save_impl(
+    let saved = certificate_save(
         &state,
         cert(
             "cert_p",
@@ -350,7 +338,7 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
             && json.contains("\"has_passphrase\":true")
     );
 
-    certificate_save_impl(
+    certificate_save(
         &state,
         cert(
             "cert_p",
@@ -370,14 +358,10 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
 
     let mut edited = cert("cert_p", "ws_pass", TlsCertificateKind::Client, None);
     edited.host_pattern = "api2.example.com".into();
-    assert!(
-        certificate_save_impl(&state, edited)
-            .unwrap()
-            .has_passphrase
-    );
+    assert!(certificate_save(&state, edited).unwrap().has_passphrase);
     assert_eq!(stored().as_deref(), Some("correct horse"));
 
-    certificate_save_impl(
+    certificate_save(
         &state,
         cert(
             "cert_p",
@@ -388,14 +372,14 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
     )
     .unwrap();
     assert_eq!(stored().as_deref(), Some("another one"));
-    let cleared = certificate_save_impl(
+    let cleared = certificate_save(
         &state,
         cert("cert_p", "ws_pass", TlsCertificateKind::Client, Some("")),
     )
     .unwrap();
     assert!(!cleared.has_passphrase && stored().is_none());
 
-    certificate_save_impl(
+    certificate_save(
         &state,
         cert(
             "cert_p",
@@ -405,7 +389,7 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
         ),
     )
     .unwrap();
-    certificate_delete_impl(&state, "ws_pass".into(), "cert_p".into()).unwrap();
+    certificate_delete(&state, "ws_pass".into(), "cert_p".into()).unwrap();
     assert_eq!(stored(), None);
 
     let raw_cert = |id: &str, ws: &str| -> TlsCertificateDto {
@@ -422,11 +406,11 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
         ("cert_1", "  "),
     ] {
         assert!(matches!(
-            certificate_save_impl(&state, raw_cert(id, ws)),
+            certificate_save(&state, raw_cert(id, ws)),
             Err(AppError::Validation { .. })
         ));
     }
-    let trimmed = certificate_save_impl(&state, raw_cert(" cert_1 ", " ws_pass ")).unwrap();
+    let trimmed = certificate_save(&state, raw_cert(" cert_1 ", " ws_pass ")).unwrap();
     assert_eq!(
         (trimmed.id.as_str(), trimmed.workspace_id.as_str()),
         ("cert_1", "ws_pass")
@@ -458,19 +442,19 @@ fn certificate_and_item_saves_validate_ids_and_manage_passphrase_secrets() {
         (duplicate_step, "duplicate step id step_a"),
         (bad_ws_flow, "workspace id cannot be blank"),
     ] {
-        let error = flow_save_impl(&state, flow).unwrap_err();
+        let error = flow_save(&state, flow).unwrap_err();
         assert!(
             matches!(error, AppError::Validation { .. }) && error.message().contains(expected),
             "{error}"
         );
     }
-    assert!(flow_list_impl(&state, "ws_pass".into()).unwrap().is_empty());
-    flow_save_impl(&state, fixture_flow()).unwrap();
+    assert!(flow_list(&state, "ws_pass".into()).unwrap().is_empty());
+    flow_save(&state, fixture_flow()).unwrap();
 
     let mut server = mock_server_fixture("ws_pass", free_port());
     server.workspace_id = serde_json::from_value(serde_json::json!("  ")).unwrap();
     assert!(matches!(
-        mock_server_save_impl(&state, server),
+        mock_server_save(&state, server),
         Err(AppError::Validation { .. })
     ));
 }
@@ -486,7 +470,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
         ),
     ]);
     let state = state_with_workspaces(&["ws_flow_cmd"]);
-    collection_save_impl(
+    collection_save(
         &state,
         SaveCollectionInput {
             id: "col_scripted".into(),
@@ -573,7 +557,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
             value: serde_json::Value::String("Ada".into()),
         },
     ];
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of(
             "ws_flow_cmd",
@@ -585,7 +569,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     .unwrap();
 
     let events = std::sync::Mutex::new(Vec::new());
-    let result = flow_run_impl(
+    let result = flow_run(
         &state,
         "ws_flow_cmd".into(),
         "flow_cmd".into(),
@@ -647,7 +631,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
             .any(|v| { v.key == "session" && v.value.as_deref() == Some("sess-1") })
     );
     assert!(
-        cookie_jar_list_impl(&state, "ws_flow_cmd".into())
+        cookie_jar_list(&state, "ws_flow_cmd".into())
             .unwrap()
             .is_empty()
     );
@@ -674,7 +658,7 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
         .collect();
     assert_eq!(streamed, ["step_1", "step_2"]);
 
-    let listed = flow_list_impl(&state, "ws_flow_cmd".into()).unwrap();
+    let listed = flow_list(&state, "ws_flow_cmd".into()).unwrap();
     let last_run = listed[0].last_run.as_ref().unwrap();
     assert_eq!(last_run.run_id, result.run_id);
     assert!(last_run.passed && !last_run.cancelled);
@@ -717,24 +701,15 @@ async fn flow_run_command_extracts_variables_runs_scripts_streams_events_and_per
     // A pane delete holds the flow with its run summaries; Undo brings both back.
     let runs_before = workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd").unwrap();
     assert!(!runs_before.is_empty());
-    let token =
-        flow_delete_with_undo_impl(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
-    assert!(
-        flow_list_impl(&state, "ws_flow_cmd".into())
-            .unwrap()
-            .is_empty()
-    );
-    let report = restore_deleted_impl(&state, "ws_flow_cmd".into(), token).unwrap();
+    let token = flow_delete_with_undo(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
+    assert!(flow_list(&state, "ws_flow_cmd".into()).unwrap().is_empty());
+    let report = restore_deleted(&state, "ws_flow_cmd".into(), token).unwrap();
     assert_eq!(report.restored, ["flow_cmd"]);
     let runs_after = workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd").unwrap();
     assert_eq!(runs_after, runs_before);
 
-    flow_delete_impl(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
-    assert!(
-        flow_list_impl(&state, "ws_flow_cmd".into())
-            .unwrap()
-            .is_empty()
-    );
+    flow_delete(&state, "ws_flow_cmd".into(), "flow_cmd".into()).unwrap();
+    assert!(flow_list(&state, "ws_flow_cmd".into()).unwrap().is_empty());
     assert!(
         workspace::list_flow_runs(&state.db().conn().unwrap(), "flow_cmd")
             .unwrap()
@@ -777,7 +752,7 @@ async fn a_flow_step_aiming_an_agent_written_credential_at_an_undeclared_host_se
     }
     let mut step = request_step("step_1", 0, "r_flow_ag");
     step.url_override = Some(format!("http://{closed}/x"));
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of("ws_flow_ag", "flow_ag", "Agent flow", vec![step]),
     )
@@ -823,7 +798,7 @@ async fn flow_step_retries_a_503_until_it_succeeds_and_every_sent_attempt_leaves
     step.retries = 2;
     step.retry_on = vec![spanbay_model::items::FlowRetryOn::Status5xx];
     step.assertions = vec![Assertion::StatusEquals { value: 200 }];
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of(
             "ws_flow_retry",
@@ -860,7 +835,7 @@ async fn flow_step_retries_a_503_until_it_succeeds_and_every_sent_attempt_leaves
             .len(),
         20
     );
-    let listed = flow_list_impl(&state, "ws_flow_retry".into()).unwrap();
+    let listed = flow_list(&state, "ws_flow_retry".into()).unwrap();
     assert_eq!(listed[0].last_run.as_ref().unwrap().run_id, last_run_id);
     let json = serde_json::to_value(&listed[0]).unwrap();
     assert_eq!(json["name"], "Poll until ready");
@@ -879,14 +854,14 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
     let state = state_with_workspaces(&["ws_flow_guard", "ws_flow_cancel"]);
     let mut slow = inline_step("step_slow", 0, HttpMethod::Get, "http://127.0.0.1:9/never");
     slow.delay_ms = 2_000;
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of("ws_flow_cancel", "flow_cancel", "Slow flow", vec![slow]),
     )
     .unwrap();
     let started = std::time::Instant::now();
     let (cancel_res, cancelled) = tokio::join!(
-        flow_run_impl(
+        flow_run(
             &state,
             "ws_flow_cancel".into(),
             "flow_cancel".into(),
@@ -904,7 +879,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
     let cancel_res = cancel_res.unwrap();
     assert!(cancelled && cancel_res.cancelled && !cancel_res.passed && cancel_res.steps.is_empty());
     assert!(
-        flow_list_impl(&state, "ws_flow_cancel".into()).unwrap()[0]
+        flow_list(&state, "ws_flow_cancel".into()).unwrap()[0]
             .last_run
             .as_ref()
             .is_some_and(|run| run.cancelled && !run.passed)
@@ -918,7 +893,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
         .write(|tx| workspace::save_environment(tx, &production))
         .unwrap();
     let url = format!("{}/refunds", server.base_url);
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of(
             "ws_flow_guard",
@@ -949,7 +924,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
             .is_empty()
     );
     assert!(
-        flow_list_impl(&state, "ws_flow_guard".into()).unwrap()[0]
+        flow_list(&state, "ws_flow_guard".into()).unwrap()[0]
             .last_run
             .is_none()
     );
@@ -984,7 +959,7 @@ async fn flow_run_asks_the_production_guard_rechecks_widened_steps_and_cancels_d
         .db()
         .write(|tx| workspace::save_request(tx, &widen_req))
         .unwrap();
-    flow_save_impl(&state, scripted_flow("ws_flow_guard", &["req_widen"])).unwrap();
+    flow_save(&state, scripted_flow("ws_flow_guard", &["req_widen"])).unwrap();
 
     let refused = run_flow_with(
         &state,
@@ -1031,7 +1006,7 @@ async fn a_flow_with_an_incomplete_step_sends_nothing_and_names_the_step_by_numb
     );
     let mut empty = request_step("step_9f3", 1, "");
     empty.name = "Refund".into();
-    flow_save_impl(
+    flow_save(
         &state,
         flow_of("ws_flow_check", "flow_check", "Check", vec![first, empty]),
     )
@@ -1079,7 +1054,7 @@ fn mock_runtime_config_expands_plain_environment_variables_and_never_secrets() {
         enabled: true,
         description: None,
     }];
-    let saved = mock_server_save_impl(&state, server).unwrap();
+    let saved = mock_server_save(&state, server).unwrap();
     assert_eq!(saved.environment_id.as_deref(), Some("env_staging"));
 
     let runtime = crate::app::mock_service::mock_runtime_config(&state, &saved).unwrap();

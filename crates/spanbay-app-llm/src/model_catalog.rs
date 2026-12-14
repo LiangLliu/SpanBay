@@ -1,7 +1,7 @@
 //! The "Models & pricing" use-cases: the catalog list, its models.dev sync (manual and the
 //! delayed automatic one), the user's own models and the pricing rows.
 //!
-//! Single responsibility: the UI-agnostic entry points over `llm::catalog` and
+//! The UI-agnostic entry points over `llm::catalog` and
 //! `llm::store::pricing`. A sync downloads on the async side, then parses and writes on the
 //! blocking pool in one transaction; a failure keeps every old row and records the reason. The
 //! automatic sync only runs while the setting `ai.providers.catalog_auto_refresh` is on (read
@@ -61,12 +61,7 @@ async fn price_book_async(state: &AppState) -> Result<Arc<PriceBook>, AppError> 
 }
 
 /// Every catalog family with its row count, ordered by display name then id.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_catalog_families_impl(
-    state: &AppState,
-) -> Result<Vec<ModelCatalogFamily>, AppError> {
+pub async fn llm_catalog_families(state: &AppState) -> Result<Vec<ModelCatalogFamily>, AppError> {
     if let Some(book) = state.llm.cached_price_book() {
         return Ok(book.families().to_vec());
     }
@@ -75,10 +70,7 @@ pub async fn llm_catalog_families_impl(
 
 /// One page of the catalog: lab models, the user's own and the models the user's providers serve,
 /// each at its default catalog price.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_catalog_list_impl(
+pub async fn llm_model_catalog_list(
     state: &AppState,
     query: ModelCatalogQuery,
 ) -> Result<ModelCatalogPage, AppError> {
@@ -99,10 +91,7 @@ pub async fn llm_model_catalog_list_impl(
 
 /// One model's prices: its default, its every-provider row, its catalog offers and its price at
 /// every provider of the user's that serves it.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_price_detail_impl(
+pub async fn llm_model_price_detail(
     state: &AppState,
     model_key: String,
 ) -> Result<ModelPriceDetail, AppError> {
@@ -116,10 +105,7 @@ pub async fn llm_model_price_detail_impl(
 }
 
 /// The enabled models of the user's providers that no catalog row matches.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_unlisted_impl(state: &AppState) -> Result<Vec<UnlistedModel>, AppError> {
+pub async fn llm_model_unlisted(state: &AppState) -> Result<Vec<UnlistedModel>, AppError> {
     Ok(price_book_async(state).await?.unlisted())
 }
 
@@ -129,7 +115,7 @@ pub async fn llm_model_unlisted_impl(state: &AppState) -> Result<Vec<UnlistedMod
 ///
 /// # Errors
 /// [`AppError::Validation`] for an unknown model or provider, [`AppError::Database`] on failure.
-pub async fn llm_model_alias_save_impl(
+pub async fn llm_model_alias_save(
     state: &AppState,
     alias: ModelAlias,
 ) -> Result<ModelAlias, AppError> {
@@ -158,10 +144,7 @@ pub async fn llm_model_alias_save_impl(
 }
 
 /// Removes a saved catalog alias for `(provider_id, model_id)`; returns `true` when one existed.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_model_alias_delete_impl(
+pub async fn llm_model_alias_delete(
     state: &AppState,
     provider_id: String,
     model_id: String,
@@ -182,10 +165,7 @@ pub async fn llm_model_alias_delete_impl(
 }
 
 /// Every provider of the user's with its catalog basis.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_provider_pricing_list_impl(
+pub async fn llm_provider_pricing_list(
     state: &AppState,
 ) -> Result<Vec<ProviderPricingView>, AppError> {
     Ok(price_book_async(state).await?.provider_views())
@@ -197,7 +177,7 @@ pub async fn llm_provider_pricing_list_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider, [`AppError::Validation`] for an unknown
 /// family, [`AppError::Database`] on failure.
-pub async fn llm_provider_pricing_save_impl(
+pub async fn llm_provider_pricing_save(
     state: &AppState,
     provider_id: String,
     catalog_family: Option<String>,
@@ -226,10 +206,7 @@ pub async fn llm_provider_pricing_save_impl(
 }
 
 /// Where the catalog stands: size, last sync and the automatic-sync schedule.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_model_catalog_status_impl(state: &AppState) -> Result<ModelCatalogStatus, AppError> {
+pub fn llm_model_catalog_status(state: &AppState) -> Result<ModelCatalogStatus, AppError> {
     let auto_sync = auto_sync_enabled(state);
     Ok(catalog::sync_status(&*state.db().conn()?, auto_sync)?)
 }
@@ -281,15 +258,15 @@ async fn sync_from(
     }
 }
 
-/// Syncs the catalog from models.dev now (manual 「立即同步」, also what `llm_catalog_refresh`
-/// runs): `GET https://models.dev/api.json`, 30 s, at most 16 MiB, redirects not followed. Only
+/// Syncs the catalog from models.dev now (manual "Sync now"): `GET https://models.dev/api.json`,
+/// 30 s, at most 16 MiB, redirects not followed. Only
 /// `models.dev` rows are written; user rows and pricing are never touched; rows models.dev no
 /// longer lists are kept.
 ///
 /// # Errors
 /// [`AppError::Network`] on download failure, [`AppError::Validation`] for a body that is not a
 /// catalog, [`AppError::Cancelled`] when cancelled.
-pub async fn llm_model_catalog_sync_impl(
+pub async fn llm_model_catalog_sync(
     state: &AppState,
     cancel_token: Option<String>,
 ) -> Result<ModelCatalogSyncReport, AppError> {
@@ -403,7 +380,7 @@ pub(super) fn spawn_auto_sync(
 ///
 /// # Errors
 /// [`AppError::Validation`] for any other number.
-pub fn llm_model_catalog_config_save_impl(
+pub fn llm_model_catalog_config_save(
     state: &AppState,
     auto_interval_days: u16,
 ) -> Result<ModelCatalogStatus, AppError> {
@@ -412,7 +389,7 @@ pub fn llm_model_catalog_config_save_impl(
         .write(|tx| catalog::save_config(tx, auto_interval_days))?;
     // The automatic sync re-reads when it is due.
     state.llm.services.catalog_wake.notify_one();
-    llm_model_catalog_status_impl(state)
+    llm_model_catalog_status(state)
 }
 
 /// Adds or replaces a model of the user's own; a sync never touches it.
@@ -420,7 +397,7 @@ pub fn llm_model_catalog_config_save_impl(
 /// # Errors
 /// [`AppError::Validation`] for a bad input, [`AppError::Conflict`] when a synced model has that
 /// family and id.
-pub fn llm_model_catalog_user_save_impl(
+pub fn llm_model_catalog_user_save(
     state: &AppState,
     model: UserModelInput,
 ) -> Result<ModelCatalogRow, AppError> {
@@ -440,7 +417,7 @@ pub fn llm_model_catalog_user_save_impl(
 /// # Errors
 /// [`AppError::Validation`] for a bad input or pricing, [`AppError::Conflict`] when a synced model
 /// has that family and id.
-pub fn llm_model_catalog_user_save_with_pricing_impl(
+pub fn llm_model_catalog_user_save_with_pricing(
     state: &AppState,
     model: UserModelInput,
     fixed_pricing: Option<ModelPricing>,
@@ -455,10 +432,7 @@ pub fn llm_model_catalog_user_save_with_pricing_impl(
 }
 
 /// Deletes a model of the user's own; `true` when one existed. Synced models stay.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_model_catalog_user_delete_impl(
+pub fn llm_model_catalog_user_delete(
     state: &AppState,
     family: &str,
     model_id: &str,
@@ -481,7 +455,7 @@ pub fn llm_model_catalog_user_delete_impl(
 /// # Errors
 /// [`AppError::Validation`] for a bad price, currency or id, [`AppError::NotFound`] for an
 /// unknown provider.
-pub fn llm_model_pricing_save_impl(
+pub fn llm_model_pricing_save(
     state: &AppState,
     pricing: ModelPricing,
 ) -> Result<ModelPricing, AppError> {
@@ -512,10 +486,7 @@ pub fn llm_model_pricing_save_impl(
 }
 
 /// Removes one pricing row ("back to inheriting"); `true` when one existed.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_model_pricing_delete_impl(
+pub fn llm_model_pricing_delete(
     state: &AppState,
     provider_id: &str,
     model_id: &str,

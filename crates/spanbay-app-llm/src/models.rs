@@ -1,7 +1,7 @@
 //! Model-list use cases of a provider: the read-only refresh and its drift, "Mark as seen",
 //! capability overrides, and bulk enable and disable with Undo.
 //!
-//! Single responsibility: glue the store's model functions to the app. The refresh fetches the
+//! Glue the store's model functions to the app. The refresh fetches the
 //! list through the safe transport with the provider's own origin and auth style and parses it
 //! with the sniffer's tolerant parser; it never adds, enables or deletes a row.
 
@@ -166,7 +166,7 @@ pub(crate) fn provider_not_found(id: &str) -> AppError {
 /// [`AppError::NotFound`] for an unknown provider or key or a provider that needs a key it does not
 /// have, [`AppError::Unsupported`] when the provider has no list endpoint, [`AppError::Network`]
 /// for an upstream failure or an unrecognised answer, [`AppError::Cancelled`].
-pub async fn llm_models_refresh_impl(
+pub async fn llm_models_refresh(
     state: &AppState,
     provider_id: &str,
     key_id: Option<&str>,
@@ -411,7 +411,7 @@ pub(crate) fn mark_listing(state: &AppState, key_id: &str, reading: bool) {
     }
 }
 
-/// [`llm_models_refresh_impl`] over an explicit transport (tests script it).
+/// [`llm_models_refresh`] over an explicit transport (tests script it).
 pub(crate) async fn llm_models_refresh_in(
     state: &AppState,
     http: &dyn SafeHttp,
@@ -574,7 +574,7 @@ pub(crate) async fn llm_models_refresh_in(
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the provider does not exist.
-pub fn llm_models_drift_ack_impl(state: &AppState, provider_id: &str) -> Result<(), AppError> {
+pub fn llm_models_drift_ack(state: &AppState, provider_id: &str) -> Result<(), AppError> {
     {
         let connection = &*state.db().conn()?;
         if store::get_provider(connection, provider_id)?.is_none() {
@@ -597,7 +597,7 @@ pub fn llm_models_drift_ack_impl(state: &AppState, provider_id: &str) -> Result<
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the provider does not exist.
-pub fn llm_models_set_enabled_impl(
+pub fn llm_models_set_enabled(
     state: &AppState,
     provider_id: &str,
     changes: &[(String, bool)],
@@ -626,7 +626,7 @@ pub fn llm_models_set_enabled_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the operation is unknown, already undone or older than the newest 5.
-pub fn llm_models_undo_impl(state: &AppState, op_id: &str) -> Result<UndoReport, AppError> {
+pub fn llm_models_undo(state: &AppState, op_id: &str) -> Result<UndoReport, AppError> {
     let (provider_id, report) = {
         let connection = &*state.db().conn()?;
         let provider_id = store::get_probe_apply(connection, op_id)?

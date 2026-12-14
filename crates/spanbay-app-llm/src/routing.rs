@@ -27,7 +27,7 @@ pub enum FallbackCapability {
     Document,
 }
 
-/// A saved fallback that requests needing `capability` will skip (`FallbackWarningDto`).
+/// A saved fallback that requests needing `capability` will skip.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FallbackWarning {
     /// The fallback's provider id.
@@ -38,7 +38,7 @@ pub struct FallbackWarning {
     pub capability: FallbackCapability,
 }
 
-/// The result of [`llm_model_fallbacks_set_impl`] (`FallbacksSaveResultDto`).
+/// The result of [`llm_model_fallbacks_set`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FallbacksSaveResult {
     /// The model with its new chain.
@@ -47,10 +47,9 @@ pub struct FallbacksSaveResult {
     pub warnings: Vec<FallbackWarning>,
 }
 
-/// One model the fallback picker offers (`FallbackCandidateDto`).
+/// One model the fallback picker offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FallbackCandidate {
-    /// Provider id.
     pub provider_id: String,
     /// Model id.
     pub model: String,
@@ -81,7 +80,7 @@ fn incompatible_message(reason: Incompatible) -> &'static str {
 /// # Errors
 /// [`AppError::NotFound`] for an unknown model, [`AppError::Validation`] for an unknown
 /// fallback provider or an incompatible or malformed chain.
-pub fn llm_model_fallbacks_set_impl(
+pub fn llm_model_fallbacks_set(
     state: &AppState,
     provider_id: &str,
     model_id: &str,
@@ -178,7 +177,7 @@ pub fn llm_model_fallbacks_set_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider, [`AppError::Database`] on failure.
-pub fn llm_model_fallback_candidates_impl(
+pub fn llm_model_fallback_candidates(
     state: &AppState,
     provider_id: &str,
     model_id: &str,
@@ -232,4 +231,4 @@ pub fn llm_model_fallback_candidates_impl(
     Ok(candidates)
 }
 
-// ------------------------------------------------------------------ legacy names
+// Legacy names

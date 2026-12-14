@@ -1,6 +1,6 @@
 //! Byte-oriented body views: the Hex dump and the Base64 encoding.
 //!
-//! Single responsibility: render the first bytes of a captured body (as raw bytes, not through a
+//! Render the first bytes of a captured body (as raw bytes, not through a
 //! lossy text decode) the way the workbench's Hex and Base64 views show them.
 
 use std::fmt::Write as _;

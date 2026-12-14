@@ -148,9 +148,6 @@ fn user_record(input: UserModelInput, family_name: String, now_ms: i64) -> Model
 /// Deletes a user's own model together with any catalog aliases and pricing rows referencing its
 /// key, then rekeys remaining pricing rows in the same transaction. Synced rows are untouched.
 /// Returns `true` when a user model was deleted.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn delete_user_model(tx: &Tx<'_>, family: &str, model_id: &str) -> Result<bool, StorageError> {
     let stored_key: Option<String> = tx
         .query_row(
@@ -189,9 +186,6 @@ pub fn delete_user_model(tx: &Tx<'_>, family: &str, model_id: &str) -> Result<bo
 
 /// Lists every user-added catalog model (`source = 'user'`) with its `synced_at_ms` timestamp,
 /// ordered by `(family, model_id)`.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_user_models(conn: &Connection) -> Result<Vec<(UserModelInput, i64)>, StorageError> {
     let read = || -> rusqlite::Result<Vec<(UserModelInput, i64)>> {
         let mut statement = conn.prepare_cached(
@@ -311,9 +305,6 @@ pub fn replace_user_models(
 
 /// Deletes every user-added catalog model (`source = 'user'`) together with aliases and pricing
 /// rows referencing their keys, then rekeys remaining pricing rows. Synced rows are untouched.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn delete_all_user_models(tx: &Tx<'_>) -> Result<usize, StorageError> {
     let existing: Vec<(String, String, String)> = {
         let mut stmt = tx.prepare_cached(

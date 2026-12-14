@@ -3,7 +3,7 @@
 //! LLM use-cases: providers, keys, models, aliases, model tests, the catalog, the gateway, its
 //! client tokens and the copyable client settings.
 //!
-//! Single responsibility: the UI-agnostic entry points the shell calls. Data lives in the app
+//! The UI-agnostic entry points the shell calls. Data lives in the app
 //! database (`llm::store`); every write bumps the runtime version so the gateway and the chat
 //! client see it on their next request. Nothing here holds a connection across an `.await`.
 
@@ -36,86 +36,79 @@ mod uc_support;
 mod usage;
 
 pub use balance::{
-    KeyBalanceResultDto, llm_balance_refresh_if_due_impl, llm_provider_balance_impl,
-    start_balance_scheduler, stop_balance_scheduler,
+    KeyBalanceResultDto, llm_balance_refresh_if_due, llm_provider_balance, start_balance_scheduler,
+    stop_balance_scheduler,
 };
 pub use client_snippets::{
     MODEL_PLACEHOLDER, SnippetBlockView, SnippetClient, SnippetNote, SnippetSet, SnippetTone,
-    TOKEN_PLACEHOLDER, llm_client_snippets_impl,
+    TOKEN_PLACEHOLDER, llm_client_snippets,
 };
 pub use clients::{
-    FirstRequest, llm_client_first_request_impl, llm_gateway_client_create_for_setup_impl,
-    llm_gateway_client_create_impl, llm_gateway_client_delete_impl, llm_gateway_client_list_impl,
-    llm_gateway_client_revoke_impl, llm_gateway_client_rotate_impl,
-    llm_gateway_client_set_policy_impl, llm_gateway_client_update_impl,
+    FirstRequest, llm_client_first_request, llm_gateway_client_create,
+    llm_gateway_client_create_for_setup, llm_gateway_client_delete, llm_gateway_client_list,
+    llm_gateway_client_revoke, llm_gateway_client_rotate, llm_gateway_client_set_policy,
+    llm_gateway_client_update,
 };
-pub use diagnostics::llm_diagnostics_bundle_impl;
+pub use diagnostics::llm_diagnostics_bundle;
 pub use gateway::{
-    llm_gateway_autostart_impl, llm_gateway_overview_impl, llm_gateway_reset_circuits_impl,
-    llm_gateway_restart_impl, llm_gateway_start_impl, llm_gateway_status_impl,
-    llm_gateway_stop_impl, llm_health_reset_impl, llm_subscribe_impl, llm_unsubscribe_impl,
+    llm_gateway_autostart, llm_gateway_overview, llm_gateway_reset_circuits, llm_gateway_restart,
+    llm_gateway_start, llm_gateway_status, llm_gateway_stop, llm_health_reset, llm_subscribe,
+    llm_unsubscribe,
 };
 pub use impact::{
-    GatewayRule, Impact, ImpactClient, RoutePreview, RoutePreviewItem, llm_gateway_rules_impl,
-    llm_provider_impact_impl, llm_provider_mark_reviewed_impl, llm_route_preview_impl,
+    GatewayRule, Impact, ImpactClient, RoutePreview, RoutePreviewItem, llm_gateway_rules,
+    llm_provider_impact, llm_provider_mark_reviewed, llm_route_preview,
 };
 pub use logs::{
-    Availability, DiagnosticsBundleInput, LogDetailDto, ReplayStarted, llm_log_capture_stats_impl,
-    llm_log_clear_impl, llm_log_count_impl, llm_log_curl_impl, llm_log_delete_capture_impl,
-    llm_log_delete_captures_impl, llm_log_get_impl, llm_log_id_for_request_id_impl,
-    llm_log_list_impl, llm_log_open_in_api_client_impl, llm_log_page_impl,
-    llm_log_replay_cancel_impl, llm_log_replay_impl, llm_log_search_bodies_impl,
+    Availability, DiagnosticsBundleInput, LogDetailDto, ReplayStarted, llm_log_capture_stats,
+    llm_log_clear, llm_log_count, llm_log_curl, llm_log_delete_capture, llm_log_delete_captures,
+    llm_log_get, llm_log_id_for_request_id, llm_log_list, llm_log_open_in_api_client, llm_log_page,
+    llm_log_replay, llm_log_replay_cancel, llm_log_search_bodies,
 };
 pub use model_catalog::{
-    llm_catalog_families_impl, llm_model_alias_delete_impl, llm_model_alias_save_impl,
-    llm_model_catalog_config_save_impl, llm_model_catalog_list_impl, llm_model_catalog_status_impl,
-    llm_model_catalog_sync_impl, llm_model_catalog_user_delete_impl,
-    llm_model_catalog_user_save_impl, llm_model_catalog_user_save_with_pricing_impl,
-    llm_model_price_detail_impl, llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
-    llm_model_unlisted_impl, llm_provider_pricing_list_impl, llm_provider_pricing_save_impl,
+    llm_catalog_families, llm_model_alias_delete, llm_model_alias_save,
+    llm_model_catalog_config_save, llm_model_catalog_list, llm_model_catalog_status,
+    llm_model_catalog_sync, llm_model_catalog_user_delete, llm_model_catalog_user_save,
+    llm_model_catalog_user_save_with_pricing, llm_model_price_detail, llm_model_pricing_delete,
+    llm_model_pricing_save, llm_model_unlisted, llm_provider_pricing_list,
+    llm_provider_pricing_save,
 };
 pub use models::{
-    llm_models_drift_ack_impl, llm_models_refresh_impl, llm_models_set_enabled_impl,
-    llm_models_undo_impl,
+    llm_models_drift_ack, llm_models_refresh, llm_models_set_enabled, llm_models_undo,
 };
-pub use models_drift::{DriftApplyReport, llm_models_drift_apply_impl};
+pub use models_drift::{DriftApplyReport, llm_models_drift_apply};
 pub use overview::{BaseUrlRow, ClientRow, EndpointRow, GatewayOverviewDto, HostNames};
 pub use probe::{
     ApplyReportDto, ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeEvent,
     ProbeExportFilter, ProbeExportFormat, ProbeItem, ProbeRunInput, ProbeSummary, RecoveredRun,
-    llm_probe_apply_impl, llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,
-    llm_probe_estimate_impl, llm_probe_export_impl, llm_probe_recover_impl, llm_probe_results_impl,
-    llm_probe_run_impl,
+    llm_probe_apply, llm_probe_apply_preview, llm_probe_apply_undo, llm_probe_estimate,
+    llm_probe_export, llm_probe_recover, llm_probe_results, llm_probe_run,
 };
-pub use provider_view::{ProviderView, llm_provider_list_view_impl, llm_provider_save_view_impl};
+pub use provider_view::{ProviderView, llm_provider_list_view, llm_provider_save_view};
 pub use providers::{
     InputModality, ModelInput, ProviderFromPresetInput, ProviderModelView, SaveProviderKeyInput,
-    llm_key_clear_cooldown_impl, llm_key_delete_impl, llm_key_list_impl, llm_key_reveal_impl,
-    llm_key_save_guarded_impl, llm_model_delete_impl, llm_model_list_impl,
-    llm_model_list_view_impl, llm_model_save_impl, llm_presets_impl,
-    llm_provider_create_from_preset_impl, llm_provider_delete_impl, llm_provider_list_impl,
-    llm_provider_save_impl,
+    llm_key_clear_cooldown, llm_key_delete, llm_key_list, llm_key_reveal, llm_key_save_guarded,
+    llm_model_delete, llm_model_list, llm_model_list_view, llm_model_save, llm_presets,
+    llm_provider_create_from_preset, llm_provider_delete, llm_provider_list, llm_provider_save,
 };
 pub use routing::{
     FallbackCandidate, FallbackCapability, FallbackWarning, FallbacksSaveResult,
-    llm_model_fallback_candidates_impl, llm_model_fallbacks_set_impl,
+    llm_model_fallback_candidates, llm_model_fallbacks_set,
 };
-pub use sniff::{ExtraInput, NormalizedUrlDto, llm_provider_sniff_impl, llm_url_normalize_impl};
+pub use sniff::{ExtraInput, NormalizedUrlDto, llm_provider_sniff, llm_url_normalize};
 pub use sniff_create::{
-    DuplicateInfo, DuplicateRef, SniffSelection, UnverifiedExtras,
-    llm_provider_add_key_from_sniff_impl, llm_provider_apply_resniff_impl,
-    llm_provider_create_from_sniff_impl, llm_provider_create_unverified_impl,
-    llm_provider_duplicate_check_impl,
+    DuplicateInfo, DuplicateRef, SniffSelection, UnverifiedExtras, llm_provider_add_key_from_sniff,
+    llm_provider_apply_resniff, llm_provider_create_from_sniff, llm_provider_create_unverified,
+    llm_provider_duplicate_check,
 };
-pub use start::{GatewayStart, StartOptions, StartReport, llm_start_routine_impl};
+pub use start::{GatewayStart, StartOptions, StartReport, llm_start_routine};
 pub use status::{
-    OpenCircuitDto, ProviderHealthDto, TypicalRequestDto, llm_provider_health_impl,
-    llm_provider_status_list_impl, llm_status_recompute_impl,
+    OpenCircuitDto, ProviderHealthDto, TypicalRequestDto, llm_provider_health,
+    llm_provider_status_list, llm_status_recompute,
 };
 pub use usage::{
-    UsageRetentionPreview, llm_usage_failures_impl, llm_usage_latency_impl,
-    llm_usage_latency_modes_impl, llm_usage_prune_now_impl, llm_usage_retention_preview_impl,
-    llm_usage_set_tz_offset_impl, llm_usage_summary_impl,
+    UsageRetentionPreview, llm_usage_failures, llm_usage_latency, llm_usage_latency_modes,
+    llm_usage_prune_now, llm_usage_retention_preview, llm_usage_set_tz_offset, llm_usage_summary,
 };
 
 use spanbay_app_state::AppState;

@@ -62,9 +62,6 @@ pub struct CatalogIndex {
 
 impl CatalogIndex {
     /// Reads every stored row.
-    ///
-    /// # Errors
-    /// [`StorageError::Sqlite`] on any `SQLite` failure.
     pub fn load(conn: &Connection) -> Result<Self, StorageError> {
         let read = || -> rusqlite::Result<Vec<ModelRecord>> {
             conn.prepare_cached(&format!("SELECT {COLUMNS} FROM model_catalog"))?

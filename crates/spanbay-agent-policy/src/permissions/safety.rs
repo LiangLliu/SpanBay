@@ -1,6 +1,6 @@
 //! The safety rules (best effort) and the risk label of a shell command.
 //!
-//! Single responsibility: everything the core knows about a command line before anyone approves
+//! Everything the core knows about a command line before anyone approves
 //! it. The blocked-command list is one artifact: the pinned default rules ([`PINNED_RULES`], shown
 //! read-only in Settings, never removable) plus the user's extra patterns (add-only, at most
 //! [`MAX_EXTRA_RULES`], never lifting a pinned rule). [`blocked_by`] is the hard-block check;

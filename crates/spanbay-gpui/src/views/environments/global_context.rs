@@ -2,9 +2,8 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy_impl,
-    app_globals_save_impl, global_context_get_impl, global_profile_activate_impl,
-    global_profile_delete_impl, global_profile_save_impl,
+    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy, app_globals_save,
+    global_context_get, global_profile_activate, global_profile_delete, global_profile_save,
 };
 use spanbay_desktop::core::error::ErrorCode;
 use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
@@ -22,7 +21,7 @@ use super::state::{EditableVarRow, EnvModal, EnvResourceTab, EnvironmentsView, V
 
 impl EnvironmentsView {
     pub fn reload_global_context(&mut self, cx: &mut Context<Self>) {
-        let task = spawn_blocking_into(cx, global_context_get_impl, |this, res, cx| {
+        let task = spawn_blocking_into(cx, global_context_get, |this, res, cx| {
             if let Ok(snap) = res {
                 this.global_profiles = snap.profiles;
                 let sel_valid = this
@@ -120,7 +119,7 @@ impl EnvironmentsView {
         };
         self.run_blocking(
             cx,
-            move |state| global_profile_save_impl(state, input),
+            move |state| global_profile_save(state, input),
             |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -202,7 +201,7 @@ impl EnvironmentsView {
         };
         self.run_blocking(
             cx,
-            move |state| global_profile_save_impl(state, input),
+            move |state| global_profile_save(state, input),
             |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -232,7 +231,7 @@ impl EnvironmentsView {
         let activating = profile_id.is_some();
         self.run_blocking(
             cx,
-            move |state| global_profile_activate_impl(state, profile_id, false),
+            move |state| global_profile_activate(state, profile_id, false),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -257,7 +256,7 @@ impl EnvironmentsView {
     pub fn delete_profile(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_blocking(
             cx,
-            move |state| global_profile_delete_impl(state, id, false),
+            move |state| global_profile_delete(state, id, false),
             |this, res, cx| {
                 this.active_modal = None;
                 match res {
@@ -289,7 +288,7 @@ impl EnvironmentsView {
         };
         self.run_blocking(
             cx,
-            move |state| app_globals_save_impl(state, input),
+            move |state| app_globals_save(state, input),
             |this, res, cx| {
                 match res {
                     Ok(dto) => {
@@ -325,7 +324,7 @@ impl EnvironmentsView {
         self.run_blocking(
             cx,
             move |state| {
-                app_global_secret_copy_impl(state, profile_id.as_deref(), &var_id, |secret| {
+                app_global_secret_copy(state, profile_id.as_deref(), &var_id, |secret| {
                     clipboard::set_secret_text(secret)
                 })
             },

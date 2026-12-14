@@ -1,5 +1,5 @@
 //! HTTP <-> AI mode switching, message/parameter builder sync, and live streaming
-//! AI execution (`ai_request_run_impl`).
+//! AI execution (`ai_request_run`).
 
 use gpui_kit::{Context, Window};
 
@@ -13,7 +13,7 @@ use spanbay_desktop::core::model::ai_request::{
 };
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::{
-    app::{AiRequestRunInput, ai_request_run_impl},
+    app::{AiRequestRunInput, ai_request_run},
     time,
 };
 use spanbay_desktop::streams::channel_sink;
@@ -345,7 +345,7 @@ impl RequestsView {
         self.ai_sync_builder_to_raw(window, cx);
     }
 
-    /// Streams an AI API request live via `ai_request_run_impl` + `channel_sink::<AiRunEvent>`.
+    /// Streams an AI API request live via `ai_request_run` + `channel_sink::<AiRunEvent>`.
     pub fn send_active_ai_request(
         &mut self,
         confirmed: Option<bool>,
@@ -405,7 +405,7 @@ impl RequestsView {
         self.run_async(
             cx,
             move |state| async move {
-                Box::pin(ai_request_run_impl(
+                Box::pin(ai_request_run(
                     &state,
                     input,
                     Some(cancel_id),
@@ -474,5 +474,5 @@ impl RequestsView {
         cx.notify();
     }
 
-    // ── Multi-Model Compare ("多模型对比…") ───────────────────────────────────
+    // Multi-Model Compare
 }

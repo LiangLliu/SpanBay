@@ -7,13 +7,12 @@ use gpui_kit::{Context, WeakEntity, Window};
 
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
-    HISTORY_EXPORT_FILE_NAME, HistoryExportScope, environment_list_impl,
-    history_clear_filtered_impl, history_export_save_to_path_impl, history_get_impl,
-    settings_get_impl,
+    HISTORY_EXPORT_FILE_NAME, HistoryExportScope, environment_list, history_clear_filtered,
+    history_export_save_to_path, history_get, settings_get,
 };
 use spanbay_desktop::core::app::{
-    HISTORY_PAGE_SIZE, history_entries_delete_impl, history_entries_undo_impl, history_page_impl,
-    history_run_children_impl,
+    HISTORY_PAGE_SIZE, history_entries_delete, history_entries_undo, history_page,
+    history_run_children,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::id::prefixed_uuid;
@@ -107,7 +106,7 @@ impl HistoryView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         let query = self.search_input.read(cx).value().trim().to_owned();
         self.filter.query = query.clone();
         self.search_debounce.raw_query = query.clone();
@@ -125,7 +124,7 @@ impl HistoryView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let page = history_page_impl(
+                let page = history_page(
                     state,
                     ws_id.clone(),
                     filter,
@@ -133,7 +132,7 @@ impl HistoryView {
                     cursor,
                 )?;
                 let envs = if refresh_envs {
-                    Some(environment_list_impl(state, ws_id).unwrap_or_default())
+                    Some(environment_list(state, ws_id).unwrap_or_default())
                 } else {
                     None
                 };
@@ -212,10 +211,9 @@ impl HistoryView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let entry = history_get_impl(state, ws_id.clone(), id)?;
+                let entry = history_get(state, ws_id.clone(), id)?;
                 let children_page = if let Some(run_id) = entry.run_id.clone() {
-                    history_run_children_impl(state, ws_id, run_id, HistoryFilter::default(), None)
-                        .ok()
+                    history_run_children(state, ws_id, run_id, HistoryFilter::default(), None).ok()
                 } else {
                     None
                 };
@@ -261,13 +259,7 @@ impl HistoryView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                history_run_children_impl(
-                    state,
-                    ws_id,
-                    run_id,
-                    HistoryFilter::default(),
-                    Some(cursor),
-                )
+                history_run_children(state, ws_id, run_id, HistoryFilter::default(), Some(cursor))
             },
             move |this, res, cx| {
                 this.run_children_loading = false;
@@ -340,7 +332,7 @@ impl HistoryView {
         };
         self.run_blocking(
             cx,
-            move |state| history_entries_delete_impl(state, ws_id, vec![id]),
+            move |state| history_entries_delete(state, ws_id, vec![id]),
             |this, res, cx| {
                 match res {
                     Ok(rm) => {
@@ -381,7 +373,7 @@ impl HistoryView {
         };
         self.run_blocking(
             cx,
-            move |state| history_entries_undo_impl(state, ws_id, token),
+            move |state| history_entries_undo(state, ws_id, token),
             |this, res, cx| {
                 match res {
                     Ok(ids) => {
@@ -420,7 +412,7 @@ impl HistoryView {
         let filter = self.filter.clone();
         self.run_blocking(
             cx,
-            move |state| history_clear_filtered_impl(state, ws_id, filter),
+            move |state| history_clear_filtered(state, ws_id, filter),
             |this, res, cx| {
                 match res {
                     Ok(removed) => {
@@ -472,7 +464,7 @@ impl HistoryView {
         crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
             this.run_blocking(
                 cx,
-                move |state| history_export_save_to_path_impl(state, ws_id, scope, Some(path)),
+                move |state| history_export_save_to_path(state, ws_id, scope, Some(path)),
                 |this, res, cx| {
                     match res {
                         Ok(r) if r.saved => {
@@ -517,8 +509,7 @@ impl HistoryView {
             let Ok(mut r) = Request::new(prefixed_uuid("req"), ws_id, name, url) else {
                 return;
             };
-            r.network_options =
-                NetworkOptions::from(&settings_get_impl(runtime(cx).state()).network);
+            r.network_options = NetworkOptions::from(&settings_get(runtime(cx).state()).network);
             r.method = entry.method;
             if let Some(sent) = &entry.sent_request {
                 r.headers = sent.headers.clone();

@@ -17,7 +17,7 @@ use spanbay_model::wire::Protocol;
 
 use super::types::{SniffError, SniffWarning};
 
-/// Longest accepted input, in characters.
+/// Longest accepted input.
 const MAX_INPUT_CHARS: usize = 2048;
 
 /// First path segments that mean "this is the panel, not the API".

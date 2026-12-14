@@ -58,7 +58,7 @@ pub(super) const STALE_AFTER_MS: i64 = 60 * MS_PER_MINUTE;
 /// A failed refresh as it is stored beside the last good value (`balance_error_json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BalanceErrorRecord {
-    /// When the refresh failed, Unix milliseconds.
+    /// When the refresh failed.
     pub at_ms: i64,
     /// Class.
     pub kind: BalanceErrorKind,
@@ -68,7 +68,7 @@ pub struct BalanceErrorRecord {
     /// Human text; never a credential.
     pub message: String,
     /// The automatic refresh does not ask again before this instant (the service's
-    /// `Retry-After` on a 429), Unix milliseconds.
+    /// `Retry-After` on a 429).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at_ms: Option<i64>,
 }

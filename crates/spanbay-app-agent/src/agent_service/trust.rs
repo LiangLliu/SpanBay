@@ -1,6 +1,6 @@
 //! Folder trust use-cases: answer "Trust this folder?", list and revoke answers.
 //!
-//! Single responsibility: canonicalize a folder so a symlink and its target share one answer,
+//! Canonicalize a folder so a symlink and its target share one answer,
 //! record the trust digest (the injected instructions and the folder's skills,
 //! `instructions::trust_digest`) when it is trusted, so a later change asks again, and expose the
 //! Settings list. [`folder_pinned`] is the check the prompt, the folder skills and the folder
@@ -33,7 +33,7 @@ fn folder_key(path: &str) -> Result<String, AppError> {
 ///
 /// # Errors
 /// [`AppError::Validation`] for a relative path or a folder that does not exist (when trusting).
-pub fn agent_folder_trust_set_impl(
+pub fn agent_folder_trust_set(
     state: &AppState,
     path: &str,
     trusted: bool,
@@ -58,7 +58,7 @@ pub fn agent_folder_trust_set_impl(
 ///
 /// # Errors
 /// [`AppError::Validation`] for a relative path.
-pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bool, AppError> {
+pub fn agent_folder_trust_revoke(state: &AppState, path: &str) -> Result<bool, AppError> {
     let key = folder_key(path)?;
     Ok(state
         .db()
@@ -69,7 +69,7 @@ pub fn agent_folder_trust_revoke_impl(state: &AppState, path: &str) -> Result<bo
 ///
 /// # Errors
 /// [`AppError::Database`] when the store fails.
-pub fn agent_folder_trust_list_impl(state: &AppState) -> Result<Vec<AgentFolderTrust>, AppError> {
+pub fn agent_folder_trust_list(state: &AppState) -> Result<Vec<AgentFolderTrust>, AppError> {
     Ok(agent::folder_trust_list(&*state.db().conn()?)?)
 }
 
@@ -169,7 +169,7 @@ mod tests {
         let key = normalize_display_path(&root);
 
         assert!(!folder_pinned(&state, &root));
-        agent_folder_trust_set_impl(&state, &key, true).unwrap();
+        agent_folder_trust_set(&state, &key, true).unwrap();
         assert!(folder_pinned(&state, &root));
 
         let row = agent::folder_trust_get(&state.db().conn().unwrap(), &key)
@@ -186,13 +186,13 @@ mod tests {
         .unwrap();
         assert!(!folder_pinned(&state, &root));
 
-        agent_folder_trust_set_impl(&state, &key, true).unwrap();
+        agent_folder_trust_set(&state, &key, true).unwrap();
         assert!(folder_pinned(&state, &root));
 
         fs::write(root.join("AGENTS.md"), "new rules").unwrap();
         assert!(!folder_pinned(&state, &root));
 
-        agent_folder_trust_set_impl(&state, &key, true).unwrap();
+        agent_folder_trust_set(&state, &key, true).unwrap();
         assert!(folder_pinned(&state, &root));
     }
 }

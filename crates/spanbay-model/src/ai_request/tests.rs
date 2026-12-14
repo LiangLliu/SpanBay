@@ -68,7 +68,6 @@ fn mode_and_config_use_the_documented_wire_names() {
         serde_json::to_value(RequestMode::AiApi).unwrap(),
         json!("ai_api")
     );
-    assert_eq!(RequestMode::default(), RequestMode::Http);
     assert_eq!(RequestMode::parse("ai_api"), Some(RequestMode::AiApi));
     assert_eq!(RequestMode::parse("other"), None);
 

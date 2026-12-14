@@ -79,7 +79,7 @@ pub fn query_execution_history(
 }
 
 /// Pages through the rows of one run, newest first, under the same `filter` and
-/// keyset rules as [`Self::query_execution_history`]; the filter narrows the children.
+/// keyset rules as [`query_execution_history`]; the filter narrows the children.
 /// `total` (first page) counts the matching children and `runs` is empty.
 pub fn query_run_children(
     connection: &Connection,

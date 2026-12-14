@@ -1,6 +1,6 @@
 //! The `fetch_url` tool body: download a page and hand the model readable text.
 //!
-//! Single responsibility: GET an http(s) URL with a byte cap, then turn HTML into plain text
+//! GET an http(s) URL with a byte cap, then turn HTML into plain text
 //! (links kept as `text (url)`), pretty-print JSON, pass other text through, and refuse binary
 //! content. The tool is SSRF-guarded: every hop (first URL and each redirect) is resolved here and
 //! refused when any address is loopback, private, link-local or otherwise non-public; a direct
@@ -24,7 +24,7 @@ use spanbay_base::{
     net_guard,
 };
 
-/// Longest URL `fetch_url` accepts, in characters.
+/// Longest URL `fetch_url` accepts.
 pub const MAX_URL_CHARS: usize = 2_048;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);

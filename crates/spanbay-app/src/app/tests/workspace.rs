@@ -10,52 +10,45 @@ use spanbay_store::workspace;
 fn seeding_creates_a_default_workspace_only_in_an_empty_database() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
 
-    let seeded = crate::app::workspace_seed_default_impl(&state, "Default workspace")
+    let seeded = crate::app::workspace_seed_default(&state, "Default workspace")
         .unwrap()
         .expect("an empty database is seeded");
     assert_eq!(seeded.name, "Default workspace");
     assert!(seeded.id.as_str().starts_with("ws"));
     assert!(
-        crate::app::workspace_seed_default_impl(&state, "Default workspace")
+        crate::app::workspace_seed_default(&state, "Default workspace")
             .unwrap()
             .is_none()
     );
-    assert_eq!(
-        crate::app::workspace_list_impl(&state).unwrap(),
-        vec![seeded]
-    );
+    assert_eq!(crate::app::workspace_list(&state).unwrap(), vec![seeded]);
 }
 
 #[test]
 fn rename_validates_the_name_and_reports_a_missing_workspace() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_a".into(), "A".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_a".into(), "A".into()).unwrap();
 
-    let renamed =
-        crate::app::workspace_rename_impl(&state, "ws_a".into(), " Payments ".into()).unwrap();
+    let renamed = crate::app::workspace_rename(&state, "ws_a".into(), " Payments ".into()).unwrap();
     assert_eq!(
-        crate::app::workspace_list_impl(&state).unwrap(),
+        crate::app::workspace_list(&state).unwrap(),
         vec![renamed.clone()]
     );
     assert!(matches!(
-        crate::app::workspace_rename_impl(&state, "ws_a".into(), "   ".into()),
+        crate::app::workspace_rename(&state, "ws_a".into(), "   ".into()),
         Err(spanbay_base::error::AppError::Validation { .. })
     ));
     assert!(matches!(
-        crate::app::workspace_rename_impl(&state, "ws_ghost".into(), "Ghost".into()),
+        crate::app::workspace_rename(&state, "ws_ghost".into(), "Ghost".into()),
         Err(spanbay_base::error::AppError::NotFound { .. })
     ));
-    assert_eq!(
-        crate::app::workspace_list_impl(&state).unwrap(),
-        vec![renamed]
-    );
+    assert_eq!(crate::app::workspace_list(&state).unwrap(), vec![renamed]);
 }
 
 #[test]
 fn the_last_workspace_cannot_be_deleted_but_a_synced_delete_can() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_a".into(), "A".into()).unwrap();
-    crate::app::environment_save_impl(
+    crate::app::workspace_create(&state, "ws_a".into(), "A".into()).unwrap();
+    crate::app::environment_save(
         &state,
         crate::app::SaveEnvironmentInput {
             id: "env_a".into(),
@@ -66,35 +59,35 @@ fn the_last_workspace_cannot_be_deleted_but_a_synced_delete_can() {
     )
     .unwrap();
 
-    let refused = crate::app::workspace_delete_impl(&state, "ws_a".into()).unwrap_err();
+    let refused = crate::app::workspace_delete(&state, "ws_a".into()).unwrap_err();
     assert!(matches!(
         refused,
         spanbay_base::error::AppError::Validation { .. }
     ));
     assert_eq!(refused.message(), crate::app::LAST_WORKSPACE_MESSAGE);
-    assert_eq!(crate::app::workspace_list_impl(&state).unwrap().len(), 1);
+    assert_eq!(crate::app::workspace_list(&state).unwrap().len(), 1);
     assert_eq!(
-        crate::app::environment_list_impl(&state, "ws_a".into())
+        crate::app::environment_list(&state, "ws_a".into())
             .unwrap()
             .len(),
         1
     );
     // A missing id is still NotFound, not the last-workspace refusal.
     assert!(matches!(
-        crate::app::workspace_delete_impl(&state, "ws_ghost".into()),
+        crate::app::workspace_delete(&state, "ws_ghost".into()),
         Err(spanbay_base::error::AppError::NotFound { .. })
     ));
 
-    crate::app::workspace_create_impl(&state, "ws_b".into(), "B".into()).unwrap();
-    crate::app::workspace_delete_impl(&state, "ws_a".into()).unwrap();
-    crate::app::workspace_delete_synced_impl(&state, "ws_b".into()).unwrap();
-    assert!(crate::app::workspace_list_impl(&state).unwrap().is_empty());
+    crate::app::workspace_create(&state, "ws_b".into(), "B".into()).unwrap();
+    crate::app::workspace_delete(&state, "ws_a".into()).unwrap();
+    crate::app::workspace_delete_synced(&state, "ws_b".into()).unwrap();
+    assert!(crate::app::workspace_list(&state).unwrap().is_empty());
 }
 
 #[test]
 fn globals_reject_invalid_variables_without_corrupting_saved_values() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_globals".into(), "Globals".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_globals".into(), "Globals".into()).unwrap();
     let to_inputs = |variables: &[EnvironmentVariable]| {
         variables
             .iter()
@@ -108,7 +101,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
             .collect::<Vec<_>>()
     };
     let valid = vec![EnvironmentVariable::plain("existing", "value").unwrap()];
-    crate::app::globals_save_impl(
+    crate::app::globals_save(
         &state,
         crate::app::GlobalsSaveInput {
             workspace_id: "ws_globals".into(),
@@ -129,7 +122,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
         },
     ] {
         assert!(
-            crate::app::globals_save_impl(
+            crate::app::globals_save(
                 &state,
                 crate::app::GlobalsSaveInput {
                     workspace_id: "ws_globals".into(),
@@ -151,7 +144,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
         };
         assert_eq!(
             without_ids(
-                crate::app::globals_get_impl(&state, "ws_globals".into())
+                crate::app::globals_get(&state, "ws_globals".into())
                     .unwrap()
                     .variables
             ),
@@ -165,7 +158,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
         EnvironmentVariable::masked("local", "secret").unwrap(),
         EnvironmentVariable::masked("other", "secret2").unwrap(),
     ];
-    crate::app::globals_save_impl(
+    crate::app::globals_save(
         &state,
         crate::app::GlobalsSaveInput {
             workspace_id: "ws_globals".into(),
@@ -184,7 +177,7 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
     stored.iter_mut().for_each(|variable| variable.id.clear());
     assert_eq!(stored, secrets);
     assert!(
-        crate::app::globals_get_impl(&state, "ws_globals".into())
+        crate::app::globals_get(&state, "ws_globals".into())
             .unwrap()
             .variables
             .iter()
@@ -195,8 +188,8 @@ fn globals_reject_invalid_variables_without_corrupting_saved_values() {
 #[test]
 fn request_commands_save_and_get_graphql_request() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
-    crate::app::collection_save_impl(
+    crate::app::workspace_create(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
+    crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_billing".into(),
@@ -206,7 +199,7 @@ fn request_commands_save_and_get_graphql_request() {
         },
     )
     .unwrap();
-    crate::app::folder_save_impl(
+    crate::app::folder_save(
         &state,
         crate::app::SaveFolderInput {
             id: "fold_invoices".into(),
@@ -217,7 +210,7 @@ fn request_commands_save_and_get_graphql_request() {
     )
     .unwrap();
 
-    let saved = crate::app::request_save_impl(
+    let saved = crate::app::request_save(
         &state,
         crate::app::SaveRequestInput {
             id: "req_list_invoices".into(),
@@ -287,9 +280,8 @@ fn request_commands_save_and_get_graphql_request() {
 fn list_commands_return_workspace_scoped_data() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     let workspace =
-        crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
-            .unwrap();
-    let collection = crate::app::collection_save_impl(
+        crate::app::workspace_create(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
+    let collection = crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_billing".into(),
@@ -299,7 +291,7 @@ fn list_commands_return_workspace_scoped_data() {
         },
     )
     .unwrap();
-    let request = crate::app::request_save_impl(
+    let request = crate::app::request_save(
         &state,
         crate::app::SaveRequestInput {
             id: "req_list_invoices".into(),
@@ -312,16 +304,13 @@ fn list_commands_return_workspace_scoped_data() {
     )
     .unwrap();
 
+    assert_eq!(crate::app::workspace_list(&state).unwrap(), vec![workspace]);
     assert_eq!(
-        crate::app::workspace_list_impl(&state).unwrap(),
-        vec![workspace]
-    );
-    assert_eq!(
-        crate::app::collection_list_impl(&state, "ws_billing".into()).unwrap(),
+        crate::app::collection_list(&state, "ws_billing".into()).unwrap(),
         vec![collection]
     );
     assert_eq!(
-        crate::app::request_list_impl(&state, "ws_billing".into()).unwrap(),
+        crate::app::request_list(&state, "ws_billing".into()).unwrap(),
         vec![request]
     );
 }
@@ -330,9 +319,8 @@ fn list_commands_return_workspace_scoped_data() {
 fn delete_commands_remove_entities_and_report_missing_rows() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     let workspace =
-        crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into())
-            .unwrap();
-    let collection = crate::app::collection_save_impl(
+        crate::app::workspace_create(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
+    let collection = crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_billing".into(),
@@ -342,7 +330,7 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
         },
     )
     .unwrap();
-    let folder = crate::app::folder_save_impl(
+    let folder = crate::app::folder_save(
         &state,
         crate::app::SaveFolderInput {
             id: "fold_invoices".into(),
@@ -352,7 +340,7 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
         },
     )
     .unwrap();
-    let environment = crate::app::environment_save_impl(
+    let environment = crate::app::environment_save(
         &state,
         crate::app::SaveEnvironmentInput {
             id: "env_staging".into(),
@@ -362,7 +350,7 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
         },
     )
     .unwrap();
-    let request = crate::app::request_save_impl(
+    let request = crate::app::request_save(
         &state,
         crate::app::SaveRequestInput {
             id: "req_list".into(),
@@ -377,20 +365,19 @@ fn delete_commands_remove_entities_and_report_missing_rows() {
     .unwrap();
 
     let ws = || String::from(workspace.id.as_str());
-    crate::app::request_delete_impl(&state, ws(), request.id.as_str().into()).unwrap();
-    let missing =
-        crate::app::request_delete_impl(&state, ws(), request.id.as_str().into()).unwrap_err();
+    crate::app::request_delete(&state, ws(), request.id.as_str().into()).unwrap();
+    let missing = crate::app::request_delete(&state, ws(), request.id.as_str().into()).unwrap_err();
     assert!(matches!(
         missing,
         spanbay_base::error::AppError::NotFound { .. }
     ));
-    crate::app::environment_delete_impl(&state, ws(), environment.id.as_str().into()).unwrap();
-    crate::app::folder_delete_impl(&state, ws(), folder.id.as_str().into()).unwrap();
-    crate::app::collection_delete_impl(&state, ws(), collection.id.as_str().into()).unwrap();
-    crate::app::workspace_create_impl(&state, "ws_other".into(), "Other".into()).unwrap();
-    crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap();
+    crate::app::environment_delete(&state, ws(), environment.id.as_str().into()).unwrap();
+    crate::app::folder_delete(&state, ws(), folder.id.as_str().into()).unwrap();
+    crate::app::collection_delete(&state, ws(), collection.id.as_str().into()).unwrap();
+    crate::app::workspace_create(&state, "ws_other".into(), "Other".into()).unwrap();
+    crate::app::workspace_delete(&state, workspace.id.as_str().into()).unwrap();
     assert!(matches!(
-        crate::app::workspace_delete_impl(&state, workspace.id.as_str().into()).unwrap_err(),
+        crate::app::workspace_delete(&state, workspace.id.as_str().into()).unwrap_err(),
         spanbay_base::error::AppError::NotFound { .. }
     ));
 }
@@ -402,11 +389,11 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
 
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
     for id in ["ws_owner", "ws_other"] {
-        crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
+        crate::app::workspace_create(&state, id.into(), id.into()).unwrap();
     }
     let owner = || String::from("ws_owner");
     let other = || String::from("ws_other");
-    crate::app::collection_save_impl(
+    crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_1".into(),
@@ -416,7 +403,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
         },
     )
     .unwrap();
-    crate::app::folder_save_impl(
+    crate::app::folder_save(
         &state,
         crate::app::SaveFolderInput {
             id: "fold_1".into(),
@@ -426,7 +413,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
         },
     )
     .unwrap();
-    crate::app::environment_save_impl(
+    crate::app::environment_save(
         &state,
         crate::app::SaveEnvironmentInput {
             id: "env_1".into(),
@@ -436,7 +423,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
         },
     )
     .unwrap();
-    crate::app::request_save_impl(
+    crate::app::request_save(
         &state,
         crate::app::SaveRequestInput {
             id: "req_1".into(),
@@ -452,22 +439,22 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
 
     let not_found = |error: AppError| matches!(error, AppError::NotFound { .. });
     assert!(not_found(
-        crate::app::environment_delete_impl(&state, other(), "env_1".into()).unwrap_err()
+        crate::app::environment_delete(&state, other(), "env_1".into()).unwrap_err()
     ));
     assert!(not_found(
-        crate::app::request_delete_impl(&state, other(), "req_1".into()).unwrap_err()
+        crate::app::request_delete(&state, other(), "req_1".into()).unwrap_err()
     ));
     assert!(not_found(
-        crate::app::folder_delete_impl(&state, other(), "fold_1".into()).unwrap_err()
+        crate::app::folder_delete(&state, other(), "fold_1".into()).unwrap_err()
     ));
     assert!(not_found(
-        crate::app::collection_delete_impl(&state, other(), "col_1".into()).unwrap_err()
+        crate::app::collection_delete(&state, other(), "col_1".into()).unwrap_err()
     ));
     assert!(not_found(
-        crate::app::folder_list_impl(&state, other(), "col_1".into()).unwrap_err()
+        crate::app::folder_list(&state, other(), "col_1".into()).unwrap_err()
     ));
     assert!(not_found(
-        crate::app::folder_list_impl(&state, owner(), "col_missing".into()).unwrap_err()
+        crate::app::folder_list(&state, owner(), "col_missing".into()).unwrap_err()
     ));
 
     {
@@ -495,14 +482,14 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
         );
     }
     assert_eq!(
-        crate::app::folder_list_impl(&state, owner(), "col_1".into())
+        crate::app::folder_list(&state, owner(), "col_1".into())
             .unwrap()
             .len(),
         1
     );
 
     // Moves: a source id of another workspace is NotFound; a foreign target is a Conflict.
-    crate::app::collection_save_impl(
+    crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_other".into(),
@@ -513,7 +500,7 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
     )
     .unwrap();
     let move_request = |workspace_id: String, target: &str| {
-        crate::app::request_move_impl(
+        crate::app::request_move(
             &state,
             crate::app::MoveRequestInput {
                 workspace_id,
@@ -529,33 +516,31 @@ fn by_id_commands_of_another_workspace_are_not_found_and_leave_rows_intact() {
         move_request(owner(), "col_other").unwrap_err(),
         AppError::Conflict { .. }
     ));
-    let still_there = crate::app::request_list_impl(&state, owner()).unwrap();
+    let still_there = crate::app::request_list(&state, owner()).unwrap();
     assert_eq!(
         still_there[0].collection_id.as_ref().unwrap().as_str(),
         "col_1"
     );
 
-    crate::app::environment_delete_impl(&state, owner(), "env_1".into()).unwrap();
-    crate::app::request_delete_impl(&state, owner(), "req_1".into()).unwrap();
-    crate::app::folder_delete_impl(&state, owner(), "fold_1".into()).unwrap();
-    crate::app::collection_delete_impl(&state, owner(), "col_1".into()).unwrap();
+    crate::app::environment_delete(&state, owner(), "env_1".into()).unwrap();
+    crate::app::request_delete(&state, owner(), "req_1".into()).unwrap();
+    crate::app::folder_delete(&state, owner(), "fold_1".into()).unwrap();
+    crate::app::collection_delete(&state, owner(), "col_1".into()).unwrap();
 }
 
 #[test]
-fn workspace_touch_impl_moves_workspace_to_front_of_list() {
+fn workspace_touch_moves_workspace_to_front_of_list() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
-    crate::app::workspace_create_impl(&state, "ws_other".into(), "Other APIs".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_billing".into(), "Billing APIs".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_other".into(), "Other APIs".into()).unwrap();
 
-    assert!(
-        crate::app::workspace_touch_impl(&state, "ws_other".into()).expect("touch should succeed")
-    );
+    assert!(crate::app::workspace_touch(&state, "ws_other".into()).expect("touch should succeed"));
 
-    let workspaces = crate::app::workspace_list_impl(&state).expect("workspaces should list");
+    let workspaces = crate::app::workspace_list(&state).expect("workspaces should list");
     assert_eq!(workspaces[0].id.as_str(), "ws_other");
     assert_eq!(workspaces[1].id.as_str(), "ws_billing");
     assert!(
-        !crate::app::workspace_touch_impl(&state, "ws_missing".into())
+        !crate::app::workspace_touch(&state, "ws_missing".into())
             .expect("touching a missing workspace should not fail")
     );
 }
@@ -571,7 +556,7 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
         );
     };
     not_found(
-        crate::app::environment_save_impl(
+        crate::app::environment_save(
             &state,
             crate::app::SaveEnvironmentInput {
                 id: "env_1".into(),
@@ -583,7 +568,7 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
         .map(|_| ()),
     );
     not_found(
-        crate::app::collection_save_impl(
+        crate::app::collection_save(
             &state,
             crate::app::SaveCollectionInput {
                 id: "col_1".into(),
@@ -595,7 +580,7 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
         .map(|_| ()),
     );
     not_found(
-        crate::app::globals_save_impl(
+        crate::app::globals_save(
             &state,
             crate::app::GlobalsSaveInput {
                 workspace_id: "ws_missing".into(),
@@ -605,7 +590,7 @@ fn saves_into_a_missing_workspace_are_not_found_not_a_database_error() {
         .map(|_| ()),
     );
     not_found(
-        crate::app::request_save_impl(
+        crate::app::request_save(
             &state,
             super::support::draft_request_input(
                 "req_1",
@@ -622,18 +607,18 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     use spanbay_base::error::AppError;
 
     use crate::app::{
-        SaveRequestInput, collection_list_impl, collection_save_checked_impl, folder_list_impl,
-        folder_save_checked_impl, request_list_impl, request_save_checked_impl,
+        SaveRequestInput, collection_list, collection_save_checked, folder_list,
+        folder_save_checked, request_list, request_save_checked,
     };
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_cas".into(), "CAS".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_cas".into(), "CAS".into()).unwrap();
     let mut request =
         spanbay_model::Request::new("req_cas", "ws_cas", "Read", "https://x.test/read").unwrap();
     state
         .db()
         .write(|tx| workspace::save_request(tx, &request))
         .unwrap();
-    let read = request_list_impl(&state, "ws_cas".into())
+    let read = request_list(&state, "ws_cas".into())
         .unwrap()
         .into_iter()
         .find(|r| r.id.as_str() == "req_cas")
@@ -649,9 +634,9 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     let mut input: SaveRequestInput =
         serde_json::from_value(serde_json::to_value(&read).unwrap()).unwrap();
     input.name = "Edited".into();
-    let refused = request_save_checked_impl(&state, input.clone(), Some(&base)).unwrap_err();
+    let refused = request_save_checked(&state, input.clone(), Some(&base)).unwrap_err();
     assert!(matches!(refused, AppError::Conflict { .. }), "{refused:?}");
-    let kept = request_list_impl(&state, "ws_cas".into())
+    let kept = request_list(&state, "ws_cas".into())
         .unwrap()
         .into_iter()
         .find(|r| r.id.as_str() == "req_cas")
@@ -662,20 +647,19 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
     );
 
     // Overwriting is explicit (no revision); the answer's revision lets the next save through.
-    let saved = request_save_checked_impl(&state, input.clone(), None).unwrap();
+    let saved = request_save_checked(&state, input.clone(), None).unwrap();
     input.description = "second edit".into();
-    let edited =
-        request_save_checked_impl(&state, input.clone(), saved.revision.as_deref()).unwrap();
+    let edited = request_save_checked(&state, input.clone(), saved.revision.as_deref()).unwrap();
 
     // A rename in the tree does not make the open tab stale: its next save goes through.
     let mut renamed = input.clone();
     renamed.name = "Renamed in tree".into();
-    request_save_checked_impl(&state, renamed, edited.revision.as_deref()).unwrap();
+    request_save_checked(&state, renamed, edited.revision.as_deref()).unwrap();
     input.description = "third edit".into();
-    request_save_checked_impl(&state, input, edited.revision.as_deref()).unwrap();
+    request_save_checked(&state, input, edited.revision.as_deref()).unwrap();
 
     // Collections and folders follow the same rule.
-    let collection = crate::app::collection_save_impl(
+    let collection = crate::app::collection_save(
         &state,
         crate::app::SaveCollectionInput {
             id: "col_cas".into(),
@@ -702,14 +686,14 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         test_script: String::new(),
         position: 0,
     };
-    collection_save_checked_impl(&state, edit.clone(), Some(&stale)).unwrap();
+    collection_save_checked(&state, edit.clone(), Some(&stale)).unwrap();
     edit.name = "Editor".into();
     assert!(matches!(
-        collection_save_checked_impl(&state, edit, Some(&stale)),
+        collection_save_checked(&state, edit, Some(&stale)),
         Err(AppError::Conflict { .. })
     ));
     assert_eq!(
-        collection_list_impl(&state, "ws_cas".into())
+        collection_list(&state, "ws_cas".into())
             .unwrap()
             .into_iter()
             .find(|c| c.id == "col_cas")
@@ -718,7 +702,7 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         "Renamed by sync"
     );
 
-    let folder = crate::app::folder_save_impl(
+    let folder = crate::app::folder_save(
         &state,
         crate::app::SaveFolderInput {
             id: "fld_cas".into(),
@@ -733,7 +717,7 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         },
     )
     .unwrap();
-    let read = folder_list_impl(&state, "ws_cas".into(), "col_cas".into())
+    let read = folder_list(&state, "ws_cas".into(), "col_cas".into())
         .unwrap()
         .into_iter()
         .find(|f| f.id.as_str() == "fld_cas")
@@ -750,9 +734,9 @@ fn a_save_over_an_item_changed_since_it_was_read_is_refused_until_overwritten() 
         test_script: String::new(),
         position: 3,
     };
-    folder_save_checked_impl(&state, folder_edit.clone(), read.revision.as_deref()).unwrap();
+    folder_save_checked(&state, folder_edit.clone(), read.revision.as_deref()).unwrap();
     assert!(matches!(
-        folder_save_checked_impl(&state, folder_edit, read.revision.as_deref()),
+        folder_save_checked(&state, folder_edit, read.revision.as_deref()),
         Err(AppError::Conflict { .. })
     ));
 }

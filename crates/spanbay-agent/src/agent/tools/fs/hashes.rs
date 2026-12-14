@@ -1,6 +1,6 @@
 //! The read-before-edit guard: what each session's file tools last read.
 //!
-//! Single responsibility: remember the SHA-256 of a file's content when `read_file` returned it
+//! Remember the SHA-256 of a file's content when `read_file` returned it
 //! (or a write/edit of this session produced it), keyed by session and resolved path. `write_file`
 //! and `edit_file` on an existing file compare the file's current hash with this record and refuse
 //! when it differs or is missing, so the model never overwrites changes it has not seen.

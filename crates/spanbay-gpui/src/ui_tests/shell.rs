@@ -7,13 +7,13 @@ fn the_shell_renders_every_module_and_palette(cx: &mut TestAppContext) {
     use spanbay_desktop::core::model::settings::Language;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-gpui-test".into(),
         "GPUI Test Workspace".into(),
     )
     .expect("workspace");
-    let settings = settings_get_impl(rt.state());
+    let settings = settings_get(rt.state());
 
     let (shell, visual) = mount_shell(cx);
 
@@ -67,24 +67,19 @@ fn the_shell_renders_every_module_and_palette(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton};
-    use spanbay_desktop::core::app::settings_update_impl;
+    use spanbay_desktop::core::app::settings_update;
     use spanbay_desktop::core::model::settings::{SettingsSection as CoreSection, Theme};
     use spanbay_desktop::state::PaletteAction;
     use spanbay_desktop::theme::{AccentChoice, AccentPreset, SyntaxThemeId, ThemePreferences};
 
-    cx.background_executor.allow_parking();
     let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-    let settings = settings_update_impl(
+    let settings = settings_update(
         rt.state(),
         CoreSection::Appearance,
         &serde_json::json!({ "theme": "system" }),
     )
     .expect("set system theme");
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
-    });
+    bind_runtime(cx, &rt, true);
 
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
@@ -111,7 +106,7 @@ fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContex
         visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::none());
         visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::none());
         assert!(wait_for(visual, expected), "theme toggle should apply");
-        assert_eq!(settings_get_impl(rt.state()).appearance.theme, expected);
+        assert_eq!(settings_get(rt.state()).appearance.theme, expected);
         visual.read(|cx| {
             assert_eq!(palette(cx).is_dark, is_dark);
             assert_eq!(
@@ -136,7 +131,7 @@ fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContex
         wait_for(visual, Theme::Light),
         "palette action should apply"
     );
-    assert_eq!(settings_get_impl(rt.state()).appearance.theme, Theme::Light);
+    assert_eq!(settings_get(rt.state()).appearance.theme, Theme::Light);
     visual.read(|cx| {
         assert!(!palette(cx).is_dark);
         assert_eq!(shell.read(cx).state.theme_prefs(), custom_prefs);
@@ -146,9 +141,7 @@ fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn shell_palette_dynamic_entities_handoffs_and_utility_tabs(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{
-        SaveRequestInput, flow_save_impl, mock_server_save_impl, request_save_impl,
-    };
+    use spanbay_desktop::core::app::{SaveRequestInput, flow_save, mock_server_save, request_save};
     use spanbay_desktop::core::app::{flow_new, mock_server_new};
     use spanbay_desktop::core::model::ai_request::RequestMode;
     use spanbay_desktop::core::model::{
@@ -159,10 +152,10 @@ fn shell_palette_dynamic_entities_handoffs_and_utility_tabs(cx: &mut TestAppCont
     use crate::views::utility::import_export::IoTab;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-shell-e2e".into(), "Shell E2E WS".into())
+    workspace_create(rt.state(), "ws-shell-e2e".into(), "Shell E2E WS".into())
         .expect("create workspace");
 
-    let saved_req = request_save_impl(
+    let saved_req = request_save(
         rt.state(),
         SaveRequestInput {
             id: "req-pal-1".into(),
@@ -190,12 +183,12 @@ fn shell_palette_dynamic_entities_handoffs_and_utility_tabs(cx: &mut TestAppCont
         },
     )
     .expect("seed request");
-    let mock_srv = mock_server_save_impl(
+    let mock_srv = mock_server_save(
         rt.state(),
         mock_server_new(rt.state(), "ws-shell-e2e").expect("new mock"),
     )
     .expect("seed mock");
-    let flow = flow_save_impl(
+    let flow = flow_save(
         rt.state(),
         flow_new(rt.state(), "ws-shell-e2e").expect("new flow"),
     )
@@ -357,13 +350,13 @@ fn window_close_guard_checks_unsaved_edits_and_running_services_before_quitting(
     use std::sync::atomic::Ordering;
 
     use spanbay_desktop::core::app::mock_server_new;
-    use spanbay_desktop::core::app::{mock_server_save_impl, mock_server_start_impl};
+    use spanbay_desktop::core::app::{mock_server_save, mock_server_start};
     use spanbay_desktop::core::model::settings::Language;
 
     use crate::ui::apply_language;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-quit-guard".into(),
         "Quit Guard Workspace".into(),
@@ -451,8 +444,8 @@ fn window_close_guard_checks_unsaved_edits_and_running_services_before_quitting(
     //    service confirmation; confirming arms allow_close and clears the modal.
     let srv = mock_server_new(rt.state(), "ws-quit-guard").expect("new mock server");
     let srv_id = srv.id.clone();
-    mock_server_save_impl(rt.state(), srv).expect("save mock server");
-    mock_server_start_impl(rt.state(), "ws-quit-guard".into(), srv_id).expect("start mock server");
+    mock_server_save(rt.state(), srv).expect("save mock server");
+    mock_server_start(rt.state(), "ws-quit-guard".into(), srv_id).expect("start mock server");
 
     visual.update(|window, cx| {
         let allowed = shell.update(cx, |s, cx| s.handle_window_close_request(window, cx));
@@ -500,7 +493,7 @@ fn window_close_guard_checks_unsaved_edits_and_running_services_before_quitting(
 fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext) {
     use std::sync::Arc;
 
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::state::SettingsSection;
     use spanbay_desktop::theme::{
@@ -514,7 +507,7 @@ fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext)
 
     cx.background_executor.allow_parking();
     let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-    let settings = settings_get_impl(rt.state());
+    let settings = settings_get(rt.state());
 
     let custom_prefs = ThemePreferences {
         palette: PaletteId::Amber,

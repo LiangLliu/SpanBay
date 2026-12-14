@@ -145,7 +145,6 @@ pub(super) struct Identity {
     pub label: IdentityLabel,
     /// Brand text from the family's field; `None` when the host has to be used.
     pub brand: Option<String>,
-    /// Version text.
     pub version: Option<String>,
     /// `data.quota_per_unit` of `/api/status`.
     pub quota_per_unit: Option<f64>,

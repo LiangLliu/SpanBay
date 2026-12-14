@@ -1,6 +1,6 @@
 //! The capture side of the request path: bounded copies of what crossed the wire.
 //!
-//! Single responsibility: the small pieces the pipeline hands to the log row's
+//! The small pieces the pipeline hands to the log row's
 //! [`RawExchange`](crate::llm::capture::RawExchange): the upstream request as sent
 //! ([`Sent`]), a recorder for the SSE frames of one stream direction ([`FrameTap`]) and the header
 //! lists. Everything here only copies bounded text (`capture::bound_body`, `FrameRecorder`);

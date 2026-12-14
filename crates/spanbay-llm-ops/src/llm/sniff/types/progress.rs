@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// State of one phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhaseState {
@@ -22,7 +21,6 @@ pub enum SniffPhase {
     Local,
     /// Unauthenticated fingerprint requests.
     Identify,
-    /// The model list.
     Models,
     /// Route probes.
     Routes,

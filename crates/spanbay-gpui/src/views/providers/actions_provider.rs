@@ -4,9 +4,9 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    SaveProviderKeyInput, llm_health_reset_impl, llm_key_clear_cooldown_impl, llm_key_delete_impl,
-    llm_key_reveal_impl, llm_key_save_guarded_impl, llm_provider_balance_impl,
-    llm_provider_mark_reviewed_impl, llm_provider_save_impl, settings_update_impl,
+    SaveProviderKeyInput, llm_health_reset, llm_key_clear_cooldown, llm_key_delete, llm_key_reveal,
+    llm_key_save_guarded, llm_provider_balance, llm_provider_mark_reviewed, llm_provider_save,
+    settings_update,
 };
 use spanbay_desktop::core::llm::providers::KeyStrategy;
 use spanbay_desktop::core::llm::records::ProviderKey;
@@ -22,7 +22,7 @@ impl ProvidersView {
         let patch = serde_json::json!({ "providers": { "balance_refresh_min": mins } });
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            move |state| settings_update(state, CoreSection::Ai, &patch),
             |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -57,7 +57,7 @@ impl ProvidersView {
         prov.enabled = enabled;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_save_impl(state, prov),
+            move |state| llm_provider_save(state, prov),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -100,7 +100,7 @@ impl ProvidersView {
         }
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_save_impl(state, prov),
+            move |state| llm_provider_save(state, prov),
             move |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -119,7 +119,7 @@ impl ProvidersView {
     pub fn mark_provider_reviewed(&mut self, pid: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_mark_reviewed_impl(state, &pid),
+            move |state| llm_provider_mark_reviewed(state, &pid),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -192,7 +192,7 @@ impl ProvidersView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_key_save_guarded_impl(state, input, None),
+            move |state| llm_key_save_guarded(state, input, None),
             move |this, res, cx| {
                 match res {
                     Ok(k) => {
@@ -230,7 +230,7 @@ impl ProvidersView {
         let ver = Some(key.updated_at_ms);
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_key_save_guarded_impl(state, input, ver),
+            move |state| llm_key_save_guarded(state, input, ver),
             move |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -279,7 +279,7 @@ impl ProvidersView {
         let ver = Some(key.updated_at_ms);
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_key_save_guarded_impl(state, input, ver),
+            move |state| llm_key_save_guarded(state, input, ver),
             move |this, res, cx| {
                 match res {
                     Ok(k) => {
@@ -313,7 +313,7 @@ impl ProvidersView {
         let kid = key_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_key_reveal_impl(state, &kid),
+            move |state| llm_key_reveal(state, &kid),
             move |this, res, cx| {
                 match res {
                     Ok(secret) => this.revealed_provider_key = Some((key_id, secret)),
@@ -335,7 +335,7 @@ impl ProvidersView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                llm_key_clear_cooldown_impl(state, &key_id);
+                llm_key_clear_cooldown(state, &key_id);
             },
             move |this, (), cx| {
                 crate::ui::push_toast(
@@ -353,7 +353,7 @@ impl ProvidersView {
     pub fn delete_provider_key(&mut self, key_id: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_key_delete_impl(state, &key_id),
+            move |state| llm_key_delete(state, &key_id),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -378,12 +378,16 @@ impl ProvidersView {
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { llm_provider_balance_impl(&state, &pid, None, true, None).await },
+            move |state| async move { llm_provider_balance(&state, &pid, None, true, None).await },
             move |this, res, cx| {
                 this.refreshing_balance = false;
                 match res {
                     Ok(_) => {
-                        crate::ui::push_toast(spanbay_desktop::state::ToastKind::Success, crate::ui::tr(cx).providers().prov_bal_refreshed(), cx);
+                        crate::ui::push_toast(
+                            spanbay_desktop::state::ToastKind::Success,
+                            crate::ui::tr(cx).providers().prov_bal_refreshed(),
+                            cx,
+                        );
                         this.reload_all(cx);
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
@@ -404,7 +408,7 @@ impl ProvidersView {
             cx,
             move |state| {
                 for kid in key_ids {
-                    llm_health_reset_impl(state, Some(&kid));
+                    llm_health_reset(state, Some(&kid));
                 }
             },
             move |this, (), cx| {

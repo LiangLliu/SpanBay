@@ -46,7 +46,6 @@ pub struct GatewayClient {
     pub allowed_aliases: Vec<String>,
     /// `provider_id/model_id` ids allowed when `allow_all` is `false`.
     pub allowed_models: Vec<String>,
-    /// Unix ms.
     pub created_at_ms: i64,
     /// When the token last authenticated a request (Unix ms; written at most every 30 s).
     pub last_used_ms: Option<i64>,
@@ -95,7 +94,7 @@ pub struct ClientLimits {
     /// Input plus output tokens per local calendar month.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub monthly_tokens: Option<u64>,
-    /// When the token stops working (Unix ms); a request after it gets 401.
+    /// When the token stops working; a request after it gets 401.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<i64>,
 }

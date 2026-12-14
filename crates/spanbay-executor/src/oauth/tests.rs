@@ -7,71 +7,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use super::*;
-use spanbay_base::secrets::{SecretHint, SecretStore, redact_secrets};
-
-/// The token cache only needs get/put/delete: an in-memory map is enough here, and it keeps
-/// this crate free of the store (which owns the SQLite implementation).
-#[derive(Default)]
-struct MapStore(std::sync::Mutex<std::collections::HashMap<String, String>>);
-
-impl SecretStore for MapStore {
-    fn get(&self, secret_ref: &str) -> Result<Option<String>, spanbay_base::error::AppError> {
-        Ok(self.0.lock().expect("store lock").get(secret_ref).cloned())
-    }
-    fn put(
-        &self,
-        secret_ref: &str,
-        plaintext: &str,
-    ) -> Result<SecretHint, spanbay_base::error::AppError> {
-        self.0
-            .lock()
-            .expect("store lock")
-            .insert(secret_ref.to_owned(), plaintext.to_owned());
-        Ok(SecretHint {
-            secret_ref: secret_ref.to_owned(),
-            has_secret: true,
-            hint: spanbay_base::secrets::mask_secret_hint(plaintext),
-            updated_at_ms: spanbay_base::time::now_ms(),
-        })
-    }
-    fn delete(&self, secret_ref: &str) -> Result<bool, spanbay_base::error::AppError> {
-        Ok(self
-            .0
-            .lock()
-            .expect("store lock")
-            .remove(secret_ref)
-            .is_some())
-    }
-    fn hint(&self, secret_ref: &str) -> Result<SecretHint, spanbay_base::error::AppError> {
-        let map = self.0.lock().expect("store lock");
-        Ok(match map.get(secret_ref) {
-            Some(value) => SecretHint {
-                secret_ref: secret_ref.to_owned(),
-                has_secret: true,
-                hint: spanbay_base::secrets::mask_secret_hint(value),
-                updated_at_ms: 0,
-            },
-            None => SecretHint {
-                secret_ref: secret_ref.to_owned(),
-                has_secret: false,
-                hint: String::new(),
-                updated_at_ms: 0,
-            },
-        })
-    }
-    fn active_redaction_needles(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .expect("store lock")
-            .values()
-            .filter(|value| value.chars().count() >= spanbay_base::secrets::MIN_REDACTION_CHARS)
-            .cloned()
-            .collect()
-    }
-}
+use spanbay_base::secrets::{SecretStore, redact_secrets};
+use spanbay_base::test_support::MemorySecretStore;
 
 fn secrets() -> Arc<dyn SecretStore> {
-    Arc::new(MapStore::default())
+    Arc::new(MemorySecretStore::default())
 }
 
 fn grant(access: &str, refresh: Option<&str>, expires_in: Option<u64>) -> TokenGrant {

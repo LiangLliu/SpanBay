@@ -1,6 +1,6 @@
 //! Skill discovery: folders holding a `SKILL.md` with YAML frontmatter.
 //!
-//! Single responsibility: find skills in the configured directories, the managed directory and the
+//! Find skills in the configured directories, the managed directory and the
 //! session workspace, expose their name and description to the system prompt, read a skill's text
 //! and supporting files on demand, and import a skill folder into SpanBay's managed directory.
 //! Nothing here executes skill content.

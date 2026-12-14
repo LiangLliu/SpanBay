@@ -1,7 +1,7 @@
 //! Per-client limits of the gateway: expiry, spend and token budgets, requests per minute and
 //! requests in flight.
 //!
-//! Single responsibility: decide, before a spending request is read, whether the calling client's
+//! Decide, before a spending request is read, whether the calling client's
 //! limits ([`ClientLimits`], stored with the client record) let it through. The checks run in a
 //! fixed order: an expired token (401), a spend or token budget used up (402), the rolling minute
 //! (429 with `Retry-After`), the requests in flight (429). Spend and tokens come from the usage

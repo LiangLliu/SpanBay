@@ -583,9 +583,9 @@ pub struct AiScriptResult {
     pub model: Option<String>,
     /// Token counts.
     pub usage: AiScriptUsage,
-    /// Milliseconds from Send to the first token.
+    /// Time from Send to the first token.
     pub ttft_ms: Option<u64>,
-    /// Milliseconds from Send to the end of the response.
+    /// Time from Send to the end of the response.
     pub total_ms: u64,
     /// Output tokens per second; `None` below 300 tokens.
     pub tokens_per_second: Option<f64>,

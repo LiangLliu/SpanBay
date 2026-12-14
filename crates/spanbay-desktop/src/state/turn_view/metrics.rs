@@ -1,5 +1,5 @@
 //! Per-turn file change aggregation, fold statistics, and reasoning/thinking extraction
-//! for [`AssistantTurnView`].
+//! for [`super::AssistantTurnView`].
 
 use std::collections::{BTreeMap, HashSet};
 

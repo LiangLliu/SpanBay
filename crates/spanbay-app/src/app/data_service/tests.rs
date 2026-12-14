@@ -151,7 +151,7 @@ fn storage_usage_reports_each_part_of_the_data_folder() {
     fs::create_dir_all(&snapshots).expect("snapshot dir");
     fs::write(snapshots.join("snapshot"), [0_u8; 10]).expect("snapshot");
 
-    let usage = storage_usage_impl(&state).expect("usage");
+    let usage = storage_usage(&state).expect("usage");
     assert_eq!(usage.attachments_count, 1);
     assert_eq!(usage.attachments_bytes, file.size_bytes);
     assert_eq!(usage.chats_count, 1);
@@ -167,7 +167,7 @@ fn storage_usage_reports_each_part_of_the_data_folder() {
 #[test]
 fn storage_usage_of_an_in_memory_state_has_no_files() {
     let state = AppState::open_in_memory().expect("state opens");
-    let usage = storage_usage_impl(&state).expect("usage");
+    let usage = storage_usage(&state).expect("usage");
     assert!(usage.database_bytes > 0);
     assert_eq!(
         (usage.attachments_bytes, usage.logs_bytes, usage.chats_bytes),
@@ -192,7 +192,7 @@ fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
         .expect("thumb");
 
     let all = ClearAttachmentsOptions::default();
-    let dry = clear_attachments_impl(
+    let dry = clear_attachments(
         &state,
         ClearAttachmentsOptions {
             dry_run: true,
@@ -213,14 +213,14 @@ fn clearing_attachments_removes_blobs_and_keeps_the_message_links() {
         "a dry run deletes nothing"
     );
 
-    assert_eq!(clear_attachments_impl(&state, all).expect("clear"), dry);
+    assert_eq!(clear_attachments(&state, all).expect("clear"), dry);
     assert!(!blob_exists(&state, &file.sha256));
     let row = agent::get_attachment(&state.db().conn().unwrap(), &file.id)
         .expect("row")
         .expect("kept");
     assert_eq!(row.thumb_data_url, None);
     assert_eq!(
-        clear_attachments_impl(&state, all).expect("again"),
+        clear_attachments(&state, all).expect("again"),
         DataClearReportDto::default(),
         "a cleared attachment counts for nothing"
     );
@@ -237,7 +237,7 @@ fn clearing_older_attachments_keeps_newer_ones_and_drops_unlinked_rows() {
         .write(|tx| agent::set_attachment_created_at_ms(tx, &old.id, time::now_ms() - 100 * DAY_MS))
         .expect("age");
 
-    let report = clear_attachments_impl(
+    let report = clear_attachments(
         &state,
         ClearAttachmentsOptions {
             older_than_days: Some(90),
@@ -289,7 +289,7 @@ fn clearing_attachments_leaves_blobs_the_change_journal_uses() {
             )
         })
         .expect("journal");
-    let report = clear_attachments_impl(&state, ClearAttachmentsOptions::default()).expect("clear");
+    let report = clear_attachments(&state, ClearAttachmentsOptions::default()).expect("clear");
     assert_eq!(report, DataClearReportDto::default());
     assert!(blob_exists(&state, &file.sha256));
 }
@@ -299,11 +299,11 @@ fn clearing_attachments_validates_the_age_and_needs_a_data_folder() {
     let state = AppState::open_in_memory().expect("state opens");
     let all = ClearAttachmentsOptions::default();
     assert!(matches!(
-        clear_attachments_impl(&state, all),
+        clear_attachments(&state, all),
         Err(AppError::Unsupported { .. })
     ));
     assert!(matches!(
-        clear_attachments_impl(
+        clear_attachments(
             &state,
             ClearAttachmentsOptions {
                 older_than_days: Some(4000),
@@ -322,8 +322,8 @@ fn retention_deletes_old_chats_but_not_pinned_or_recent_ones() {
     session(&state, "pinned", now - 100 * DAY_MS, true);
     session(&state, "recent", now - 10 * DAY_MS, false);
 
-    assert_eq!(chat_retention_apply_impl(&state, 0, now).expect("off"), 0);
-    assert_eq!(chat_retention_apply_impl(&state, 90, now).expect("90"), 1);
+    assert_eq!(chat_retention_apply(&state, 0, now).expect("off"), 0);
+    assert_eq!(chat_retention_apply(&state, 90, now).expect("90"), 1);
 
     let deleted = |id: &str| {
         agent::get_agent_session(&state.db().conn().unwrap(), id)
@@ -335,10 +335,7 @@ fn retention_deletes_old_chats_but_not_pinned_or_recent_ones() {
     assert!(deleted("old"));
     assert!(!deleted("pinned"));
     assert!(!deleted("recent"));
-    assert_eq!(
-        chat_retention_apply_impl(&state, 90, now).expect("again"),
-        0
-    );
+    assert_eq!(chat_retention_apply(&state, 90, now).expect("again"), 0);
 }
 
 #[test]
@@ -349,17 +346,13 @@ fn the_retention_preview_counts_what_the_job_would_delete() {
     session(&state, "pinned", now - 100 * DAY_MS, true);
     session(&state, "mid", now - 40 * DAY_MS, false);
 
-    let chats = |days| {
-        chat_retention_preview_impl(&state, days)
-            .expect("preview")
-            .chats
-    };
+    let chats = |days| chat_retention_preview(&state, days).expect("preview").chats;
     assert_eq!((chats(0), chats(30), chats(90)), (0, 2, 1));
     assert!(matches!(
-        chat_retention_preview_impl(&state, 4000),
+        chat_retention_preview(&state, 4000),
         Err(AppError::Validation { .. })
     ));
-    assert_eq!(chat_retention_run_impl(&state).expect("off by default"), 0);
+    assert_eq!(chat_retention_run(&state).expect("off by default"), 0);
 }
 
 #[tokio::test]
@@ -410,7 +403,7 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
         .expect("log row");
     }
     assert_eq!(
-        clear_captured_bodies_impl(&state).await.expect("clear"),
+        data_clear_captured_bodies(&state).await.expect("clear"),
         DataClearReportDto {
             removed: 1,
             freed_bytes: 700,
@@ -422,7 +415,7 @@ async fn clearing_captured_bodies_keeps_the_log_rows() {
             .expect("count");
     assert_eq!(rows, 1);
     assert_eq!(
-        clear_captured_bodies_impl(&state).await.expect("again"),
+        data_clear_captured_bodies(&state).await.expect("again"),
         DataClearReportDto::default()
     );
 }
@@ -432,7 +425,7 @@ fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
     let dir = temp_dir();
     let state = disk_state(&dir);
     let live = dir.path().join("spanbay.db");
-    let refused = data_backup_impl(&state, &live).unwrap_err();
+    let refused = data_backup(&state, &live).unwrap_err();
     assert!(
         matches!(refused, AppError::Validation { .. }),
         "{refused:?}"
@@ -443,7 +436,7 @@ fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
         "spanbay.db-wal",
         "attachments/copy.sqlite3",
     ] {
-        let refused = data_backup_impl(&state, &dir.path().join(name)).unwrap_err();
+        let refused = data_backup(&state, &dir.path().join(name)).unwrap_err();
         assert!(
             matches!(refused, AppError::Validation { .. }),
             "{name}: {refused:?}"
@@ -451,7 +444,7 @@ fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
     }
 
     let elsewhere = temp_dir();
-    let copy = data_backup_impl(&state, &elsewhere.path().join("backup.sqlite3")).unwrap();
+    let copy = data_backup(&state, &elsewhere.path().join("backup.sqlite3")).unwrap();
     assert!(copy.path.ends_with("backup.sqlite3"));
     assert!(
         copy.secrets_path
@@ -459,7 +452,7 @@ fn a_backup_never_replaces_the_live_database_and_reports_both_copies() {
             .is_some_and(|path| path.ends_with("backup.sqlite3.secrets"))
     );
     assert!(copy.bytes > 0);
-    let compacted = data_compact_impl(&state).unwrap();
+    let compacted = data_compact(&state).unwrap();
     assert!(compacted.after_bytes > 0);
-    assert_eq!(storage_usage_impl(&state).unwrap().database_free_bytes, 0);
+    assert_eq!(storage_usage(&state).unwrap().database_free_bytes, 0);
 }

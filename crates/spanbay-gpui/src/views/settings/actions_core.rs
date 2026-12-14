@@ -4,8 +4,8 @@ use crate::bridge::runtime;
 use crate::ui::Tone;
 use gpui_kit::{Context, EntityId, Window};
 use spanbay_desktop::core::app::{
-    network_proxy_test_impl, settings_get_impl, settings_reset_all_impl,
-    settings_reset_section_impl, settings_undo_last_reset_impl, settings_update_impl,
+    network_proxy_test, settings_get, settings_reset_all, settings_reset_section,
+    settings_undo_last_reset, settings_update,
 };
 use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
 use spanbay_desktop::core::proxy_url;
@@ -70,7 +70,7 @@ impl SettingsView {
     ) {
         self.run_blocking(
             cx,
-            move |state| settings_update_impl(state, section, &patch),
+            move |state| settings_update(state, section, &patch),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -79,7 +79,7 @@ impl SettingsView {
                         // Re-read the authoritative store state on the UI thread so concurrent
                         // patches finishing out of order never overwrite newer commits with a
                         // stale snapshot.
-                        let latest = settings_get_impl(runtime(cx).state());
+                        let latest = settings_get(runtime(cx).state());
                         this.apply_updated_settings(latest, cx);
                     }
                     Err(err) => {
@@ -114,7 +114,7 @@ impl SettingsView {
         }
         self.run_blocking(
             cx,
-            move |state| settings_reset_section_impl(state, section, keys),
+            move |state| settings_reset_section(state, section, keys),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.can_undo_reset_all = false;
@@ -122,7 +122,7 @@ impl SettingsView {
                         this.routing_ui.field_errors.clear();
                         this.last_save_error = false;
                     }
-                    let latest = settings_get_impl(runtime(cx).state());
+                    let latest = settings_get(runtime(cx).state());
                     this.apply_updated_settings(latest, cx);
                     this.set_flash(
                         Tone::Success,
@@ -142,37 +142,33 @@ impl SettingsView {
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.routing_ui.field_errors.clear();
         self.last_save_error = false;
-        self.run_blocking(
-            cx,
-            settings_reset_all_impl,
-            move |this, res, cx| match res {
-                Ok(_) => {
-                    this.can_undo_reset_all = true;
-                    this.routing_ui.field_errors.clear();
-                    this.last_save_error = false;
-                    let latest = settings_get_impl(runtime(cx).state());
-                    this.apply_updated_settings(latest, cx);
-                    this.set_flash(
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_core_all_settings_restored_to_defaults(),
-                        cx,
-                    );
-                }
-                Err(err) => {
-                    this.set_flash(Tone::Danger, err.message().to_owned(), cx);
-                }
-            },
-        );
+        self.run_blocking(cx, settings_reset_all, move |this, res, cx| match res {
+            Ok(_) => {
+                this.can_undo_reset_all = true;
+                this.routing_ui.field_errors.clear();
+                this.last_save_error = false;
+                let latest = settings_get(runtime(cx).state());
+                this.apply_updated_settings(latest, cx);
+                this.set_flash(
+                    Tone::Success,
+                    crate::ui::tr(cx)
+                        .settings()
+                        .actions_core_all_settings_restored_to_defaults(),
+                    cx,
+                );
+            }
+            Err(err) => {
+                this.set_flash(Tone::Danger, err.message().to_owned(), cx);
+            }
+        });
     }
 
     pub fn undo_last_reset(&mut self, cx: &mut Context<Self>) {
-        self.run_blocking(cx, settings_undo_last_reset_impl, move |this, res, cx| {
+        self.run_blocking(cx, settings_undo_last_reset, move |this, res, cx| {
             this.can_undo_reset_all = false;
             match res {
                 Ok(_) => {
-                    let latest = settings_get_impl(runtime(cx).state());
+                    let latest = settings_get(runtime(cx).state());
                     this.apply_updated_settings(latest, cx);
                     this.set_flash(
                         Tone::Success,
@@ -189,7 +185,7 @@ impl SettingsView {
         });
     }
 
-    // --------------------------------------------------------- numeric commits
+    // Numeric commits
 
     /// Validates a numeric field. Errors stay inline under the field and keep the user's draft
     /// (design §6 / §9.1); a valid value clears the error and is written.
@@ -355,7 +351,7 @@ impl SettingsView {
         );
     }
 
-    // --------------------------------------------------- Network proxy & CA
+    // Network proxy & CA
 
     pub fn select_proxy_mode(&mut self, mode: ProxyModeChoice, cx: &mut Context<Self>) {
         self.proxy_mode = mode;
@@ -427,7 +423,7 @@ impl SettingsView {
         cx.notify();
         self.run_async(
             cx,
-            move |state| async move { network_proxy_test_impl(&state, &target_url).await },
+            move |state| async move { network_proxy_test(&state, &target_url).await },
             |this, res, cx| {
                 this.proxy_testing = false;
                 match res {

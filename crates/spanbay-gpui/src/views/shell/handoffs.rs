@@ -275,7 +275,6 @@ impl AppShell {
 
     /// Polls all mounted modules for cross-module navigation, handoffs, and shared environment changes.
     pub fn poll_all_handoffs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 1. Settings signals
         let (pending_theme, pending_back) = self.modules.poll_settings_signals(cx);
         if let Some(prefs) = pending_theme {
             self.set_theme_prefs(prefs, cx);
@@ -285,12 +284,11 @@ impl AppShell {
             self.persist_local(cx);
         }
 
-        // 2. Active environment sync from EnvironmentsView
+        // Active environment sync from EnvironmentsView
         if let Some(next_env) = self.modules.poll_env_active_change(cx) {
             self.set_active_environment(next_env, cx);
         }
 
-        // 3. Requests handoffs
         if let Some(handoff) = self.modules.poll_requests_handoff(cx) {
             match handoff {
                 RequestsHandoff::SetActiveEnvironment(env_id) => {
@@ -331,7 +329,6 @@ impl AppShell {
             }
         }
 
-        // 4. Mock handoffs
         if let Some(MockHandoff::OpenTestRequest { name, method, url }) =
             self.modules.poll_mock_handoff(cx)
             && let Some(ws_id) = self.state.active_workspace_id.clone()
@@ -343,7 +340,7 @@ impl AppShell {
             )
         {
             req.network_options = spanbay_desktop::core::model::NetworkOptions::from(
-                &spanbay_desktop::core::app::settings_get_impl(crate::bridge::runtime(cx).state())
+                &spanbay_desktop::core::app::settings_get(crate::bridge::runtime(cx).state())
                     .network,
             );
             req.method = method;
@@ -352,7 +349,6 @@ impl AppShell {
                 .open_request_in_requests(Some(ws_id), req, window, cx);
         }
 
-        // 5. Flows handoffs
         if let Some(FlowsHandoff::OpenRequest(req_id)) = self.modules.poll_flows_handoff(cx) {
             let ws_id = self.state.active_workspace_id.clone();
             self.navigate(NavModule::Requests, cx);
@@ -360,7 +356,6 @@ impl AppShell {
                 .open_saved_request_by_id(ws_id, req_id, window, cx);
         }
 
-        // 6. History handoffs
         if let Some(handoff) = self.modules.poll_history_handoff(cx) {
             match handoff {
                 HistoryHandoff::OpenInRequests(req) => {
@@ -381,7 +376,6 @@ impl AppShell {
             }
         }
 
-        // 7. Usage handoffs
         if let Some(handoff) = self.modules.poll_usage_handoff(cx) {
             match handoff {
                 UsageHandoff::OpenGatewayAccess => {
@@ -407,7 +401,6 @@ impl AppShell {
             }
         }
 
-        // 8. Providers handoffs
         if let Some(handoff) = self.modules.poll_providers_handoff(cx) {
             match handoff {
                 ProvidersHandoff::OpenUsageProvider(pid) => {
@@ -425,7 +418,6 @@ impl AppShell {
             }
         }
 
-        // 9. Local Gateway handoffs
         if let Some(handoff) = self.modules.poll_gateway_handoff(cx) {
             match handoff {
                 GatewayHandoff::OpenProviders => self.navigate(NavModule::Providers, cx),
@@ -451,7 +443,6 @@ impl AppShell {
             }
         }
 
-        // 10. Chat handoffs
         if let Some(handoff) = self.modules.poll_chat_handoff(cx) {
             match handoff {
                 ChatHandoff::OpenSettings(sec) => self.open_settings_section(sec, cx),
@@ -479,7 +470,7 @@ impl AppShell {
             }
         }
 
-        // 11. Standalone Run Monitor handoffs
+        // Standalone Run Monitor handoffs
         if let Some(handoff) = self.modules.poll_runs_handoff(cx) {
             match handoff {
                 RunsHandoff::OpenBoardModal { session_id, title } => {
@@ -493,7 +484,7 @@ impl AppShell {
             }
         }
 
-        // 12. Shared 90% Workflow Monitor Modal handoffs
+        // Shared 90% Workflow Monitor Modal handoffs
         if let Some(handoff) = self.workflow_modal.read(cx).take_pending_handoff() {
             match handoff {
                 WorkflowModalHandoff::OpenChatSession(session_id) => {

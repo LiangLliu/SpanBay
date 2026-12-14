@@ -144,7 +144,7 @@ pub enum ModelsListingState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelsListing {
     pub state: ModelsListingState,
-    /// When the list was last read, Unix ms.
+    /// When the list was last read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_ms: Option<i64>,
     /// The error code of a failed read (`model_list_unauthorized`, …), when it had one.

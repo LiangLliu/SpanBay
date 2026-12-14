@@ -5,10 +5,9 @@ use gpui_kit::Context;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::{
     app::{
-        ClearAttachmentsOptions, chat_retention_apply_impl, chat_retention_preview_impl,
-        clear_attachments_impl, clear_captured_bodies_impl, data_backup_impl, data_compact_impl,
-        inspect_sync_folder_impl, llm_usage_prune_now_impl, llm_usage_retention_preview_impl,
-        reveal_path_impl, storage_usage_impl, sync_status_impl,
+        ClearAttachmentsOptions, chat_retention_apply, chat_retention_preview, clear_attachments,
+        data_backup, data_clear_captured_bodies, data_compact, inspect_sync_folder,
+        llm_usage_prune_now, llm_usage_retention_preview, reveal_path, storage_usage, sync_status,
     },
     time,
 };
@@ -48,24 +47,24 @@ impl SettingsView {
         self.data_refresh_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let usage = storage_usage_impl(state).ok();
+                let usage = storage_usage(state).ok();
                 let data_dir = state
                     .data_dirs()
                     .map(|d| d.root.to_string_lossy().into_owned());
-                let sync = sync_status_impl(state);
+                let sync = sync_status(state);
                 let folder_info = if sync.directory.trim().is_empty() {
                     None
                 } else {
-                    inspect_sync_folder_impl(state, &sync.directory).ok()
+                    inspect_sync_folder(state, &sync.directory).ok()
                 };
                 let preview = if retention_days > 0 {
-                    chat_retention_preview_impl(state, retention_days)
+                    chat_retention_preview(state, retention_days)
                         .ok()
                         .map(|p| p.chats)
                 } else {
                     None
                 };
-                let usage_prev = llm_usage_retention_preview_impl(state, usage_days)
+                let usage_prev = llm_usage_retention_preview(state, usage_days)
                     .ok()
                     .map(|p| (p.rows_to_delete, p.table_bytes));
                 (usage, data_dir, sync, folder_info, preview, usage_prev)
@@ -88,7 +87,7 @@ impl SettingsView {
         self.usage_preview_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                llm_usage_retention_preview_impl(state, days)
+                llm_usage_retention_preview(state, days)
                     .ok()
                     .map(|p| (p.rows_to_delete, p.table_bytes))
             },
@@ -115,7 +114,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(cx, llm_usage_prune_now_impl, |this, res, cx| {
+        self.run_blocking(cx, llm_usage_prune_now, |this, res, cx| {
             this.data_busy = false;
             match res {
                 Ok(rows) => {
@@ -139,7 +138,7 @@ impl SettingsView {
         };
         self.run_blocking(
             cx,
-            move |state| reveal_path_impl(state, &path),
+            move |state| reveal_path(state, &path),
             |this, res, cx| {
                 if let Err(err) = res {
                     this.set_flash(Tone::Danger, err.message().to_owned(), cx);
@@ -177,7 +176,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            move |state| data_backup_impl(state, &dest),
+            move |state| data_backup(state, &dest),
             move |this, res, cx| {
                 this.data_busy = false;
                 match res {
@@ -211,7 +210,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(cx, data_compact_impl, move |this, res, cx| {
+        self.run_blocking(cx, data_compact, move |this, res, cx| {
             this.data_busy = false;
             match res {
                 Ok(dto) => {
@@ -247,7 +246,7 @@ impl SettingsView {
         self.run_blocking(
             cx,
             move |state| {
-                clear_attachments_impl(
+                clear_attachments(
                     state,
                     ClearAttachmentsOptions {
                         older_than_days,
@@ -282,7 +281,7 @@ impl SettingsView {
         self.run_blocking(
             cx,
             move |state| {
-                clear_attachments_impl(
+                clear_attachments(
                     state,
                     ClearAttachmentsOptions {
                         older_than_days,
@@ -327,7 +326,7 @@ impl SettingsView {
         cx.notify();
         self.run_async(
             cx,
-            |state| async move { clear_captured_bodies_impl(&state).await },
+            |state| async move { data_clear_captured_bodies(&state).await },
             move |this, res, cx| {
                 this.data_busy = false;
                 match res {
@@ -365,7 +364,7 @@ impl SettingsView {
         let d = u32::from(days);
         self.chat_preview_task = Some(spawn_blocking_into(
             cx,
-            move |state| chat_retention_preview_impl(state, d),
+            move |state| chat_retention_preview(state, d),
             |this, res, cx| {
                 this.chat_preview_task = None;
                 if let Ok(dto) = res {
@@ -385,7 +384,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            move |state| chat_retention_apply_impl(state, days, time::now_ms()),
+            move |state| chat_retention_apply(state, days, time::now_ms()),
             move |this, res, cx| {
                 this.data_busy = false;
                 match res {

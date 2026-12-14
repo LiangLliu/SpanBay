@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use spanbay_app::test_upstream::sse;
 pub(super) use spanbay_app::test_upstream::{Recorded, Reply, Upstream};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
+    SaveProviderKeyInput, llm_key_save_guarded, llm_model_save, llm_provider_save,
 };
 use spanbay_app_state::AppState;
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
@@ -144,7 +144,7 @@ pub(super) fn offers(request: &Recorded, name: &str) -> bool {
 /// Saves a provider speaking OpenAI chat at the fake upstream, one key and the model [`ALIAS`]
 /// names.
 pub(super) fn configure_llm(state: &AppState, upstream_port: u16) -> Provider {
-    let provider = llm_provider_save_impl(
+    let provider = llm_provider_save(
         state,
         Provider {
             id: "fake".into(),
@@ -172,7 +172,7 @@ pub(super) fn configure_llm(state: &AppState, upstream_port: u16) -> Provider {
         },
     )
     .unwrap();
-    let key: ProviderKey = llm_key_save_guarded_impl(
+    let key: ProviderKey = llm_key_save_guarded(
         state,
         SaveProviderKeyInput {
             id: "fake-key".into(),
@@ -191,7 +191,7 @@ pub(super) fn configure_llm(state: &AppState, upstream_port: u16) -> Provider {
     )
     .unwrap();
     assert_eq!(key.provider_id, provider.id);
-    llm_model_save_impl(
+    llm_model_save(
         state,
         ProviderModel {
             provider_id: provider.id.clone(),

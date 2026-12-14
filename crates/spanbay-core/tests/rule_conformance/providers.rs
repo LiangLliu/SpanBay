@@ -3,9 +3,9 @@
 
 use serde_json::{Value, json};
 use spanbay_core::app::{
-    AppState, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl,
-    llm_model_fallbacks_set_impl, llm_model_save_impl, llm_models_set_enabled_impl,
-    llm_models_undo_impl, llm_provider_save_impl, llm_provider_status_list_impl,
+    AppState, SaveProviderKeyInput, llm_key_list, llm_key_save_guarded, llm_model_fallbacks_set,
+    llm_model_save, llm_models_set_enabled, llm_models_undo, llm_provider_save,
+    llm_provider_status_list,
 };
 use spanbay_core::llm::failure::FailureObservation;
 use spanbay_core::llm::store::save_probe_result;
@@ -26,13 +26,13 @@ fn provider(state: &AppState, name: &str) -> String {
         "quirks": {}, "proxy_url": "", "enabled": true,
     });
     let provider: Provider = serde_json::from_value(wire).unwrap();
-    llm_provider_save_impl(state, provider).unwrap().id
+    llm_provider_save(state, provider).unwrap().id
 }
 
 fn model(state: &AppState, provider_id: &str, model_id: &str, enabled: bool) {
     let wire = json!({ "provider_id": provider_id, "model_id": model_id, "source": "manual", "enabled": enabled });
     let model: ProviderModel = serde_json::from_value(wire).unwrap();
-    llm_model_save_impl(state, model).unwrap();
+    llm_model_save(state, model).unwrap();
 }
 
 fn key_input(provider_id: &str, id: &str) -> SaveProviderKeyInput {
@@ -45,9 +45,7 @@ fn key_input(provider_id: &str, id: &str) -> SaveProviderKeyInput {
 
 fn models_failed(state: &AppState, provider_id: &str) -> Value {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let statuses = runtime
-        .block_on(llm_provider_status_list_impl(state))
-        .unwrap();
+    let statuses = runtime.block_on(llm_provider_status_list(state)).unwrap();
     let status = serde_json::to_value(
         statuses
             .iter()
@@ -72,7 +70,7 @@ fn status_denominator() {
     let id = provider(state, "relay.acme.dev");
     let mut key = key_input(&id, "relay-key");
     key.secret = Some("sk-relay".into());
-    llm_key_save_guarded_impl(state, key, None).unwrap();
+    llm_key_save_guarded(state, key, None).unwrap();
     let (stored, disabled, failed) = (38, 4, ["m-failed-0", "m-failed-1"]);
     for n in 0..stored - failed.len() {
         model(state, &id, &format!("m-{n:02}"), n >= disabled);
@@ -100,7 +98,7 @@ fn status_denominator() {
         json!({ "name": "seeded relay", "disable_failed": 0, "expected": models_failed(state, &id) }),
     ];
     for (n, model_id) in failed.iter().enumerate() {
-        llm_models_set_enabled_impl(state, &id, &[((*model_id).to_owned(), false)]).unwrap();
+        llm_models_set_enabled(state, &id, &[((*model_id).to_owned(), false)]).unwrap();
         cases.push(json!({ "name": format!("{} failing model(s) switched off", n + 1), "disable_failed": n + 1, "expected": models_failed(state, &id) }));
     }
     let note = "Provider with `stored` models, `disabled` of them off and `failed` enabled models whose newest test failed; switch off the first `disable_failed` failing models, then read the `models_failed` reason params (null = no reason).";
@@ -181,7 +179,7 @@ fn fallbacks() {
                     model: pair[1].as_str().unwrap().to_owned(),
                 })
                 .collect();
-            let result = llm_model_fallbacks_set_impl(state, &id_of("Alpha"), primary, refs);
+            let result = llm_model_fallbacks_set(state, &id_of("Alpha"), primary, refs);
             json!({ "name": name, "primary": ["Alpha", primary], "fallbacks": chain, "expected": outcome(result, |saved| json!({ "warnings": saved.warnings.len() })) })
         })
         .collect();
@@ -207,14 +205,14 @@ fn bulk_enable_undo() {
             .iter()
             .map(|(m, on)| ((*m).to_owned(), *on))
             .collect();
-        llm_models_set_enabled_impl(state, &id, &changes).unwrap()
+        llm_models_set_enabled(state, &id, &changes).unwrap()
     };
     let changed = |report: &spanbay_llm::llm::records::BulkEnableReport| -> Vec<String> {
         report.previous.iter().map(|p| p.model_id.clone()).collect()
     };
     let undo = |op: &str| {
         outcome(
-            llm_models_undo_impl(state, op),
+            llm_models_undo(state, op),
             |r| json!({ "restored": r.restored, "kept": r.kept }),
         )
     };
@@ -278,7 +276,7 @@ fn key_save() {
         input.secret = Some("sk-new".into());
         input.notes = fields["notes"].as_str().map(str::to_owned);
         input.group_name = fields["group_name"].as_str().map(str::to_owned);
-        let result = llm_key_save_guarded_impl(state, input, None);
+        let result = llm_key_save_guarded(state, input, None);
         cases.push(json!({ "name": name, "input": fields, "expected": outcome(result, |k| json!({ "name": k.name, "group_name": k.group_name.filter(|g| !g.is_empty()) })) }));
     }
     for (status, secret) in [
@@ -289,7 +287,7 @@ fn key_save() {
         let key_id = format!("cool-{status}-{}", secret.is_some());
         let mut input = key_input(&id, &key_id);
         input.secret = Some("sk-first".into());
-        llm_key_save_guarded_impl(state, input.clone(), None).unwrap();
+        llm_key_save_guarded(state, input.clone(), None).unwrap();
         // A plain 429 rests the key for one model only; the quota body makes it rest the
         // whole key, which is the cooldown a new secret clears.
         let observation = FailureObservation {
@@ -306,8 +304,8 @@ fn key_save() {
             true,
         );
         input.secret = secret.map(str::to_owned);
-        llm_key_save_guarded_impl(state, input, None).unwrap();
-        let listed = llm_key_list_impl(state, Some(&id)).unwrap();
+        llm_key_save_guarded(state, input, None).unwrap();
+        let listed = llm_key_list(state, Some(&id)).unwrap();
         let cooling = listed
             .iter()
             .find(|k| k.id == key_id)

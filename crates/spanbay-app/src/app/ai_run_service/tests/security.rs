@@ -16,7 +16,7 @@ use spanbay_model::{AuthConfig, Environment, KeyValue};
 use spanbay_store::workspace;
 
 use super::support::{Fx, KEY, WS, body_for, pong, upstream};
-use crate::app::{ExecuteDraftRequestInput, request_execute_draft_impl};
+use crate::app::{ExecuteDraftRequestInput, request_execute_draft};
 
 fn header(name: &str, value: &str) -> KeyValue {
     KeyValue {
@@ -439,7 +439,7 @@ async fn the_provider_key_placeholder_blocks_sending_in_both_modes() {
     http.mode = spanbay_model::ai_request::RequestMode::Http;
     http.ai = None;
     http.id = spanbay_model::RequestId::new("r2").unwrap();
-    let result = request_execute_draft_impl(
+    let result = request_execute_draft(
         &fx.state,
         ExecuteDraftRequestInput {
             request: crate::app::SaveRequestInput {
@@ -477,7 +477,7 @@ async fn the_http_pipeline_runs_a_provider_request_but_refuses_it_from_the_agent
         "m",
         &body_for(Protocol::OpenaiChat, "m", false),
     );
-    let sent = crate::app::request_execute_impl(
+    let sent = crate::app::request_execute(
         &fx.state,
         crate::app::ExecuteRequestInput {
             workspace_id: WS.into(),

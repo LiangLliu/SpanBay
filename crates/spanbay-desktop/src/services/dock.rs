@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use spanbay_core::{
     agent::attention::AgentAttention,
-    app::{AppState, agent_attention_subscribe_impl},
+    app::{AppState, agent_attention_subscribe},
     logging::{LogLevel, log_line},
     model::events::Sequenced,
     model::settings::{GeneralSettings, NotifyWhenAway},
@@ -80,7 +80,7 @@ pub fn start_dock(runtime: &DesktopRuntime, window: Arc<dyn HostWindow>, dock: A
     runtime.spawn_async(async move {
         let (channel, mut events) =
             crate::streams::ChannelSink::<Sequenced<AgentAttention>>::unbounded_pair();
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, Arc::new(channel)) {
+        if let Err(error) = agent_attention_subscribe(&state, None, Arc::new(channel)) {
             log_line(
                 LogLevel::Error,
                 "dock",

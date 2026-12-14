@@ -10,8 +10,7 @@ use gpui_kit::{
 
 use spanbay_desktop::core::app::{
     FirstRequest, SnippetClient, SnippetSet, SnippetTone, TOKEN_PLACEHOLDER,
-    llm_client_first_request_impl, llm_client_snippets_impl,
-    llm_gateway_client_create_for_setup_impl,
+    llm_client_first_request, llm_client_snippets, llm_gateway_client_create_for_setup,
 };
 use spanbay_desktop::services::clipboard;
 
@@ -121,7 +120,7 @@ impl GatewayView {
         self.setup.task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                llm_client_snippets_impl(state, client, &address, model.as_deref(), fast.as_deref())
+                llm_client_snippets(state, client, &address, model.as_deref(), fast.as_deref())
             },
             |this, res, cx| {
                 match res {
@@ -159,7 +158,7 @@ impl GatewayView {
         let model = self.setup.model.clone();
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_create_for_setup_impl(state, name, model.as_deref()),
+            move |state| llm_gateway_client_create_for_setup(state, name, model.as_deref()),
             |this, res, cx| {
                 this.setup.busy = false;
                 match res {
@@ -182,7 +181,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_client_first_request_impl(state, &cid).ok().flatten(),
+            move |state| llm_client_first_request(state, &cid).ok().flatten(),
             |this, seen, cx| {
                 if this.setup.revealed.is_some() {
                     this.setup.first_request = seen;

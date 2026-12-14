@@ -1,12 +1,12 @@
 //! A hand-rolled MCP (Model Context Protocol, spec 2025-06-18 + legacy 2024-11-05 HTTP+SSE) client.
 //!
-//! Single responsibility: connect to one MCP server over stdio, streamable HTTP, or legacy
+//! Connect to one MCP server over stdio, streamable HTTP, or legacy
 //! HTTP+SSE, list its tools, call tools, list and read its resources, and map the results to model
 //! content parts.
 //! `notifications/progress` keeps a long tool call alive ([`signals`]). Which servers exist is
 //! decided by `app::agent_service`; [`McpManager`] caches the live [`McpConnection`]s, the
 //! `tools/list` answers and the connection status, [`McpToolAdapter`] exposes one server tool to
-//! the run loop, [`McpResourceTool`] a server's resources, and [`resolve_transport`] /
+//! the run loop, [`McpResourceTool`] a server's resources, and [`resolve_transport_with_globals`] /
 //! [`externalize_transport`] keep credentials in the secret store.
 
 mod adapter;
@@ -75,9 +75,9 @@ const MAX_PAGES: usize = 20;
 const MAX_LISTED_ITEMS: usize = 1024;
 /// Tools kept per server.
 const MAX_TOOLS: usize = 256;
-/// Longest tool name kept, in bytes.
+/// Longest tool name kept.
 const MAX_TOOL_NAME_BYTES: usize = 128;
-/// Longest tool description kept, in bytes.
+/// Longest tool description kept.
 const MAX_TOOL_DESCRIPTION_BYTES: usize = 2 * 1024;
 /// Largest input schema (serialized) of one tool; a larger one drops the tool, since a cut schema
 /// would be invalid.
@@ -368,7 +368,7 @@ async fn login_path() -> Option<std::ffi::OsString> {
 impl McpConnection {
     /// Starts/reaches the server, runs the `initialize` handshake and announces `initialized`.
     ///
-    /// `config` must already be resolved ([`resolve_transport`]). A stdio server runs in `cwd`
+    /// `config` must already be resolved ([`resolve_transport_with_globals`]). A stdio server runs in `cwd`
     /// ([`McpManager`] always passes one: the config's or the server's own neutral directory) and
     /// gets the proxy variables only when `proxy` is set. `timeout` bounds each handshake step. A stdio server that dies during the
     /// handshake adds its last stderr output to the error. Secret values never appear in a

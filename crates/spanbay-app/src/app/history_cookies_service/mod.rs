@@ -1,6 +1,6 @@
 //! Execution history and cookie jar use-cases.
 //!
-//! Single responsibility: page, search, restore and delete saved executions,
+//! Page, search, restore and delete saved executions,
 //! and manage the workspace cookie jar (list, export, import, edit, expire).
 
 mod history_remove;
@@ -9,14 +9,12 @@ mod paging;
 mod tests;
 
 pub use history_remove::{
-    HISTORY_UNDO_MAX_ROWS, HistoryRemoveResult, history_entries_delete_impl,
-    history_entries_undo_impl,
+    HISTORY_UNDO_MAX_ROWS, HistoryRemoveResult, history_entries_delete, history_entries_undo,
 };
 #[cfg(test)]
 pub(crate) use history_remove::{history_entries_delete_at, history_entries_undo_at};
 pub use paging::{
-    HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE, HistoryPageDto, history_page_impl,
-    history_run_children_impl,
+    HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE, HistoryPageDto, history_page, history_run_children,
 };
 
 use std::{
@@ -48,7 +46,7 @@ fn not_found_in_workspace(kind: &str, id: &str, workspace_id: &str) -> AppError 
 }
 
 /// Loads one history entry of `workspace_id`; unknown or foreign ids are `NotFound`.
-pub fn history_get_impl(
+pub fn history_get(
     state: &AppState,
     workspace_id: String,
     id: String,
@@ -61,10 +59,10 @@ pub fn history_get_impl(
 }
 
 /// Deletes the rows of a workspace that `filter` selects ("Clear filtered") and returns
-/// how many were removed. The predicate is the one `history_page_impl` lists with, so the count
+/// how many were removed. The predicate is the one `history_page` lists with, so the count
 /// the shell confirmed (the page's `total`) is the number deleted; an empty filter clears the
 /// whole workspace.
-pub fn history_clear_filtered_impl(
+pub fn history_clear_filtered(
     state: &AppState,
     workspace_id: String,
     filter: spanbay_model::HistoryFilter,
@@ -82,7 +80,7 @@ pub fn history_clear_filtered_impl(
 /// request/environment references that no longer resolve. A batch larger than what retention
 /// could keep (every source budget plus the mock rows) is cut to that size; the store
 /// re-bounds each row's payloads and prunes afterwards.
-pub fn history_restore_many_impl(
+pub fn history_restore_many(
     state: &AppState,
     mut entries: Vec<ExecutionHistoryEntry>,
 ) -> Result<Vec<String>, AppError> {
@@ -174,7 +172,7 @@ fn flagged_or_not_found(
 
 /// Lists the cookies of a workspace, each flagged `expired` when its `Max-Age`/`Expires` is in
 /// the past at listing time.
-pub fn cookie_jar_list_impl(
+pub fn cookie_jar_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<CookieJarEntry>, AppError> {
@@ -188,7 +186,7 @@ pub fn cookie_jar_list_impl(
 }
 
 /// Builds the exportable snapshot of a workspace's cookie jar.
-pub fn cookie_jar_export_impl(
+pub fn cookie_jar_export(
     state: &AppState,
     workspace_id: String,
 ) -> Result<CookieJarExport, AppError> {
@@ -200,12 +198,12 @@ pub fn cookie_jar_export_impl(
 
 /// Writes the cookie jar export to the chosen path (owner-only permissions, it holds session
 /// secrets); a `None` path reports the cancel with the cookie count and writes nothing.
-pub fn cookie_jar_export_save_to_path_impl(
+pub fn cookie_jar_export_save_to_path(
     state: &AppState,
     workspace_id: String,
     selected_path: Option<PathBuf>,
 ) -> Result<CookieJarExportSaveResult, AppError> {
-    let export = cookie_jar_export_impl(state, workspace_id)?;
+    let export = cookie_jar_export(state, workspace_id)?;
     let cookie_count = export.cookies.len();
     let workspace_id = export.workspace_id.as_str().to_owned();
 
@@ -231,7 +229,7 @@ pub fn cookie_jar_export_save_suggested_filename(workspace_id: &str) -> Result<S
 /// Imports cookies into a workspace: a SpanBay cookie jar export (JSON, starts with `{`) or a
 /// Netscape `cookies.txt` (what browsers, curl and wget write; the Add cookie dialog sends one
 /// too). Cookies with the same name, domain and path are replaced.
-pub fn cookie_jar_import_impl(
+pub fn cookie_jar_import(
     state: &AppState,
     workspace_id: String,
     payload: String,
@@ -332,7 +330,7 @@ fn netscape_cookie_entries(
 }
 
 /// Imports cookies from a file the shell picked; `None` means the dialog was canceled.
-pub fn cookie_jar_import_open_file_from_path_impl(
+pub fn cookie_jar_import_open_file_from_path(
     state: &AppState,
     workspace_id: String,
     selected_path: Option<PathBuf>,
@@ -344,7 +342,7 @@ pub fn cookie_jar_import_open_file_from_path_impl(
     };
 
     let payload = read_capped(&path, MAX_IMPORT_FILE_BYTES, "Cookie Jar import file")?;
-    let result = cookie_jar_import_impl(state, workspace_id.clone(), payload)?;
+    let result = cookie_jar_import(state, workspace_id.clone(), payload)?;
 
     CookieJarImportOpenFileResult::imported(
         workspace_id,
@@ -355,7 +353,7 @@ pub fn cookie_jar_import_open_file_from_path_impl(
 }
 
 /// Replaces the value of one cookie of `workspace_id`; unknown or foreign ids are `NotFound`.
-pub fn cookie_jar_update_value_impl(
+pub fn cookie_jar_update_value(
     state: &AppState,
     workspace_id: String,
     id: String,
@@ -397,7 +395,7 @@ fn normalize_cookie_same_site(value: Option<String>) -> Result<Option<String>, A
 
 /// Updates a cookie's `Secure`, `HttpOnly` and `SameSite` flags; unknown or foreign ids are
 /// `NotFound`.
-pub fn cookie_jar_update_flags_impl(
+pub fn cookie_jar_update_flags(
     state: &AppState,
     workspace_id: String,
     id: String,
@@ -425,7 +423,7 @@ pub fn cookie_jar_update_flags_impl(
 
 /// Deletes several cookies of `workspace_id`, returning only the ids actually deleted; ids
 /// unknown or owned by another workspace are skipped and left intact.
-pub fn cookie_jar_delete_many_impl(
+pub fn cookie_jar_delete_many(
     state: &AppState,
     workspace_id: String,
     ids: Vec<String>,
@@ -450,7 +448,7 @@ pub fn cookie_jar_delete_many_impl(
 }
 
 /// Restores deleted cookies, skipping foreign workspaces and clearing stale source requests.
-pub fn cookie_jar_restore_many_impl(
+pub fn cookie_jar_restore_many(
     state: &AppState,
     entries: Vec<CookieJarEntry>,
 ) -> Result<Vec<String>, AppError> {
@@ -522,7 +520,7 @@ fn validated_cookie_jar_restore_entry(
 }
 
 /// Deletes the workspace's expired cookies, returning their ids.
-pub fn cookie_jar_delete_expired_impl(
+pub fn cookie_jar_delete_expired(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<String>, AppError> {
@@ -591,7 +589,7 @@ pub enum HistoryExportScope {
     Filter(spanbay_model::HistoryFilter),
 }
 
-/// What `history_har_export` answers: whether a file was written, where, and how many entries.
+/// What [`history_export_save_to_path`] answers: whether a file was written, where, and how many entries.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryExportResult {
     pub saved: bool,
@@ -609,7 +607,7 @@ pub const HISTORY_EXPORT_FILE_NAME: &str = "spanbay-history.har";
 /// secret query values in URLs, known token shapes in bodies. Bodies are the stored preview; a cut
 /// one says so in `comment` and `_spanbay.truncated`. `_spanbay.manifest` holds the entry count
 /// and the SHA-256 of the serialized `entries` array, so an edited file can be told apart.
-pub(crate) fn history_export_har_impl(
+pub(crate) fn history_export_har(
     state: &AppState,
     workspace_id: String,
     scope: HistoryExportScope,
@@ -636,7 +634,7 @@ pub(crate) fn history_export_har_impl(
 
 /// Writes the HAR of `scope` to the chosen path (owner-only permissions); `None` is a cancelled
 /// save dialog and writes nothing.
-pub fn history_export_save_to_path_impl(
+pub fn history_export_save_to_path(
     state: &AppState,
     workspace_id: String,
     scope: HistoryExportScope,

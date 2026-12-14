@@ -1,6 +1,6 @@
 //! The Host and Origin guards that run first for every route, `/health` included.
 //!
-//! Single responsibility: keep web pages, DNS-rebinding sites and unknown LAN names away.
+//! Keep web pages, DNS-rebinding sites and unknown LAN names away.
 //! Loopback names are always accepted; LAN mode adds an IPv4 literal assigned to this machine,
 //! the machine name and `<hostname>.local`; `ai.gateway.extra_allowed_hosts` apply in every mode.
 //! Names are case-insensitive and may carry no port or the bound port (an extra entry with its

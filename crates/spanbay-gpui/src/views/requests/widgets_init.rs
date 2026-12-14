@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{AppContext as _, Context, Window};
 
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::settings_get;
 use spanbay_desktop::core::model::NetworkField;
 use spanbay_desktop::core::snippets::SnippetLanguage;
 
@@ -17,7 +17,7 @@ use crate::ui::{
 
 impl RequestsView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(w, cx).placeholder(ph))
         };

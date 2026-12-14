@@ -1,6 +1,6 @@
 //! Declared hosts: the only places a secret variable may be sent to.
 //!
-//! Single responsibility: work out which hosts an environment declares, list them for the
+//! Work out which hosts an environment declares, list them for the
 //! Environments header, and refuse a request the agent built when it carries a secret to any
 //! other host. Requests the user builds and sends from the Requests module are never restricted.
 //!
@@ -286,7 +286,7 @@ pub fn declared_hosts(
 ///
 /// Saved requests the agent created or edited and the user has not sent from the UI since
 /// declare nothing (their marker is `requests.agent_touched_ms`).
-pub fn environment_declared_hosts_impl(
+pub fn environment_declared_hosts(
     state: &AppState,
     workspace_id: String,
     environment_id: String,

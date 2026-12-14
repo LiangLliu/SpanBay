@@ -17,8 +17,8 @@ pub use spanbay_app::test_upstream::{Recorded, Reply, Upstream, sse};
 
 use serde_json::{Value, json};
 use spanbay_core::app::{
-    AppState, SaveProviderKeyInput, SaveRequestInput, llm_key_save_guarded_impl,
-    llm_model_save_impl, llm_provider_save_impl, llm_subscribe_impl, settings_update_impl,
+    AppState, SaveProviderKeyInput, SaveRequestInput, llm_key_save_guarded, llm_model_save,
+    llm_provider_save, llm_subscribe, settings_update,
 };
 use spanbay_core::llm::events::LlmEvent;
 use spanbay_core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
@@ -358,10 +358,10 @@ pub struct LlmSetup {
     pub key: ProviderKey,
 }
 
-/// Saves, through the `llm_*_impl` use-cases, a provider speaking OpenAI chat at the fake
+/// Saves, through the `llm_*` use-cases, a provider speaking OpenAI chat at the fake
 /// upstream, one key and the tool-capable model [`ALIAS`] names.
 pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
-    let provider = llm_provider_save_impl(
+    let provider = llm_provider_save(
         state,
         Provider {
             id: "fake".into(),
@@ -389,7 +389,7 @@ pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
         },
     )
     .unwrap();
-    let key = llm_key_save_guarded_impl(
+    let key = llm_key_save_guarded(
         state,
         SaveProviderKeyInput {
             id: "fake-key".into(),
@@ -407,7 +407,7 @@ pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
         None,
     )
     .unwrap();
-    llm_model_save_impl(
+    llm_model_save(
         state,
         ProviderModel {
             provider_id: provider.id.clone(),
@@ -434,7 +434,7 @@ pub fn configure_llm(state: &AppState, upstream_port: u16) -> LlmSetup {
 pub fn configure_gateway(state: &AppState) -> u16 {
     let first_mock_port = state.settings().mock.first_port;
     let port = free_port(first_mock_port);
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"gateway": {"port": port, "require_token": true}}),
@@ -461,7 +461,7 @@ pub fn configure_gateway(state: &AppState) -> u16 {
 /// Subscribes to the LLM push events (gateway status changes and request-log batches).
 pub fn gateway_events(state: &AppState) -> Receiver<Sequenced<LlmEvent>> {
     let (sender, receiver) = mpsc::channel();
-    llm_subscribe_impl(
+    llm_subscribe(
         state,
         Arc::new(move |event: Sequenced<LlmEvent>| sender.send(event).is_ok()),
         None,

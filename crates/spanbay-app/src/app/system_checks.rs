@@ -1,6 +1,6 @@
 //! The one-call network checks Settings runs on request: a CA bundle file and a proxy route.
 //!
-//! Single responsibility: answer "does this work?" with a result the page can show inline. A
+//! Answer "does this work?" with a result the page can show inline. A
 //! check that finds a problem returns it in the result (`ok: false` and a sentence); only a
 //! malformed request is an error. Nothing is stored and no secret is echoed.
 
@@ -41,7 +41,7 @@ fn bundle_problem(error: impl Into<String>) -> CaBundleInfoDto {
 /// [`AppError::Validation`] when `path` is blank, not absolute, over 1024 bytes or holds control
 /// characters (the rules of the `network.ca_bundle_path` setting); every problem with the file
 /// itself is reported in the result.
-pub fn network_ca_test_impl(path: &str) -> Result<CaBundleInfoDto, AppError> {
+pub fn network_ca_test(path: &str) -> Result<CaBundleInfoDto, AppError> {
     let path = path.trim();
     if path.is_empty()
         || path.len() > 1024
@@ -132,7 +132,7 @@ pub struct ProxyTestDto {
 ///
 /// # Errors
 /// [`AppError::Validation`] when `proxy_url` is not a usable proxy value.
-pub async fn network_proxy_test_impl(
+pub async fn network_proxy_test(
     state: &AppState,
     proxy_url: &str,
 ) -> Result<ProxyTestDto, AppError> {
@@ -208,7 +208,7 @@ mod tests {
     fn a_bundle_reports_how_many_certificates_it_holds() {
         let one = temp_file(CA_PEM.as_bytes());
         let two = temp_file(format!("{CA_PEM}\n{CA_PEM}").as_bytes());
-        let first = network_ca_test_impl(one.to_str().unwrap()).unwrap();
+        let first = network_ca_test(one.to_str().unwrap()).unwrap();
         assert_eq!(
             first,
             CaBundleInfoDto {
@@ -218,9 +218,7 @@ mod tests {
             }
         );
         assert_eq!(
-            network_ca_test_impl(two.to_str().unwrap())
-                .unwrap()
-                .certificates,
+            network_ca_test(two.to_str().unwrap()).unwrap().certificates,
             2
         );
     }
@@ -228,14 +226,14 @@ mod tests {
     #[test]
     fn a_file_without_certificates_or_unreadable_is_reported_not_raised() {
         let text = temp_file(b"not a certificate");
-        let result = network_ca_test_impl(text.to_str().unwrap()).unwrap();
+        let result = network_ca_test(text.to_str().unwrap()).unwrap();
         assert!(!result.ok && result.certificates == 0);
         assert_eq!(
             result.error.as_deref(),
             Some("No certificates found in this file")
         );
 
-        let missing = network_ca_test_impl("/no/such/bundle.pem").unwrap();
+        let missing = network_ca_test("/no/such/bundle.pem").unwrap();
         assert!(!missing.ok);
         assert!(
             missing
@@ -249,7 +247,7 @@ mod tests {
     fn a_malformed_path_is_a_validation_error() {
         for bad in ["", "  ", "relative.pem", "/tmp/a\u{0}b.pem"] {
             assert!(
-                matches!(network_ca_test_impl(bad), Err(AppError::Validation { .. })),
+                matches!(network_ca_test(bad), Err(AppError::Validation { .. })),
                 "{bad:?}"
             );
         }

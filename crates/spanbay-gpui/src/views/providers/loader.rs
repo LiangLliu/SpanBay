@@ -2,10 +2,10 @@
 
 use gpui_kit::{AppContext as _, Context, Window};
 use spanbay_desktop::core::app::{
-    ProviderModelView, ProviderView, llm_catalog_families_impl, llm_key_list_impl,
-    llm_log_list_impl, llm_model_list_view_impl, llm_presets_impl, llm_probe_results_impl,
-    llm_provider_health_impl, llm_provider_list_view_impl, llm_provider_pricing_list_impl,
-    llm_provider_status_list_impl, llm_subscribe_impl, settings_get_impl,
+    ProviderModelView, ProviderView, llm_catalog_families, llm_key_list, llm_log_list,
+    llm_model_list_view, llm_presets, llm_probe_results, llm_provider_health,
+    llm_provider_list_view, llm_provider_pricing_list, llm_provider_status_list, llm_subscribe,
+    settings_get,
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::llm::presets::ProviderPreset;
@@ -38,7 +38,7 @@ impl ProvidersView {
             cx,
             "providers llm",
             16,
-            |state, sink| llm_subscribe_impl(state, sink, None),
+            |state, sink| llm_subscribe(state, sink, None),
             |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let relevant = batch.iter().any(|ev| {
                     matches!(
@@ -81,14 +81,14 @@ impl ProvidersView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let providers = llm_provider_list_view_impl(state).unwrap_or_default();
+                let providers = llm_provider_list_view(state).unwrap_or_default();
                 let effective_pid = selected_pid
                     .filter(|id| providers.iter().any(|p| &p.provider.id == id))
                     .or_else(|| providers.first().map(|p| p.provider.id.clone()));
                 let recent_logs = effective_pid
                     .as_deref()
                     .and_then(|pid| {
-                        llm_log_list_impl(
+                        llm_log_list(
                             state,
                             Some(LogFilter {
                                 provider_id: Some(pid.to_owned()),
@@ -102,12 +102,12 @@ impl ProvidersView {
                     .unwrap_or_default();
                 ReloadSnapshot {
                     providers,
-                    keys: llm_key_list_impl(state, None).unwrap_or_default(),
-                    models: llm_model_list_view_impl(state, None).unwrap_or_default(),
-                    presets: llm_presets_impl().map(|c| c.providers).unwrap_or_default(),
-                    probe_results: llm_probe_results_impl(state, None).unwrap_or_default(),
+                    keys: llm_key_list(state, None).unwrap_or_default(),
+                    models: llm_model_list_view(state, None).unwrap_or_default(),
+                    presets: llm_presets().map(|c| c.providers).unwrap_or_default(),
+                    probe_results: llm_probe_results(state, None).unwrap_or_default(),
                     recent_logs,
-                    balance_refresh_min: settings_get_impl(state).ai.providers.balance_refresh_min,
+                    balance_refresh_min: settings_get(state).ai.providers.balance_refresh_min,
                 }
             },
             move |this, snap, cx| {
@@ -148,19 +148,15 @@ impl ProvidersView {
         let status_task = spawn_async_into(
             cx,
             move |state| async move {
-                let statuses = llm_provider_status_list_impl(&state)
-                    .await
-                    .unwrap_or_default();
+                let statuses = llm_provider_status_list(&state).await.unwrap_or_default();
                 let effective_pid =
                     health_pid.or_else(|| statuses.first().map(|s| s.provider_id.clone()));
                 let health = match effective_pid {
-                    Some(pid) => llm_provider_health_impl(&state, &pid).await.ok(),
+                    Some(pid) => llm_provider_health(&state, &pid).await.ok(),
                     None => None,
                 };
-                let pricing = llm_provider_pricing_list_impl(&state)
-                    .await
-                    .unwrap_or_default();
-                let families = llm_catalog_families_impl(&state).await.unwrap_or_default();
+                let pricing = llm_provider_pricing_list(&state).await.unwrap_or_default();
+                let families = llm_catalog_families(&state).await.unwrap_or_default();
                 (statuses, health, pricing, families)
             },
             move |this, (statuses, health, pricing, families), cx| {

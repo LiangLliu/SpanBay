@@ -1,6 +1,6 @@
 //! Server-sent events: an incremental parser for upstream streams and a frame writer for ours.
 //!
-//! Single responsibility: turn raw response bytes into [`SseEvent`]s and back. The parser is
+//! Turn raw response bytes into [`SseEvent`]s and back. The parser is
 //! hand-written and tolerant: it accepts `\n`, `\r\n` and `\r` line ends, ignores comment lines,
 //! joins multi-line `data:` fields with `\n`, strips one leading space after the colon, skips a
 //! leading UTF-8 BOM and keeps a multi-byte character that a network chunk split.

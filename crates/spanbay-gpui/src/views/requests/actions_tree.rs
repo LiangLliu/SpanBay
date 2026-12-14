@@ -2,7 +2,7 @@
 
 use gpui_kit::{Context, Focusable as _, Window};
 
-use spanbay_desktop::core::app::{request_save_checked_impl, request_save_impl};
+use spanbay_desktop::core::app::{request_save, request_save_checked};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::{
@@ -18,7 +18,7 @@ use spanbay_desktop::state::ToastKind;
 use crate::ui::Tone;
 
 impl RequestsView {
-    // ── Multi-tab lifecycle ──────────────────────────────────────────────────
+    // Multi-tab lifecycle
 
     pub fn open_request_tab(&mut self, req: &Request, window: &mut Window, cx: &mut Context<Self>) {
         self.snapshot_active_tab(cx);
@@ -262,7 +262,7 @@ impl RequestsView {
         let req_name = input.name.clone();
         self.run_blocking(
             cx,
-            move |state| request_save_checked_impl(state, input, base_rev.as_deref()),
+            move |state| request_save_checked(state, input, base_rev.as_deref()),
             move |this, res, cx| {
                 let close_after = this.tab_req_response_mut(&tid).is_some_and(|t| {
                     t.saving = false;
@@ -347,7 +347,7 @@ impl RequestsView {
             .update(cx, |i, cx| i.set_value(input.name.clone(), window, cx));
         self.run_blocking(
             cx,
-            move |state| request_save_impl(state, input),
+            move |state| request_save(state, input),
             move |this, res, cx| {
                 if let Some(t) = this.tab_req_response_mut(&tid) {
                     t.saving = false;
@@ -377,5 +377,5 @@ impl RequestsView {
         );
     }
 
-    // ── Tree CRUD + Undo ─────────────────────────────────────────────────────
+    // Tree CRUD + Undo
 }

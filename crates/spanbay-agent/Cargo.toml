@@ -37,6 +37,7 @@ url.workspace = true
 nix.workspace = true
 
 [dev-dependencies]
+spanbay-base = { path = "../spanbay-base", features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

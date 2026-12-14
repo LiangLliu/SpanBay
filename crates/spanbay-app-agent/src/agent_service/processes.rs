@@ -1,6 +1,6 @@
-//! Background shell processes: the `agent_process_list` and `agent_process_kill` use-cases
+//! Background shell processes: the [`agent_process_list`] and [`agent_process_kill`] use-cases
 //!
-//! Single responsibility: show and end the processes of `AgentRuntime.processes`. The registry
+//! Show and end the processes of `AgentRuntime.processes`. The registry
 //! itself (limits, output rings, process-group kill, the 8-hour lifetime) is
 //! `spanbay_agent::agent::tools::process`.
 
@@ -13,7 +13,7 @@ use spanbay_base::error::AppError;
 ///
 /// # Errors
 /// Never fails today; the `Result` is the shell contract of every use-case.
-pub fn agent_process_list_impl(
+pub fn agent_process_list(
     state: &AppState,
     session_id: Option<&str>,
 ) -> Result<Vec<BackgroundProcess>, AppError> {
@@ -27,7 +27,7 @@ pub fn agent_process_list_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown or already forgotten process, [`AppError::Internal`]
 /// when called outside an async runtime.
-pub fn agent_process_kill_impl(state: &AppState, process_id: &str) -> Result<bool, AppError> {
+pub fn agent_process_kill(state: &AppState, process_id: &str) -> Result<bool, AppError> {
     let process = state
         .agent
         .processes

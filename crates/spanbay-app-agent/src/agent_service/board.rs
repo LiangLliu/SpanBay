@@ -1,7 +1,7 @@
 //! The Agent board and the "opened" acknowledgement of finished runs.
 //!
-//! Single responsibility: answer "what is every run doing and what needs me" in one call
-//! ([`agent_board_impl`]) and keep the count of finished runs nobody has opened ([`session_seen`]).
+//! Answer "what is every run doing and what needs me" in one call
+//! ([`agent_board`]) and keep the count of finished runs nobody has opened ([`session_seen`]).
 //! Lanes: Running = queued ("Waiting for a
 //! free slot") and running; Needs you = runs waiting for an approval (their own or a sub-agent's) or
 //! at the cost cap, runs whose approval timed out, and every run that ended in any status and
@@ -221,7 +221,7 @@ fn agent_tokens_since_midnight(
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be read.
-pub fn agent_board_impl(state: &AppState) -> Result<AgentBoard, AppError> {
+pub fn agent_board(state: &AppState) -> Result<AgentBoard, AppError> {
     let now = time::now_ms();
     let settings = state.settings();
     let tz = state.llm().tz_offset_minutes();

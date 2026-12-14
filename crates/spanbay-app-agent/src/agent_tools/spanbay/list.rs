@@ -1,6 +1,6 @@
 //! The `list_requests` tool: find saved requests or history entries.
 //!
-//! Single responsibility: list the chat's SpanBay workspace, never another one. Saved
+//! List the chat's SpanBay workspace, never another one. Saved
 //! rows carry the request id, its place, name, method and the URL template with `{{variables}}`
 //! unresolved; history rows add time, status and duration and page with a cursor, filtered by
 //! status, time and origin in the store. No body, header or secret value is returned;
@@ -31,8 +31,7 @@ pub const LIST_REQUESTS: &str = "list_requests";
 const MAX_ROWS: usize = 50;
 /// Rows when the model names no limit.
 const DEFAULT_ROWS: usize = 20;
-/// Cap of one result.
-const RESULT_CAP: usize = 16 * 1024;
+const LIST_REQUESTS_RESULT_CAP_BYTES: usize = 16 * 1024;
 
 /// `list_requests {query?, collection?, folder?, method?, source?, limit?}`; the history view
 /// also takes `status`, `since`, `origin` and `cursor`.
@@ -276,7 +275,7 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
                 usize::MAX,
             )
             .len()
-                <= RESULT_CAP
+                <= LIST_REQUESTS_RESULT_CAP_BYTES
         };
         if !fits(shown.len()) {
             let (mut low, mut high) = (1usize, shown.len());
@@ -294,7 +293,11 @@ fn list(state: &AppState, session_id: &str, args: &ListArgs) -> Result<ToolOutpu
             value = page(&shown, next_cursor.as_deref());
         }
     }
-    Ok(json_output(&value, &secrets, RESULT_CAP))
+    Ok(json_output(
+        &value,
+        &secrets,
+        LIST_REQUESTS_RESULT_CAP_BYTES,
+    ))
 }
 
 /// The cursor that continues after a history row.

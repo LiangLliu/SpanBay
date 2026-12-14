@@ -10,12 +10,11 @@ use spanbay_desktop::core::llm::usage::{UsageGroup, UsageRow, UsageSource};
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::{
     app::{
-        LogDetailDto, llm_gateway_client_list_impl, llm_key_list_impl, llm_log_capture_stats_impl,
-        llm_log_clear_impl, llm_log_count_impl, llm_log_delete_captures_impl, llm_log_get_impl,
-        llm_log_page_impl, llm_model_list_impl, llm_provider_list_impl,
-        llm_provider_status_list_impl, llm_subscribe_impl, llm_usage_failures_impl,
-        llm_usage_latency_impl, llm_usage_latency_modes_impl, llm_usage_set_tz_offset_impl,
-        llm_usage_summary_impl, settings_get_impl,
+        LogDetailDto, llm_gateway_client_list, llm_key_list, llm_log_capture_stats, llm_log_clear,
+        llm_log_count, llm_log_delete_captures, llm_log_get, llm_log_page, llm_model_list,
+        llm_provider_list, llm_provider_status_list, llm_subscribe, llm_usage_failures,
+        llm_usage_latency, llm_usage_latency_modes, llm_usage_set_tz_offset, llm_usage_summary,
+        settings_get,
     },
     time,
 };
@@ -35,7 +34,7 @@ use super::state::{
 impl UsageView {
     pub fn init_tz_and_subscribe(&mut self, cx: &mut Context<Self>) {
         let tz = local_tz_offset_minutes();
-        let _ = llm_usage_set_tz_offset_impl(runtime(cx).state(), tz);
+        let _ = llm_usage_set_tz_offset(runtime(cx).state(), tz);
 
         if self.llm_stream_task.is_some() {
             return;
@@ -44,7 +43,7 @@ impl UsageView {
             cx,
             "usage llm",
             24,
-            |state, sink| llm_subscribe_impl(state, sink, None),
+            |state, sink| llm_subscribe(state, sink, None),
             |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let mut need_summary_refresh = false;
                 let mut incoming_logs = 0u64;
@@ -108,19 +107,19 @@ impl UsageView {
 
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         self.tasks.live_dirty_while_hidden = false;
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         self.lang = resolve_language(settings.general.language);
         self.retention_days = settings.ai.providers.usage_retention_days;
         self.breakdown_page = 0;
-        let _ = llm_usage_set_tz_offset_impl(runtime(cx).state(), local_tz_offset_minutes());
+        let _ = llm_usage_set_tz_offset(runtime(cx).state(), local_tz_offset_minutes());
 
         self.tasks.catalog_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let providers = llm_provider_list_impl(state).unwrap_or_default();
-                let keys = llm_key_list_impl(state, None).unwrap_or_default();
-                let models = llm_model_list_impl(state, None).unwrap_or_default();
-                let clients = llm_gateway_client_list_impl(state).unwrap_or_default();
+                let providers = llm_provider_list(state).unwrap_or_default();
+                let keys = llm_key_list(state, None).unwrap_or_default();
+                let models = llm_model_list(state, None).unwrap_or_default();
+                let clients = llm_gateway_client_list(state).unwrap_or_default();
                 Ok::<_, AppError>((providers, keys, models, clients))
             },
             |this, res, cx| {
@@ -158,24 +157,20 @@ impl UsageView {
         let t = spawn_async_into(
             cx,
             move |state| async move {
-                let summary = llm_usage_summary_impl(&state, q_main).await?;
-                let scope_summary = llm_usage_summary_impl(&state, q_scope).await.ok();
-                let statuses = llm_provider_status_list_impl(&state)
+                let summary = llm_usage_summary(&state, q_main).await?;
+                let scope_summary = llm_usage_summary(&state, q_scope).await.ok();
+                let statuses = llm_provider_status_list(&state).await.unwrap_or_default();
+                let lat_modes = llm_usage_latency_modes(&state, q_lat_mod.clone())
                     .await
                     .unwrap_or_default();
-                let lat_modes = llm_usage_latency_modes_impl(&state, q_lat_mod.clone())
+                let lat_days = llm_usage_latency(&state, q_lat_day)
                     .await
                     .unwrap_or_default();
-                let lat_days = llm_usage_latency_impl(&state, q_lat_day)
+                let lat_models = llm_usage_latency(&state, q_lat_mod)
                     .await
                     .unwrap_or_default();
-                let lat_models = llm_usage_latency_impl(&state, q_lat_mod)
-                    .await
-                    .unwrap_or_default();
-                let failures = llm_usage_failures_impl(&state, q_fail)
-                    .await
-                    .unwrap_or_default();
-                let capture_stats = llm_log_capture_stats_impl(&state).await.ok();
+                let failures = llm_usage_failures(&state, q_fail).await.unwrap_or_default();
+                let capture_stats = llm_log_capture_stats(&state).await.ok();
                 Ok::<_, AppError>((
                     summary,
                     scope_summary,
@@ -258,7 +253,7 @@ impl UsageView {
 
         let task = spawn_blocking_into(
             cx,
-            move |state| llm_log_page_impl(state, Some(filter), offset, Some(page_size as u32)),
+            move |state| llm_log_page(state, Some(filter), offset, Some(page_size as u32)),
             move |this, res, cx| {
                 this.calls_loading = false;
                 match res {
@@ -360,7 +355,7 @@ impl UsageView {
         let filter = self.active_log_filter(cx);
         self.track_blocking(
             cx,
-            move |state| llm_log_count_impl(state, Some(filter)),
+            move |state| llm_log_count(state, Some(filter)),
             |this, res, cx| {
                 match res {
                     Ok(count) => {
@@ -377,7 +372,7 @@ impl UsageView {
         let filter = self.active_log_filter(cx);
         self.track_async(
             cx,
-            move |state| async move { llm_log_clear_impl(&state, Some(filter)).await },
+            move |state| async move { llm_log_clear(&state, Some(filter)).await },
             |this, res, cx| {
                 this.active_modal = None;
                 match res {
@@ -401,7 +396,7 @@ impl UsageView {
     pub fn confirm_clear_captures(&mut self, cx: &mut Context<Self>) {
         self.track_async(
             cx,
-            |state| async move { llm_log_delete_captures_impl(&state).await },
+            |state| async move { llm_log_delete_captures(&state).await },
             |this, res, cx| {
                 this.active_modal = None;
                 match res {
@@ -425,7 +420,7 @@ impl UsageView {
     pub fn open_call_drawer(&mut self, row_id: i64, _window: &mut Window, cx: &mut Context<Self>) {
         self.tasks.drawer_load_task = Some(spawn_blocking_into(
             cx,
-            move |state| llm_log_get_impl(state, row_id),
+            move |state| llm_log_get(state, row_id),
             |this, res, cx| {
                 this.tasks.drawer_load_task = None;
                 match res {
@@ -478,7 +473,7 @@ impl UsageView {
                 );
                 let mut offset = 0u64;
                 while offset < MAX_EXPORT {
-                    let page = llm_log_page_impl(state, Some(filter.clone()), offset, Some(CHUNK))?;
+                    let page = llm_log_page(state, Some(filter.clone()), offset, Some(CHUNK))?;
                     if page.entries.is_empty() {
                         break;
                     }

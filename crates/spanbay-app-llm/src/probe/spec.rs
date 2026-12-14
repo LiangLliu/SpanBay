@@ -1,6 +1,6 @@
 //! The plan of a run as it is stored with the run row, and the cells of a run read back.
 //!
-//! Single responsibility: make a [`ProbePlan`] survive in `llm_probe_runs.summary_json`, so
+//! Make a [`ProbePlan`] survive in `llm_probe_runs.summary_json`, so
 //! "Retry failed" and "Run remaining N" can rebuild what the run was meant to do, also after an
 //! app quit, and turn stored result rows into the planner's input.
 

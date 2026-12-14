@@ -1,7 +1,7 @@
 //! Clearing stored gateway request/response captures from Gateway › Access.
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::clear_captured_bodies_impl;
+use spanbay_desktop::core::app::data_clear_captured_bodies;
 
 use crate::ui::Tone;
 
@@ -17,7 +17,7 @@ impl GatewayView {
         cx.notify();
         self.track_async(
             cx,
-            |state| async move { clear_captured_bodies_impl(&state).await },
+            |state| async move { data_clear_captured_bodies(&state).await },
             move |this, res, cx| {
                 this.clearing_captures = false;
                 match res {

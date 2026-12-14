@@ -7,7 +7,6 @@
 //! are written against it.
 //!
 //! Invariants:
-//! - Depends only on `spanbay-base`, `spanbay-model` and `spanbay-response` among workspace crates.
 //! - No SQLite, no network I/O, no file I/O (`models.dev` HTTP download lives in
 //!   `spanbay-llm-ops::llm::catalog_fetch`).
 //! - Owns the pure probe vocabulary, planning, estimation, capability and apply rules

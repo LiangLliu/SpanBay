@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 
 /// Request-log rows kept (not a setting).
 pub const LOG_MAX_ROWS: u32 = 5_000;
-/// Days request-log rows are kept (not a setting).
+/// How long request-log rows are kept (not a setting).
 pub const LOG_MAX_DAYS: u16 = 30;
-/// Days captured bodies are kept (not a setting).
+/// How long captured bodies are kept (not a setting).
 pub const CAPTURE_MAX_DAYS: u16 = 7;
-/// Bytes of captured bodies kept in total, oldest first (not a setting).
+/// Size of captured bodies kept in total, oldest first (not a setting).
 pub const CAPTURE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 /// Response bodies at or below this size travel inline in the use-case result.
 pub const INLINE_BODY_LIMIT_BYTES: usize = 1024 * 1024;

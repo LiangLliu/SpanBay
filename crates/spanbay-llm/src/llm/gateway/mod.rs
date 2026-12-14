@@ -1,7 +1,7 @@
 //! The local gateway: an HTTP server that exposes configured providers and models through the
 //! OpenAI, Anthropic and Gemini API shapes.
 //!
-//! Single responsibility: own the server lifecycle and the status the UI shows.
+//! Own the server lifecycle and the status the UI shows.
 //! [`GatewayManager`] binds `127.0.0.1:<port>` (`0.0.0.0` with `ai.gateway.serve_lan`), runs the
 //! accept loop on its own small tokio runtime (so UI work can never starve it) and stops it:
 //! gracefully ([`GatewayManager::stop`]: the listener closes at once, in-flight requests finish
@@ -17,11 +17,8 @@
 //! off and restarts on loopback. Extra allowed hosts need tokens too; the status of a
 //! start says so when the stored settings still turn them off (`startup`).
 //!
-//! Access control, in order, for every request (`handlers::handle`): `guard` (Host, then Origin),
-//! the route (404), `auth` (token, 401, rate limited per peer), the allow-list (403), body
-//! limits. `GET /health` is the one endpoint that needs no token: it only says that SpanBay is
-//! listening, but it passes Host/Origin like everything else. Every response carries
-//! `x-spanbay-request-id`; refusals and finished requests become log rows through `logwriter`.
+//! The access-control order for every request lives in `handlers` (`docs/architecture.md` §8);
+//! refusals and finished requests become log rows through `logwriter`.
 //!
 //! Every state change is announced as an [`LlmEvent::GatewayStatus`]; stored log rows as batched
 //! [`LlmEvent::GatewayLogBatch`] events, both on the runtime's event hub.
@@ -273,7 +270,6 @@ impl GatewayManager {
         self.lan_names.pin(snapshot);
     }
 
-    /// The current status.
     #[must_use]
     pub fn status(&self, llm: &LlmRuntime) -> GatewayStatus {
         self.build_status(llm, None)

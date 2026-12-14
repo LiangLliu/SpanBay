@@ -1,6 +1,6 @@
 //! models.dev `api.json`: pure parsing into [`ModelRecord`]s and stored sync-error classification.
 //!
-//! Single responsibility: turn the models.dev JSON (`{ "<provider id>": { name, models: { "<model
+//! Turn the models.dev JSON (`{ "<provider id>": { name, models: { "<model
 //! id>": { … } } } }`, prices in USD per million tokens) into catalog rows.
 //!
 //! What is imported: models of type chat (or no type) and embedding; every other type (image,

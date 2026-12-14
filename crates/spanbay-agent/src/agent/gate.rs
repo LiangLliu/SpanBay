@@ -1,7 +1,7 @@
 //! `HumanGate`: every wait for the user (an approval, a cost pause, a plan, a question) in
 //! one registry with one wait and one timeout rule (`docs/architecture.md` §11.2).
 //!
-//! Single responsibility: hold the open gates by (run id, gate id), hand one [`GateAnswer`] to the
+//! Hold the open gates by (run id, gate id), hand one [`GateAnswer`] to the
 //! run waiting on it, and decide how long a run waits. A gate is watched when its chat has a live
 //! subscriber **and** the main window has focus; a watched gate never times out, an unwatched one
 //! times out after `ai.agent.approval_timeout_s`. The clock runs while nobody watches and starts
@@ -126,7 +126,6 @@ pub enum GateAnswer {
 /// How a wait ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GateOutcome {
-    /// The user answered.
     Answered(GateAnswer),
     /// Nobody watched for the whole timeout.
     TimedOut,

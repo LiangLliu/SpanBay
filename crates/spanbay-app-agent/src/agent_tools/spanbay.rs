@@ -2,9 +2,9 @@
 //! `list_environments`, `run_probe`, `query_gateway_log` and `create_request` (PRD §5,
 //! `docs/decisions.md` §12 D-84).
 //!
-//! Single responsibility: adapt the use cases SpanBay already has (the execution pipeline, the
+//! Adapt the use cases SpanBay already has (the execution pipeline, the
 //! history store, the Test bench, the request log, the workspace store) to the
-//! [`AgentTool`](super::AgentTool) contract, with one redaction step in front of the model
+//! [`spanbay_agent::agent::tools::AgentTool`] contract, with one redaction step in front of the model
 //! ([`redact_for_model`]) and one argument validator. No domain logic lives here: sending,
 //! probing and logging are the modules' own. The five read tools are class `SpanBayRead`
 //! (`get_trace`, `list_requests`, `query_gateway_log`, `list_environments`: no bodies;

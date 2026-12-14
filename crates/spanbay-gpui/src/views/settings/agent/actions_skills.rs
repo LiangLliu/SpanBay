@@ -4,8 +4,8 @@
 use gpui_kit::{Context, PathPromptOptions, SharedString};
 
 use spanbay_desktop::core::app::{
-    agent_skill_entries_impl, agent_skill_import_impl, agent_skill_remove_impl,
-    agent_skill_set_enabled_impl, reveal_path_impl,
+    agent_skill_entries, agent_skill_import, agent_skill_remove, agent_skill_set_enabled,
+    reveal_path,
 };
 
 use super::AgentSettingsView;
@@ -15,7 +15,7 @@ impl AgentSettingsView {
     pub(super) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
         self.run_blocking(
             cx,
-            |state| agent_skill_entries_impl(state, None),
+            |state| agent_skill_entries(state, None),
             move |this, res, cx| match res {
                 Ok(entries) => {
                     let count = entries.len();
@@ -109,7 +109,7 @@ impl AgentSettingsView {
         let abs = expanded.to_string_lossy().into_owned();
         self.run_blocking(
             cx,
-            move |state| reveal_path_impl(state, &abs),
+            move |state| reveal_path(state, &abs),
             |this, res, cx| {
                 if let Err(err) = res {
                     this.flash = Some((Tone::Danger, err.message().to_owned()));
@@ -139,7 +139,7 @@ impl AgentSettingsView {
                 let _ = weak.update(cx, |this, cx| {
                     this.run_blocking(
                         cx,
-                        move |state| agent_skill_import_impl(state, &path_str),
+                        move |state| agent_skill_import(state, &path_str),
                         move |this, res, cx| match res {
                             Ok(sk) => {
                                 this.flash = Some((
@@ -168,7 +168,7 @@ impl AgentSettingsView {
     pub(super) fn toggle_skill(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
         self.run_blocking(
             cx,
-            move |state| agent_skill_set_enabled_impl(state, &name, enabled, None),
+            move |state| agent_skill_set_enabled(state, &name, enabled, None),
             |this, res, cx| match res {
                 Ok(()) => this.reload_all(cx),
                 Err(err) => {
@@ -183,7 +183,7 @@ impl AgentSettingsView {
         let label = name.clone();
         self.run_blocking(
             cx,
-            move |state| agent_skill_remove_impl(state, &name),
+            move |state| agent_skill_remove(state, &name),
             move |this, res, cx| match res {
                 Ok(()) => {
                     this.skill_confirm_delete_name = None;

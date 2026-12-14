@@ -1,9 +1,9 @@
 //! The OAuth 2.0 token card: status, fetch, refresh, clear and "store as variable".
 //!
-//! Single responsibility: resolve a saved OAuth 2.0 configuration against an environment, call
+//! Resolve a saved OAuth 2.0 configuration against an environment, call
 //! the token endpoint through the executor's token request, and keep the result in the secret
-//! store (see [`crate::oauth`]). The token text never leaves this module except into the
-//! executor at send time and into the secret variable `oauth_token_store_as_impl` writes.
+//! store (see [`spanbay_executor::oauth`]). The token text never leaves this module except into the
+//! executor at send time and into the secret variable `oauth_token_store_as` writes.
 
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ pub struct TokenInfoDto {
     pub last4: String,
     /// The granted scope.
     pub scope: String,
-    /// Expiry in Unix milliseconds; `None` when the server gave no lifetime.
+    /// Expiry; `None` when the server gave no lifetime.
     pub expires_at_ms: Option<i64>,
     /// Whether a refresh token is stored.
     pub has_refresh: bool,
@@ -233,7 +233,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// What is stored for `input`'s configuration: `None` when no token was fetched yet.
-pub fn oauth_token_status_impl(
+pub fn oauth_token_status(
     state: &AppState,
     input: &OAuthTokenInput,
 ) -> Result<Option<TokenInfoDto>, AppError> {
@@ -248,12 +248,12 @@ pub fn oauth_token_status_impl(
 
 /// Fetches a token (client credentials, password, or authorization code with PKCE through the
 /// system browser) and stores it. `cancel_token` aborts it through `execution_cancel`.
-pub async fn oauth_token_fetch_impl(
+pub async fn oauth_token_fetch(
     state: &AppState,
     input: OAuthTokenInput,
     cancel_token: Option<String>,
 ) -> Result<TokenInfoDto, AppError> {
-    let opener: BrowserOpener = Arc::new(super::system_open_external_impl);
+    let opener: BrowserOpener = Arc::new(super::system_open_external);
     fetch_with(
         state,
         input,
@@ -377,7 +377,7 @@ async fn store(state: &AppState, key: &str, grant: TokenGrant) -> Result<TokenIn
 }
 
 /// Exchanges the stored refresh token for a new access token.
-pub async fn oauth_token_refresh_impl(
+pub async fn oauth_token_refresh(
     state: &AppState,
     input: OAuthTokenInput,
     cancel_token: Option<String>,
@@ -411,7 +411,7 @@ pub async fn oauth_token_refresh_impl(
 }
 
 /// Forgets the stored token of `input`'s configuration.
-pub fn oauth_token_clear_impl(state: &AppState, input: &OAuthTokenInput) -> Result<(), AppError> {
+pub fn oauth_token_clear(state: &AppState, input: &OAuthTokenInput) -> Result<(), AppError> {
     let resolved = resolve(state, input)?;
     oauth::clear(state.secrets().as_ref(), &resolved.key)
 }
@@ -419,7 +419,7 @@ pub fn oauth_token_clear_impl(state: &AppState, input: &OAuthTokenInput) -> Resu
 /// Writes the stored access token into `variable` of the active environment as a secret
 /// (created when missing, its note and id kept); every other variable, secret or not, is saved
 /// unchanged. The text never reaches the caller.
-pub fn oauth_token_store_as_impl(
+pub fn oauth_token_store_as(
     state: &AppState,
     input: &OAuthTokenInput,
     variable: &str,

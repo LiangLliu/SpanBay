@@ -10,7 +10,7 @@ use spanbay_llm::llm::probe::test_support::{Reply, Seen, openai_fake};
 use super::support::{
     Collect, empty_input, healthy, model_of, open_state, quick, run, run_ok, standard, upstream,
 };
-use crate::{ProbeEvent, llm_probe_results_impl, llm_probe_run_impl};
+use crate::{ProbeEvent, llm_probe_results, llm_probe_run};
 
 fn switchable(broken: &Arc<AtomicBool>) -> impl Fn(&Seen) -> Reply + Send + Sync + 'static {
     let broken = Arc::clone(broken);
@@ -79,7 +79,7 @@ async fn stop_then_run_remaining_finishes_untested_cells_and_rejects_aliases() {
         };
         let mut input = quick(a.items(&["m1", "m2", "m3"]));
         input.concurrency = Some(1);
-        llm_probe_run_impl(&state, input, Some("stop".to_owned()), &sink)
+        llm_probe_run(&state, input, Some("stop".to_owned()), &sink)
             .await
             .unwrap()
     };
@@ -87,7 +87,7 @@ async fn stop_then_run_remaining_finishes_untested_cells_and_rejects_aliases() {
 
     let (second, _) = run_ok(&state, remaining(&first.run_id)).await;
     assert_eq!(second.passed, second.total);
-    let latest = llm_probe_results_impl(&state, Some(&a.key_id)).unwrap();
+    let latest = llm_probe_results(&state, Some(&a.key_id)).unwrap();
     assert_eq!(latest.len(), 8);
     assert!(latest.iter().all(|row| row.status_word == "ready"));
 }

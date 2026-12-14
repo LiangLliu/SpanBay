@@ -12,18 +12,17 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
 use spanbay_llm::llm::{records::ModelRef, store};
-/// A gateway client a change reaches (`ImpactClientDto`).
+/// A gateway client a change reaches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactClient {
     /// Client id.
     pub id: String,
-    /// Its name.
     pub name: String,
     /// Every model it may use is among the affected ones: after a delete it is refused.
     pub only: bool,
 }
 
-/// The dependants of a provider or one of its models (`ImpactDto`).
+/// The dependants of a provider or one of its models.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Impact {
     /// Clients whose allowed models or default model name it.
@@ -165,7 +164,7 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider.
-pub fn llm_provider_impact_impl(state: &AppState, provider_id: &str) -> Result<Impact, AppError> {
+pub fn llm_provider_impact(state: &AppState, provider_id: &str) -> Result<Impact, AppError> {
     impact_of(state, provider_id, None)
 }
 
@@ -173,10 +172,7 @@ pub fn llm_provider_impact_impl(state: &AppState, provider_id: &str) -> Result<I
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider.
-pub fn llm_provider_mark_reviewed_impl(
-    state: &AppState,
-    provider_id: &str,
-) -> Result<(), AppError> {
+pub fn llm_provider_mark_reviewed(state: &AppState, provider_id: &str) -> Result<(), AppError> {
     let cleared = state
         .db()
         .write(|tx| store::mark_reviewed(tx, provider_id))?;
@@ -188,12 +184,10 @@ pub fn llm_provider_mark_reviewed_impl(
     Ok(())
 }
 
-/// One model of the route preview, in chain order (`RoutePreviewItemDto`).
+/// One model of the route preview, in chain order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutePreviewItem {
-    /// Provider id.
     pub provider_id: String,
-    /// Provider name.
     pub provider_name: String,
     /// Model id.
     pub model: String,
@@ -208,7 +202,7 @@ pub struct RoutePreviewItem {
     pub skip_reason: Option<String>,
 }
 
-/// The order the next request for a model would take (`RoutePreviewDto`).
+/// The order the next request for a model would take.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutePreview {
     /// The name asked about.
@@ -227,7 +221,7 @@ pub struct RoutePreview {
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown client.
-pub fn llm_route_preview_impl(
+pub fn llm_route_preview(
     state: &AppState,
     requested: &str,
     client_id: Option<&str>,
@@ -333,10 +327,9 @@ pub fn llm_route_preview_impl(
     })
 }
 
-/// One gateway rule with how its models stand (`GatewayRuleDto`).
+/// One gateway rule with how its models stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GatewayRule {
-    /// The primary model.
     pub primary: ModelRef,
     /// Its fallbacks, in order.
     pub fallbacks: Vec<ModelRef>,
@@ -350,10 +343,7 @@ pub struct GatewayRule {
 
 /// Every gateway rule with its resolution state; a rule whose primary model was deleted is
 /// listed too, as an orphan.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_gateway_rules_impl(state: &AppState) -> Result<Vec<GatewayRule>, AppError> {
+pub fn llm_gateway_rules(state: &AppState) -> Result<Vec<GatewayRule>, AppError> {
     let snapshot = spanbay_llm::llm::runtime::build_snapshot(&*state.db().conn()?)?;
     let health = &state.llm.health;
     let mut rules: Vec<GatewayRule> = snapshot

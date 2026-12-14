@@ -1,6 +1,6 @@
 //! The one place a new provider record is put together.
 //!
-//! Single responsibility: turn what an entry knows (a preset, a scan's verified endpoints, or a
+//! Turn what an entry knows (a preset, a scan's verified endpoints, or a
 //! typed address) plus the typed name and key into a [`ProviderDraft`], then give it an id, a
 //! name and a position against the stored providers. Scan results, "Add anyway as Unverified"
 //! and preset direct-build all go through it, so auth, mounts, names and the first key follow one
@@ -241,9 +241,6 @@ pub(super) fn compose(input: DraftInput<'_>) -> Result<ProviderDraft, AppError> 
 
 /// Gives the draft its id (from the name), its name (numbered when the draft picked it and it
 /// is taken: `Ollama 2`) and the position after the last provider.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
 pub(super) fn place(connection: &Connection, draft: &mut ProviderDraft) -> Result<(), AppError> {
     let existing = store::list_providers(connection)?;
     let provider = &mut draft.provider;

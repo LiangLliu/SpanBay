@@ -1,6 +1,6 @@
 //! Recording of proxied exchanges, so a session against the real upstream can become routes.
 //!
-//! Single responsibility: keep the whole response of every proxied request while recording is
+//! Keep the whole response of every proxied request while recording is
 //! on, one entry per method and path (the latest wins), bounded in count and bytes. Turning
 //! recording into routes is the use-case's business; the recordings live in memory only and end
 //! with the server.

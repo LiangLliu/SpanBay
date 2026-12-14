@@ -1,6 +1,6 @@
 //! Changes a run's commands made to the chat's folder outside the file tools.
 //!
-//! Single responsibility: before the first call of a run that can change files without the
+//! Before the first call of a run that can change files without the
 //! journal (`shell` and the other process tools, MCP tools), take a bounded listing of the folder
 //! (path, size and modification time of every file `.gitignore` does not exclude, at most
 //! [`MAX_FILES`]); when the run ends, list it again and name the files that were created, changed

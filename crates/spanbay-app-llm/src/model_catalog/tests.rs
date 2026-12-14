@@ -8,7 +8,7 @@ use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use spanbay_app_state::settings_update_impl;
+use spanbay_app_state::settings_update;
 use spanbay_model::model_catalog::{
     CatalogKind, CatalogSource, CatalogSyncErrorKind, PricingMode, UserModelInput,
 };
@@ -74,7 +74,7 @@ async fn sync(
 }
 
 fn set_auto_sync(fx: &Fx, on: bool) {
-    settings_update_impl(
+    settings_update(
         &fx.state,
         SettingsSection::Ai,
         &json!({"providers": {"catalog_auto_refresh": on}}),
@@ -83,7 +83,7 @@ fn set_auto_sync(fx: &Fx, on: bool) {
 }
 
 fn status(fx: &Fx) -> ModelCatalogStatus {
-    llm_model_catalog_status_impl(&fx.state).unwrap()
+    llm_model_catalog_status(&fx.state).unwrap()
 }
 
 fn user_model(family: &str, id: &str) -> UserModelInput {
@@ -114,11 +114,11 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
     assert_eq!((first.entry_count, first.models_dev_count), (0, 0));
 
     set_auto_sync(&fx, true);
-    let saved = llm_model_catalog_config_save_impl(&fx.state, 30).unwrap();
+    let saved = llm_model_catalog_config_save(&fx.state, 30).unwrap();
     assert_eq!((saved.auto_interval_days, saved.next_due_ms), (30, Some(0)));
-    assert!(llm_model_catalog_config_save_impl(&fx.state, 2).is_err());
+    assert!(llm_model_catalog_config_save(&fx.state, 2).is_err());
 
-    llm_model_catalog_user_save_impl(&fx.state, user_model("relayco", "relay-m1")).unwrap();
+    llm_model_catalog_user_save(&fx.state, user_model("relayco", "relay-m1")).unwrap();
     let wired = fx.provider("Relay", 1, &["relay-m2"]);
     let scoped = ModelPricing {
         mode: PricingMode::Custom,
@@ -126,7 +126,7 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
         output_per_mtok: Some(4.0),
         ..ModelPricing::dynamic(&wired.provider_id, "relay-m2")
     };
-    llm_model_pricing_save_impl(&fx.state, scoped).unwrap();
+    llm_model_pricing_save(&fx.state, scoped).unwrap();
 
     // Failed sync records error and keeps catalog intact.
     let bad_url = server(Some(http("503 Service Unavailable", "down"))).await;
@@ -145,7 +145,7 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
     assert_eq!(after.last_error, None);
     assert_eq!(after.next_due_ms, Some(report.finished_at_ms + 30 * DAY));
 
-    let page = llm_model_catalog_list_impl(
+    let page = llm_model_catalog_list(
         &fx.state,
         ModelCatalogQuery {
             source: Some(CatalogSource::User),
@@ -155,8 +155,8 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
     .await
     .unwrap();
     assert_eq!(page.rows.len(), 1);
-    assert!(llm_model_pricing_delete_impl(&fx.state, &wired.provider_id, "relay-m2").unwrap());
-    assert!(llm_model_catalog_user_delete_impl(&fx.state, "relayco", "relay-m1").unwrap());
+    assert!(llm_model_pricing_delete(&fx.state, &wired.provider_id, "relay-m2").unwrap());
+    assert!(llm_model_catalog_user_delete(&fx.state, "relayco", "relay-m1").unwrap());
 }
 
 #[tokio::test]
@@ -169,7 +169,7 @@ async fn automatic_tick_and_start_routine_respect_schedule_and_backoff() {
     assert!(auto_sync_tick(&fx.state, &url, &cancel).await);
     assert!(!auto_sync_tick(&fx.state, &url, &cancel).await);
 
-    let report = crate::llm_start_routine_impl(
+    let report = crate::llm_start_routine(
         &fx.state,
         crate::StartOptions {
             gateway_start_delay: None,
@@ -185,7 +185,7 @@ async fn automatic_tick_and_start_routine_respect_schedule_and_backoff() {
 async fn manual_sync_refuses_while_another_sync_holds_the_flight() {
     let fx = Fx::new();
     let running = begin_flight(&fx.state, CATALOG_FLIGHT.to_owned()).unwrap();
-    let refused = llm_model_catalog_sync_impl(&fx.state, None).await;
+    let refused = llm_model_catalog_sync(&fx.state, None).await;
     assert!(
         matches!(refused, Err(AppError::Conflict { .. })),
         "{refused:?}"
@@ -198,12 +198,12 @@ async fn manual_sync_refuses_while_another_sync_holds_the_flight() {
 async fn alias_delete_unlinks_provider_model_and_emits_catalog_changed() {
     let fx = Fx::new();
     let saved_model =
-        llm_model_catalog_user_save_impl(&fx.state, user_model("openai", "gpt-4o")).unwrap();
+        llm_model_catalog_user_save(&fx.state, user_model("openai", "gpt-4o")).unwrap();
     let target_key = saved_model.model_key;
     let wired = fx.provider("Relay", 1, &["custom-aliased-m1"]);
 
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
-    llm_model_alias_save_impl(
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
+    llm_model_alias_save(
         &fx.state,
         ModelAlias {
             provider_id: wired.provider_id.clone(),
@@ -214,10 +214,8 @@ async fn alias_delete_unlinks_provider_model_and_emits_catalog_changed() {
     )
     .await
     .unwrap();
-    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
-    let detail = llm_model_price_detail_impl(&fx.state, target_key)
-        .await
-        .unwrap();
+    assert!(llm_model_unlisted(&fx.state).await.unwrap().is_empty());
+    let detail = llm_model_price_detail(&fx.state, target_key).await.unwrap();
     assert!(
         detail
             .providers
@@ -229,7 +227,7 @@ async fn alias_delete_unlinks_provider_model_and_emits_catalog_changed() {
     );
 
     assert!(
-        llm_model_alias_delete_impl(
+        llm_model_alias_delete(
             &fx.state,
             wired.provider_id.clone(),
             "custom-aliased-m1".into()
@@ -238,11 +236,11 @@ async fn alias_delete_unlinks_provider_model_and_emits_catalog_changed() {
         .unwrap()
     );
     assert!(
-        !llm_model_alias_delete_impl(&fx.state, wired.provider_id, "custom-aliased-m1".into())
+        !llm_model_alias_delete(&fx.state, wired.provider_id, "custom-aliased-m1".into())
             .await
             .unwrap()
     );
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -273,7 +271,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
         .unwrap();
     }
     let wired = fx.provider("Relay", 1, &["custom-gpt4o"]);
-    llm_model_pricing_save_impl(
+    llm_model_pricing_save(
         &fx.state,
         ModelPricing {
             mode: PricingMode::Custom,
@@ -284,7 +282,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
     )
     .unwrap();
 
-    let before = llm_model_unlisted_impl(&fx.state).await.unwrap();
+    let before = llm_model_unlisted(&fx.state).await.unwrap();
     assert_eq!(before.len(), 1);
     assert_eq!(
         before[0].effective.as_ref().unwrap().price.input_per_mtok,
@@ -293,7 +291,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
 
     // A rejected mapping must not drop the existing custom price.
     assert!(
-        llm_model_alias_save_impl(
+        llm_model_alias_save(
             &fx.state,
             ModelAlias {
                 provider_id: wired.provider_id.clone(),
@@ -306,7 +304,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
         .is_err()
     );
     assert_eq!(
-        llm_model_unlisted_impl(&fx.state).await.unwrap()[0]
+        llm_model_unlisted(&fx.state).await.unwrap()[0]
             .effective
             .as_ref()
             .unwrap()
@@ -316,7 +314,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
     );
 
     // Mapping to the catalog model atomically clears the stale custom row so catalog pricing applies.
-    llm_model_alias_save_impl(
+    llm_model_alias_save(
         &fx.state,
         ModelAlias {
             provider_id: wired.provider_id.clone(),
@@ -328,8 +326,8 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
     .await
     .unwrap();
 
-    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
-    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+    assert!(llm_model_unlisted(&fx.state).await.unwrap().is_empty());
+    let detail = llm_model_price_detail(&fx.state, "openai/gpt-4o".into())
         .await
         .unwrap();
     let mapped = detail
@@ -354,7 +352,7 @@ async fn mapping_unlisted_model_to_catalog_removes_stale_custom_pricing_atomical
 #[ignore = "network: downloads https://models.dev/api.json"]
 async fn live_sync_against_models_dev() {
     let fx = Fx::new();
-    let report = llm_model_catalog_sync_impl(&fx.state, None).await.unwrap();
+    let report = llm_model_catalog_sync(&fx.state, None).await.unwrap();
     assert!(report.total_remote > 5_000);
 }
 
@@ -364,8 +362,8 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     use spanbay_llm::llm::{records::ProviderModel, store::get_provider};
     use spanbay_model::model_catalog::{ModelAlias, ModelPricing, PricingMode, RelayPricing};
 
-    use crate::models::llm_models_set_enabled_impl;
-    use crate::providers::{llm_model_save_impl, llm_provider_save_impl};
+    use crate::models::llm_models_set_enabled;
+    use crate::providers::{llm_model_save, llm_provider_save};
 
     let fx = Fx::new();
     fx.state
@@ -406,18 +404,18 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
 
     let wired = fx.provider("Relay", 1, &["gpt-4o", "mystery-1"]);
     // First read populates cache; second read at the same version reuses the exact Arc.
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
     let book_v1 = fx
         .state
         .llm
         .cached_price_book()
         .expect("price book cached after read");
-    let _ = llm_provider_pricing_list_impl(&fx.state).await.unwrap();
+    let _ = llm_provider_pricing_list(&fx.state).await.unwrap();
     let book_v1_again = fx.state.llm.cached_price_book().unwrap();
     assert!(Arc::ptr_eq(&book_v1, &book_v1_again));
 
     // 1. model_pricing save/delete invalidates cache.
-    llm_model_pricing_save_impl(
+    llm_model_pricing_save(
         &fx.state,
         ModelPricing {
             mode: PricingMode::Custom,
@@ -428,7 +426,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     )
     .unwrap();
     assert!(fx.state.llm.cached_price_book().is_none());
-    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+    let detail = llm_model_price_detail(&fx.state, "openai/gpt-4o".into())
         .await
         .unwrap();
     assert_eq!(
@@ -440,11 +438,11 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
             .input_per_mtok,
         9.0
     );
-    assert!(llm_model_pricing_delete_impl(&fx.state, &wired.provider_id, "gpt-4o").unwrap());
+    assert!(llm_model_pricing_delete(&fx.state, &wired.provider_id, "gpt-4o").unwrap());
     assert!(fx.state.llm.cached_price_book().is_none());
 
     // 2. provider_pricing save invalidates cache and refreshes provider basis.
-    let views = llm_provider_pricing_save_impl(
+    let views = llm_provider_pricing_save(
         &fx.state,
         wired.provider_id.clone(),
         Some("openrouter".into()),
@@ -452,7 +450,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     .await
     .unwrap();
     assert_eq!(views[0].catalog_family.as_deref(), Some("openrouter"));
-    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+    let detail = llm_model_price_detail(&fx.state, "openai/gpt-4o".into())
         .await
         .unwrap();
     assert_eq!(
@@ -473,9 +471,9 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
         multiplier: 2.0,
         currency: Some("CNY".into()),
     });
-    llm_provider_save_impl(&fx.state, provider).unwrap();
+    llm_provider_save(&fx.state, provider).unwrap();
     assert!(fx.state.llm.cached_price_book().is_none());
-    let detail = llm_model_price_detail_impl(&fx.state, "openai/gpt-4o".into())
+    let detail = llm_model_price_detail(&fx.state, "openai/gpt-4o".into())
         .await
         .unwrap();
     let eff = detail.providers[0].effective.as_ref().unwrap();
@@ -485,7 +483,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     );
 
     // 4. model_alias save/delete invalidates cache.
-    llm_model_alias_save_impl(
+    llm_model_alias_save(
         &fx.state,
         ModelAlias {
             provider_id: wired.provider_id.clone(),
@@ -496,30 +494,30 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     )
     .await
     .unwrap();
-    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
+    assert!(llm_model_unlisted(&fx.state).await.unwrap().is_empty());
     assert!(
-        llm_model_alias_delete_impl(&fx.state, wired.provider_id.clone(), "mystery-1".into())
+        llm_model_alias_delete(&fx.state, wired.provider_id.clone(), "mystery-1".into())
             .await
             .unwrap()
     );
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
 
     // 5. user catalog model save/delete invalidates cache.
-    llm_model_catalog_user_save_impl(&fx.state, user_model("custom", "mystery-1")).unwrap();
+    llm_model_catalog_user_save(&fx.state, user_model("custom", "mystery-1")).unwrap();
     assert!(fx.state.llm.cached_price_book().is_none());
-    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
-    assert!(llm_model_catalog_user_delete_impl(&fx.state, "custom", "mystery-1").unwrap());
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    assert!(llm_model_unlisted(&fx.state).await.unwrap().is_empty());
+    assert!(llm_model_catalog_user_delete(&fx.state, "custom", "mystery-1").unwrap());
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
 
     // 6. provider model enable/save invalidates cache (`in_use` & unlisted).
-    llm_models_set_enabled_impl(
+    llm_models_set_enabled(
         &fx.state,
         &wired.provider_id,
         &[("mystery-1".into(), false)],
     )
     .unwrap();
-    assert!(llm_model_unlisted_impl(&fx.state).await.unwrap().is_empty());
-    llm_model_save_impl(
+    assert!(llm_model_unlisted(&fx.state).await.unwrap().is_empty());
+    llm_model_save(
         &fx.state,
         ProviderModel {
             provider_id: wired.provider_id.clone(),
@@ -529,7 +527,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
         },
     )
     .unwrap();
-    assert_eq!(llm_model_unlisted_impl(&fx.state).await.unwrap().len(), 1);
+    assert_eq!(llm_model_unlisted(&fx.state).await.unwrap().len(), 1);
 
     // 7. Switching a custom model from Fixed per-call back to Custom token rates atomically deletes
     // the global Fixed model_pricing row so catalog token rates take effect immediately.
@@ -537,7 +535,7 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     fixed_override.mode = PricingMode::Fixed;
     fixed_override.per_call = Some(0.05);
     fixed_override.currency = "USD".into();
-    let saved_fixed = llm_model_catalog_user_save_with_pricing_impl(
+    let saved_fixed = llm_model_catalog_user_save_with_pricing(
         &fx.state,
         user_model("custom", "mystery-2"),
         Some(fixed_override),
@@ -550,12 +548,12 @@ async fn price_book_cache_reuses_same_version_and_invalidates_after_writes() {
     token_priced.input_per_mtok = Some(3.0);
     token_priced.output_per_mtok = Some(9.0);
     let saved_custom =
-        llm_model_catalog_user_save_with_pricing_impl(&fx.state, token_priced, None).unwrap();
+        llm_model_catalog_user_save_with_pricing(&fx.state, token_priced, None).unwrap();
     assert_eq!(saved_custom.pricing.mode, PricingMode::Dynamic);
     assert_eq!(saved_custom.pricing.per_call, None);
     assert_eq!(saved_custom.input_per_mtok, Some(3.0));
     assert_eq!(saved_custom.output_per_mtok, Some(9.0));
-    let detail = llm_model_price_detail_impl(&fx.state, saved_custom.model_key)
+    let detail = llm_model_price_detail(&fx.state, saved_custom.model_key)
         .await
         .unwrap();
     assert!(

@@ -285,7 +285,7 @@ pub(super) fn mentions_model(text: &str) -> bool {
             .any(|token| token.contains("model"))
 }
 
-/// [`names_missing_model`] of an already scanned text.
+/// Whether already scanned `text` reports a missing or unknown model.
 pub(super) fn missing_model_in(text: &str) -> bool {
     contains_any(text, MISSING_MODEL_CODES)
         || (mentions_model(text) && contains_any(text, MISSING_MODEL_PHRASES))

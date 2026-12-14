@@ -1,6 +1,6 @@
 //! The `read_attachment` tool: a text attachment of this chat read in ranges.
 //!
-//! Single responsibility: let the model read an attachment too large to be sent inline (over
+//! Let the model read an attachment too large to be sent inline (over
 //! 100 KB). It needs no Folder, reads only attachments linked to the current chat's messages and
 //! never anything outside the attachment store. The first request names the size and line count;
 //! output is numbered lines like `read_file`. Class `Internal`: it never asks for approval.

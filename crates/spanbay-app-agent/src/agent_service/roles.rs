@@ -1,6 +1,6 @@
 //! The model roles (`ai.agent.role_models`, the registry of D-399).
 //!
-//! Single responsibility: what Settings shows for each role (its model or the base role it
+//! What Settings shows for each role (its model or the base role it
 //! follows, whether that model or its fallback chain can be called now, what is untested or
 //! unknown about it), the model the capabilities and prices suggest for an empty base role, and
 //! the model a sub-agent, a title, a compaction or a transcription of a role calls. A purpose
@@ -43,10 +43,9 @@ pub enum RoleWarning {
     NoTools,
 }
 
-/// One role as Settings shows it (`AgentRoleStatusDto`).
+/// One role as Settings shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRoleStatus {
-    /// The role.
     pub role: AgentModelRole,
     /// The configured model reference (id form), if any.
     pub model: Option<String>,
@@ -210,7 +209,7 @@ fn unavailable(
 ///
 /// # Errors
 /// [`AppError::Database`] when the routing facts cannot be read.
-pub fn agent_roles_get_impl(state: &AppState) -> Result<Vec<AgentRoleStatus>, AppError> {
+pub fn agent_roles_get(state: &AppState) -> Result<Vec<AgentRoleStatus>, AppError> {
     let settings = state.settings();
     let roles = &settings.ai.agent.role_models;
     let (snapshot, book) = load_routing_facts(state)?;

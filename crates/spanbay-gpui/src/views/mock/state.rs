@@ -409,9 +409,7 @@ mod mock_guard_tests {
 
     use gpui_kit::TestAppContext;
     use spanbay_desktop::core::app::mock_server_new;
-    use spanbay_desktop::core::app::{
-        mock_server_save_impl, settings_get_impl, workspace_create_impl,
-    };
+    use spanbay_desktop::core::app::{mock_server_save, settings_get, workspace_create};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -423,10 +421,10 @@ mod mock_guard_tests {
     fn save_draft_preserves_concurrent_edits_and_json_cache_tracks_length(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        workspace_create_impl(rt.state(), "ws-mock".into(), "Mock WS".into()).unwrap();
+        workspace_create(rt.state(), "ws-mock".into(), "Mock WS".into()).unwrap();
         let srv = mock_server_new(rt.state(), "ws-mock").unwrap();
-        let saved = mock_server_save_impl(rt.state(), srv).unwrap();
-        let settings = settings_get_impl(rt.state());
+        let saved = mock_server_save(rt.state(), srv).unwrap();
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

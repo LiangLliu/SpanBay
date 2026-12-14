@@ -1,6 +1,6 @@
 //! Reshaping an in-process request for the provider model an attempt calls.
 //!
-//! Single responsibility: a caller builds its request for the model it asked for, but failover may
+//! A caller builds its request for the model it asked for, but failover may
 //! hand it to a fallback that reads no images or has a smaller window. A caller that passes a
 //! [`Reshape`] gets each attempt's request adapted before it is sent: image parts become a text
 //! note for a model known not to read them (so planning keeps such a target, after every target

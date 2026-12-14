@@ -1,6 +1,6 @@
 //! CSV and JSON export of a bench run.
 //!
-//! Single responsibility: serialise the visible rows of a run, with messages redacted and the
+//! Serialise the visible rows of a run, with messages redacted and the
 //! masked key hint only. CSV is UTF-8 without BOM, RFC 4180 quoting, CRLF line ends and a
 //! decimal point. Pure: the core's save dialog writes the bytes.
 
@@ -38,10 +38,9 @@ pub const CSV_COLUMNS: [&str; 16] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportRun {
     pub run_id: String,
-    /// When the run started, Unix ms.
+    /// When the run started.
     pub started_at_ms: i64,
     pub provider_id: String,
-    /// Provider display name.
     pub provider_name: String,
 }
 
@@ -56,7 +55,6 @@ pub struct ExportRow {
     pub status: ProbeStatus,
     pub http_status: Option<u16>,
     pub latency_ms: Option<u64>,
-    /// Time to first token in ms.
     pub ttft_ms: Option<u64>,
     /// Output tokens per second.
     pub tok_per_s: Option<f64>,

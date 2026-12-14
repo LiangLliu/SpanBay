@@ -93,9 +93,6 @@ fn same_content(old: &ModelRecord, new: &ModelRecord) -> bool {
 /// `models.dev` rows whose content changed are updated, the rest is counted unchanged. A `user`
 /// row is never overwritten (it counts as unchanged); rows no longer upstream are kept;
 /// `model_pricing` is not touched. A failure changes nothing.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn apply_sync(
     tx: &Tx<'_>,
     records: &[ModelRecord],

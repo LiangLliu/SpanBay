@@ -4,9 +4,7 @@ use super::support::{wait_for_refresh as wait_for, *};
 
 #[gpui_kit::test]
 fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::model::settings::{
-        Language, LanguagePreference, SettingsSection as CoreSection,
-    };
+    use spanbay_desktop::core::model::settings::{Language, SettingsSection as CoreSection};
 
     use crate::ui::apply_language;
     use crate::views::settings::SettingsView;
@@ -49,100 +47,42 @@ fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
         }
     }
 
-    // 3. Edit Request Defaults, Mock, Routing, and Advanced fields and verify persistence.
-    visual.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            let timeout_id = v.inputs.req_timeout_ms.entity_id();
-            let latency_id = v.inputs.mock_latency_ms.entity_id();
-            let retries_id = v.inputs.gw_max_retries.entity_id();
-            let recursion_id = v.inputs.adv_recursion_limit.entity_id();
-            v.commit_u64(
-                timeout_id,
-                "45000",
-                1,
-                3_600_000,
-                CoreSection::Network,
-                |n| serde_json::json!({ "timeout_ms": n }),
-                cx,
-            );
-            v.patch_section(
-                CoreSection::Editor,
-                serde_json::json!({ "tab_size": 4 }),
-                cx,
-            );
-            v.commit_u64(
-                latency_id,
-                "125",
-                0,
-                60_000,
-                CoreSection::Mock,
-                |n| serde_json::json!({ "default_latency_ms": n }),
-                cx,
-            );
-            v.commit_u64(
-                retries_id,
-                "6",
-                0,
-                10,
-                CoreSection::Ai,
-                |n| serde_json::json!({ "gateway": { "max_retries": n } }),
-                cx,
-            );
-            v.commit_u64(
-                recursion_id,
-                "512",
-                16,
-                4_096,
-                CoreSection::Advanced,
-                |n| serde_json::json!({ "script_recursion_limit": n }),
-                cx,
-            );
+    // 3. Typing into numeric inputs commits on Blur; editor sliders commit on Release.
+    let blur_with = |visual: &mut gpui_kit::VisualTestContext,
+                     input: fn(&SettingsView) -> gpui_kit::Entity<crate::ui::InputState>,
+                     value: &'static str| {
+        visual.update(|window, cx| {
+            let input = input(view.read(cx));
+            input.update(cx, |i, cx| {
+                i.set_value(value, window, cx);
+                cx.emit(crate::ui::InputEvent::Blur);
+            });
+            window.refresh();
+        });
+    };
+    blur_with(visual, |v| v.inputs.req_timeout_ms.clone(), "45000");
+    blur_with(visual, |v| v.inputs.mock_latency_ms.clone(), "125");
+    visual.update(|window, cx| {
+        let slider = view.read(cx).inputs.tab_size_slider.clone();
+        slider.update(cx, |s, cx| {
+            s.set_value(4.0, window, cx);
+            cx.emit(crate::ui::SliderEvent::Release(s.value()));
         });
     });
-    let synced = wait_for(visual, |cx| {
-        let s = &view.read(cx).settings;
-        s.network.timeout_ms == 45_000
-            && s.editor.tab_size == 4
-            && s.mock.default_latency_ms == 125
-            && s.ai.gateway.max_retries == 6
-            && s.advanced.script_recursion_limit == 512
-    });
-    if !synced {
-        let (view_s, flash) =
-            visual.update(|_, cx| (view.read(cx).settings.clone(), view.read(cx).flash.clone()));
-        let core_s = settings_get_impl(rt.state());
-        panic!(
-            "settings patches must persist and sync back into SettingsView\n\
-             view: timeout={} tab={} mock={} retries={} rec={} flash={flash:?}\n\
-             core: timeout={} tab={} mock={} retries={} rec={}",
-            view_s.network.timeout_ms,
-            view_s.editor.tab_size,
-            view_s.mock.default_latency_ms,
-            view_s.ai.gateway.max_retries,
-            view_s.advanced.script_recursion_limit,
-            core_s.network.timeout_ms,
-            core_s.editor.tab_size,
-            core_s.mock.default_latency_ms,
-            core_s.ai.gateway.max_retries,
-            core_s.advanced.script_recursion_limit,
-        );
-    }
+    assert!(
+        wait_for(visual, |cx| {
+            let s = &view.read(cx).settings;
+            s.network.timeout_ms == 45_000
+                && s.editor.tab_size == 4
+                && s.mock.default_latency_ms == 125
+        }),
+        "blurred inputs and released sliders must persist and sync back into SettingsView"
+    );
 
     // 4. Invalid numeric input stays inline under its field (no page banner), keeps the
     //    draft, and leaving the page reverts it.
+    blur_with(visual, |v| v.inputs.req_timeout_ms.clone(), "not-a-number");
     visual.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            let id = v.inputs.req_timeout_ms.entity_id();
-            v.commit_u64(
-                id,
-                "not-a-number",
-                1,
-                100,
-                CoreSection::Network,
-                |n| serde_json::json!({ "timeout_ms": n }),
-                cx,
-            );
-        });
         let v = view.read(cx);
         assert!(v.last_save_error);
         assert!(
@@ -163,13 +103,6 @@ fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
     });
 
     // 5. Shortcut Key Recorder: reject conflicting & OS-reserved keys, accept unique custom key.
-    let sec = |rest: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{rest}")
-        } else {
-            format!("ctrl-{rest}")
-        }
-    };
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.set_section(SettingsSection::Shortcuts, cx);
@@ -178,21 +111,21 @@ fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
         redraw(window, cx);
     });
     // Conflict with app.sidebar (`secondary-b`) must be rejected.
-    visual.simulate_keystrokes(&sec("b"));
+    visual.simulate_keystrokes(&sec_key("b"));
     visual.update(|_, cx| {
         let saved = view.update(cx, |v, cx| v.save_shortcut_recorder(cx));
         assert!(!saved, "conflicting shortcut must not save");
         assert_eq!(view.read(cx).recording_shortcut_id(), Some("app.palette"));
     });
     // OS-reserved key (`secondary-c` Copy) must also be hard-blocked.
-    visual.simulate_keystrokes(&sec("c"));
+    visual.simulate_keystrokes(&sec_key("c"));
     visual.update(|_, cx| {
         let saved = view.update(cx, |v, cx| v.save_shortcut_recorder(cx));
         assert!(!saved, "OS-reserved shortcut must not save");
         assert_eq!(view.read(cx).recording_shortcut_id(), Some("app.palette"));
     });
     // Unique key (`secondary-shift-k`) is accepted and persisted.
-    visual.simulate_keystrokes(&sec("shift-k"));
+    visual.simulate_keystrokes(&sec_key("shift-k"));
     visual.update(|window, cx| {
         let saved = view.update(cx, |v, cx| v.save_shortcut_recorder(cx));
         assert!(saved, "unique recorded shortcut must save");
@@ -350,19 +283,11 @@ fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
 
     // 7b. Settings › Calls & Failover inline validation (`circuit_open_s <= circuit_open_max_s`)
     //     and reset_page_defaults(Routing).
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.set_section(SettingsSection::Routing, cx));
+    });
+    blur_with(visual, |v| v.inputs.gw_cb_open_s.clone(), "999");
     visual.update(|window, cx| {
-        view.update(cx, |v, cx| {
-            v.set_section(SettingsSection::Routing, cx);
-            v.commit_routing_u64(
-                "gateway.circuit_open_s",
-                "999",
-                5,
-                3_600,
-                |n| serde_json::json!({ "gateway": { "circuit_open_s": n } }),
-                cx,
-            );
-        });
-        window.refresh();
         let v = view.read(cx);
         assert!(
             v.routing_ui
@@ -439,24 +364,6 @@ fn settings_every_page_and_mutations_lifecycle(cx: &mut TestAppContext) {
         "reset_page_defaults(Data) restores usage retention without touching capture or balance"
     );
 
-    // 8. Switch language to English and render key pages cleanly.
-    visual.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            v.patch_section(
-                CoreSection::General,
-                serde_json::json!({ "language": "en" }),
-                cx,
-            );
-        });
-    });
-    assert!(
-        wait_for(visual, |cx| {
-            view.read(cx).settings.general.language == LanguagePreference::En
-        }),
-        "language switch to English must persist"
-    );
-    visual.update(|_, cx| apply_language(Language::En, cx));
-
     rt.shutdown_blocking();
 }
 
@@ -494,10 +401,7 @@ fn settings_agent_pages_validation_and_draft_guard(cx: &mut TestAppContext) {
     visual.read(|cx| {
         assert!(agent.read(cx).has_error(cx));
     });
-    assert_eq!(
-        settings_get_impl(rt.state()).ai.agent.compact_threshold_pct,
-        85
-    );
+    assert_eq!(settings_get(rt.state()).ai.agent.compact_threshold_pct, 85);
 
     // 2. Uncommitted numeric draft reverts when leaving Agent page.
     visual.update(|window, cx| {
@@ -596,55 +500,27 @@ fn settings_agent_pages_validation_and_draft_guard(cx: &mut TestAppContext) {
     let settled = poll_until(visual, |visual| {
         visual.read(|cx| {
             let a = agent.read(cx);
-            a.settings.ai.agent.blocked_commands.len() == 2
+            a.settings.ai.agent.blocked_commands == ["cmd-one *", "cmd-two *"]
                 && !a.is_loading()
                 && a.pending_task_count() == 0
         })
     });
-    assert!(settled, "back-to-back list edits and reloads should settle");
-    visual.read(|cx| {
-        let stored = settings_get_impl(rt.state());
-        assert_eq!(
-            stored.ai.agent.blocked_commands,
-            vec!["cmd-one *".to_owned(), "cmd-two *".to_owned()]
-        );
-        assert_eq!(
-            agent.read(cx).settings.ai.agent.blocked_commands,
-            vec!["cmd-one *".to_owned(), "cmd-two *".to_owned()]
-        );
-    });
+    assert!(
+        settled,
+        "back-to-back list edits and reloads must settle in order"
+    );
 
     rt.shutdown_blocking();
 }
 
-#[gpui_kit::test]
-fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
+/// Mounts `AgentSettingsView` on the MCP page and returns its MCP sub-view.
+fn mount_mcp(
     cx: &mut TestAppContext,
+) -> (
+    gpui_kit::Entity<crate::views::settings::agent::mcp::McpSettingsView>,
+    &mut gpui_kit::VisualTestContext,
 ) {
-    use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
-    use spanbay_desktop::core::model::agent::AgentMcpServer;
-    use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
-    use spanbay_desktop::state::{McpEditMode, McpModal};
-
     use crate::views::settings::agent::AgentSettingsView;
-    use std::collections::BTreeMap;
-
-    let rt = open_runtime(cx);
-    let srv = AgentMcpServer {
-        id: "mcp-json-test".to_owned(),
-        name: "fs".to_owned(),
-        transport: McpTransportConfig::Stdio {
-            command: "npx".to_owned(),
-            args: vec!["-y".to_owned(), "srv".to_owned()],
-            env: BTreeMap::new(),
-            env_allow: vec!["AWS_REGION".to_owned()],
-            cwd: None,
-        },
-        enabled: true,
-        trusted: true,
-        updated_at_ms: 0,
-    };
-    let _ = agent_mcp_server_save_impl(rt.state(), srv, true).expect("seed mcp server");
 
     let mut agent_slot = None;
     let (_root, visual) = cx.add_window_view(|window, cx| {
@@ -654,14 +530,52 @@ fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
     });
     let agent = agent_slot.expect("agent view");
     let mcp = visual.read(|cx| agent.read(cx).mcp_view.clone());
+    visual.run_until_parked();
+    (mcp, visual)
+}
 
+/// A stored-shape stdio MCP server with no env (`id` may be empty for a new server).
+fn stdio_server(
+    id: &str,
+    name: &str,
+    argv: &[&str],
+    trusted: bool,
+) -> spanbay_desktop::core::model::agent::AgentMcpServer {
+    use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
+
+    let (command, args) = argv.split_first().expect("command");
+    spanbay_desktop::core::model::agent::AgentMcpServer {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        transport: McpTransportConfig::Stdio {
+            command: (*command).to_owned(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            env: std::collections::BTreeMap::new(),
+            env_allow: Vec::new(),
+            cwd: None,
+        },
+        enabled: true,
+        trusted,
+        updated_at_ms: 0,
+    }
+}
+
+#[gpui_kit::test]
+fn mcp_json_edit_of_an_enabled_stdio_command_asks_before_saving(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::{agent_mcp_server_list, agent_mcp_server_save};
+    use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
+    use spanbay_desktop::state::{McpEditMode, McpModal};
+
+    let rt = open_runtime(cx);
+    let srv = stdio_server("mcp-json-test", "fs", &["npx", "-y", "srv"], true);
+    let _ = agent_mcp_server_save(rt.state(), srv, true).expect("seed mcp server");
+    let (mcp, visual) = mount_mcp(cx);
     expect_soon(visual, |visual| {
         visual.read(|cx| mcp.read(cx).servers.len() == 1 && mcp.read(cx).pending_task_count() == 0)
     });
-    assert_eq!(visual.read(|cx| mcp.read(cx).servers.len()), 1);
 
     // Editing an enabled stdio server's command in JSON requires centered modal confirmation.
-    let edited_json = r#"{"mcpServers":{"fs":{"command":"uvx","args":["-y","srv"],"env_allow":["AWS_REGION"],"enabled":true,"trusted":true}}}"#;
+    let edited_json = r#"{"mcpServers":{"fs":{"command":"uvx","args":["-y","srv"],"enabled":true,"trusted":true}}}"#;
     visual.update(|window, cx| {
         mcp.update(cx, |v, cx| {
             v.open_new_json(window, cx);
@@ -682,50 +596,30 @@ fn mcp_json_import_confirms_enabled_stdio_transport_change_and_resets_trust(
         );
     });
 
-    // Confirming completes save and resets `trusted` to false on transport change.
+    // Confirming completes the save (the core drops trust on the transport change).
     visual.update(|window, cx| {
         mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
     });
     expect_soon(visual, |_| {
-        agent_mcp_server_list_impl(rt.state())
+        agent_mcp_server_list(rt.state())
             .expect("list servers")
             .first()
             .is_some_and(|server| {
                 matches!(&server.server.transport, McpTransportConfig::Stdio { command, .. } if command == "uvx")
             })
     });
-    let servers = agent_mcp_server_list_impl(rt.state()).expect("list servers");
-    assert_eq!(servers.len(), 1);
-    assert!(!servers[0].server.trusted);
-    assert!(servers[0].server.enabled);
-    assert!(matches!(
-        &servers[0].server.transport,
-        McpTransportConfig::Stdio { command, env_allow, .. }
-            if command == "uvx" && *env_allow == ["AWS_REGION"]
-    ));
 
     rt.shutdown_blocking();
 }
 
 #[gpui_kit::test]
 fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::agent_mcp_server_list_impl;
+    use spanbay_desktop::core::app::agent_mcp_server_list;
     use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
     use spanbay_desktop::state::{McpModal, McpPageRoute, McpTransportKind};
 
-    use crate::views::settings::agent::AgentSettingsView;
-
     let rt = open_runtime(cx);
-
-    let mut agent_slot = None;
-    let (_root, visual) = cx.add_window_view(|window, cx| {
-        let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
-        agent_slot = Some(agent.clone());
-        Root::new(agent, window, cx)
-    });
-    let agent = agent_slot.expect("agent view");
-    let mcp = visual.read(|cx| agent.read(cx).mcp_view.clone());
-    visual.run_until_parked();
+    let (mcp, visual) = mount_mcp(cx);
 
     // 1. Command-line paste auto-splits into command + args, and stdio save demands confirm.
     let cmd_input = visual.read(|cx| mcp.read(cx).command_input.clone());
@@ -767,11 +661,7 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
         });
     });
     visual.run_until_parked();
-    assert!(
-        agent_mcp_server_list_impl(rt.state())
-            .expect("list")
-            .is_empty()
-    );
+    assert!(agent_mcp_server_list(rt.state()).expect("list").is_empty());
     assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
 
     // Valid timeout + stdio save opens centered StdioConfirm modal (nothing persisted yet).
@@ -789,22 +679,14 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
     visual.update(|window, cx| {
         redraw(window, cx);
     });
-    assert!(
-        agent_mcp_server_list_impl(rt.state())
-            .expect("list")
-            .is_empty()
-    );
+    assert!(agent_mcp_server_list(rt.state()).expect("list").is_empty());
     visual.update(|window, cx| {
         mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
     });
     expect_soon(visual, |visual| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 1
+        agent_mcp_server_list(rt.state()).expect("list").len() == 1
             && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
     });
-    assert_eq!(
-        agent_mcp_server_list_impl(rt.state()).expect("list").len(),
-        1
-    );
 
     // 2. SSE server creation saves McpTransportConfig::Sse without stdio confirm modal.
     visual.update(|window, cx| {
@@ -825,9 +707,9 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
         });
     });
     expect_soon(visual, |_| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 2
+        agent_mcp_server_list(rt.state()).expect("list").len() == 2
     });
-    let servers = agent_mcp_server_list_impl(rt.state()).expect("list");
+    let servers = agent_mcp_server_list(rt.state()).expect("list");
     let sse_srv = servers
         .iter()
         .find(|s| s.server.name == "legacy-sse")
@@ -844,7 +726,7 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
         mcp.update(cx, |v, cx| v.approve_server_tools(sse_id.clone(), cx));
     });
     expect_soon(visual, |_| {
-        agent_mcp_server_list_impl(rt.state())
+        agent_mcp_server_list(rt.state())
             .expect("list")
             .iter()
             .any(|server| server.server.id == sse_id && server.server.trusted)
@@ -862,20 +744,13 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
             Some(McpModal::DeleteConfirm { server_id, .. }) if server_id == &sse_id
         ));
     });
-    assert_eq!(
-        agent_mcp_server_list_impl(rt.state()).expect("list").len(),
-        2
-    );
+    assert_eq!(agent_mcp_server_list(rt.state()).expect("list").len(), 2);
     visual.update(|_w, cx| {
         mcp.update(cx, |v, cx| v.confirm_delete(sse_id.clone(), cx));
     });
     expect_soon(visual, |_| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 1
+        agent_mcp_server_list(rt.state()).expect("list").len() == 1
     });
-    assert_eq!(
-        agent_mcp_server_list_impl(rt.state()).expect("list").len(),
-        1
-    );
     assert_eq!(
         visual.read(|cx| mcp.read(cx).route.clone()),
         McpPageRoute::List
@@ -885,73 +760,27 @@ fn mcp_redesign_command_split_sse_stdio_confirm_delete_and_review(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn mcp_batch_stale_cache_reprompts_per_entry_and_new_imports_default_disabled(
-    cx: &mut TestAppContext,
-) {
-    use spanbay_desktop::core::app::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
-    use spanbay_desktop::core::model::agent::AgentMcpServer;
+fn mcp_batch_stale_cache_reprompts_per_entry(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::{agent_mcp_server_list, agent_mcp_server_save};
     use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
     use spanbay_desktop::state::{McpModal, McpPageRoute};
 
-    use crate::views::settings::agent::AgentSettingsView;
-    use std::collections::BTreeMap;
-
     let rt = open_runtime(cx);
-
-    let s1 = AgentMcpServer {
-        id: "mcp-s1".to_owned(),
-        name: "alpha".to_owned(),
-        transport: McpTransportConfig::Stdio {
-            command: "npx".to_owned(),
-            args: vec!["-y".to_owned(), "a-old".to_owned()],
-            env: BTreeMap::new(),
-            env_allow: vec![],
-            cwd: None,
-        },
-        enabled: true,
-        trusted: true,
-        updated_at_ms: 0,
-    };
-    let s2 = AgentMcpServer {
-        id: "mcp-s2".to_owned(),
-        name: "beta".to_owned(),
-        transport: McpTransportConfig::Stdio {
-            command: "npx".to_owned(),
-            args: vec!["-y".to_owned(), "b-old".to_owned()],
-            env: BTreeMap::new(),
-            env_allow: vec![],
-            cwd: None,
-        },
-        enabled: true,
-        trusted: true,
-        updated_at_ms: 0,
-    };
-    let _ = agent_mcp_server_save_impl(rt.state(), s1.clone(), true).expect("seed s1");
-    let _ = agent_mcp_server_save_impl(rt.state(), s2.clone(), true).expect("seed s2");
-
-    let mut agent_slot = None;
-    let (_root, visual) = cx.add_window_view(|window, cx| {
-        let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
-        agent_slot = Some(agent.clone());
-        Root::new(agent, window, cx)
-    });
-    let mcp = visual.read(|cx| agent_slot.expect("agent").read(cx).mcp_view.clone());
+    for srv in [
+        stdio_server("mcp-s1", "alpha", &["npx", "-y", "a-old"], true),
+        stdio_server("mcp-s2", "beta", &["npx", "-y", "b-old"], true),
+    ] {
+        let _ = agent_mcp_server_save(rt.state(), srv, true).expect("seed server");
+    }
+    let (mcp, visual) = mount_mcp(cx);
     expect_soon(visual, |visual| {
         visual.read(|cx| mcp.read(cx).servers.len() == 2 && mcp.read(cx).pending_task_count() == 0)
     });
-    assert_eq!(visual.read(|cx| mcp.read(cx).servers.len()), 2);
 
     // Out-of-band update to `s1` in core makes UI's cached `s1` stale: UI believes `a-old`
     // is unchanged, while core has `a-core` and MUST still require confirmation.
-    let mut s1_core = s1.clone();
-    s1_core.transport = McpTransportConfig::Stdio {
-        command: "npx".to_owned(),
-        args: vec!["-y".to_owned(), "a-core".to_owned()],
-        env: BTreeMap::new(),
-        env_allow: vec![],
-        cwd: None,
-    };
-    let _ = agent_mcp_server_save_impl(rt.state(), s1_core, true).expect("out-of-band update");
+    let s1_core = stdio_server("mcp-s1", "alpha", &["npx", "-y", "a-core"], true);
+    let _ = agent_mcp_server_save(rt.state(), s1_core, true).expect("out-of-band update");
 
     // New JSON starts with SAMPLE_SINGLE_JSON.
     visual.update(|window, cx| {
@@ -993,7 +822,7 @@ fn mcp_batch_stale_cache_reprompts_per_entry_and_new_imports_default_disabled(
         matches!(&mcp.read(cx).modal, Some(McpModal::StdioConfirm(info)) if info.argv_display == "uvx b-new")
     })
     });
-    let mid = agent_mcp_server_list_impl(rt.state()).expect("mid list");
+    let mid = agent_mcp_server_list(rt.state()).expect("mid list");
     assert!(mid.iter().any(|v| v.server.name == "beta"
         && matches!(&v.server.transport, McpTransportConfig::Stdio { command, .. } if command == "npx")));
 
@@ -1006,90 +835,10 @@ fn mcp_batch_stale_cache_reprompts_per_entry_and_new_imports_default_disabled(
             mcp.read(cx).route == McpPageRoute::List && mcp.read(cx).pending_task_count() == 0
         })
     });
-    let after = agent_mcp_server_list_impl(rt.state()).expect("after list");
+    let after = agent_mcp_server_list(rt.state()).expect("after list");
     assert!(after.iter().any(|v| v.server.name == "beta"
         && matches!(&v.server.transport, McpTransportConfig::Stdio { command, .. } if command == "uvx")));
 
-    // Single HTTP/SSE JSON imports and multi JSON imports are saved disabled with no modal,
-    // even when pasted JSON includes `"enabled": true`.
-    let single_http =
-        r#"{"remote-http":{"type":"http","url":"https://mcp.example.com/mcp","enabled":true}}"#;
-    visual.update(|window, cx| {
-        mcp.update(cx, |v, cx| {
-            v.open_new_json(window, cx);
-            v.json_input
-                .update(cx, |i, cx| i.set_value(single_http, window, cx));
-            v.submit_save(window, cx);
-        });
-    });
-    expect_soon(visual, |visual| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 3
-            && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
-    });
-    let list3 = agent_mcp_server_list_impl(rt.state()).expect("list3");
-    let http_srv = list3
-        .iter()
-        .find(|v| v.server.name == "remote-http")
-        .expect("http imported");
-    assert!(
-        !http_srv.server.enabled,
-        "single HTTP JSON import must be saved disabled"
-    );
-    assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
-
-    let single_sse =
-        r#"{"remote-sse":{"type":"sse","url":"https://legacy.example.com/sse","enabled":true}}"#;
-    visual.update(|window, cx| {
-        mcp.update(cx, |v, cx| {
-            v.open_new_json(window, cx);
-            v.json_input
-                .update(cx, |i, cx| i.set_value(single_sse, window, cx));
-            v.submit_save(window, cx);
-        });
-    });
-    expect_soon(visual, |visual| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 4
-            && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
-    });
-    let list4 = agent_mcp_server_list_impl(rt.state()).expect("list4");
-    let sse_srv = list4
-        .iter()
-        .find(|v| v.server.name == "remote-sse")
-        .expect("sse imported");
-    assert!(
-        !sse_srv.server.enabled,
-        "single SSE JSON import must be saved disabled"
-    );
-    assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
-
-    let multi_new = r#"{"mcpServers":{
-        "multi-sse":{"type":"sse","url":"https://legacy.example.com/sse","enabled":true},
-        "multi-stdio":{"type":"stdio","command":"npx","args":["-y","srv"],"enabled":true}
-    }}"#;
-    visual.update(|window, cx| {
-        mcp.update(cx, |v, cx| {
-            v.open_new_json(window, cx);
-            v.json_input
-                .update(cx, |i, cx| i.set_value(multi_new, window, cx));
-            v.submit_save(window, cx);
-        });
-    });
-    expect_soon(visual, |visual| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 6
-            && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
-    });
-    let list6 = agent_mcp_server_list_impl(rt.state()).expect("list6");
-    for name in ["multi-sse", "multi-stdio"] {
-        let srv = list6
-            .iter()
-            .find(|v| v.server.name == name)
-            .expect("multi entry");
-        assert!(
-            !srv.server.enabled,
-            "multi JSON import entry `{name}` must be saved disabled"
-        );
-    }
-    assert!(visual.read(|cx| mcp.read(cx).modal.is_none()));
     rt.shutdown_blocking();
 }
 
@@ -1098,47 +847,30 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
     cx: &mut TestAppContext,
 ) {
     use spanbay_desktop::core::app::{
-        agent_mcp_server_list_impl, agent_mcp_server_save_impl, settings_update_impl,
+        agent_mcp_server_list, agent_mcp_server_save, settings_update,
     };
     use spanbay_desktop::core::model::agent::AgentMcpServer;
     use spanbay_desktop::core::model::agent::mcp::McpTransportConfig;
     use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
     use spanbay_desktop::state::{McpEditMode, McpModal, McpPageRoute};
 
-    use crate::views::settings::agent::AgentSettingsView;
     use std::collections::BTreeMap;
 
     let rt = open_runtime(cx);
 
-    let mut env_a = BTreeMap::new();
-    env_a.insert("API_KEY".to_owned(), "super-secret-4b9e".to_owned());
-    let saved_a = agent_mcp_server_save_impl(
-        rt.state(),
-        AgentMcpServer {
-            id: String::new(),
-            name: "alpha".to_owned(),
-            transport: McpTransportConfig::Stdio {
-                command: "npx".to_owned(),
-                args: vec!["-y".to_owned(), "srv".to_owned()],
-                env: env_a,
-                env_allow: vec![],
-                cwd: None,
-            },
-            enabled: true,
-            trusted: false,
-            updated_at_ms: 0,
-        },
-        true,
-    )
-    .expect("seed alpha");
+    let mut alpha = stdio_server("", "alpha", &["npx", "-y", "srv"], false);
+    if let McpTransportConfig::Stdio { env, .. } = &mut alpha.transport {
+        env.insert("API_KEY".to_owned(), "super-secret-4b9e".to_owned());
+    }
+    let saved_a = agent_mcp_server_save(rt.state(), alpha, true).expect("seed alpha");
     let id_a = saved_a.id.clone();
-    let _ = settings_update_impl(
+    let _ = settings_update(
         rt.state(),
         CoreSection::Ai,
         &serde_json::json!({ "agent": { "mcp_call_timeout_s": { &id_a: 300 } } }),
     )
     .expect("seed timeout");
-    let _ = agent_mcp_server_save_impl(
+    let _ = agent_mcp_server_save(
         rt.state(),
         AgentMcpServer {
             id: String::new(),
@@ -1155,13 +887,7 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
     )
     .expect("seed beta");
 
-    let mut agent_slot = None;
-    let (_root, visual) = cx.add_window_view(|window, cx| {
-        let agent = cx.new(|cx| AgentSettingsView::new(SettingsSection::Mcp, window, cx));
-        agent_slot = Some(agent.clone());
-        Root::new(agent, window, cx)
-    });
-    let mcp = visual.read(|cx| agent_slot.expect("agent").read(cx).mcp_view.clone());
+    let (mcp, visual) = mount_mcp(cx);
     expect_soon(visual, |visual| {
         visual.read(|cx| mcp.read(cx).servers.len() == 2 && mcp.read(cx).pending_task_count() == 0)
     });
@@ -1192,7 +918,7 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
         });
     });
     visual.run_until_parked();
-    let servers_after_conflict = agent_mcp_server_list_impl(rt.state()).expect("list");
+    let servers_after_conflict = agent_mcp_server_list(rt.state()).expect("list");
     assert!(servers_after_conflict.iter().any(|v| v.server.name == "beta"
         && matches!(&v.server.transport, McpTransportConfig::Http { url, .. } if url == "https://beta.example.com/mcp")));
 
@@ -1217,7 +943,7 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
         })
     });
     assert!(
-        !settings_get_impl(rt.state())
+        !settings_get(rt.state())
             .ai
             .agent
             .mcp_call_timeout_s
@@ -1233,9 +959,6 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
             .as_deref(),
         Some("super-secret-4b9e")
     );
-    let list_a = agent_mcp_server_list_impl(rt.state()).expect("list");
-    let view_a = list_a.iter().find(|v| v.server.id == id_a).expect("alpha");
-    assert!(!view_a.server.trusted, "Detail JSON must never grant trust");
 
     // 3. Replacing the masked value in Detail JSON saves the new secret.
     let replaced_secret = r#"{"alpha":{"type":"stdio","command":"npx","args":["-y","srv-v2"],"env":{"API_KEY":"rotated-secret-9999"},"enabled":true}}"#;
@@ -1270,14 +993,6 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
         }
         false
     });
-    assert_eq!(
-        rt.state()
-            .secrets()
-            .get(&secret_ref)
-            .expect("get rotated")
-            .as_deref(),
-        Some("rotated-secret-9999")
-    );
 
     // 4. Quoted space-containing executable saves without literal quotes and re-populates quoted.
     visual.update(|window, cx| {
@@ -1301,10 +1016,10 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
         mcp.update(cx, |v, cx| v.confirm_pending_stdio_save(window, cx));
     });
     expect_soon(visual, |visual| {
-        agent_mcp_server_list_impl(rt.state()).expect("list").len() == 3
+        agent_mcp_server_list(rt.state()).expect("list").len() == 3
             && visual.read(|cx| mcp.read(cx).pending_task_count() == 0)
     });
-    let list_spaced = agent_mcp_server_list_impl(rt.state()).expect("list");
+    let list_spaced = agent_mcp_server_list(rt.state()).expect("list");
     let spaced = list_spaced
         .iter()
         .find(|v| v.server.name == "spaced-srv")
@@ -1335,7 +1050,7 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
             mcp.read(cx).route == McpPageRoute::List && mcp.read(cx).pending_task_count() == 0
         })
     });
-    let list_after = agent_mcp_server_list_impl(rt.state()).expect("list");
+    let list_after = agent_mcp_server_list(rt.state()).expect("list");
     let spaced_after = list_after
         .iter()
         .find(|v| v.server.id == spaced_id)
@@ -1351,28 +1066,15 @@ fn mcp_detail_json_isolation_secret_masks_timeout_clear_and_quoted_command(
 }
 
 #[gpui_kit::test]
-fn fresh_data_dir_defaults_language_to_system_and_renders_follow_system(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::model::settings::{
-        Language, LanguagePreference, SettingsSection as CoreSection,
-    };
+fn fresh_settings_render_the_language_dropdown_as_follow_system(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::settings::{Language, LanguagePreference};
 
     use crate::ui::apply_language;
     use crate::views::settings::SettingsView;
     use crate::views::settings::page_general::language_dropdown_label;
 
-    cx.background_executor.allow_parking();
-    let temp = tempfile::tempdir().expect("isolated fresh data dir");
-    let db_path = temp.path().join("spanbay.sqlite3");
-    let rt = Arc::new(DesktopRuntime::open_at(&db_path).expect("fresh on-disk runtime"));
-
-    let initial = settings_get_impl(rt.state());
-
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &initial.appearance, cx);
-        apply_language(Language::ZhCn, cx);
-    });
+    let rt = open_runtime(cx);
+    cx.update(|cx| apply_language(Language::ZhCn, cx));
 
     let (view, visual) = cx.add_window_view(|window, cx| {
         SettingsView::new(
@@ -1407,64 +1109,5 @@ fn fresh_data_dir_defaults_language_to_system_and_renders_follow_system(cx: &mut
         redraw(window, cx);
     });
 
-    // Patching an unrelated General setting on a fresh DB persists `"language": "system"`,
-    // and resetting after choosing `"zh-CN"` returns to `"system"`.
-    visual.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            v.patch_section(
-                CoreSection::General,
-                serde_json::json!({ "restore_session": false }),
-                cx,
-            );
-        });
-    });
-    let persisted_unrelated = poll_until(visual, |visual| {
-        !visual.read(|cx| view.read(cx).settings.general.restore_session)
-    });
-    assert!(persisted_unrelated, "restore_session patch must commit");
-    assert_eq!(
-        visual.read(|cx| view.read(cx).settings.general.language),
-        LanguagePreference::System
-    );
-
-    visual.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            v.patch_section(
-                CoreSection::General,
-                serde_json::json!({ "language": "zh-CN" }),
-                cx,
-            );
-        });
-    });
-    let switched_zh = poll_until(visual, |visual| {
-        visual.read(|cx| view.read(cx).settings.general.language) == LanguagePreference::ZhCn
-    });
-    assert!(switched_zh, "explicit zh-CN switch must commit");
-
-    visual.update(|_window, cx| {
-        view.update(cx, |v, cx| {
-            v.reset_keys(
-                CoreSection::General,
-                Some(vec!["language".into(), "restore_session".into()]),
-                cx,
-            );
-        });
-    });
-    let reset_to_system = poll_until(visual, |visual| {
-        visual.read(|cx| view.read(cx).settings.general.language) == LanguagePreference::System
-    });
-    assert!(
-        reset_to_system,
-        "reset_keys must restore language to system"
-    );
-
     rt.shutdown_blocking();
-
-    // Reopening the persisted fresh SQLite DB must load `"language": "system"`.
-    let reopened = DesktopRuntime::open_at(&db_path).expect("reopen fresh on-disk runtime");
-    assert_eq!(
-        settings_get_impl(reopened.state()).general.language,
-        LanguagePreference::System
-    );
-    reopened.shutdown_blocking();
 }

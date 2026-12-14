@@ -190,6 +190,12 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: GPUI UI test-support clippy
         run: cargo clippy -p spanbay-gpui --features test-support --all-targets --locked -- -D warnings
+      # Private links are fine here: private items are documented, so only the public-only lint is relaxed.
+      - name: Rustdoc links & HTML (workspace, private items)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          RUSTDOCFLAGS: -D warnings -A rustdoc::private_intra_doc_links
+        run: cargo doc --workspace --no-deps --locked --document-private-items
 
   rust-tests:
     name: Rust tests (${{ matrix.os }})

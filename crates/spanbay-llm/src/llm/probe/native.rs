@@ -1,7 +1,7 @@
 //! The Full-set checks that need the hub's native request parts: provider web search and a
 //! PDF document.
 //!
-//! Single responsibility: [`test_search`] and [`test_pdf`], with the bundled one-page PDF.
+//! [`test_search`] and [`test_pdf`], with the bundled one-page PDF.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

@@ -155,7 +155,8 @@ where
 
 /// Subscribes an entity to a typed [`StreamReceiver<E>`], greedily batching ready events so bursts
 /// coalesce into a single GPUI update / `cx.notify()` pass. Dropping the returned [`Task`] aborts
-/// the inner Tokio recv task and drops the receiver, immediately closing the core [`EventSink`].
+/// the inner Tokio recv task and drops the receiver, immediately closing the core
+/// [`spanbay_desktop::core::model::events::EventSink`].
 pub fn subscribe_stream_into<V, E, OnBatch>(
     cx: &mut Context<V>,
     mut rx: StreamReceiver<E>,

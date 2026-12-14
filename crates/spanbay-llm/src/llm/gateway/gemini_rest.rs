@@ -2,7 +2,7 @@
 //! resource (batches, cached contents, long-running predictions) and their follow-ups, and the
 //! endpoints the gateway refuses by name.
 //!
-//! Single responsibility: route these paths and forward them to a Gemini target as they are. A
+//! Route these paths and forward them to a Gemini target as they are. A
 //! resource lives in the project of the API key that made it, so the `gemini` bindings remember
 //! which provider key made each one and send every follow-up, and every `generateContent` that
 //! names a remembered `cachedContent`, to that same key (`bindings`, docs/decisions.md D-388).

@@ -37,11 +37,7 @@ impl RequestsView {
                 let known_ws = known_here
                     .then_some(expected_workspace.as_deref())
                     .flatten();
-                spanbay_desktop::core::app::request_get_any_workspace_impl(
-                    state,
-                    &request_id,
-                    known_ws,
-                )
+                spanbay_desktop::core::app::request_get_any_workspace(state, &request_id, known_ws)
             },
             {
                 let expected_workspace = self.workspace_id.clone();

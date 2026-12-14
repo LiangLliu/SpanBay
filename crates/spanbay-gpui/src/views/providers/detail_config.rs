@@ -7,8 +7,7 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    Impact, ProviderView, llm_provider_delete_impl, llm_provider_impact_impl,
-    llm_provider_save_view_impl,
+    Impact, ProviderView, llm_provider_delete, llm_provider_impact, llm_provider_save_view,
 };
 use spanbay_desktop::core::llm::providers::SaveProviderOptions;
 use spanbay_desktop::core::llm::wire::{AuthStyle, EndpointUrlMode, Protocol, ProviderEndpoint};
@@ -184,7 +183,7 @@ impl ProviderConfigForm {
         let pid = self.view.provider.id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_impact_impl(state, &pid).ok(),
+            move |state| llm_provider_impact(state, &pid).ok(),
             |this, impact, cx| {
                 this.impact = impact;
                 cx.notify();
@@ -296,7 +295,7 @@ impl ProviderConfigForm {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_save_view_impl(state, next, opts),
+            move |state| llm_provider_save_view(state, next, opts),
             move |this, res, cx| {
                 this.saving = false;
                 match res {
@@ -343,7 +342,7 @@ impl ProviderConfigForm {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_delete_impl(state, &pid),
+            move |state| llm_provider_delete(state, &pid),
             move |this, res, cx| match res {
                 Ok(()) => {
                     parent.update(cx, |p, cx| {

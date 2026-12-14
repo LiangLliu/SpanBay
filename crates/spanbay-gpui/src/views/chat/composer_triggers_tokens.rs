@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use gpui_kit::{App, Context, SharedString, Window};
 use spanbay_desktop::core::agent::dto::ContextRef;
-use spanbay_desktop::core::app::agent_attachment_get_impl;
+use spanbay_desktop::core::app::agent_attachment_get;
 use spanbay_desktop::core::model::agent::{AgentAttachment, QueuedTurn};
 use spanbay_desktop::core::model::hub::{HubDocumentSource, HubImage, HubPart};
 use spanbay_desktop::persistence::PersistedDraftToken;
@@ -308,7 +308,7 @@ impl ChatView {
                 };
                 let atts: Vec<AgentAttachment> = attachment_ids
                     .iter()
-                    .filter_map(|id| agent_attachment_get_impl(state, id).ok())
+                    .filter_map(|id| agent_attachment_get(state, id).ok())
                     .collect();
                 (metas, atts)
             },

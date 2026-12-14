@@ -1,6 +1,6 @@
 //! Test bench runs, the apply log behind "Undo last apply", and probe rows of the request log.
 //!
-//! Single responsibility: SQL over `llm_probe_runs`, `llm_probe_apply_log` (the newest
+//! SQL over `llm_probe_runs`, `llm_probe_apply_log` (the newest
 //! [`MAX_APPLY_LOG`] applies) and the `source = probe` rows of `llm_request_log`.
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -30,7 +30,7 @@ pub struct ProbeRunRow {
     pub provider_id: Option<String>,
     /// The check set (`quick`, `standard`, `full`, `custom`).
     pub check_set: String,
-    /// When the run started, Unix ms.
+    /// When the run started.
     pub started_at_ms: i64,
     /// When it finished; `None` while it runs (or when the app quit mid-run).
     pub finished_at_ms: Option<i64>,
@@ -129,8 +129,6 @@ pub fn reopen_probe_run(
     Ok(())
 }
 
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_probe_run(
     connection: &Connection,
     run_id: &str,
@@ -146,9 +144,6 @@ pub fn get_probe_run(
 }
 
 /// Runs that never finished (still running, or the app quit mid-run), oldest first.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn unfinished_probe_runs(connection: &Connection) -> Result<Vec<ProbeRunRow>, StorageError> {
     let mut statement = connection.prepare_cached(&format!(
         "SELECT {RUN_COLUMNS} FROM llm_probe_runs WHERE finished_at_ms IS NULL \
@@ -208,9 +203,6 @@ fn apply_from_row(row: &Row<'_>) -> rusqlite::Result<Result<ProbeApplyRecord, St
 
 /// Logs an apply (the previous flags are what "Undo" restores) and keeps the newest
 /// [`MAX_APPLY_LOG`].
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_probe_apply(
     tx: &Tx<'_>,
     apply_id: &str,
@@ -298,9 +290,6 @@ pub fn latest_probe_apply_at(
 }
 
 /// Removes a logged apply once it was undone, so the menu stops offering it.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(crate) fn delete_probe_apply(tx: &Tx<'_>, apply_id: &str) -> Result<(), StorageError> {
     tx.execute(
         "DELETE FROM llm_probe_apply_log WHERE apply_id = ?1",
@@ -313,9 +302,6 @@ pub(crate) fn delete_probe_apply(tx: &Tx<'_>, apply_id: &str) -> Result<(), Stor
 /// the Tests chip of the usage view counts them. The row is booked like a gateway row, priced at
 /// the model's effective price and rolled up on the local day of `tz_offset_minutes`. Returns the
 /// row id.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_probe_request(
     tx: &Tx<'_>,
     run_id: &str,

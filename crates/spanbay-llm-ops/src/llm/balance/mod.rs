@@ -1,7 +1,7 @@
 //! Account balance and quota readings of providers and gateways.
 //!
 //! A check asks a provider's balance endpoint (vendor, gateway family or custom query) through
-//! the safe transport and normalises the answer into a [`BalanceReport`]. Code adapters live in
+//! the safe transport and normalises the answer into a [`spanbay_llm_domain::llm::balance_state::BalanceReport`]. Code adapters live in
 //! one file each, declarative ones in `fixtures/llm-balance-probes.json`. The refresh, throttle
 //! and keep-last-good rules ([`refresh_due`], [`BalanceThrottle`], [`StoredBalanceMerge`]) are
 //! pure functions for the use-case layer. The stored shapes (report, stored balance, custom

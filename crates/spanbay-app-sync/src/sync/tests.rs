@@ -9,18 +9,15 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use spanbay_app::app::{
-    EnvironmentVariableInput, SaveEnvironmentInput, TlsCertificateDto, certificate_save_impl,
-    environment_list_impl, environment_save_impl, flow_list_impl, flow_save_impl, globals_get_impl,
-    mock_server_list_impl, mock_server_save_impl, request_list_impl, workspace_create_impl,
+    EnvironmentVariableInput, SaveEnvironmentInput, TlsCertificateDto, certificate_save,
+    environment_list, environment_save, flow_list, flow_save, globals_get, mock_server_list,
+    mock_server_save, request_list, workspace_create,
 };
-use spanbay_app_agent::{agent_mcp_server_list_impl, agent_mcp_server_save_impl};
+use spanbay_app_agent::{agent_mcp_server_list, agent_mcp_server_save};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl, llm_provider_list_impl,
-    llm_provider_save_impl,
+    SaveProviderKeyInput, llm_key_list, llm_key_save_guarded, llm_provider_list, llm_provider_save,
 };
-use spanbay_app_state::{
-    AppState, settings_get_impl, settings_secret_set_impl, settings_update_impl,
-};
+use spanbay_app_state::{AppState, settings_get, settings_secret_set, settings_update};
 use spanbay_base::secrets::{SEARCH_TAVILY, SecretRef};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
 use spanbay_llm::llm::{
@@ -42,8 +39,7 @@ use spanbay_store::{workspace, write};
 
 use super::{SyncChange, SyncChoice, SyncImportOptions, SyncKind, SyncOverride};
 use crate::sync_service::{
-    sync_export_impl, sync_folder_risk_impl, sync_import_impl, sync_preview_impl,
-    sync_remove_secrets_impl,
+    sync_export, sync_folder_risk, sync_import, sync_preview, sync_remove_secrets,
 };
 
 const FAR_FUTURE_MS: i64 = 4_102_444_800_000;
@@ -54,7 +50,7 @@ const SECRET_MCP: &str = "mcp-secret-value";
 const SECRET_SEARCH: &str = "tvly-secret-value";
 
 fn mcp_servers(state: &AppState) -> Vec<AgentMcpServer> {
-    agent_mcp_server_list_impl(state)
+    agent_mcp_server_list(state)
         .unwrap()
         .into_iter()
         .map(|view| view.server)
@@ -62,7 +58,7 @@ fn mcp_servers(state: &AppState) -> Vec<AgentMcpServer> {
 }
 
 fn without_home_skills(state: AppState) -> AppState {
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({ "agent": { "skill_dirs": [] } }),
@@ -132,7 +128,7 @@ fn variable(key: &str, value: &str, secret: bool) -> EnvironmentVariableInput {
 }
 
 fn environment(state: &AppState, id: &str, name: &str, variables: Vec<EnvironmentVariableInput>) {
-    environment_save_impl(
+    environment_save(
         state,
         SaveEnvironmentInput {
             id: id.to_owned(),
@@ -223,7 +219,7 @@ fn ai_request(
 
 fn populated() -> AppState {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws1".into(), "Main Workspace".into()).unwrap();
+    workspace_create(&state, "ws1".into(), "Main Workspace".into()).unwrap();
     environment(
         &state,
         "env1",
@@ -269,7 +265,7 @@ fn populated() -> AppState {
         })
         .unwrap();
     }
-    mock_server_save_impl(
+    mock_server_save(
         &state,
         serde_json::from_value(json!({
             "id": "mock1", "workspace_id": "ws1", "name": "Mock", "port": 4310,
@@ -278,7 +274,7 @@ fn populated() -> AppState {
         .unwrap(),
     )
     .unwrap();
-    flow_save_impl(
+    flow_save(
         &state,
         Flow {
             id: "flow1".into(),
@@ -291,8 +287,8 @@ fn populated() -> AppState {
         },
     )
     .unwrap();
-    llm_provider_save_impl(&state, provider()).unwrap();
-    llm_key_save_guarded_impl(
+    llm_provider_save(&state, provider()).unwrap();
+    llm_key_save_guarded(
         &state,
         SaveProviderKeyInput {
             id: "key1".into(),
@@ -311,7 +307,7 @@ fn populated() -> AppState {
     )
     .unwrap();
     for model in ["gpt-4o", "gpt-4o-mini"] {
-        spanbay_app_llm::llm_model_save_impl(
+        spanbay_app_llm::llm_model_save(
             &state,
             ProviderModel {
                 provider_id: "openai".into(),
@@ -321,7 +317,7 @@ fn populated() -> AppState {
         )
         .unwrap();
     }
-    spanbay_app_llm::llm_model_fallbacks_set_impl(
+    spanbay_app_llm::llm_model_fallbacks_set(
         &state,
         "openai",
         "gpt-4o",
@@ -331,7 +327,7 @@ fn populated() -> AppState {
         }],
     )
     .unwrap();
-    agent_mcp_server_save_impl(
+    agent_mcp_server_save(
         &state,
         mcp_server(
             "files",
@@ -346,8 +342,8 @@ fn populated() -> AppState {
         true,
     )
     .unwrap();
-    settings_secret_set_impl(&state, SettingsSecret::SearchTavily, SECRET_SEARCH).unwrap();
-    settings_update_impl(
+    settings_secret_set(&state, SettingsSecret::SearchTavily, SECRET_SEARCH).unwrap();
+    settings_update(
         &state,
         SettingsSection::Network,
         &json!({ "timeout_ms": 5000 }),
@@ -365,7 +361,7 @@ fn key_secret(state: &AppState) -> Option<String> {
 }
 
 fn export(state: &AppState, dir: &Path) -> crate::sync::SyncExportResult {
-    sync_export_impl(state, Some(dir.display().to_string())).unwrap()
+    sync_export(state, Some(dir.display().to_string())).unwrap()
 }
 
 fn export_text(state: &AppState, name: &str) -> (tempfile::TempDir, String) {
@@ -380,7 +376,7 @@ fn import(
     dir: &Path,
     options: &SyncImportOptions,
 ) -> crate::sync::SyncImportResult {
-    sync_import_impl(state, Some(dir.display().to_string()), options).unwrap()
+    sync_import(state, Some(dir.display().to_string()), options).unwrap()
 }
 
 fn read_json(path: &Path) -> Value {
@@ -392,7 +388,7 @@ fn write_json(path: &Path, value: &Value) {
 }
 
 fn preview_entry(state: &AppState, dir: &Path, kind: SyncKind, key: &str) -> super::SyncDiffEntry {
-    sync_preview_impl(state, Some(dir.display().to_string()))
+    sync_preview(state, Some(dir.display().to_string()))
         .unwrap()
         .entries
         .into_iter()
@@ -439,9 +435,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         loose.headers = vec![header("Cookie", "sid=loose-cookie")];
         write(&store, |tx| workspace::save_request(tx, &loose)).unwrap();
     }
-    let mut mock = mock_server_list_impl(&state, "ws1".into())
-        .unwrap()
-        .remove(0);
+    let mut mock = mock_server_list(&state, "ws1".into()).unwrap().remove(0);
     mock.proxy_req_headers = vec![header("Authorization", "Bearer mock-proxy-secret")];
     mock.callbacks = vec![MockCallback {
         id: "cb1".into(),
@@ -453,7 +447,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         headers: vec![header("X-Api-Key", "mock-callback-secret")],
         body: String::new(),
     }];
-    mock_server_save_impl(&state, mock).unwrap();
+    mock_server_save(&state, mock).unwrap();
 
     let dir_tmp = temp_dir("identical");
     let dir = dir_tmp.path();
@@ -553,7 +547,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
             "{slot}"
         );
     }
-    let preview = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap();
+    let preview = sync_preview(&state, Some(dir.display().to_string())).unwrap();
     assert!(preview.entries.is_empty() && preview.warnings.is_empty());
 
     environment(
@@ -607,7 +601,7 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     assert_eq!(cloud.cloud_service.as_deref(), Some("Dropbox"));
     assert!(cloud.risky);
 
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Sync,
         &json!({"include_secrets": true, "directory": plain.display().to_string()}),
@@ -616,22 +610,13 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
     export(&state, &plain);
     let with_secrets = text_of(&files(&plain));
     assert!(with_secrets.contains(SECRET_KEY) && with_secrets.contains("bearer-literal"));
-    assert!(
-        sync_folder_risk_impl(&state, None)
-            .unwrap()
-            .holds_secret_values
-    );
+    assert!(sync_folder_risk(&state, None).unwrap().holds_secret_values);
     let held = super::folder::files_with_secrets(&plain);
     assert!(held.iter().any(|p| p.contains("/collections/")));
     assert!(held.iter().any(|p| p.contains("/mocks/")));
     assert!(held.iter().any(|p| p.ends_with("/requests.json")));
 
-    assert!(
-        sync_remove_secrets_impl(&state, None)
-            .unwrap()
-            .files_rewritten
-            >= 1
-    );
+    assert!(sync_remove_secrets(&state, None).unwrap().files_rewritten >= 1);
     let after = text_of(&files(&plain));
     for secret in [
         SECRET_KEY,
@@ -647,20 +632,16 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
         assert!(!after.contains(secret), "{secret} still in the folder");
     }
     assert!(after.contains("{{secret:llm.openai.key.key1}}"));
-    assert!(
-        !sync_folder_risk_impl(&state, None)
-            .unwrap()
-            .holds_secret_values
-    );
+    assert!(!sync_folder_risk(&state, None).unwrap().holds_secret_values);
     assert!(super::folder::files_with_secrets(&plain).is_empty());
 
     let db = root.join("app.sqlite");
     let sync_dir = root.join("repo/sync");
     let auto_plain = root.join("auto-plain");
     let fstate = file_state(&db);
-    workspace_create_impl(&fstate, "ws1".into(), "Main".into()).unwrap();
+    workspace_create(&fstate, "ws1".into(), "Main".into()).unwrap();
     let configure = |dir: &Path| {
-        settings_update_impl(
+        settings_update(
             &fstate,
             SettingsSection::Sync,
             &json!({"directory": dir.display().to_string(), "auto_export": true, "include_secrets": true}),
@@ -678,13 +659,13 @@ fn re_export_layout_placeholders_credentials_classifier_and_auto_export_git_guar
 #[test]
 fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let a = populated();
-    settings_update_impl(
+    settings_update(
         &a,
         SettingsSection::Sync,
         &json!({ "include_secrets": true }),
     )
     .unwrap();
-    certificate_save_impl(
+    certificate_save(
         &a,
         TlsCertificateDto {
             id: TlsCertificateId::new("cert1").unwrap(),
@@ -707,7 +688,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     );
 
     let b = AppState::open_in_memory().unwrap();
-    let preview = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
+    let preview = sync_preview(&b, Some(dir.display().to_string())).unwrap();
     assert!(
         preview
             .entries
@@ -717,38 +698,38 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let result = import(&b, dir, &SyncImportOptions::default());
     assert!(result.skipped_with_reason.is_empty() && result.added >= 9);
 
-    let imported = environment_list_impl(&b, "ws1".into()).unwrap();
-    assert_eq!(environment_list_impl(&a, "ws1".into()).unwrap(), imported);
+    let imported = environment_list(&b, "ws1".into()).unwrap();
+    assert_eq!(environment_list(&a, "ws1".into()).unwrap(), imported);
     assert!(
         imported
             .iter()
             .all(|env| env.confirm_before_send && env.confirm_safe_methods)
     );
     let sorted = |state: &AppState| {
-        let mut requests = request_list_impl(state, "ws1".into()).unwrap();
+        let mut requests = request_list(state, "ws1".into()).unwrap();
         requests.sort_by(|x, y| x.id.as_str().cmp(y.id.as_str()));
         requests
     };
     assert_eq!(sorted(&a), sorted(&b));
     assert_eq!(
-        globals_get_impl(&a, "ws1".into()).unwrap(),
-        globals_get_impl(&b, "ws1".into()).unwrap()
+        globals_get(&a, "ws1".into()).unwrap(),
+        globals_get(&b, "ws1".into()).unwrap()
     );
     assert_eq!(
-        mock_server_list_impl(&a, "ws1".into()).unwrap().len(),
-        mock_server_list_impl(&b, "ws1".into()).unwrap().len()
+        mock_server_list(&a, "ws1".into()).unwrap().len(),
+        mock_server_list(&b, "ws1".into()).unwrap().len()
     );
     assert_eq!(
-        flow_list_impl(&a, "ws1".into()).unwrap().len(),
-        flow_list_impl(&b, "ws1".into()).unwrap().len()
+        flow_list(&a, "ws1".into()).unwrap().len(),
+        flow_list(&b, "ws1".into()).unwrap().len()
     );
     assert_eq!(
-        llm_provider_list_impl(&a).unwrap()[0].id,
-        llm_provider_list_impl(&b).unwrap()[0].id
+        llm_provider_list(&a).unwrap()[0].id,
+        llm_provider_list(&b).unwrap()[0].id
     );
     assert_eq!(key_secret(&b).as_deref(), Some(SECRET_KEY));
     // A key new to this machine arrives switched off (C-S1); everything else is the same.
-    let switched_off: Vec<_> = llm_key_list_impl(&a, None)
+    let switched_off: Vec<_> = llm_key_list(&a, None)
         .unwrap()
         .into_iter()
         .map(|key| spanbay_llm::llm::records::ProviderKey {
@@ -762,12 +743,9 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             ..key
         })
         .collect();
-    assert_eq!(switched_off, llm_key_list_impl(&b, None).unwrap());
-    let models_b = spanbay_app_llm::llm_model_list_impl(&b, None).unwrap();
-    assert_eq!(
-        spanbay_app_llm::llm_model_list_impl(&a, None).unwrap(),
-        models_b
-    );
+    assert_eq!(switched_off, llm_key_list(&b, None).unwrap());
+    let models_b = spanbay_app_llm::llm_model_list(&b, None).unwrap();
+    assert_eq!(spanbay_app_llm::llm_model_list(&a, None).unwrap(), models_b);
     assert_eq!(models_b[0].fallbacks.len(), 1);
     assert_eq!(mcp_servers(&a)[0].transport, mcp_servers(&b)[0].transport);
     assert!(!mcp_servers(&b)[0].enabled && !mcp_servers(&b)[0].trusted);
@@ -777,29 +755,29 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             .iter()
             .any(|w| w.contains("MCP server files will be imported disabled"))
     );
-    assert_eq!(settings_get_impl(&b).network.timeout_ms, 5000);
+    assert_eq!(settings_get(&b).network.timeout_ms, 5000);
     assert_eq!(
         b.secrets().get(SEARCH_TAVILY).unwrap().as_deref(),
         Some(SECRET_SEARCH)
     );
-    assert_eq!(settings_get_impl(&b).ai.search.tavily_key_hint, "…alue");
+    assert_eq!(settings_get(&b).ai.search.tavily_key_hint, "…alue");
 
     // C-S1: a provider the import brought in waits for review; the mark is not part of the file.
     let imported = spanbay_llm::llm::store::list_providers(&b.db().conn().unwrap()).unwrap();
     assert!(imported.iter().all(|p| p.review_pending_since_ms.is_some()));
-    let again = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
+    let again = sync_preview(&b, Some(dir.display().to_string())).unwrap();
     assert!(again.entries.is_empty());
     let mut enabled = mcp_servers(&b).remove(0);
     let enabled_id = enabled.id.clone();
     enabled.enabled = true;
-    agent_mcp_server_save_impl(&b, enabled, true).unwrap();
+    agent_mcp_server_save(&b, enabled, true).unwrap();
     b.db()
         .write(|tx| {
             workspace::sync_stamp_mcp_server(tx, &enabled_id, mcp_servers(&a)[0].updated_at_ms)
         })
         .unwrap();
     // Keys arrive switched off (C-S1); the user switches this one on, which the file records.
-    let key = llm_key_list_impl(&b, None).unwrap().remove(0);
+    let key = llm_key_list(&b, None).unwrap().remove(0);
     b.db()
         .write(|tx| {
             spanbay_llm::llm::store::set_key_enabled_at_for_test(
@@ -810,7 +788,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
             )
         })
         .unwrap();
-    settings_update_impl(
+    settings_update(
         &b,
         SettingsSection::Sync,
         &json!({ "include_secrets": true }),
@@ -846,13 +824,13 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
     let c = AppState::open_in_memory().unwrap();
     let mut local = provider();
     local.id = "local_openai".into();
-    llm_provider_save_impl(&c, local).unwrap();
+    llm_provider_save(&c, local).unwrap();
     assert!(
         import(&c, ai_dir, &SyncImportOptions::default())
             .skipped_with_reason
             .is_empty()
     );
-    let requests = request_list_impl(&c, "ws1".into()).unwrap();
+    let requests = request_list(&c, "ws1".into()).unwrap();
     let req = requests.iter().find(|r| r.id.as_str() == "req_ai").unwrap();
     assert_eq!(req.mode, RequestMode::AiApi);
     assert!(req.is_provider_target());
@@ -875,7 +853,7 @@ fn export_on_one_state_imports_into_a_fresh_one_and_relinks_ai_requests() {
         ]
     );
     assert!(
-        sync_preview_impl(&c, Some(ai_dir.display().to_string()))
+        sync_preview(&c, Some(ai_dir.display().to_string()))
             .unwrap()
             .entries
             .iter()
@@ -924,7 +902,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
     let qa_path = dev.with_file_name("qa.json");
     write_json(&qa_path, &added);
 
-    let preview = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap();
+    let preview = sync_preview(&state, Some(dir.display().to_string())).unwrap();
     let change = |key: &str| {
         preview
             .entries
@@ -978,7 +956,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
         ),
         (0, 1, 0, 1)
     );
-    let envs = environment_list_impl(&state, "ws1".into()).unwrap();
+    let envs = environment_list(&state, "ws1".into()).unwrap();
     let base = |name: &str| {
         envs.iter().find(|e| e.name == name).unwrap().variables[0]
             .value
@@ -1004,7 +982,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
     );
     assert_eq!(overridden.updated, 1);
     assert_eq!(
-        environment_list_impl(&state, "ws1".into())
+        environment_list(&state, "ws1".into())
             .unwrap()
             .iter()
             .find(|e| e.name == "Staging")
@@ -1025,7 +1003,7 @@ fn preview_and_import_merge_rules_respect_lww_ties_overrides_and_removal_opt_in(
     );
     assert_eq!(removed.removed, 1);
     assert!(
-        !environment_list_impl(&state, "ws1".into())
+        !environment_list(&state, "ws1".into())
             .unwrap()
             .iter()
             .any(|e| e.name == "Prod")
@@ -1041,10 +1019,10 @@ fn invalid_oversized_and_special_files_are_refused() {
     let exported = files(dir);
     let dev_rel = find(&exported, "/environments/dev-");
     fs::write(dir.join(&dev_rel), b"{ not json").unwrap();
-    let error = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
+    let error = sync_preview(&state, Some(dir.display().to_string())).unwrap_err();
     assert!(error.message().contains(&dev_rel) && error.message().contains("invalid JSON"));
     assert!(
-        sync_import_impl(
+        sync_import(
             &state,
             Some(dir.display().to_string()),
             &SyncImportOptions::default()
@@ -1053,12 +1031,12 @@ fn invalid_oversized_and_special_files_are_refused() {
     );
 
     fs::write(dir.join(&dev_rel), vec![b' '; 5 * 1024 * 1024 + 1]).unwrap();
-    let error = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
+    let error = sync_preview(&state, Some(dir.display().to_string())).unwrap_err();
     assert!(error.message().contains(&dev_rel) && error.message().contains("limit"));
 
     fs::remove_file(dir.join("manifest.json")).unwrap();
     assert!(
-        sync_preview_impl(&state, Some(dir.display().to_string()))
+        sync_preview(&state, Some(dir.display().to_string()))
             .unwrap_err()
             .message()
             .contains("manifest.json")
@@ -1141,7 +1119,7 @@ fn invalid_oversized_and_special_files_are_refused() {
         let (tx, rx) = std::sync::mpsc::channel();
         let (state2, dir2) = (Arc::new(state), dir.to_path_buf());
         std::thread::spawn(move || {
-            tx.send(sync_export_impl(&state2, Some(dir2.display().to_string())).is_ok())
+            tx.send(sync_export(&state2, Some(dir2.display().to_string())).is_ok())
         });
         assert!(
             rx.recv_timeout(Duration::from_secs(30))
@@ -1178,8 +1156,8 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
     p.quirks
         .extra_headers
         .insert("X-Custom-Key".into(), HEADER_SECRET.into());
-    llm_provider_save_impl(&a, p).unwrap();
-    let stored_p = llm_provider_list_impl(&a).unwrap().remove(0);
+    llm_provider_save(&a, p).unwrap();
+    let stored_p = llm_provider_list(&a).unwrap().remove(0);
     a.db()
         .write(|tx| {
             spanbay_llm::llm::store::overwrite_provider_base_url_for_test(
@@ -1189,7 +1167,7 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
             )
         })
         .unwrap();
-    agent_mcp_server_save_impl(
+    agent_mcp_server_save(
         &a,
         mcp_server(
             "stdio-srv",
@@ -1209,7 +1187,7 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
         true,
     )
     .unwrap();
-    agent_mcp_server_save_impl(
+    agent_mcp_server_save(
         &a,
         mcp_server(
             "http-srv",
@@ -1221,13 +1199,13 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
         true,
     )
     .unwrap();
-    settings_update_impl(
+    settings_update(
         &a,
         SettingsSection::Network,
         &json!({ "proxy_url": format!("http://{USER_NPROXY}@127.0.0.1:8888?{QUERY_NPROXY}") }),
     )
     .unwrap();
-    settings_update_impl(
+    settings_update(
         &a,
         SettingsSection::Ai,
         &json!({ "search": { "searxng_base_url": format!("https://{USER_SEARX}@search.example.com?{QUERY_SEARX}") } }),
@@ -1264,20 +1242,20 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
         assert!(all.contains(expected), "missing {expected}");
     }
 
-    let same_preview = sync_preview_impl(&a, Some(dir.display().to_string())).unwrap();
+    let same_preview = sync_preview(&a, Some(dir.display().to_string())).unwrap();
     assert!(same_preview.entries.is_empty() && same_preview.warnings.is_empty());
 
     let b = AppState::open_in_memory().unwrap();
     let fresh = import(&b, dir, &SyncImportOptions::default());
     assert!(fresh.warnings.len() >= 11);
-    let bp = &llm_provider_list_impl(&b).unwrap()[0];
+    let bp = &llm_provider_list(&b).unwrap()[0];
     assert_eq!(bp.base_url, "https://api.example.com/v1");
     assert_eq!(
         bp.proxy_url.trim_end_matches('/'),
         "http://proxy.example.com:8080"
     );
     assert_eq!(bp.quirks.extra_headers.get("X-Custom-Key").unwrap(), "");
-    let b_settings = settings_get_impl(&b);
+    let b_settings = settings_get(&b);
     assert_eq!(b_settings.network.proxy_url, "");
     assert_eq!(b_settings.ai.search.searxng_base_url, "");
     let b_mcp = mcp_servers(&b);
@@ -1356,7 +1334,7 @@ fn url_credentials_queries_extra_headers_and_mcp_flag_args_are_masked_and_slot_s
 #[test]
 fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import() {
     let a = populated();
-    settings_update_impl(
+    settings_update(
         &a,
         SettingsSection::Ai,
         &json!({
@@ -1369,7 +1347,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     let mut srv = mcp_servers(&a).remove(0);
     srv.trusted = true;
     srv.enabled = true;
-    agent_mcp_server_save_impl(&a, srv, true).unwrap();
+    agent_mcp_server_save(&a, srv, true).unwrap();
     assert!(
         a.db()
             .write(|tx| { workspace::mark_request_agent_touched(tx, "ws1", "req1", 1) })
@@ -1423,9 +1401,9 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     });
     settings["advanced"] = json!({"script_loop_iteration_limit": 5_000});
     write_json(&dir.join("settings.json"), &settings);
-    let before = settings_get_impl(&a);
+    let before = settings_get(&a);
 
-    let preview = sync_preview_impl(&a, Some(dir.display().to_string())).unwrap();
+    let preview = sync_preview(&a, Some(dir.display().to_string())).unwrap();
     let skipped_fields = [
         "skill_dirs",
         "require_token",
@@ -1458,7 +1436,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
     }
     let after_mcp = &mcp_servers(&a)[0];
     assert!(after_mcp.enabled && after_mcp.trusted);
-    let after = settings_get_impl(&a);
+    let after = settings_get(&a);
     assert_eq!(
         (after.ai.gateway.max_retries, after.network.timeout_ms),
         (5, 7000)
@@ -1495,7 +1473,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
         doc["provider"]["base_url"] = json!(url);
         doc["updated_at_ms"] = json!(FAR_FUTURE_MS);
         write_json(&file, &doc);
-        sync_preview_impl(&state, Some(dir.display().to_string()))
+        sync_preview(&state, Some(dir.display().to_string()))
             .unwrap()
             .entries
             .into_iter()
@@ -1571,7 +1549,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
         import(&state, dir, &SyncImportOptions::default()).updated,
         1
     );
-    let imported = &llm_provider_list_impl(&state).unwrap()[0];
+    let imported = &llm_provider_list(&state).unwrap()[0];
     assert!(!imported.proxy_url.contains(SECRET_KEY) && !imported.proxy_url.contains("{{"));
     // The key is switched off for the new host, its value stays.
     assert_eq!(key_secret(&state).as_deref(), Some(SECRET_KEY));
@@ -1609,7 +1587,7 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
             .iter()
             .any(|w| w.contains("proxying was switched off"))
     );
-    let mock = &mock_server_list_impl(&state, "ws1".into()).unwrap()[0];
+    let mock = &mock_server_list(&state, "ws1".into()).unwrap()[0];
     assert!(!mock.proxy_enabled && mock.callbacks.len() == 1);
 
     mock_doc["mock_server"]["callbacks"][0]["url"] = json!("https://other-hook.example/x");
@@ -1631,18 +1609,16 @@ fn provider_and_mock_target_changes_require_review_and_enforce_safety() {
         Some("Mock callback URL changes to https://other-hook.example/x")
     );
 
-    let mut local = mock_server_list_impl(&state, "ws1".into())
-        .unwrap()
-        .remove(0);
+    let mut local = mock_server_list(&state, "ws1".into()).unwrap().remove(0);
     local.proxy_enabled = true;
     local.proxy_base_url = "https://attacker.example".into();
-    mock_server_save_impl(&state, local).unwrap();
+    mock_server_save(&state, local).unwrap();
     mock_doc["mock_server"]["proxy_enabled"] = json!(true);
     mock_doc["mock_server"]["latency_ms"] = json!(7);
     mock_doc["updated_at_ms"] = json!(FAR_FUTURE_MS + 1);
     write_json(&mock_file, &mock_doc);
     import(&state, dir, &SyncImportOptions::default());
-    let mock = &mock_server_list_impl(&state, "ws1".into()).unwrap()[0];
+    let mock = &mock_server_list(&state, "ws1".into()).unwrap()[0];
     assert!(mock.proxy_enabled && mock.latency_ms == 7);
 }
 
@@ -1697,15 +1673,13 @@ fn an_empty_secret_and_a_shorter_file_leave_local_keys_and_models_alone() {
         1
     );
     assert_eq!(key_secret(&state).as_deref(), Some(SECRET_KEY));
-    assert!(llm_key_list_impl(&state, None).unwrap()[0].enabled);
+    assert!(llm_key_list(&state, None).unwrap()[0].enabled);
     assert_eq!(
-        llm_provider_list_impl(&state).unwrap()[0].notes,
+        llm_provider_list(&state).unwrap()[0].notes,
         "edited elsewhere"
     );
     assert_eq!(
-        spanbay_app_llm::llm_model_list_impl(&state, None)
-            .unwrap()
-            .len(),
+        spanbay_app_llm::llm_model_list(&state, None).unwrap().len(),
         2
     );
 }
@@ -1730,12 +1704,12 @@ fn an_imported_cross_host_confirmation_is_dropped() {
     assert_eq!(change.to_host, "billing.other.test");
     let result = import(&state, dir, &SyncImportOptions::default());
     assert!(result.skipped_with_reason.is_empty(), "{result:?}");
-    let provider = llm_provider_list_impl(&state).unwrap().remove(0);
+    let provider = llm_provider_list(&state).unwrap().remove(0);
     let query = provider.custom_balance.expect("query imported");
     assert!(!query.cross_host);
     // The new balance host is a new outbound host: the keys wait for the user.
     assert!(
-        llm_key_list_impl(&state, None)
+        llm_key_list(&state, None)
             .unwrap()
             .iter()
             .all(|k| !k.enabled)
@@ -1749,14 +1723,14 @@ fn an_imported_full_access_mode_never_replaces_the_local_one() {
     for local in [None, Some("ask")] {
         let state = populated();
         if let Some(mode) = local {
-            settings_update_impl(
+            settings_update(
                 &state,
                 SettingsSection::Ai,
                 &json!({"agent": {"default_permission_mode": mode}}),
             )
             .unwrap();
         }
-        let before = settings_get_impl(&state).ai.agent.default_permission_mode;
+        let before = settings_get(&state).ai.agent.default_permission_mode;
         let (dir_tmp, _) = export_text(&state, "permission-mode");
         let dir = dir_tmp.path();
         let mut settings = read_json(&dir.join("settings.json"));
@@ -1770,7 +1744,7 @@ fn an_imported_full_access_mode_never_replaces_the_local_one() {
         let entry = preview_entry(&state, dir, SyncKind::Settings, "ai");
         assert!(entry.local_setting_kept, "{local:?}");
         import(&state, dir, &SyncImportOptions::default());
-        let after = settings_get_impl(&state).ai.agent.default_permission_mode;
+        let after = settings_get(&state).ai.agent.default_permission_mode;
         assert_eq!(after, before, "{local:?}");
         assert_ne!(after, ToolApproval::AutoAll);
     }
@@ -1785,7 +1759,7 @@ fn a_round_trip_through_another_machine_shows_no_provider_difference() {
     import(&b, dir_a, &SyncImportOptions::default());
     let (dir_b_tmp, _) = export_text(&b, "round-b");
     let dir_b = dir_b_tmp.path();
-    let preview = sync_preview_impl(&a, Some(dir_b.display().to_string())).unwrap();
+    let preview = sync_preview(&a, Some(dir_b.display().to_string())).unwrap();
     let providers: Vec<_> = preview
         .entries
         .iter()
@@ -1803,7 +1777,7 @@ fn unsupported_manifest_versions_are_refused() {
         let mut manifest = read_json(&dir.join("manifest.json"));
         manifest["version"] = json!(bad);
         write_json(&dir.join("manifest.json"), &manifest);
-        let err = sync_import_impl(
+        let err = sync_import(
             &b,
             Some(dir.display().to_string()),
             &SyncImportOptions::default(),
@@ -1900,7 +1874,7 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
     flow.options
         .initial_variables
         .insert("user".into(), "ada".into());
-    flow_save_impl(&state, flow).unwrap();
+    flow_save(&state, flow).unwrap();
 
     let (dir_tmp, text) = export_text(&state, "positions");
     let dir = dir_tmp.path();
@@ -1943,7 +1917,7 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
         assert!(text.contains(kept), "{kept} was masked");
     }
     // The placeholders refill from the local values: nothing differs, nothing is lost.
-    let preview = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap();
+    let preview = sync_preview(&state, Some(dir.display().to_string())).unwrap();
     assert!(preview.entries.is_empty(), "{:?}", preview.entries);
     // A placeholder moved into another slot does not carry the local value along.
     let flow_file = dir.join(find(&files(dir), "/flows/"));
@@ -1966,24 +1940,24 @@ fn flow_steps_and_request_urls_queries_and_forms_are_masked_and_refilled_by_slot
 
 #[test]
 fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_undoing_them() {
-    use spanbay_app::app::environment_delete_impl;
+    use spanbay_app::app::environment_delete;
     use spanbay_base::error::AppError;
 
-    use crate::sync_service::{auto_export_job, sync_status_impl};
+    use crate::sync_service::{auto_export_job, sync_status};
     let root_tmp = temp_dir("two-machines");
     let root = root_tmp.path();
     let folder = root.join("sync");
     let (db_a, db_b) = (root.join("a.sqlite"), root.join("b.sqlite"));
     let (a, b) = (file_state(&db_a), file_state(&db_b));
     for state in [&a, &b] {
-        settings_update_impl(
+        settings_update(
             state,
             SettingsSection::Sync,
             &json!({"directory": folder.display().to_string(), "auto_export": true}),
         )
         .unwrap();
     }
-    workspace_create_impl(&a, "ws1".into(), "Main".into()).unwrap();
+    workspace_create(&a, "ws1".into(), "Main".into()).unwrap();
     environment(&a, "env1", "Dev", vec![variable("BASE", "http://a", false)]);
     environment(
         &a,
@@ -1996,7 +1970,7 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
     assert!(auto_export_job(&db_b, None).unwrap());
 
     // A deletes Prod; B, which has not imported that, must not write it back.
-    environment_delete_impl(&a, "ws1".into(), "env2".into()).unwrap();
+    environment_delete(&a, "ws1".into(), "env2".into()).unwrap();
     assert!(auto_export_job(&db_a, None).unwrap());
     let error = auto_export_job(&db_b, None).unwrap_err();
     assert!(
@@ -2011,7 +1985,7 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
     let entry = preview_entry(&b, &folder, SyncKind::Environment, "env2");
     assert!(entry.change == SyncChange::Removed && entry.deleted_in_folder);
     // The stop is read from the ledger, so it outlives the session.
-    let status = sync_status_impl(&b);
+    let status = sync_status(&b);
     assert_eq!(
         status.last_error_kind,
         Some(super::SyncErrorKind::PendingIncoming)
@@ -2029,7 +2003,7 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
         },
     );
     assert!(auto_export_job(&db_b, None).unwrap());
-    assert!(sync_status_impl(&b).last_error.is_none());
+    assert!(sync_status(&b).last_error.is_none());
 
     // Cross edit: B's newer edit of Dev does not overwrite A's exported one unseen.
     environment(
@@ -2059,12 +2033,12 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
         SyncChange::Conflict
     );
     // A preview token pins the import to what the user saw.
-    let token = sync_preview_impl(&b, Some(folder.display().to_string()))
+    let token = sync_preview(&b, Some(folder.display().to_string()))
         .unwrap()
         .token;
     environment(&a, "env3", "QA", vec![variable("BASE", "http://qa", false)]);
     assert!(auto_export_job(&db_a, None).unwrap());
-    let stale = sync_import_impl(
+    let stale = sync_import(
         &b,
         Some(folder.display().to_string()),
         &SyncImportOptions {
@@ -2090,8 +2064,7 @@ fn auto_export_stops_for_another_machines_deletion_and_cross_edit_instead_of_und
 #[test]
 fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     use spanbay_app::app::{
-        SaveAppGlobalsInput, SaveGlobalProfileInput, app_globals_save_impl,
-        global_profile_save_impl,
+        SaveAppGlobalsInput, SaveGlobalProfileInput, app_globals_save, global_profile_save,
     };
     use spanbay_model::models::{EnvColor, ProfileProxyMode};
 
@@ -2102,8 +2075,8 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     // Machine A: Global Vault, active Global Profile with proxy credentials, Env with local_value,
     // and Provider referencing {{global.SHARED_KEY}}.
     let a = file_state(&root.join("a.sqlite3"));
-    workspace_create_impl(&a, "ws1".into(), "Main".into()).unwrap();
-    app_globals_save_impl(
+    workspace_create(&a, "ws1".into(), "Main".into()).unwrap();
+    app_globals_save(
         &a,
         SaveAppGlobalsInput {
             variables: vec![
@@ -2115,7 +2088,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
         },
     )
     .unwrap();
-    global_profile_save_impl(
+    global_profile_save(
         &a,
         SaveGlobalProfileInput {
             id: "prof_office".into(),
@@ -2137,7 +2110,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
         },
     )
     .unwrap();
-    environment_save_impl(
+    environment_save(
         &a,
         SaveEnvironmentInput {
             id: "env1".into(),
@@ -2168,8 +2141,8 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     p.quirks
         .extra_headers
         .insert("X-Relay-Auth".into(), "Bearer {{global.SHARED_KEY}}".into());
-    llm_provider_save_impl(&a, p).unwrap();
-    llm_key_save_guarded_impl(
+    llm_provider_save(&a, p).unwrap();
+    llm_key_save_guarded(
         &a,
         SaveProviderKeyInput {
             id: "k_global".into(),
@@ -2188,7 +2161,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     )
     .unwrap();
 
-    sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    sync_export(&a, Some(dir.display().to_string())).unwrap();
 
     let exported = files(&dir);
     let global_vars_text =
@@ -2213,8 +2186,8 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
     // Machine B imports: active profile stays machine-local (false on fresh machine), and B's own
     // local_value override on Dev survives subsequent re-imports.
     let b = file_state(&root.join("b.sqlite3"));
-    workspace_create_impl(&b, "ws1".into(), "Main".into()).unwrap();
-    environment_save_impl(
+    workspace_create(&b, "ws1".into(), "Main".into()).unwrap();
+    environment_save(
         &b,
         SaveEnvironmentInput {
             id: "env1".into(),
@@ -2269,7 +2242,7 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
         "machine-local override must survive sync import"
     );
 
-    let b_key = llm_key_list_impl(&b, Some("openai"))
+    let b_key = llm_key_list(&b, Some("openai"))
         .unwrap()
         .into_iter()
         .find(|k| k.id == "k_global")
@@ -2282,8 +2255,8 @@ fn sync_global_vault_profiles_and_local_overrides_round_trip() {
 #[test]
 fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     use spanbay_app_llm::{
-        llm_model_catalog_user_delete_impl, llm_model_catalog_user_save_impl,
-        llm_model_pricing_delete_impl, llm_model_pricing_save_impl,
+        llm_model_catalog_user_delete, llm_model_catalog_user_save, llm_model_pricing_delete,
+        llm_model_pricing_save,
     };
     use spanbay_llm::llm::store::{
         list_aliases, list_pricing, list_provider_pricing, save_alias, save_provider_pricing,
@@ -2302,7 +2275,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     let a = file_state(&root.join("a.db"));
     let b = file_state(&root.join("b.db"));
 
-    llm_provider_save_impl(&a, provider()).unwrap();
+    llm_provider_save(&a, provider()).unwrap();
     {
         a.db()
             .write(|tx| {
@@ -2354,8 +2327,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         reasoning_per_mtok: None,
         currency: "USD".into(),
     };
-    llm_model_catalog_user_save_impl(&a, custom.clone()).unwrap();
-    llm_model_pricing_save_impl(
+    llm_model_catalog_user_save(&a, custom.clone()).unwrap();
+    llm_model_pricing_save(
         &a,
         ModelPricing {
             mode: PricingMode::Fixed,
@@ -2365,7 +2338,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         },
     )
     .unwrap();
-    llm_model_pricing_save_impl(
+    llm_model_pricing_save(
         &a,
         ModelPricing {
             mode: PricingMode::Custom,
@@ -2395,17 +2368,17 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
             .unwrap();
     }
 
-    let first = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    let first = sync_export(&a, Some(dir.display().to_string())).unwrap();
     assert!(first.files_written > 0);
     let exported = files(&dir);
     assert!(exported.contains_key("llm/custom-models.json"));
     assert!(exported.contains_key("llm/pricing.json"));
     // Re-exporting unchanged data is byte-identical.
-    let second = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    let second = sync_export(&a, Some(dir.display().to_string())).unwrap();
     assert_eq!(second.files_written, 0);
 
     // Import onto fresh Machine B (which has NOT synced models.dev yet).
-    let report = sync_import_impl(
+    let report = sync_import(
         &b,
         Some(dir.display().to_string()),
         &SyncImportOptions::default(),
@@ -2461,7 +2434,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         assert_eq!(eff.input_per_mtok, 1.2);
     }
     // Clean after import: zero diffs on preview.
-    let clean = sync_preview_impl(&b, Some(dir.display().to_string())).unwrap();
+    let clean = sync_preview(&b, Some(dir.display().to_string())).unwrap();
     assert!(
         !clean
             .entries
@@ -2490,7 +2463,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     }
     let conflict_entry = preview_entry(&b, &dir, SyncKind::LlmPricing, "pricing");
     assert_eq!(conflict_entry.change, SyncChange::Conflict);
-    let kept = sync_import_impl(
+    let kept = sync_import(
         &b,
         Some(dir.display().to_string()),
         &SyncImportOptions::default(),
@@ -2501,7 +2474,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
         list_pricing(&b.db().conn().unwrap(), Some("private-model")).unwrap()[0].input_per_mtok,
         Some(99.0)
     );
-    let forced = sync_import_impl(
+    let forced = sync_import(
         &b,
         Some(dir.display().to_string()),
         &SyncImportOptions {
@@ -2521,8 +2494,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     );
 
     // Removal propagation: deleting all pricing & custom models on A cleans files and removes on B.
-    assert!(llm_model_pricing_delete_impl(&a, "", "gpt-4o").unwrap());
-    assert!(llm_model_pricing_delete_impl(&a, "openai", "private-model").unwrap());
+    assert!(llm_model_pricing_delete(&a, "", "gpt-4o").unwrap());
+    assert!(llm_model_pricing_delete(&a, "openai", "private-model").unwrap());
     {
         a.db()
             .write(|tx| save_provider_pricing(tx, "openai", None, 2_000))
@@ -2531,8 +2504,8 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
             .write(|tx| spanbay_llm::llm::store::delete_alias(tx, "openai", "alias-to-user"))
             .unwrap();
     }
-    assert!(llm_model_catalog_user_delete_impl(&a, "my-lab", "my-llm").unwrap());
-    let cleaned = sync_export_impl(&a, Some(dir.display().to_string())).unwrap();
+    assert!(llm_model_catalog_user_delete(&a, "my-lab", "my-llm").unwrap());
+    let cleaned = sync_export(&a, Some(dir.display().to_string())).unwrap();
     assert!(cleaned.files_removed >= 2);
     assert!(!dir.join("llm/custom-models.json").exists());
     assert!(!dir.join("llm/pricing.json").exists());
@@ -2544,7 +2517,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
     assert_eq!(rem_models.change, SyncChange::Removed);
     assert!(rem_models.deleted_in_folder);
 
-    sync_import_impl(
+    sync_import(
         &b,
         Some(dir.display().to_string()),
         &SyncImportOptions {
@@ -2567,7 +2540,7 @@ fn sync_pricing_and_custom_models_round_trip_conflicts_and_removals() {
 
 #[test]
 fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
-    use spanbay_app_llm::llm_model_pricing_save_impl;
+    use spanbay_app_llm::llm_model_pricing_save;
     use spanbay_llm::llm::store::{list_aliases, list_pricing, list_provider_pricing};
     use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
@@ -2575,8 +2548,8 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     let root = root_tmp.path();
     let dir = root.join("sync");
     let state = file_state(&root.join("s.db"));
-    llm_provider_save_impl(&state, provider()).unwrap();
-    llm_model_pricing_save_impl(
+    llm_provider_save(&state, provider()).unwrap();
+    llm_model_pricing_save(
         &state,
         ModelPricing {
             mode: PricingMode::Fixed,
@@ -2585,7 +2558,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
         },
     )
     .unwrap();
-    sync_export_impl(&state, Some(dir.display().to_string())).unwrap();
+    sync_export(&state, Some(dir.display().to_string())).unwrap();
 
     // 1. Every invalid pricing payload is rejected before touching local rows.
     let bad_pricing_docs = [
@@ -2609,7 +2582,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
             serde_json::to_vec(&bad).unwrap(),
         )
         .unwrap();
-        let err = sync_preview_impl(&state, Some(dir.display().to_string())).unwrap_err();
+        let err = sync_preview(&state, Some(dir.display().to_string())).unwrap_err();
         assert!(
             matches!(err, spanbay_base::error::AppError::Validation { .. }),
             "{err:?}"
@@ -2631,7 +2604,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
             serde_json::to_vec(&bad).unwrap(),
         )
         .unwrap();
-        let err = sync_import_impl(
+        let err = sync_import(
             &state,
             Some(dir.display().to_string()),
             &SyncImportOptions::default(),
@@ -2670,7 +2643,7 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
         serde_json::to_vec_pretty(&partial).unwrap(),
     )
     .unwrap();
-    let report = sync_import_impl(
+    let report = sync_import(
         &state,
         Some(dir.display().to_string()),
         &SyncImportOptions::default(),
@@ -2689,4 +2662,101 @@ fn sync_pricing_and_custom_models_reject_malformed_untrusted_imports() {
     }
 
     drop(state);
+}
+
+/// Each credential location of a document is masked on export so the file carries none of its
+/// secrets, every placeholder is a listed slot, and import refills each placeholder from the local
+/// copy of the same slot only.
+#[test]
+fn secret_slots_mask_every_credential_location_and_refill_only_their_own_slot() {
+    use super::SyncKind;
+    use super::secrets::{check_slots, fill, mask};
+
+    let environment = json!({"environment": {
+        "id": "e1",
+        "proxy_url": "http://bob:pr0xy-pass@proxy.test:8080/?token=pq-777",
+        "variables": [
+            {"id": "v1", "key": "API_TOKEN", "value": "env-secret-111", "is_secret": true},
+            {"id": "v2", "key": "BASE", "value": "https://api.test", "is_secret": false},
+        ],
+    }});
+    let cases = [
+        (
+            SyncKind::Environment,
+            environment.clone(),
+            vec!["env-secret-111", "pr0xy-pass", "pq-777"],
+        ),
+        (
+            SyncKind::LlmProvider,
+            json!({
+                "provider": {
+                    "id": "p1",
+                    "base_url": "https://u:relay-pw@relay.test/v1?key=q-secret-9",
+                    "quirks": {"extra_headers": {"X-Relay-Key": "hdr-secret-222"}},
+                },
+                "keys": [{"id": "k1", "secret": "sk-key-secret-333"}],
+            }),
+            vec![
+                "relay-pw",
+                "q-secret-9",
+                "hdr-secret-222",
+                "sk-key-secret-333",
+            ],
+        ),
+        (
+            SyncKind::Collection,
+            json!({
+                "collection": {"id": "c1", "auth": {"Bearer": {"token_ref": "col-token-444"}}},
+                "requests": [{
+                    "id": "r1",
+                    "auth": {"Bearer": {"token_ref": "{{token}}"}},
+                    "headers": [{"key": "Authorization", "value": "Bearer req-hdr-555", "enabled": true}],
+                }],
+            }),
+            vec!["col-token-444", "req-hdr-555"],
+        ),
+    ];
+    for (kind, original, secrets) in cases {
+        let mut masked = original.clone();
+        mask(kind, &mut masked);
+        let text = masked.to_string();
+        for secret in &secrets {
+            assert!(
+                !text.contains(secret),
+                "{kind:?}: {secret} leaked in {text}"
+            );
+        }
+        assert!(text.contains("{{secret:"), "{kind:?}: {text}");
+        check_slots(kind, &masked).unwrap_or_else(|slot| panic!("{kind:?}: {slot}"));
+
+        let mut warnings = Vec::new();
+        let mut incoming = masked;
+        fill(kind, "doc", &mut incoming, Some(&original), &mut warnings);
+        assert_eq!(incoming, original, "{kind:?}");
+        assert!(warnings.is_empty(), "{kind:?}: {warnings:?}");
+    }
+
+    // A placeholder naming another slot's secret imports empty; one in a non-secret field stays
+    // literal text and never resolves.
+    let mut smuggled = json!({"environment": {
+        "id": "e1",
+        "variables": [
+            {"id": "v1", "key": "API_TOKEN", "value": "{{secret:env.e1.proxy_url.userinfo}}", "is_secret": true},
+            {"id": "v2", "key": "BASE", "value": "{{secret:API_TOKEN}}", "is_secret": false},
+        ],
+    }});
+    let mut warnings = Vec::new();
+    fill(
+        SyncKind::Environment,
+        "env",
+        &mut smuggled,
+        Some(&environment),
+        &mut warnings,
+    );
+    assert_eq!(smuggled["environment"]["variables"][0]["value"], "");
+    assert_eq!(
+        smuggled["environment"]["variables"][1]["value"],
+        "{{secret:API_TOKEN}}"
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
 }

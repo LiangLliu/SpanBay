@@ -498,12 +498,12 @@ fn configure_markdown_security(view: TextView) -> TextView {
             };
             if cx.has_global::<crate::bridge::CoreBridge>() {
                 drop(crate::bridge::runtime(cx).run_state(move |_| {
-                    let _ = spanbay_desktop::core::app::system_open_external_impl(&valid);
+                    let _ = spanbay_desktop::core::app::system_open_external(&valid);
                 }));
             } else {
                 cx.background_executor()
                     .spawn(async move {
-                        let _ = spanbay_desktop::core::app::system_open_external_impl(&valid);
+                        let _ = spanbay_desktop::core::app::system_open_external(&valid);
                     })
                     .detach();
             }

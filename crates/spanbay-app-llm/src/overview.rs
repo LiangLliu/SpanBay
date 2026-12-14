@@ -1,7 +1,7 @@
 //! The gateway page's read model: status, base URLs, endpoints, accepted Host names, today's
 //! numbers and the clients table.
 //!
-//! Single responsibility: [`GatewayOverviewDto`] and the pure [`build_overview`] that folds the
+//! [`GatewayOverviewDto`] and the pure [`build_overview`] that folds the
 //! facts the use case collected (status, settings, clients, routing snapshot, today's rollup
 //! rows) into it.
 
@@ -65,7 +65,6 @@ pub struct HostNames {
 pub struct ClientRow {
     /// Client id.
     pub id: String,
-    /// Display name.
     pub name: String,
     /// `pd_cc_••••9d2f`: the fixed prefix and the last four characters.
     pub token_hint: String,

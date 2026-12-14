@@ -1,7 +1,7 @@
 //! The run board (D-394..D-396): one per chat, serial stages, a dependency graph of nodes inside
 //! each stage.
 //!
-//! Single responsibility: the board's data and its pure rules (structure validation, stage
+//! The board's data and its pure rules (structure validation, stage
 //! status, which node statuses count as finished). Storage lives in `spanbay-store`; the caps are
 //! the run limits table's and come in as [`BoardCaps`].
 
@@ -276,7 +276,7 @@ impl BoardTask {
     }
 }
 
-/// Longest node key, in characters.
+/// Longest node key.
 pub const MAX_KEY_CHARS: usize = 64;
 
 /// Whether `key` is a usable node key: 1 to [`MAX_KEY_CHARS`] characters, no control

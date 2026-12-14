@@ -6,7 +6,7 @@
 //!   connections (writers queue in SQLite, not in this process), an in-memory one has a single
 //!   connection that a second borrow on the same thread refuses ([`StorageError::NestedBorrow`]).
 //!   A connection is never held across an `.await`.
-//! * [`write`] runs one all-or-nothing [`Tx`] (`BEGIN IMMEDIATE`, or a savepoint inside one);
+//! * [`fn@write`] runs one all-or-nothing [`Tx`] (`BEGIN IMMEDIATE`, or a savepoint inside one);
 //!   [`read`] one snapshot. [`Db::write`]/[`Db::read`] borrow a connection for the call.
 //! * Repositories as free functions — reads take a `&Connection`, writes a `&Tx`:
 //!   [`workspace`], [`agent`], [`llm::store`], [`llm::catalog`], and the `secrets` rows in

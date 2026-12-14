@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Div, FollowMode, InteractiveElement as _, KeyContext, Window};
-use spanbay_desktop::core::app::{agent_plan_set_impl, agent_run_stop_impl};
+use spanbay_desktop::core::app::{agent_plan_set, agent_run_stop};
 use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::core::model::agent::{ApprovalDecision, ApprovalScope};
 use spanbay_desktop::core::model::settings::ToolApproval;
@@ -280,7 +280,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_plan_set_impl(&state, &sid, next).await },
+            move |state| async move { agent_plan_set(&state, &sid, next).await },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check || this.plan_mode_seq != seq {
                     return;
@@ -371,7 +371,7 @@ impl ChatView {
                             .map(|r| r.run_id.clone())
                     });
                     if let Some(run_id) = target_run
-                        && !agent_run_stop_impl(&st_stop, &run_id)
+                        && !agent_run_stop(&st_stop, &run_id)
                     {
                         log_line(
                             LogLevel::Warn,

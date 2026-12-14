@@ -1,8 +1,8 @@
 //! The provider record the Providers page reads: the stored provider plus masked hints of its
 //! write-only extra header secrets.
 //!
-//! Single responsibility: wrap [`Provider`] into a [`ProviderView`] with masked hints of the
-//! write-only header secrets (never a value). Writes stay with `llm_provider_save_impl`; internal
+//! Wrap [`Provider`] into a [`ProviderView`] with masked hints of the
+//! write-only header secrets (never a value). Writes stay with `llm_provider_save`; internal
 //! callers keep using the stored [`Provider`].
 
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ use spanbay_llm::llm::providers;
 use spanbay_llm::llm::{providers::Provider, store};
 use spanbay_store::DbConnection as Connection;
 
-use super::providers::llm_provider_save_guarded_impl;
+use super::providers::llm_provider_save_guarded;
 
 /// A stored provider with its extra-header secret hints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,10 +42,7 @@ fn view_of(connection: &Connection, provider: Provider) -> Result<ProviderView, 
 }
 
 /// Every provider as a [`ProviderView`], in display order.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_provider_list_view_impl(state: &AppState) -> Result<Vec<ProviderView>, AppError> {
+pub fn llm_provider_list_view(state: &AppState) -> Result<Vec<ProviderView>, AppError> {
     let connection = &*state.db().conn()?;
     store::list_providers(connection)?
         .into_iter()
@@ -53,17 +50,17 @@ pub fn llm_provider_list_view_impl(state: &AppState) -> Result<Vec<ProviderView>
         .collect::<Result<Vec<_>, _>>()
 }
 
-/// [`llm_provider_save_guarded_impl`] returning the saved provider as a [`ProviderView`]: the page
+/// [`llm_provider_save_guarded`] returning the saved provider as a [`ProviderView`]: the page
 /// gets the hints of the secrets it just wrote (an empty header value deletes its secret, a value
 /// equal to its own placeholder leaves it unchanged).
 ///
 /// # Errors
-/// As [`llm_provider_save_guarded_impl`].
-pub fn llm_provider_save_view_impl(
+/// As [`llm_provider_save_guarded`].
+pub fn llm_provider_save_view(
     state: &AppState,
     provider: Provider,
     options: providers::SaveProviderOptions,
 ) -> Result<ProviderView, AppError> {
-    let saved = llm_provider_save_guarded_impl(state, provider, options)?;
+    let saved = llm_provider_save_guarded(state, provider, options)?;
     view_of(&*state.db().conn()?, saved)
 }

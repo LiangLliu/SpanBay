@@ -1,6 +1,6 @@
 //! Maps a `tools/call` or `resources/read` result to model content parts.
 //!
-//! Single responsibility: text blocks and embedded text resources become text parts (capped at
+//! Text blocks and embedded text resources become text parts (capped at
 //! 100 KiB in total), `image` content becomes an image part (capped at 5 MiB each), everything
 //! else a one-line text marker.
 

@@ -1,8 +1,8 @@
 //! Request code-snippet generation: cURL, JavaScript, Python, Go, Java, C#, Ruby and PHP.
 //!
-//! Single responsibility: turn one [`Request`] into copyable client code, so a UI shell
+//! Turn one [`Request`] into copyable client code, so a UI shell
 //! re-implements none of it. [`request_code_snippet`] renders a request as given (the shared
-//! fixture pins it). [`request_code_snippet_impl`], the command path, first resolves inherited
+//! fixture pins it). `spanbay_app::app::snippet_service::request_code_snippet_render`, the command path, first resolves inherited
 //! auth through the request's folder chain and collection, then applies the one credential rule
 //! set of `redact`: template mode keeps `{{variables}}` and turns literal credentials into
 //! `{{placeholders}}`; values mode (the UI default) expands plain variables to the chosen
@@ -15,7 +15,7 @@
 //! request's own transport options (`-L`, `-k`, `--max-time`, `--proxy` without its password,
 //! the HTTP version); options that follow the global settings are left to curl's defaults.
 //! A provider-target AI request has neither a real URL nor a readable credential, so
-//! [`request_code_snippet_impl`] renders the plain HTTP export the core sends instead: the
+//! `request_code_snippet_render` renders the plain HTTP export the core sends instead: the
 //! provider's endpoint URL and `$PROVIDER_API_KEY` in the credential header, never a key.
 //! This module builds the neutral [`Prepared`] request; `languages` renders it.
 

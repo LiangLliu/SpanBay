@@ -1,6 +1,6 @@
 //! Wire types of the Test bench use cases: run input, progress events, summaries and DTOs.
 //!
-//! Single responsibility: the serializable shapes the shell sends and receives. No logic beyond
+//! The serializable shapes the shell sends and receives. No logic beyond
 //! small conversions from the engine's own types.
 
 use serde::{Deserialize, Serialize};
@@ -64,7 +64,6 @@ pub struct ProbeRunInput {
 /// Totals of a finished (or stopped) probe run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeSummary {
-    /// The run.
     pub run_id: String,
     /// Cells planned.
     pub total: u32,
@@ -166,7 +165,6 @@ impl ProbeCellDto {
 pub enum ProbeEvent {
     /// The run exists and its plan is known.
     RunStarted {
-        /// The run.
         run_id: String,
         /// Cells planned.
         total: u32,
@@ -174,12 +172,7 @@ pub enum ProbeEvent {
         previous_run_id: Option<String>,
     },
     /// One cell finished (or was skipped) and was stored.
-    Cell {
-        /// The run.
-        run_id: String,
-        /// The cell.
-        cell: ProbeCellDto,
-    },
+    Cell { run_id: String, cell: ProbeCellDto },
     /// Cells finished so far, sent after every cell.
     Progress {
         /// Cells finished.
@@ -233,9 +226,7 @@ impl ProbeEstimateDto {
 /// A run found unfinished at launch and marked Stopped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecoveredRun {
-    /// The run.
     pub run_id: String,
-    /// Its provider.
     pub provider_id: Option<String>,
     /// Cells left: the shell offers "Run remaining N" for it.
     pub not_tested: u32,
@@ -275,7 +266,7 @@ pub struct ApplyReportDto {
     pub disabled: Vec<String>,
     /// Models created (and enabled).
     pub created: Vec<String>,
-    /// When it was applied, Unix ms.
+    /// When it was applied.
     pub applied_at_ms: i64,
 }
 
@@ -296,7 +287,6 @@ pub struct ProbeExportFilter {
     pub key_id: Option<String>,
 }
 
-/// The export format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProbeExportFormat {

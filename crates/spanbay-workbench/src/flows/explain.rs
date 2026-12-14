@@ -1,6 +1,6 @@
 //! Deterministic "why did this step fail" sentences.
 //!
-//! Single responsibility: map a failed [`FlowStepResult`] to one kind, one English sentence, one
+//! Map a failed [`FlowStepResult`] to one kind, one English sentence, one
 //! action and the facts a localized sentence is built from; no model call, no I/O.
 
 use reqwest::StatusCode;

@@ -1,6 +1,6 @@
 //! The failover-ready resolution of a requested model name.
 //!
-//! Single responsibility: [`RoutingSnapshot::plan`] turns a requested name into ordered
+//! [`RoutingSnapshot::plan`] turns a requested name into ordered
 //! [`TargetGroup`]s (one per provider and model, each with its usable keys), so the failover rules
 //! can tell "next key" from "next target", plus the list of targets it skipped and why (the text
 //! of the log's attempt list). It applies the disabled parts and models, the
@@ -389,7 +389,6 @@ fn capability_word(capability: Capability) -> &'static str {
 #[derive(Debug, Clone)]
 pub struct TargetGroup {
     pub provider_id: String,
-    /// Provider display name.
     pub provider_name: String,
     /// Upstream model id.
     pub model: String,
@@ -407,7 +406,6 @@ pub struct SkippedTarget {
     /// or the reason the provider's extra headers cannot be sent.
     pub reason: String,
     pub provider_id: String,
-    /// Provider display name.
     pub provider_name: String,
     /// The key that was skipped, when the skip is about one key.
     pub key_id: Option<String>,
@@ -466,7 +464,6 @@ pub enum PlanError {
     NoUsableTarget(String),
     /// Every usable target is cooling down (503 with `Retry-After`).
     NoTarget {
-        /// The requested name.
         requested: String,
         /// Whole seconds until the earliest circuit may be probed, at least 1.
         retry_after_s: u64,
@@ -475,7 +472,6 @@ pub enum PlanError {
     },
     /// Every other target lacks a capability the request needs (400).
     MissingCapability {
-        /// The requested name.
         requested: String,
         /// What is missing.
         capability: Capability,

@@ -237,7 +237,7 @@ fn upsert_partial_assistant_on(
 
 /// Appends `message` to the session: its `seq` is assigned here (any value in `message` is
 /// ignored) and the session's change time moves to the message time. A message whose id is an
-/// unfinished row (see [`upsert_partial_assistant`]) finishes that row in
+/// unfinished row (see [`upsert_partial_assistant_fast`]) finishes that row in
 /// place. Attachments the parts reference are linked in the same transaction.
 pub fn append_agent_message(
     tx: &Tx<'_>,
@@ -295,7 +295,7 @@ pub(crate) fn upsert_partial_assistant(
         .ok_or_else(|| invalid_data(format!("message {message_id} vanished")))
 }
 
-/// Like [`upsert_partial_assistant`], but avoids re-reading the stored row when the caller
+/// Like `upsert_partial_assistant` (test helper), but avoids re-reading the stored row when the caller
 /// discards the returned [`AgentMessage`].
 pub fn upsert_partial_assistant_fast(
     tx: &Tx<'_>,

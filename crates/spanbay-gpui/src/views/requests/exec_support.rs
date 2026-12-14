@@ -1,6 +1,6 @@
 //! Response-body helpers and execution error classification shared by the HTTP send path.
 
-use spanbay_desktop::core::app::{BodySource, response_format_body_impl};
+use spanbay_desktop::core::app::{BodySource, response_format_body};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::executor::ExecutionResult;
 use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
@@ -39,7 +39,7 @@ impl ResponseBody {
         match &self.src {
             BodySource::Text(text) => text.clone(),
             BodySource::Handle(_) => {
-                response_format_body_impl(state, self.src.clone(), ResponseBodyFormat::Text)
+                response_format_body(state, self.src.clone(), ResponseBodyFormat::Text)
                     .map(|f| f.text)
                     .unwrap_or_else(|_| self.preview.clone().unwrap_or_default())
             }

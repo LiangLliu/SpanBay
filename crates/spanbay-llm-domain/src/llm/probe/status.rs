@@ -1,6 +1,6 @@
 //! The Test bench's status vocabulary and the one-line reasons shown for it.
 //!
-//! Single responsibility: map a stored [`ProbeResult`] to one of the nine status words and
+//! Map a stored [`ProbeResult`] to one of the nine status words and
 //! describe a failure in plain words. Pure: no I/O, no secrets, so the UI never re-derives
 //! either.
 
@@ -245,9 +245,9 @@ pub(crate) const fn absence_is_not_observed(test: ProbeTest) -> bool {
 /// What [`reason_line`] needs besides the result.
 #[derive(Debug, Clone, Copy)]
 pub struct ReasonContext<'a> {
-    /// The timeout that expired, in seconds (the number "Timed out 60 s" names).
+    /// The timeout that expired (the number "Timed out 60 s" names).
     pub timeout_s: u64,
-    /// `Retry-After` of a 429, in seconds, when the provider sent one.
+    /// `Retry-After` of a 429 when the provider sent one.
     pub retry_after_s: Option<u64>,
     /// How the provider is called in a sentence: "the provider", "the relay".
     pub host: &'a str,

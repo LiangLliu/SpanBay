@@ -7,7 +7,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    llm_provider_list_impl, llm_provider_pricing_save_impl, llm_provider_save_view_impl,
+    llm_provider_list, llm_provider_pricing_save, llm_provider_save_view,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::providers::SaveProviderOptions;
@@ -88,7 +88,7 @@ impl ProviderConfigForm {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                llm_provider_pricing_save_impl(&state, pid, catalog_family).await
+                llm_provider_pricing_save(&state, pid, catalog_family).await
             },
             move |this, res, cx| {
                 this.saving_pricing = false;
@@ -136,7 +136,7 @@ impl ProviderConfigForm {
             move |state| {
                 // Re-read the persisted provider so unrelated unsaved edits in other Config cards
                 // are never accidentally committed when applying relay pricing alone.
-                let mut next = llm_provider_list_impl(state)?
+                let mut next = llm_provider_list(state)?
                     .into_iter()
                     .find(|p| p.id == pid)
                     .ok_or_else(|| AppError::not_found(format!("provider {pid} not found")))?;
@@ -146,7 +146,7 @@ impl ProviderConfigForm {
                     confirm_host_change: false,
                     keep_former_name: true,
                 };
-                llm_provider_save_view_impl(state, next, opts)
+                llm_provider_save_view(state, next, opts)
             },
             move |this, res, cx| {
                 this.saving_pricing = false;

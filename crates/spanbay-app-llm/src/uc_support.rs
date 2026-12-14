@@ -1,12 +1,12 @@
 //! Test fixture shared by the gateway, client, log and start-routine use-case tests.
 //!
-//! Single responsibility: an on-disk [`AppState`] in a temp folder, a fake chat upstream
+//! An on-disk [`AppState`] in a temp folder, a fake chat upstream
 //! (`llm::gateway::tests::Fake`), the provider/key/alias wiring through the real use cases, and a
 //! small HTTP client for the real gateway. Nothing touches the network or the user's data folder.
 
 use serde_json::{Value, json};
 
-use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update};
 use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse, free_port};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 use spanbay_llm::llm::{
@@ -18,8 +18,8 @@ use spanbay_model::settings::SettingsSection;
 use spanbay_store::write;
 
 use super::{
-    SaveProviderKeyInput, llm_gateway_start_impl, llm_gateway_stop_impl, llm_key_save_guarded_impl,
-    llm_model_save_impl, llm_provider_save_impl,
+    SaveProviderKeyInput, llm_gateway_start, llm_gateway_stop, llm_key_save_guarded,
+    llm_model_save, llm_provider_save,
 };
 
 /// The upstream key every fixture provider uses.
@@ -43,7 +43,7 @@ impl Fx {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::open(dir.path().join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Ai,
             &json!({"gateway": {"port": free_port()}}),
@@ -54,7 +54,7 @@ impl Fx {
 
     /// Starts the gateway and returns its port.
     pub(super) fn start(&self) -> u16 {
-        llm_gateway_start_impl(&self.state).unwrap().port
+        llm_gateway_start(&self.state).unwrap().port
     }
 
     /// A provider speaking Chat Completions at `upstream`'s port with one key and the models
@@ -78,7 +78,7 @@ impl Fx {
 
     /// A provider with one enabled key and the given models.
     pub(super) fn provider(&self, name: &str, port: u16, models: &[&str]) -> Wired {
-        let provider = llm_provider_save_impl(
+        let provider = llm_provider_save(
             &self.state,
             Provider {
                 name: name.to_owned(),
@@ -98,7 +98,7 @@ impl Fx {
             },
         )
         .unwrap();
-        let key = llm_key_save_guarded_impl(
+        let key = llm_key_save_guarded(
             &self.state,
             SaveProviderKeyInput {
                 provider_id: provider.id.clone(),
@@ -110,7 +110,7 @@ impl Fx {
         )
         .unwrap();
         for model in models {
-            llm_model_save_impl(
+            llm_model_save(
                 &self.state,
                 ProviderModel {
                     provider_id: provider.id.clone(),
@@ -149,7 +149,7 @@ impl Fx {
 
 impl Drop for Fx {
     fn drop(&mut self) {
-        let _ = llm_gateway_stop_impl(&self.state);
+        let _ = llm_gateway_stop(&self.state);
     }
 }
 
@@ -219,7 +219,7 @@ impl RowWatch {
 /// Listens to the hub for stored log rows (subscribe before the request that makes them).
 pub(super) fn watch_rows(fx: &Fx) -> RowWatch {
     let (sender, rows) = std::sync::mpsc::channel();
-    super::llm_subscribe_impl(
+    super::llm_subscribe(
         &fx.state,
         std::sync::Arc::new(
             move |event: spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>| {
@@ -248,7 +248,7 @@ pub(super) fn watch_status(
     fx: &Fx,
 ) -> std::sync::mpsc::Receiver<spanbay_llm::llm::gateway::GatewayStatus> {
     let (sender, receiver) = std::sync::mpsc::channel();
-    super::llm_subscribe_impl(
+    super::llm_subscribe(
         &fx.state,
         std::sync::Arc::new(
             move |event: spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>| {

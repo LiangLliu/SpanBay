@@ -1,6 +1,6 @@
 //! Plan (read-only) mode of a chat.
 //!
-//! Single responsibility: switch a chat into Plan, answer whether it is, and approve the plan. In
+//! Switch a chat into Plan, answer whether it is, and approve the plan. In
 //! Plan only Read and SpanBay-read tools, `read_skill`, `read_attachment`, `todo_write` and
 //! `submit_plan` are offered (the rest are absent from the tool list and `blocked` when called
 //! anyway: `app::agent_service::resolve`, `host::plan_call`). The model hands its plan over with
@@ -20,11 +20,11 @@ use spanbay_model::agent::{AgentRunStatus, AgentSessionPatch, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
-use super::board_controls::agent_board_pause_impl;
+use super::board_controls::agent_board_pause;
 use super::board_scheduler::replace_and_start;
 use super::host::blocking;
-use super::run::{agent_run_start_impl, dispatch_next};
-use super::sessions::{agent_session_update_impl, ensure_model_usable, load_session};
+use super::run::{agent_run_start, dispatch_next};
+use super::sessions::{agent_session_update, ensure_model_usable, load_session};
 
 /// The first message of the run after Approve plan when the caller sent no text (the app sends
 /// its localised `chat.plan_approved_text`).
@@ -37,7 +37,7 @@ const BOARD_STARTED_TEXT: &str = "[Run board] The approved plan's run board is r
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat; [`AppError::Database`] when it cannot be stored.
-pub async fn agent_plan_set_impl(
+pub async fn agent_plan_set(
     state: &AppState,
     session_id: &str,
     on: bool,
@@ -56,8 +56,8 @@ pub async fn agent_plan_set_impl(
 ///
 /// # Errors
 /// [`AppError::Conflict`] when the chat is not in Plan, or a run is still writing the plan; the
-/// errors of [`agent_run_start_impl`] otherwise.
-pub async fn agent_plan_approve_impl(
+/// errors of [`agent_run_start`] otherwise.
+pub async fn agent_plan_approve(
     state: &AppState,
     session_id: &str,
     text: Option<String>,
@@ -132,7 +132,7 @@ pub async fn agent_plan_approve_impl(
                 format!("{text}\n\n{BOARD_STARTED_TEXT}")
             }
         };
-        agent_run_start_impl(
+        agent_run_start(
             state,
             AgentRunInput {
                 session_id: session_id.to_owned(),
@@ -170,7 +170,7 @@ async fn restore(
             &format!("approved plan of {session_id} did not start ({error}); {what}: {failure}"),
         );
     };
-    if board_started && let Err(failure) = agent_board_pause_impl(state, session_id).await {
+    if board_started && let Err(failure) = agent_board_pause(state, session_id).await {
         note("could not pause its board", &failure);
     }
     if let Err(failure) = store_plan(state, session_id, true).await {
@@ -200,7 +200,7 @@ async fn store_plan(state: &AppState, session_id: &str, on: bool) -> Result<(), 
 async fn set_mode(state: &AppState, session_id: &str, mode: ToolApproval) -> Result<(), AppError> {
     let id = session_id.to_owned();
     blocking(state, move |state| {
-        agent_session_update_impl(
+        agent_session_update(
             state,
             &id,
             AgentSessionPatch {

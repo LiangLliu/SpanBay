@@ -4,9 +4,9 @@ use spanbay_agent::agent::tool_output_files::sweep_old_files;
 use spanbay_agent::agent::tools::shell::{
     remove_session_temp_dir, sweep_session_temp_dirs, warm_login_path,
 };
-use spanbay_app_agent::{agent_attachment_gc_impl, agent_work_stop_impl};
+use spanbay_app_agent::{agent_attachment_gc, agent_work_stop};
 use spanbay_app_llm::{
-    GatewayStart, StartOptions, StartReport, llm_start_routine_impl, stop_balance_scheduler,
+    GatewayStart, StartOptions, StartReport, llm_start_routine, stop_balance_scheduler,
 };
 use spanbay_app_state::AppState;
 use spanbay_base::logging::{LogLevel, log_line};
@@ -65,7 +65,7 @@ impl AppLifecycleExt for AppState {
         for warning in &warnings {
             log_line(LogLevel::Warn, "startup", warning);
         }
-        let llm = llm_start_routine_impl(self, options).await;
+        let llm = llm_start_routine(self, options).await;
         if let GatewayStart::Failed { error } = &llm.gateway {
             log_line(
                 LogLevel::Error,
@@ -81,7 +81,7 @@ impl AppLifecycleExt for AppState {
     async fn shutdown(&self) {
         // Runs first (their tool calls are answered), then MCP children and process groups;
         // mock servers and the gateway follow.
-        agent_work_stop_impl(self).await;
+        agent_work_stop(self).await;
         self.mocks.stop_all();
         stop_balance_scheduler(self);
         let state = self.clone();
@@ -94,7 +94,7 @@ impl AppLifecycleExt for AppState {
     }
 }
 
-/// What the page shows after the start routine (`app_startup_report_impl`): a gateway that did
+/// What the page shows after the start routine: a gateway that did
 /// not start, then the LLM routine's failed steps, then this routine's own notices (leftover
 /// processes stopped, cleanup that failed). Each is already in the diagnostic log.
 #[must_use]
@@ -145,7 +145,7 @@ fn bootstrap_ai_blocking(state: &AppState) -> Vec<String> {
         Err(error) => warnings.push(format!("deleted chats were not purged: {error}")),
     }
     if dirs.is_some()
-        && let Err(error) = agent_attachment_gc_impl(state)
+        && let Err(error) = agent_attachment_gc(state)
     {
         warnings.push(format!("attachment cleanup failed: {}", error.message()));
     }

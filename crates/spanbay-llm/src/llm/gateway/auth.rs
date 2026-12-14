@@ -1,8 +1,8 @@
 //! Who is calling: token extraction, client lookup and the identity a request runs under.
 //!
-//! Single responsibility: client token authentication. The token is read from `Authorization: Bearer`,
+//! Client token authentication. The token is read from `Authorization: Bearer`,
 //! `x-api-key`, `x-goog-api-key` or `?key=`; ambiguous or malformed credentials are rejected. It is
-//! hashed once and compared with cached client hashes in constant time ([`crate::llm::store::match_token`]).
+//! hashed once and compared with cached client hashes in constant time ([`spanbay_llm_domain::llm::records::match_token`]).
 //! The outcome is an [`Identity`] or a refusal; a missing, unknown and revoked token are told
 //! apart only in the log (`errors::Refusal`). Presented tokens that no active client owns are
 //! rate limited (`limiter`), and a client's `last_used` is written at most once per 30 s.

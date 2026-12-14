@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
-use spanbay_desktop::core::app::{DuplicateInfo, NormalizedUrlDto, llm_url_normalize_impl};
+use spanbay_desktop::core::app::{DuplicateInfo, NormalizedUrlDto, llm_url_normalize};
 use spanbay_desktop::core::llm::presets::ProviderPreset;
 use spanbay_desktop::core::llm::sniff::SniffReport;
 use spanbay_desktop::core::llm::wire::Protocol;
@@ -155,7 +155,7 @@ impl SniffProviderSheet {
                     this.normalized = if raw.is_empty() {
                         None
                     } else {
-                        llm_url_normalize_impl(&raw).ok()
+                        llm_url_normalize(&raw).ok()
                     };
                     this.flash = None;
                     cx.notify();
@@ -194,7 +194,7 @@ impl SniffProviderSheet {
         let normalized = if init_url.is_empty() {
             None
         } else {
-            llm_url_normalize_impl(&init_url).ok()
+            llm_url_normalize(&init_url).ok()
         };
 
         let mut sheet = Self {

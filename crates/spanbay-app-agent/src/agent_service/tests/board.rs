@@ -8,7 +8,7 @@ use spanbay_agent::agent::dto::{AgentRunInput, AgentRunStarted};
 use spanbay_agent::agent::registry::ActiveRun;
 use spanbay_agent::agent::tools::board::{BOARD_CREATE, BOARD_PROPOSE_CHANGE, CAPS};
 use spanbay_agent::agent::tools::submit_plan::SUBMIT_PLAN;
-use spanbay_app_state::settings_update_impl;
+use spanbay_app_state::settings_update;
 use spanbay_base::cancel::CancelToken;
 use spanbay_llm::llm::hub::{HubPart, text_of};
 use spanbay_model::agent::board::{
@@ -24,12 +24,11 @@ use spanbay_store::agent;
 
 use super::super::board_scheduler::{Step, live, node_result, plan, record_node};
 use super::super::{
-    agent_board_get_impl, agent_board_node_changes_impl, agent_board_node_retry_impl,
-    agent_board_node_skip_impl, agent_board_node_stop_impl, agent_board_pause_impl,
-    agent_board_resume_impl, agent_board_stop_impl, agent_plan_approve_impl, agent_plan_set_impl,
-    agent_question_answer_impl, agent_queue_add_impl, agent_queue_resume_impl,
-    agent_run_start_impl, agent_run_steer_impl, agent_run_stop_all_impl, agent_session_delete_impl,
-    agent_session_delete_message_impl,
+    agent_board_get, agent_board_node_changes, agent_board_node_retry, agent_board_node_skip,
+    agent_board_node_stop, agent_board_pause, agent_board_resume, agent_board_stop,
+    agent_plan_approve, agent_plan_set, agent_question_answer, agent_queue_add, agent_queue_resume,
+    agent_run_start, agent_run_steer, agent_run_stop_all, agent_session_delete,
+    agent_session_delete_message,
 };
 use super::TempDir;
 use super::run::{
@@ -45,7 +44,7 @@ fn node(key: &str, title: &str, deps: &[&str], writes: &[&str]) -> serde_json::V
 }
 
 fn board_of(world: &World, session: &AgentSession) -> Option<Board> {
-    agent_board_get_impl(&world.state, &session.id)
+    agent_board_get(&world.state, &session.id)
         .unwrap()
         .map(|view| view.board)
 }
@@ -113,7 +112,7 @@ fn keys(step: &Step) -> Vec<String> {
 async fn the_scheduler_keeps_stage_order_dependencies_node_slots_and_shared_files_apart() {
     let world = world(|_, _| text_answer("unused"));
     let state = &world.state;
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"agent": {"board_concurrency": 2}}),
@@ -203,11 +202,11 @@ fn board_planner(_: usize, request: &Recorded) -> Reply {
 async fn an_approved_plan_builds_its_board_and_runs_it_with_upstream_outputs_handed_down() {
     let world = world(board_planner);
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "plan it"))
+    agent_run_start(&world.state, input(&session, "plan it"))
         .await
         .unwrap();
     wait_until("the plan gate", || {
@@ -218,7 +217,7 @@ async fn an_approved_plan_builds_its_board_and_runs_it_with_upstream_outputs_han
     .await;
     // The draft is not a board before approval.
     assert!(board_of(&world, &session).is_none());
-    agent_plan_approve_impl(
+    agent_plan_approve(
         &world.state,
         &session.id,
         None,
@@ -234,9 +233,7 @@ async fn an_approved_plan_builds_its_board_and_runs_it_with_upstream_outputs_han
     .await;
     wait_terminal(&seen, 2).await;
 
-    let view = agent_board_get_impl(&world.state, &session.id)
-        .unwrap()
-        .unwrap();
+    let view = agent_board_get(&world.state, &session.id).unwrap().unwrap();
     assert_eq!(view.board.origin, BoardOrigin::Plan);
     assert_eq!(view.node_runs.len(), 3);
     let gamma = view.board.stages[1].tasks[0].clone();
@@ -305,7 +302,7 @@ async fn turn_with_answer(
     choice: u8,
     terminals: usize,
 ) -> HumanGateDto {
-    let AgentRunStarted { run_id, .. } = agent_run_start_impl(&world.state, input(session, text))
+    let AgentRunStarted { run_id, .. } = agent_run_start(&world.state, input(session, text))
         .await
         .unwrap();
     let gate = {
@@ -325,7 +322,7 @@ async fn turn_with_answer(
         choices: vec![choice],
         ..AgentQuestionAnswer::default()
     };
-    assert!(agent_question_answer_impl(&world.state, &run_id, &gate_id, answer).unwrap());
+    assert!(agent_question_answer(&world.state, &run_id, &gate_id, answer).unwrap());
     wait_terminal(seen, terminals).await;
     gate
 }
@@ -353,7 +350,7 @@ async fn replacing_and_changing_a_board_wait_for_the_user_and_keep_finished_node
     let seen = watch(&world, &session);
 
     // The first board needs no confirmation.
-    agent_run_start_impl(&world.state, input(&session, "build"))
+    agent_run_start(&world.state, input(&session, "build"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -424,7 +421,7 @@ async fn the_board_switch_hides_or_forces_the_board_tools() {
             board_mode: mode,
             ..input(&session, "hello")
         };
-        agent_run_start_impl(&world.state, run).await.unwrap();
+        agent_run_start(&world.state, run).await.unwrap();
         wait_terminal(&seen, index + 1).await;
     }
     let requests = world.upstream.requests();
@@ -531,7 +528,7 @@ async fn waiting_node_besides(
 ) -> String {
     let mut run_id = String::new();
     wait_until("the node waits for approval", || {
-        let Some(view) = agent_board_get_impl(&world.state, &session.id).unwrap() else {
+        let Some(view) = agent_board_get(&world.state, &session.id).unwrap() else {
             return false;
         };
         let Some(run) = view
@@ -581,7 +578,7 @@ async fn the_chat_answers_edits_and_changes_its_board_while_a_node_runs() {
     let folder = TempDir::new("board-ws");
     let session = chat(&world, ToolApproval::Ask, Some(folder.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "one"))
+    agent_run_start(&world.state, input(&session, "one"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -589,7 +586,7 @@ async fn the_chat_answers_edits_and_changes_its_board_while_a_node_runs() {
     until_status(&world, &session, BoardStatus::Attention).await;
 
     // A new message runs beside the board.
-    agent_run_start_impl(&world.state, input(&session, "hello"))
+    agent_run_start(&world.state, input(&session, "hello"))
         .await
         .unwrap();
     wait_terminal(&seen, 2).await;
@@ -598,7 +595,7 @@ async fn the_chat_answers_edits_and_changes_its_board_while_a_node_runs() {
         .into_iter()
         .rfind(|message| text_of(&message.parts) == "hello")
         .unwrap();
-    agent_session_delete_message_impl(&world.state, &session.id, &hello.id).unwrap();
+    agent_session_delete_message(&world.state, &session.id, &hello.id).unwrap();
     assert_eq!(
         board_of(&world, &session).unwrap().status,
         BoardStatus::Attention
@@ -623,7 +620,7 @@ async fn the_board_stays_in_attention_until_no_node_waits() {
     let folder = TempDir::new("board-ws");
     let session = chat(&world, ToolApproval::Ask, Some(folder.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "two"))
+    agent_run_start(&world.state, input(&session, "two"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -651,13 +648,13 @@ async fn retrying_a_done_node_reruns_what_consumed_its_output() {
     let world = world(approval_builder);
     let session = chat(&world, ToolApproval::Ask, None);
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "chain"))
+    agent_run_start(&world.state, input(&session, "chain"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
     let first = until_done(&world, &session).await;
 
-    agent_board_node_retry_impl(
+    agent_board_node_retry(
         &world.state,
         &session.id,
         &task_id(&first, "a"),
@@ -691,15 +688,13 @@ async fn steering_a_node_that_waits_for_approval_keeps_the_approval_and_goes_wit
     let folder = TempDir::new("board-ws");
     let session = chat(&world, ToolApproval::Ask, Some(folder.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "one"))
+    agent_run_start(&world.state, input(&session, "one"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
     let node_run = waiting_node(&world, &session, "a").await;
 
-    assert!(
-        agent_run_steer_impl(&world.state, &node_run, "use tabs", &[], Vec::new(), &[]).unwrap()
-    );
+    assert!(agent_run_steer(&world.state, &node_run, "use tabs", &[], Vec::new(), &[]).unwrap());
     // The board's root run has no conversation to steer.
     let root = live(&world.state)
         .get(&session.id)
@@ -707,7 +702,7 @@ async fn steering_a_node_that_waits_for_approval_keeps_the_approval_and_goes_wit
         .root
         .run_id
         .clone();
-    assert!(!agent_run_steer_impl(&world.state, &root, "x", &[], Vec::new(), &[]).unwrap());
+    assert!(!agent_run_steer(&world.state, &root, "x", &[], Vec::new(), &[]).unwrap());
     assert_eq!(
         world.state.agent.runs.get(&node_run).unwrap().status(),
         AgentRunStatus::WaitingApproval
@@ -732,18 +727,14 @@ async fn stopping_the_board_cancels_unfinished_nodes_and_resume_runs_them_again(
     let folder = TempDir::new("board-ws");
     let session = chat(&world, ToolApproval::Ask, Some(folder.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "two"))
+    agent_run_start(&world.state, input(&session, "two"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
     let alpha = waiting_node(&world, &session, "a").await;
     let beta = waiting_node(&world, &session, "b").await;
 
-    assert!(
-        agent_board_stop_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(agent_board_stop(&world.state, &session.id).await.unwrap());
     let board = board_of(&world, &session).unwrap();
     assert_eq!(board.status, BoardStatus::Paused);
     assert_eq!(status_of(&board, "a"), BoardTaskStatus::Cancelled);
@@ -764,22 +755,14 @@ async fn stopping_the_board_cancels_unfinished_nodes_and_resume_runs_them_again(
     assert_eq!(board.status, BoardStatus::Paused);
 
     // Resume runs the cancelled nodes again.
-    assert!(
-        agent_board_resume_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(agent_board_resume(&world.state, &session.id).await.unwrap());
     let alpha = waiting_node_besides(&world, &session, "a", &[&alpha]).await;
     let beta = waiting_node_besides(&world, &session, "b", &[&beta]).await;
     approve(&world, &alpha);
     approve(&world, &beta);
     until_done(&world, &session).await;
     // A done board has nothing to stop.
-    assert!(
-        !agent_board_stop_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(!agent_board_stop(&world.state, &session.id).await.unwrap());
 }
 
 /// Child chats the board's node runs created in chat `session`.
@@ -803,7 +786,7 @@ async fn writer_board(text: &str) -> (World, TempDir, AgentSession, Seen) {
     let folder = TempDir::new("board-ws");
     let session = chat(&world, ToolApproval::Ask, Some(folder.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, text))
+    agent_run_start(&world.state, input(&session, text))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -825,7 +808,7 @@ async fn stopping_every_run_pauses_a_running_board_without_starting_nodes_again(
     let children = child_chats(&world, &session);
 
     // The app quitting stops every run, the board's root included.
-    assert!(agent_run_stop_all_impl(&world.state) >= 1);
+    assert!(agent_run_stop_all(&world.state) >= 1);
     // The root leaves only after the paused board's nodes have drained.
     until_live_gone(&world, &session).await;
     let board = board_of(&world, &session).unwrap();
@@ -851,17 +834,9 @@ async fn resuming_right_after_a_pause_restarts_the_nodes_under_a_fresh_root() {
         .run_id
         .clone();
 
-    assert!(
-        agent_board_pause_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(agent_board_pause(&world.state, &session.id).await.unwrap());
     // The paused nodes may still be draining: resume at once.
-    assert!(
-        agent_board_resume_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(agent_board_resume(&world.state, &session.id).await.unwrap());
     let alpha_again = waiting_node_besides(&world, &session, "a", &[&alpha]).await;
     let beta = waiting_node_besides(&world, &session, "b", &[&beta]).await;
     let root = live(&world.state)
@@ -885,11 +860,7 @@ async fn a_stopped_node_pauses_alone_and_skipping_it_lets_the_board_finish() {
     let board = board_of(&world, &session).unwrap();
     let alpha_id = task_id(&board, "a");
 
-    assert!(agent_board_node_stop_impl(
-        &world.state,
-        &session.id,
-        &alpha_id
-    ));
+    assert!(agent_board_node_stop(&world.state, &session.id, &alpha_id));
     wait_until("the stopped node pauses", || {
         board_of(&world, &session).is_some_and(|b| status_of(&b, "a") == BoardTaskStatus::Paused)
     })
@@ -898,7 +869,7 @@ async fn a_stopped_node_pauses_alone_and_skipping_it_lets_the_board_finish() {
         status_of(&board_of(&world, &session).unwrap(), "b"),
         BoardTaskStatus::Running
     );
-    agent_board_node_skip_impl(&world.state, &session.id, &alpha_id)
+    agent_board_node_skip(&world.state, &session.id, &alpha_id)
         .await
         .unwrap();
     approve(&world, &beta);
@@ -915,17 +886,17 @@ async fn retrying_with_undo_reverts_the_nodes_file_changes_first() {
     let done = until_done(&world, &session).await;
     let alpha_id = task_id(&done, "a");
     assert!(folder.path().join("a.txt").exists());
-    let changes = agent_board_node_changes_impl(&world.state, &session.id, &alpha_id).unwrap();
+    let changes = agent_board_node_changes(&world.state, &session.id, &alpha_id).unwrap();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].path, "a.txt");
 
-    agent_board_node_retry_impl(&world.state, &session.id, &alpha_id, None, true)
+    agent_board_node_retry(&world.state, &session.id, &alpha_id, None, true)
         .await
         .unwrap();
     // Undone before the node runs again (its new write waits for approval).
     assert!(!folder.path().join("a.txt").exists());
     assert!(
-        agent_board_node_changes_impl(&world.state, &session.id, &alpha_id)
+        agent_board_node_changes(&world.state, &session.id, &alpha_id)
             .unwrap()
             .is_empty()
     );
@@ -938,7 +909,7 @@ async fn retrying_a_node_whose_dependent_runs_is_refused() {
     // a reports at once; b (depending on a) waits for approval.
     waiting_node(&world, &session, "b").await;
     let board = board_of(&world, &session).unwrap();
-    let refused = agent_board_node_retry_impl(
+    let refused = agent_board_node_retry(
         &world.state,
         &session.id,
         &task_id(&board, "a"),
@@ -962,7 +933,7 @@ async fn a_change_the_board_refuses_goes_back_to_the_model_without_a_card() {
     until_done(&world, &session).await;
     drop(folder);
 
-    let started = agent_run_start_impl(&world.state, input(&session, "badchange"))
+    let started = agent_run_start(&world.state, input(&session, "badchange"))
         .await
         .unwrap();
     wait_terminal(&seen, 2).await;
@@ -987,7 +958,7 @@ async fn deleting_a_chat_pauses_its_board_and_forgets_its_switch() {
         .agent
         .set_board_mode(&session.id, BoardMode::Build);
 
-    agent_session_delete_impl(&world.state, &session.id).unwrap();
+    agent_session_delete(&world.state, &session.id).unwrap();
     until_live_gone(&world, &session).await;
     wait_until("the node run ends", || {
         world
@@ -1017,7 +988,7 @@ async fn deleting_a_chat_pauses_its_board_and_forgets_its_switch() {
 async fn a_plan_with_a_board_is_refused_when_the_switch_is_off() {
     let world = world(board_planner);
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     let seen = watch(&world, &session);
@@ -1025,7 +996,7 @@ async fn a_plan_with_a_board_is_refused_when_the_switch_is_off() {
         board_mode: BoardMode::None,
         ..input(&session, "plan it")
     };
-    agent_run_start_impl(&world.state, run).await.unwrap();
+    agent_run_start(&world.state, run).await.unwrap();
     wait_terminal(&seen, 1).await;
     assert!(
         !events(&seen)
@@ -1046,7 +1017,7 @@ async fn a_queued_turn_runs_with_the_board_switch_it_was_queued_with() {
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen = watch(&world, &session);
     // An idle chat sends the queued turn at once.
-    agent_queue_add_impl(
+    agent_queue_add(
         &world.state,
         &session.id,
         vec![HubPart::text("queued")],
@@ -1104,14 +1075,14 @@ fn a_change_drops_the_live_slot_of_a_node_still_starting() {
 async fn a_forced_board_in_plan_mode_asks_the_plan_for_a_board() {
     let world = world(board_planner);
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     let run = AgentRunInput {
         board_mode: BoardMode::Build,
         ..input(&session, "plan it")
     };
-    agent_run_start_impl(&world.state, run).await.unwrap();
+    agent_run_start(&world.state, run).await.unwrap();
     wait_until("the first call", || !world.upstream.requests().is_empty()).await;
     assert!(
         world.upstream.requests()[0]
@@ -1129,23 +1100,17 @@ async fn retrying_one_node_of_a_stopped_board_leaves_it_paused_with_its_cancelle
         board_of(&world, &session).is_some_and(|b| status_of(&b, "a") == BoardTaskStatus::Done)
     })
     .await;
-    assert!(
-        agent_board_stop_impl(&world.state, &session.id)
-            .await
-            .unwrap()
-    );
+    assert!(agent_board_stop(&world.state, &session.id).await.unwrap());
     until_live_gone(&world, &session).await;
-    let view = agent_board_get_impl(&world.state, &session.id)
-        .unwrap()
-        .unwrap();
+    let view = agent_board_get(&world.state, &session.id).unwrap().unwrap();
     let a = task_id(&view.board, "a");
     let first = view.node_runs[&a].clone();
 
-    agent_board_node_retry_impl(&world.state, &session.id, &a, None, false)
+    agent_board_node_retry(&world.state, &session.id, &a, None, false)
         .await
         .unwrap();
     wait_until("a ran again and the board waits", || {
-        agent_board_get_impl(&world.state, &session.id)
+        agent_board_get(&world.state, &session.id)
             .unwrap()
             .is_some_and(|view| {
                 view.node_runs.get(&a).is_some_and(|run| *run != first)
@@ -1155,9 +1120,7 @@ async fn retrying_one_node_of_a_stopped_board_leaves_it_paused_with_its_cancelle
     })
     .await;
     until_live_gone(&world, &session).await;
-    let view = agent_board_get_impl(&world.state, &session.id)
-        .unwrap()
-        .unwrap();
+    let view = agent_board_get(&world.state, &session.id).unwrap().unwrap();
     assert_eq!(status_of(&view.board, "c"), BoardTaskStatus::Cancelled);
     assert_eq!(status_of(&view.board, "d"), BoardTaskStatus::Pending);
     assert!(!view.node_runs.contains_key(&task_id(&view.board, "d")));
@@ -1181,7 +1144,7 @@ async fn retrying_without_a_live_board_puts_orphaned_running_nodes_back_to_pendi
         .write(|tx| agent::set_board_task_status(tx, &b, BoardTaskStatus::Running, 1))
         .unwrap();
 
-    agent_board_node_retry_impl(&world.state, &session.id, &task_id(&done, "a"), None, false)
+    agent_board_node_retry(&world.state, &session.id, &task_id(&done, "a"), None, false)
         .await
         .unwrap();
     let alpha = waiting_node_besides(&world, &session, "a", &[&alpha]).await;
@@ -1213,11 +1176,11 @@ fn paused_board(world: &World, session: &AgentSession, tasks: serde_json::Value)
 async fn an_approved_plan_whose_board_cannot_be_built_returns_the_chat_to_plan_with_its_mode() {
     let world = world(board_planner);
     let session = chat(&world, ToolApproval::AutoAll, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "plan it"))
+    agent_run_start(&world.state, input(&session, "plan it"))
         .await
         .unwrap();
     wait_until("the plan gate", || {
@@ -1238,7 +1201,7 @@ async fn an_approved_plan_whose_board_cannot_be_built_returns_the_chat_to_plan_w
         .unwrap();
 
     assert!(
-        agent_plan_approve_impl(
+        agent_plan_approve(
             &world.state,
             &session.id,
             None,
@@ -1262,11 +1225,11 @@ async fn a_chat_whose_model_is_gone_keeps_its_queued_message_and_its_board_pause
     let world = world(|_, _| text_answer("never"));
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     paused_board(&world, &session, json!([node("a", "A", &[], &[])]));
-    spanbay_app_llm::llm_provider_delete_impl(&world.state, "fake").unwrap();
+    spanbay_app_llm::llm_provider_delete(&world.state, "fake").unwrap();
     let no_model = Some(spanbay_base::error::ErrorCode::NoModel);
 
     world.state.agent.runs.pause_queue(&session.id);
-    let queued = agent_queue_add_impl(
+    let queued = agent_queue_add(
         &world.state,
         &session.id,
         vec![HubPart::text("queued")],
@@ -1276,15 +1239,13 @@ async fn a_chat_whose_model_is_gone_keeps_its_queued_message_and_its_board_pause
     )
     .await
     .unwrap();
-    let left = agent_queue_resume_impl(&world.state, &session.id)
-        .await
-        .unwrap();
+    let left = agent_queue_resume(&world.state, &session.id).await.unwrap();
     // The very message stays: it never left the queue to be put back.
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, queued[0].id);
     assert!(world.state.agent.runs.queue_paused(&session.id));
 
-    let refused = agent_board_resume_impl(&world.state, &session.id).await;
+    let refused = agent_board_resume(&world.state, &session.id).await;
     assert_eq!(refused.unwrap_err().code(), no_model);
     assert_eq!(
         board_of(&world, &session).unwrap().status,
@@ -1325,7 +1286,7 @@ async fn a_start_refused_for_a_busy_chat_leaves_its_board_switch_alone() {
         board_mode: BoardMode::Build,
         ..input(&session, "hello")
     };
-    assert!(agent_run_start_impl(&world.state, run).await.is_err());
+    assert!(agent_run_start(&world.state, run).await.is_err());
     assert_eq!(
         world.state.agent.board_mode(&session.id),
         BoardMode::default()

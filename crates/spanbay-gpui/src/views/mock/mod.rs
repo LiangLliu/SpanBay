@@ -31,7 +31,7 @@ use gpui_kit::{
     AppContext as _, Context, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollStrategy, SharedString, Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::settings_get;
 use spanbay_desktop::core::model::items::{MockRuleOperator, MockRuleTarget};
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
@@ -50,7 +50,7 @@ use state::{MockModal, MockSubTab, TrafficFilter};
 
 impl MockView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let lang = resolve_language(settings.general.language);
         let m_tr = crate::ui::tr(cx).mock();
         let mk_in = |ph: &'static str, w: &mut Window, cx: &mut Context<Self>| {
@@ -318,7 +318,7 @@ impl MockView {
     }
 
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         if let Some(ws) = self.workspace_id.clone() {
             self.reload(ws, cx);
         }

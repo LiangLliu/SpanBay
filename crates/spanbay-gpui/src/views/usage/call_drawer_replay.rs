@@ -4,9 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui_kit::Context;
-use spanbay_desktop::core::app::{
-    AppState, ReplayStarted, llm_log_replay_cancel_impl, llm_log_replay_impl,
-};
+use spanbay_desktop::core::app::{AppState, ReplayStarted, llm_log_replay, llm_log_replay_cancel};
 use spanbay_desktop::core::llm::gateway::replay::{ReplayEvent, ReplayMode};
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::streams::channel_sink;
@@ -17,7 +15,7 @@ use crate::ui::Tone;
 use super::call_drawer::CallDetailSheet;
 
 /// Immediately cancels a freshly started replay when the sheet was stopped or dropped while
-/// `llm_log_replay_impl` was still running on the blocking pool.
+/// `llm_log_replay` was still running on the blocking pool.
 fn retain_if_current_replay(
     state: &AppState,
     seq_ref: &AtomicU64,
@@ -25,7 +23,7 @@ fn retain_if_current_replay(
     started: ReplayStarted,
 ) -> Option<ReplayStarted> {
     if seq_ref.load(Ordering::Acquire) != expected_seq {
-        llm_log_replay_cancel_impl(state, &started.replay_id);
+        llm_log_replay_cancel(state, &started.replay_id);
         return None;
     }
     Some(started)
@@ -36,7 +34,7 @@ impl Drop for CallDetailSheet {
         self.replay_seq.fetch_add(1, Ordering::AcqRel);
         self.replay_task = None;
         if let Some(rid) = self.replay_id.take() {
-            llm_log_replay_cancel_impl(&self.state_ref, &rid);
+            llm_log_replay_cancel(&self.state_ref, &rid);
         }
     }
 }
@@ -66,19 +64,19 @@ impl CallDetailSheet {
         let seq_ref = Arc::clone(&self.replay_seq);
         let log_id = self.detail.entry.id;
         let (sink, rx) = channel_sink::<ReplayEvent>();
-        // `llm_log_replay_impl` requires a Tokio runtime (`Handle::try_current`) and reads SQLite;
+        // `llm_log_replay` requires a Tokio runtime (`Handle::try_current`) and reads SQLite;
         // run it on Tokio's blocking pool rather than the GPUI main thread.
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let started = llm_log_replay_impl(state, log_id, mode, confirm_redacted, sink)?;
+                let started = llm_log_replay(state, log_id, mode, confirm_redacted, sink)?;
                 let current = retain_if_current_replay(state, &seq_ref, seq, started);
                 Ok::<_, spanbay_desktop::core::error::AppError>(current.map(|s| (s, rx)))
             },
             move |this, res, cx| {
                 if this.replay_seq.load(Ordering::Acquire) != seq {
                     if let Ok(Some((started, _))) = res {
-                        llm_log_replay_cancel_impl(runtime(cx).state(), &started.replay_id);
+                        llm_log_replay_cancel(runtime(cx).state(), &started.replay_id);
                     }
                     return;
                 }
@@ -126,7 +124,7 @@ impl CallDetailSheet {
         self.replay_starting = false;
         self.replay_task = None;
         if let Some(rid) = self.replay_id.take() {
-            llm_log_replay_cancel_impl(runtime(cx).state(), &rid);
+            llm_log_replay_cancel(runtime(cx).state(), &rid);
         }
         cx.notify();
     }
@@ -184,7 +182,7 @@ mod replay_drop_tests {
     use std::sync::atomic::Ordering;
 
     use gpui_kit::{AppContext as _, TestAppContext};
-    use spanbay_desktop::core::app::{LogDetailDto, settings_get_impl};
+    use spanbay_desktop::core::app::{LogDetailDto, settings_get};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -202,7 +200,7 @@ mod replay_drop_tests {
             .cancellations
             .register(Some("rp-drop-1"))
             .unwrap();
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

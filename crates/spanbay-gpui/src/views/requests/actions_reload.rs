@@ -5,9 +5,8 @@ use gpui_kit::Context;
 use spanbay_desktop::core::app::{EffectiveAuthInput, request_effective_auth};
 use spanbay_desktop::core::app::{RestoredSession, tab_session_load};
 use spanbay_desktop::core::app::{
-    ai_config_get_impl, collection_list_impl, environment_list_impl,
-    environment_resolved_list_impl, request_get_with_revision_impl, request_sidebar_rows_impl,
-    settings_get_impl, workspace_folder_list_impl,
+    ai_config_get, collection_list, environment_list, environment_resolved_list,
+    request_get_with_revision, request_sidebar_rows, settings_get, workspace_folder_list,
 };
 use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::logging::{LogLevel, log_line};
@@ -62,18 +61,17 @@ impl RequestsView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let settings = settings_get_impl(state);
-                let cols = collection_list_impl(state, workspace_id.clone()).unwrap_or_default();
-                let folders =
-                    workspace_folder_list_impl(state, &workspace_id).unwrap_or_else(|e| {
-                        log_line(
-                            LogLevel::Warn,
-                            "requests",
-                            &format!("folder list failed: {e}"),
-                        );
-                        Vec::new()
-                    });
-                let reqs = request_sidebar_rows_impl(state, &workspace_id).unwrap_or_else(|e| {
+                let settings = settings_get(state);
+                let cols = collection_list(state, workspace_id.clone()).unwrap_or_default();
+                let folders = workspace_folder_list(state, &workspace_id).unwrap_or_else(|e| {
+                    log_line(
+                        LogLevel::Warn,
+                        "requests",
+                        &format!("folder list failed: {e}"),
+                    );
+                    Vec::new()
+                });
+                let reqs = request_sidebar_rows(state, &workspace_id).unwrap_or_else(|e| {
                     log_line(
                         LogLevel::Warn,
                         "requests",
@@ -81,7 +79,7 @@ impl RequestsView {
                     );
                     Vec::new()
                 });
-                let envs = environment_list_impl(state, workspace_id.clone()).unwrap_or_default();
+                let envs = environment_list(state, workspace_id.clone()).unwrap_or_default();
                 let skip_session = first_restore && !settings.general.restore_session;
                 let restored = if restore_tabs {
                     tab_session_load(state, &workspace_id)
@@ -93,16 +91,14 @@ impl RequestsView {
                 };
                 let first = if restore_tabs && restored.as_ref().is_none_or(|s| s.tabs.is_empty()) {
                     reqs.first().and_then(|r| {
-                        request_get_with_revision_impl(state, &workspace_id, &r.id).unwrap_or_else(
-                            |e| {
-                                log_line(
-                                    LogLevel::Warn,
-                                    "requests",
-                                    &format!("first request load failed: {e}"),
-                                );
-                                None
-                            },
-                        )
+                        request_get_with_revision(state, &workspace_id, &r.id).unwrap_or_else(|e| {
+                            log_line(
+                                LogLevel::Warn,
+                                "requests",
+                                &format!("first request load failed: {e}"),
+                            );
+                            None
+                        })
                     })
                 } else {
                     None
@@ -114,13 +110,9 @@ impl RequestsView {
                             .then(|| envs.first().map(|e| e.id.clone()))
                             .flatten()
                     });
-                let resolved = environment_resolved_list_impl(
-                    state,
-                    workspace_id,
-                    eff_env.clone(),
-                    active_col,
-                )
-                .unwrap_or_default();
+                let resolved =
+                    environment_resolved_list(state, workspace_id, eff_env.clone(), active_col)
+                        .unwrap_or_default();
                 (
                     settings, cols, folders, reqs, envs, eff_env, resolved, restored, first,
                 )
@@ -215,7 +207,7 @@ impl RequestsView {
     pub fn reload_ai_catalog(&mut self, cx: &mut Context<Self>) {
         let task = spawn_async_into(
             cx,
-            |state| async move { ai_config_get_impl(&state).await.ok() },
+            |state| async move { ai_config_get(&state).await.ok() },
             |this, cfg, cx| {
                 if let Some(c) = cfg {
                     this.providers = c.providers;
@@ -241,9 +233,7 @@ impl RequestsView {
         });
         let task = spawn_blocking_into(
             cx,
-            move |state| {
-                environment_resolved_list_impl(state, ws, env_id, col_id).unwrap_or_default()
-            },
+            move |state| environment_resolved_list(state, ws, env_id, col_id).unwrap_or_default(),
             move |this, vars, cx| {
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
                     return;

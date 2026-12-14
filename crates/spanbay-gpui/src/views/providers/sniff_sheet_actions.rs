@@ -8,10 +8,9 @@ use gpui_kit::{Context, Focusable as _, Window};
 
 use spanbay_desktop::core::app::{
     ExtraInput, ProviderFromPresetInput, SniffSelection, UnverifiedExtras,
-    llm_provider_add_key_from_sniff_impl, llm_provider_apply_resniff_impl,
-    llm_provider_create_from_preset_impl, llm_provider_create_from_sniff_impl,
-    llm_provider_create_unverified_impl, llm_provider_duplicate_check_impl,
-    llm_provider_sniff_impl, llm_url_normalize_impl,
+    llm_provider_add_key_from_sniff, llm_provider_apply_resniff, llm_provider_create_from_preset,
+    llm_provider_create_from_sniff, llm_provider_create_unverified, llm_provider_duplicate_check,
+    llm_provider_sniff, llm_url_normalize,
 };
 use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput, SniffWarning};
 use spanbay_desktop::core::llm::wire::Protocol;
@@ -41,7 +40,7 @@ impl SniffProviderSheet {
                 self.selected_region_id = Some(reg.id.clone());
                 self.url_input
                     .update(cx, |i, cx| i.set_value(reg.base_url.clone(), window, cx));
-                self.normalized = llm_url_normalize_impl(&reg.base_url).ok();
+                self.normalized = llm_url_normalize(&reg.base_url).ok();
             }
             let cur_name = self.name_input.read(cx).value().trim().to_owned();
             if cur_name.is_empty() || prev_preset_name.as_deref() == Some(cur_name.as_str()) {
@@ -152,9 +151,9 @@ impl SniffProviderSheet {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                let res = llm_provider_sniff_impl(&state, input, Some(token), &sink).await;
+                let res = llm_provider_sniff(&state, input, Some(token), &sink).await;
                 let dup = match (&res, is_resniff) {
-                    (Ok(rep), false) => llm_provider_duplicate_check_impl(
+                    (Ok(rep), false) => llm_provider_duplicate_check(
                         &state,
                         &rep.report_id,
                         api_key_for_dup.as_deref(),
@@ -248,7 +247,7 @@ impl SniffProviderSheet {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_create_from_preset_impl(state, input),
+            move |state| llm_provider_create_from_preset(state, input),
             move |this, res, cx| {
                 this.saving = false;
                 match res {
@@ -313,7 +312,7 @@ impl SniffProviderSheet {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                llm_provider_create_unverified_impl(
+                llm_provider_create_unverified(
                     state,
                     &url,
                     Some(Protocol::OpenaiChat),
@@ -407,8 +406,8 @@ impl SniffProviderSheet {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| match resniff_id {
-                Some(pid) => llm_provider_apply_resniff_impl(state, &report_id, &pid, selection),
-                None => llm_provider_create_from_sniff_impl(
+                Some(pid) => llm_provider_apply_resniff(state, &report_id, &pid, selection),
+                None => llm_provider_create_from_sniff(
                     state,
                     &report_id,
                     selection,
@@ -461,7 +460,7 @@ impl SniffProviderSheet {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_provider_add_key_from_sniff_impl(state, &existing_id, &key_raw, None),
+            move |state| llm_provider_add_key_from_sniff(state, &existing_id, &key_raw, None),
             move |this, res, cx| {
                 this.saving = false;
                 match res {

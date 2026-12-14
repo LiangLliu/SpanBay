@@ -6,9 +6,8 @@ use std::sync::atomic::AtomicU64;
 
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::app::{
-    AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle_impl, llm_log_curl_impl,
-    llm_log_delete_capture_impl, llm_log_get_impl, llm_log_open_in_api_client_impl,
-    settings_get_impl,
+    AppState, DiagnosticsBundleInput, LogDetailDto, llm_diagnostics_bundle, llm_log_curl,
+    llm_log_delete_capture, llm_log_get, llm_log_open_in_api_client, settings_get,
 };
 use spanbay_desktop::core::llm::capture::CurlKind;
 use spanbay_desktop::core::llm::gateway::replay::ReplayMode;
@@ -166,7 +165,7 @@ impl CallDetailSheet {
         cx: &mut Context<Self>,
     ) -> Self {
         let state_ref = runtime(cx).state_cloned();
-        let lang = resolve_language(settings_get_impl(&state_ref).general.language);
+        let lang = resolve_language(settings_get(&state_ref).general.language);
         Self {
             state_ref,
             host,
@@ -189,7 +188,7 @@ impl CallDetailSheet {
         let id = self.detail.entry.id;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_log_curl_impl(state, id, kind),
+            move |state| llm_log_curl(state, id, kind),
             |this, res, cx| {
                 match res {
                     Ok(out) => {
@@ -213,7 +212,7 @@ impl CallDetailSheet {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_diagnostics_bundle_impl(state, input),
+            move |state| llm_diagnostics_bundle(state, input),
             |this, res, cx| {
                 match res {
                     Ok(bundle) => {
@@ -234,8 +233,8 @@ impl CallDetailSheet {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                llm_log_delete_capture_impl(state, id)?;
-                llm_log_get_impl(state, id)
+                llm_log_delete_capture(state, id)?;
+                llm_log_get(state, id)
             },
             |this, res, cx| {
                 match res {
@@ -261,7 +260,7 @@ impl CallDetailSheet {
         let id = self.detail.entry.id;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_log_open_in_api_client_impl(state, id),
+            move |state| llm_log_open_in_api_client(state, id),
             |this, res, cx| {
                 match res {
                     Ok(draft) => {

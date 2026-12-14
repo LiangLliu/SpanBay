@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicUsize;
 
 use serde_json::json;
 
-use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::mcp::McpTransportConfig;
@@ -21,11 +21,10 @@ use spanbay_model::settings::SettingsSection;
 use spanbay_store::agent;
 
 use super::{
-    AgentPageRequest, agent_mcp_server_delete_impl, agent_mcp_server_list_impl,
-    agent_mcp_server_save_impl, agent_session_create_impl, agent_session_delete_impl,
-    agent_session_get_impl, agent_session_list_impl, agent_session_update_impl,
-    agent_skill_import_impl, agent_skill_list_impl, agent_skill_remove_impl,
-    agent_skill_set_enabled_impl,
+    AgentPageRequest, agent_mcp_server_delete, agent_mcp_server_list, agent_mcp_server_save,
+    agent_session_create, agent_session_delete, agent_session_get, agent_session_list,
+    agent_session_update, agent_skill_import, agent_skill_list, agent_skill_remove,
+    agent_skill_set_enabled,
 };
 
 /// A temp folder named after `label`, removed on drop.
@@ -70,7 +69,7 @@ fn message(session_id: &str, id: &str, role: AgentRole, text: &str, at: i64) -> 
 }
 
 fn session(state: &AppState, title: &str) -> AgentSession {
-    agent_session_create_impl(
+    agent_session_create(
         state,
         AgentSessionInput {
             title: Some(title.to_owned()),

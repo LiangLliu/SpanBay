@@ -1,6 +1,6 @@
 //! "Add the new models" of a model-list refresh: the dedicated apply.
 //!
-//! Single responsibility: turn the models a refresh found (`ModelDrift::added`, ids only) into
+//! Turn the models a refresh found (`ModelDrift::added`, ids only) into
 //! stored `live` rows, switched off, and clear the drift, in ONE transaction. Before this call the
 //! page wrote each model and then acknowledged the drift, so a failure in between left a drift
 //! bar over half-added rows.
@@ -31,7 +31,7 @@ pub struct DriftApplyReport {
 /// # Errors
 /// [`AppError::NotFound`] for an unknown provider, [`AppError::Conflict`] when it has no pending
 /// drift (nothing was refreshed, or it was acknowledged already).
-pub fn llm_models_drift_apply_impl(
+pub fn llm_models_drift_apply(
     state: &AppState,
     provider_id: &str,
     model_ids: Option<Vec<String>>,

@@ -1,6 +1,6 @@
 //! The data of an AI API run: what goes in ([`AiRunSpec`]), the events and result that come out.
 //!
-//! Single responsibility: plain types. Every DTO here is a wire DTO (`Debug, Clone, PartialEq,
+//! Plain types. Every DTO here is a wire DTO (`Debug, Clone, PartialEq,
 //! Serialize, Deserialize`); enums use `kind` tags or snake-case words.
 
 use std::path::PathBuf;
@@ -124,7 +124,7 @@ pub struct AiSentRequest {
     pub headers: Vec<AiHeader>,
     /// The body text with attachment placeholders (never their data), cut at 256 KiB.
     pub body: String,
-    /// Size of the whole body in bytes (data of attachments included).
+    /// Size of the whole body (data of attachments included).
     pub body_bytes: usize,
     /// `body` is cut.
     pub body_truncated: bool,
@@ -214,11 +214,11 @@ pub struct AiResultDto {
     pub finish_reason: Option<String>,
     /// Token counts.
     pub usage: AiUsageDto,
-    /// Milliseconds from the call's start to the first content event (streams only).
+    /// Time from the call's start to the first content event (streams only).
     pub ttft_ms: Option<u64>,
-    /// Milliseconds from the call's start to the last byte.
+    /// Time from the call's start to the last byte.
     pub total_ms: u64,
-    /// Milliseconds from the first content event to the last byte (streams only).
+    /// Time from the first content event to the last byte (streams only).
     pub stream_ms: Option<u64>,
     /// Output tokens per second; only with at least 300 reported output tokens.
     pub tokens_per_second: Option<f64>,
@@ -238,7 +238,6 @@ pub struct AiResultDto {
     pub dropped_headers: Vec<String>,
     /// Response headers: `retry-after`, `x-ratelimit-*` and request ids first; cookies shown.
     pub response_headers: Vec<AiHeader>,
-    /// The request as sent.
     pub request: AiSentRequest,
     /// The stream's frames (at most 2,000) with the footer counts. `t_ms` of each frame is the
     /// time since the request was SENT (the first frame carries the time to first byte); log

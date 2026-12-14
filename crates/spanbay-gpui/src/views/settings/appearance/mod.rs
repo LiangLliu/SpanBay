@@ -8,7 +8,7 @@
 //!    sidebar layout.
 //!
 //! Global code & editor preferences (syntax theme, monospace typography, indentation,
-//! display, and editing behavior) live in `Settings › Code & Editor` ([`super::page_editor`]).
+//! display, and editing behavior) live in `Settings › Code & Editor` ([`super::editor`]).
 
 mod palette_grid;
 mod theme_studio;

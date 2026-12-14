@@ -1,6 +1,6 @@
 //! Terminal escape sequences in a command's output.
 //!
-//! Single responsibility: remove ANSI escape sequences (colours, cursor moves, window titles)
+//! Remove ANSI escape sequences (colours, cursor moves, window titles)
 //! from the text the model reads, across read boundaries: a sequence split between two chunks of
 //! output is still removed whole. The live view the user watches is not filtered.
 

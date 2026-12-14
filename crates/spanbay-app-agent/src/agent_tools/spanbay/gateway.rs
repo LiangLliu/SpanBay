@@ -1,7 +1,7 @@
 //! The `query_gateway_log` tool: look at the traffic that went through the local gateway.
 //!
-//! Single responsibility: page the stored request log through the Providers module's own use case
-//! (`llm_log_list_impl`) and filter the rows by time, status, client, provider, model
+//! Page the stored request log through the Providers module's own use case
+//! (`llm_log_list`) and filter the rows by time, status, client, provider, model
 //! and text, as the Activity view does. Rows hold time, client, requested model to served target,
 //! protocol, status, TTFT, tokens, cost and a short error: never a body, header or key.
 //! It reads the stored log, so it works while the gateway is stopped.
@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
-use spanbay_app_llm::{llm_log_list_impl, llm_provider_list_impl};
+use spanbay_app_llm::{llm_log_list, llm_provider_list};
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::time;
@@ -35,9 +35,8 @@ const DEFAULT_LIMIT: usize = 50;
 const MAX_SCANNED: usize = 5_000;
 /// Rows per page read from the log.
 const PAGE: u32 = 500;
-/// Cap of one result.
-const RESULT_CAP: usize = 16 * 1024;
-/// Longest error text shown, in characters.
+const QUERY_GATEWAY_LOG_RESULT_CAP_BYTES: usize = 16 * 1024;
+/// Longest error text shown.
 const ERROR_CHARS: usize = 120;
 
 /// `query_gateway_log {since?, status?, client?, provider?, model?, text?, limit?, group_by?}`
@@ -249,7 +248,7 @@ fn query(state: &AppState, args: &LogArgs) -> Result<ToolOutput, AppError> {
         .filter(|p| !p.is_empty())
     {
         Some(wanted) => {
-            let providers = llm_provider_list_impl(state)?;
+            let providers = llm_provider_list(state)?;
             let found = providers
                 .iter()
                 .find(|provider| provider.id == wanted)
@@ -283,7 +282,7 @@ fn query(state: &AppState, args: &LogArgs) -> Result<ToolOutput, AppError> {
     let mut scanned = 0_usize;
     let mut before = None;
     'pages: loop {
-        let page = llm_log_list_impl(state, Some(filter.clone()), Some(PAGE), before)?;
+        let page = llm_log_list(state, Some(filter.clone()), Some(PAGE), before)?;
         let Some(last) = page.last() else { break };
         before = Some(last.id);
         let page_len = page.len();
@@ -358,7 +357,11 @@ fn query(state: &AppState, args: &LogArgs) -> Result<ToolOutput, AppError> {
         value["shown"] = json!(rows.len());
         value["rows"] = json!(rows);
     }
-    Ok(json_output(&value, &secrets, RESULT_CAP))
+    Ok(json_output(
+        &value,
+        &secrets,
+        QUERY_GATEWAY_LOG_RESULT_CAP_BYTES,
+    ))
 }
 
 impl AgentTool for QueryGatewayLogTool {

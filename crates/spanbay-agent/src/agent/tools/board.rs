@@ -1,7 +1,7 @@
 //! `board_create` and `board_propose_change`: the main run builds its chat's run board (D-394)
 //! or proposes a change to it (D-396).
 //!
-//! Single responsibility: the tools' specs, the arguments (stages of nodes, each with a node
+//! The tools' specs, the arguments (stages of nodes, each with a node
 //! function, optional model role, dependencies inside its stage and the workspace-relative files
 //! it writes), their checks against the board rules and the run limits, and the confirmation
 //! cards. Offered only to a chat's own agent outside Plan mode, never to a sub-agent or a node
@@ -36,13 +36,13 @@ pub const CAPS: BoardCaps = BoardCaps {
     stages: BOARD_STAGES,
     nodes: BOARD_NODES,
 };
-/// Longest board or stage title, in characters.
+/// Longest board or stage title.
 const MAX_TITLE_CHARS: usize = 120;
-/// Longest goal or node brief, in characters.
+/// Longest goal or node brief.
 const MAX_BRIEF_CHARS: usize = 4_000;
 /// Files one node may declare.
 const MAX_WRITES: usize = 32;
-/// Longest declared path, in bytes.
+/// Longest declared path.
 const MAX_PATH_BYTES: usize = 512;
 
 /// The wire names of the functions a node may have (those with a node prompt), in display order.

@@ -1,6 +1,6 @@
 //! The global attention feed: what needs the user across every chat.
 //!
-//! Single responsibility: the [`AgentAttention`] value pushed through `AgentRuntime::attention_hub`
+//! The [`AgentAttention`] value pushed through `AgentRuntime::attention_hub`
 //! whenever a run's status, an approval queue or the set of unopened finished runs changes. It
 //! carries the three counters of the feed (approvals waiting, runs active, runs finished and not
 //! yet opened), the waiting approvals oldest first, the active chats and the latest ended runs;
@@ -70,9 +70,9 @@ pub struct FinishedRun {
     pub session_id: String,
     /// How it ended.
     pub status: AgentRunStatus,
-    /// How long it ran, without machine sleep, in milliseconds.
+    /// How long it ran, without machine sleep.
     pub duration_ms: u64,
-    /// When it ended, Unix milliseconds.
+    /// When it ended.
     pub finished_at_ms: i64,
 }
 

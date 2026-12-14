@@ -1,4 +1,4 @@
-//! `llm_probe_estimate_impl`: the one estimate every surface shows and the run's cost rule.
+//! `llm_probe_estimate`: the one estimate every surface shows and the run's cost rule.
 
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::probe::ProbeTest;
@@ -8,7 +8,7 @@ use super::support::{
     add_model, custom, empty_input, failing, healthy, open_state, quick, run, run_ok, standard,
     upstream,
 };
-use crate::{ProbeItem, llm_probe_estimate_impl, llm_probe_results_impl};
+use crate::{ProbeItem, llm_probe_estimate, llm_probe_results};
 
 fn price(model: &str, input: f64, output: f64) -> ModelPricing {
     ModelPricing {
@@ -39,7 +39,7 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
             .unwrap();
     }
     state.llm.touch();
-    let estimate = llm_probe_estimate_impl(&state, standard(a.items(&refs(&names))))
+    let estimate = llm_probe_estimate(&state, standard(a.items(&refs(&names))))
         .await
         .unwrap();
     assert_eq!(estimate.summary, "about 22k tokens, ≈ $0.07 for 10 models");
@@ -52,7 +52,7 @@ async fn ten_priced_chat_models_read_about_22k_tokens_and_seven_cents() {
 async fn models_without_a_price_are_named_in_the_line() {
     let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
-    let estimate = llm_probe_estimate_impl(&state, standard(a.items(&["unpriced-model"])))
+    let estimate = llm_probe_estimate(&state, standard(a.items(&["unpriced-model"])))
         .await
         .unwrap();
     assert_eq!(
@@ -68,9 +68,7 @@ async fn the_refusal_of_a_run_carries_the_same_line_as_the_estimate() {
     let a = upstream(&state, "a", healthy).await;
     let names = names(51);
     let input = custom(a.items(&refs(&names)), &[ProbeTest::Chat]);
-    let estimate = llm_probe_estimate_impl(&state, input.clone())
-        .await
-        .unwrap();
+    let estimate = llm_probe_estimate(&state, input.clone()).await.unwrap();
     match run(&state, input).await {
         Err(AppError::ConfirmationRequired { message, .. }) => {
             assert!(message.ends_with(&estimate.summary), "{message}");
@@ -83,13 +81,13 @@ async fn the_refusal_of_a_run_carries_the_same_line_as_the_estimate() {
 async fn estimating_sends_and_stores_nothing() {
     let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
-    llm_probe_estimate_impl(&state, standard(a.items(&["a1"])))
+    llm_probe_estimate(&state, standard(a.items(&["a1"])))
         .await
         .unwrap();
     // Only the key's own model list may have been read (queued when the key was saved).
     assert!(a.fake.requests().iter().all(|seen| seen.method == "GET"));
     assert!(
-        llm_probe_results_impl(&state, Some(&a.key_id))
+        llm_probe_results(&state, Some(&a.key_id))
             .unwrap()
             .is_empty()
     );
@@ -103,7 +101,7 @@ async fn the_estimate_of_a_retry_counts_only_what_would_rerun() {
     let (first, _) = run_ok(&state, standard(a.items(&["a1", "a2"]))).await;
     let mut input = empty_input();
     input.retry_of = Some(first.run_id);
-    let estimate = llm_probe_estimate_impl(&state, input).await.unwrap();
+    let estimate = llm_probe_estimate(&state, input).await.unwrap();
     assert_eq!((estimate.tokens, estimate.models), (2_230, 1));
     assert_eq!(estimate.runnable_cells, 6);
 }
@@ -113,7 +111,7 @@ async fn estimate_errors_match_the_run_errors() {
     let (_dir, state) = open_state();
     let a = upstream(&state, "a", healthy).await;
     assert!(matches!(
-        llm_probe_estimate_impl(&state, standard(Vec::new())).await,
+        llm_probe_estimate(&state, standard(Vec::new())).await,
         Err(AppError::Validation { .. })
     ));
     let ghost = vec![ProbeItem {
@@ -121,11 +119,11 @@ async fn estimate_errors_match_the_run_errors() {
         model_id: "m".to_owned(),
     }];
     assert!(matches!(
-        llm_probe_estimate_impl(&state, standard(ghost)).await,
+        llm_probe_estimate(&state, standard(ghost)).await,
         Err(AppError::NotFound { .. })
     ));
     // A run that was never confirmed still estimates; a Quick run of one model is cheap.
-    let cheap = llm_probe_estimate_impl(&state, quick(a.items(&["a1"])))
+    let cheap = llm_probe_estimate(&state, quick(a.items(&["a1"])))
         .await
         .unwrap();
     assert!(!cheap.needs_confirmation);

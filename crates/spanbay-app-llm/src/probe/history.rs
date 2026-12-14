@@ -14,10 +14,7 @@ use super::types::{ProbeSummary, RecoveredRun};
 
 /// The latest stored result of every cell of `key_id` (all keys when `None`), newest first; each
 /// row carries its status word and, for a skipped cell, the reason.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_probe_results_impl(
+pub fn llm_probe_results(
     state: &AppState,
     key_id: Option<&str>,
 ) -> Result<Vec<ProbeResult>, AppError> {
@@ -28,10 +25,7 @@ pub fn llm_probe_results_impl(
 /// quit", counting the cells that never ran as Not tested, and returns them so the shell can
 /// offer "Run remaining N". The runs stay listed and resumable. The active run, if any, is left
 /// alone.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_probe_recover_impl(state: &AppState) -> Result<Vec<RecoveredRun>, AppError> {
+pub fn llm_probe_recover(state: &AppState) -> Result<Vec<RecoveredRun>, AppError> {
     let active = state
         .llm
         .services

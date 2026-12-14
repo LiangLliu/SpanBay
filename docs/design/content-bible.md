@@ -5,7 +5,7 @@
 数据契约只定义虚构种子，不是产品规格，也不是真实测试记录。仓库里的消费位置如下：
 
 - `docs/design/prototype/index.html` 与 `docs/design/prototype/js/*.js`：11 个模块的离线交互原型与对话状态评审视图
-- `fixtures/`（含 `fixtures/rule-conformance/*.json`）：格式化、JSONPath、嗅探与行为一致性夹具
+- `fixtures/`（含 `fixtures/rule-conformance/*.json`）：格式化、JSONPath 与行为一致性夹具
 - `crates/spanbay-core/tests/rule_conformance/` 及各 crate 单元测试：复用相同虚构实体名的 Rust 测试
 
 若文档与代码冲突，以代码为准。叙事段落只解释这些数据在界面上组成什么场景，不能当作仓库测试结果或产品承诺。

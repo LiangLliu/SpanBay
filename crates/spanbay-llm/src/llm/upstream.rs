@@ -1,6 +1,6 @@
 //! One HTTP attempt against an upstream, and reading its stream.
 //!
-//! Single responsibility: send a prepared body to a [`Target`] and classify what comes back. No
+//! Send a prepared body to a [`Target`] and classify what comes back. No
 //! routing, no failover, no conversion: callers (the gateway, the chat client, the probes) decide
 //! what an [`AttemptError`] means (see `failover`). Secrets only ever go into request headers,
 //! never into error text. Every attempt also yields an [`UpstreamMeta`]: time to headers, the
@@ -70,7 +70,7 @@ pub enum AttemptError {
         status: u16,
         /// Response body (truncated).
         body: String,
-        /// The upstream's `Retry-After` (`retry-after-ms`, seconds or HTTP date), in milliseconds.
+        /// The upstream's `Retry-After` (`retry-after-ms`, seconds or HTTP date).
         retry_after_ms: Option<u64>,
     },
     /// The connection or transfer failed.
@@ -332,7 +332,7 @@ pub struct UpstreamMeta {
     started: Instant,
     /// HTTP status of the answer, once there was one.
     pub status: Option<u16>,
-    /// Milliseconds from `send` to the response headers; `None` when no headers arrived.
+    /// Time from `send` to the response headers; `None` when no headers arrived.
     pub headers_ms: Option<u64>,
     /// Connection facts: DNS time and pooled-connection reuse.
     pub conn: ConnFacts,
@@ -423,7 +423,7 @@ impl UpstreamMeta {
     }
 }
 
-/// The upstream's requested wait in milliseconds: `retry-after-ms` (OpenAI), else `Retry-After` as
+/// The upstream's requested wait: `retry-after-ms` (OpenAI), else `Retry-After` as
 /// delay seconds or an HTTP date.
 #[must_use]
 pub fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {

@@ -325,35 +325,12 @@ fn captures_over_cap_keeps_estimate_unset_when_query_fails() {
 
 #[test]
 fn an_unreadable_secret_store_drops_captures_and_withholds_free_text() {
-    use spanbay_base::error::AppError;
-    use spanbay_base::secrets::{SecretHint, SecretStore};
+    use spanbay_base::test_support::UnreadableSecretStore;
     use spanbay_model::settings::Settings;
     use spanbay_store::Db;
 
     use crate::llm::capture::RawExchange;
     use crate::llm::runtime::LlmRuntime;
-
-    struct BrokenSecrets;
-    impl SecretStore for BrokenSecrets {
-        fn get(&self, _: &str) -> Result<Option<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn delete(&self, _: &str) -> Result<bool, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-    }
 
     let h = super::super::tests::Harness::build(|_| {});
     let model = "m/sk-secret-echo-12345";
@@ -381,7 +358,7 @@ fn an_unreadable_secret_store_drops_captures_and_withholds_free_text() {
         LlmRuntime::new(
             Db::open(h.path.clone()).unwrap(),
             Arc::new(Settings::default()),
-            Arc::new(BrokenSecrets),
+            Arc::new(UnreadableSecretStore),
         )
         .unwrap(),
     );
@@ -557,34 +534,11 @@ fn readable_secret_store_redacts_row_names_and_rollup_labels_after_pricing() {
 
 #[test]
 fn overflow_rollup_redacts_when_readable_and_withholds_when_unreadable() {
-    use spanbay_base::error::AppError;
-    use spanbay_base::secrets::{SecretHint, SecretStore};
+    use spanbay_base::test_support::UnreadableSecretStore;
     use spanbay_model::settings::Settings;
     use spanbay_store::Db;
 
     use crate::llm::runtime::LlmRuntime;
-
-    struct BrokenSecrets;
-    impl SecretStore for BrokenSecrets {
-        fn get(&self, _: &str) -> Result<Option<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn delete(&self, _: &str) -> Result<bool, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-    }
 
     let secret = "opaque-overflow-secret-555";
     for unavailable in [false, true] {
@@ -615,7 +569,7 @@ fn overflow_rollup_redacts_when_readable_and_withholds_when_unreadable() {
                 LlmRuntime::new(
                     Db::open(h.path.clone()).unwrap(),
                     Arc::new(Settings::default()),
-                    Arc::new(BrokenSecrets),
+                    Arc::new(UnreadableSecretStore),
                 )
                 .unwrap(),
             )

@@ -1,6 +1,6 @@
 //! What the model sees of a command's output, and reading kept full output back.
 //!
-//! Single responsibility: keep the head and the tail of a command's output in bounded memory (at
+//! Keep the head and the tail of a command's output in bounded memory (at
 //! most [`TOOL_OUTPUT_FILE_BYTES`], so the runner can keep all of it on disk when it cuts the
 //! result for the model), and read a kept file back in pages ([`read_tool_output`]) for
 //! `read_output` and the UI's "Show full output".

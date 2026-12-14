@@ -2,7 +2,7 @@
 //!
 //! Structured as a self-contained three-route sub-controller (`List` | `New` | `Detail(id)`)
 //! backed by the headless ViewModel in `spanbay_desktop::state::mcp_settings`, live status
-//! streaming via `agent_mcp_subscribe_impl`, and centered confirmation modals.
+//! streaming via `agent_mcp_subscribe`, and centered confirmation modals.
 
 mod actions;
 mod actions_tools;
@@ -25,8 +25,8 @@ use spanbay_desktop::core::agent::mcp::{
     AgentMcpServerView, McpServerStatus, McpStreamEvent, McpTrustState,
 };
 use spanbay_desktop::core::app::{
-    AgentToolEntry, AppState, agent_mcp_last_seq, agent_mcp_subscribe_impl,
-    agent_mcp_unsubscribe_impl, settings_get_impl,
+    AgentToolEntry, AppState, agent_mcp_last_seq, agent_mcp_subscribe, agent_mcp_unsubscribe,
+    settings_get,
 };
 use spanbay_desktop::core::model::Sequenced;
 use spanbay_desktop::core::model::agent::AgentMcpServer;
@@ -145,7 +145,7 @@ pub struct McpSettingsView {
 impl Drop for McpSettingsView {
     fn drop(&mut self) {
         if let Some(sub_id) = self.status_sub_id.take() {
-            let _ = agent_mcp_unsubscribe_impl(&self.state_ref, sub_id);
+            let _ = agent_mcp_unsubscribe(&self.state_ref, sub_id);
         }
     }
 }
@@ -233,11 +233,7 @@ impl McpSettingsView {
         );
 
         let state_ref = runtime(cx).state().clone();
-        let timeouts = settings_get_impl(&state_ref)
-            .ai
-            .agent
-            .mcp_call_timeout_s
-            .clone();
+        let timeouts = settings_get(&state_ref).ai.agent.mcp_call_timeout_s.clone();
 
         let mut view = Self {
             parent,
@@ -300,7 +296,7 @@ impl McpSettingsView {
         let state = rt.state();
         let seq = agent_mcp_last_seq(state);
         let (sink, rx) = channel_sink::<Sequenced<McpStreamEvent>>();
-        if let Ok(sub_id) = agent_mcp_subscribe_impl(state, Some(seq), sink) {
+        if let Ok(sub_id) = agent_mcp_subscribe(state, Some(seq), sink) {
             self.status_sub_id = Some(sub_id);
             self._status_task = Some(subscribe_stream_into(cx, rx, 16, |this, batch, cx| {
                 let mut need_full_reload = false;

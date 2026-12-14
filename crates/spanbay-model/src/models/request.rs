@@ -63,7 +63,7 @@ pub struct Request {
 
 /// Most saved examples one request keeps.
 pub const MAX_REQUEST_EXAMPLES: usize = 20;
-/// Largest example body kept, in bytes; a longer body is cut at a character boundary.
+/// Largest example body kept; a longer body is cut at a character boundary.
 pub const MAX_REQUEST_EXAMPLE_BODY_BYTES: usize = 64 * 1024;
 
 /// A saved response example of a request: what the endpoint returns for one case.

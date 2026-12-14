@@ -128,9 +128,9 @@ pub struct AgentSession {
     /// prompt alone.
     #[serde(default)]
     pub instructions: Option<String>,
-    /// Creation time, Unix milliseconds.
+    /// Creation time.
     pub created_at_ms: i64,
-    /// Last change (a message or a setting), Unix milliseconds.
+    /// Last change (a message or a setting).
     pub updated_at_ms: i64,
 }
 
@@ -168,7 +168,6 @@ pub enum TaskNodeKind {
 pub struct AgentTodoItem {
     /// Task id, unique within the list.
     pub id: String,
-    /// What to do.
     pub content: String,
     /// Progress.
     pub status: AgentTodoStatus,
@@ -311,7 +310,6 @@ pub enum SkillUndeliveredReason {
 pub struct SkillUndelivered {
     /// The skill name as attached.
     pub name: String,
-    /// Why.
     pub reason: SkillUndeliveredReason,
 }
 
@@ -364,11 +362,11 @@ pub struct AgentMessageMeta {
     /// call carried none (Auto, or a model without a reasoning control).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
-    /// Milliseconds from sending the request to the first answer content of the model call
+    /// Time from sending the request to the first answer content of the model call
     /// behind an assistant message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttft_ms: Option<u64>,
-    /// Milliseconds from the first answer content to the end of the stream.
+    /// Time from the first answer content to the end of the stream.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_ms: Option<u64>,
     /// Why the run ended, written on the last assistant message of the run.
@@ -422,7 +420,7 @@ pub struct AgentMessage {
     /// Files attached to the message. Filled by the service layer, never stored in the row.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AgentAttachment>,
-    /// Creation time, Unix milliseconds.
+    /// Creation time.
     pub created_at_ms: i64,
 }
 
@@ -740,7 +738,7 @@ pub struct LiveApprovalRequest {
     /// Everything the card shows (risk, tags, offered scopes, why it asks).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Box<ApprovalCard>>,
-    /// When the call started waiting for approval, in Unix milliseconds.
+    /// When the call started waiting for approval.
     #[serde(default)]
     pub requested_at_ms: i64,
 }
@@ -903,7 +901,7 @@ pub struct HumanGateDto {
     pub call_id: String,
     /// What waits.
     pub kind: HumanGateKind,
-    /// When it opened, Unix milliseconds.
+    /// When it opened.
     pub created_at_ms: i64,
     /// What the card shows.
     pub body: HumanGateBody,
@@ -915,7 +913,6 @@ pub struct HumanGateDto {
 pub enum GateOutcomeDto {
     /// The user answered (approved, or replied with changes).
     Answered,
-    /// The user skipped it.
     Skipped,
     /// Nobody watched and the wait ran out.
     TimedOut,
@@ -1002,7 +999,7 @@ pub struct AgentSessionSummary {
     pub message_count: i64,
     /// Text of the last user or assistant message, cut to 160 characters.
     pub preview: String,
-    /// Last change, Unix milliseconds.
+    /// Last change.
     pub updated_at_ms: i64,
     /// Pinned sessions are listed first.
     pub pinned: bool,
@@ -1028,7 +1025,6 @@ pub struct AgentSessionSummary {
     pub pending_removed: u32,
 }
 
-/// One page of the session list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentSessionPage {
     /// The rows, pinned first and then newest first.
@@ -1077,7 +1073,7 @@ pub struct SessionSearchHit {
     pub snippet: String,
     /// When the message was written, Unix milliseconds.
     pub ts_ms: i64,
-    /// When the session last changed, Unix milliseconds.
+    /// When the session last changed.
     pub updated_at_ms: i64,
     /// The match is inside a tool result (the message is a tool message), not in prose.
     pub in_tool_output: bool,
@@ -1137,7 +1133,6 @@ pub struct AgentSessionPatch {
     pub target: Option<AgentTarget>,
     /// New bound folder (absolute, existing); an empty string unbinds.
     pub workspace_dir: Option<String>,
-    /// New permission mode.
     pub permission_mode: Option<ToolApproval>,
     /// New reasoning effort: absent leaves it, `null` clears it to the model's default (Auto).
     #[serde(
@@ -1266,7 +1261,6 @@ impl SubagentRole {
     }
 }
 
-/// What a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRunKind {
@@ -1307,7 +1301,6 @@ pub struct AgentRunSummary {
     pub run_id: String,
     /// The session the run answers in.
     pub session_id: String,
-    /// What the run is.
     pub kind: AgentRunKind,
     /// The run that spawned this one as a sub-agent.
     pub parent_run_id: Option<String>,
@@ -1325,7 +1318,7 @@ pub struct AgentRunSummary {
     pub usage: HubUsage,
     /// Cost of the run, in millionths of a US dollar.
     pub cost_micro_usd: i64,
-    /// Start time, Unix milliseconds.
+    /// Start time.
     pub started_at_ms: i64,
     /// End time; `None` while active.
     pub finished_at_ms: Option<i64>,
@@ -1398,7 +1391,7 @@ pub struct QueuedTurn {
     /// Objects it mentions (`ContextRef`s as sent), read when it is sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contexts: Vec<serde_json::Value>,
-    /// When it was queued, Unix milliseconds.
+    /// When it was queued.
     pub created_at_ms: i64,
     /// The composer's board switch it was queued with; its turn runs with it.
     #[serde(default)]
@@ -1526,7 +1519,7 @@ pub struct AgentToolCallRecord {
     pub exit_code: Option<i32>,
     /// The output was cut.
     pub truncated: bool,
-    /// Size of the full output in bytes.
+    /// Size of the full output.
     pub output_bytes: u64,
     /// Where the full output was spilled to.
     pub spill_ref: Option<String>,
@@ -1640,7 +1633,7 @@ pub struct FileChange {
     pub removed: u32,
     /// Review state (`Applying` is hidden from every list).
     pub status: FileChangeStatus,
-    /// When the change was made, Unix milliseconds.
+    /// When the change was made.
     pub created_at_ms: i64,
 }
 
@@ -1654,7 +1647,7 @@ pub struct AgentFolderTrust {
     /// SHA-256 of the instructions file (`AGENTS.md`, else `CLAUDE.md`) when the folder was
     /// trusted; `None` when it had none. A different hash later means "Instructions changed".
     pub instructions_sha256: Option<String>,
-    /// When the user answered, Unix milliseconds.
+    /// When the user answered.
     pub decided_at_ms: i64,
 }
 
@@ -1682,7 +1675,7 @@ pub struct AgentMcpServer {
     /// have every tool treated as unknown, so approval is always asked. Local-only: never synced.
     #[serde(default)]
     pub trusted: bool,
-    /// Last change, Unix milliseconds.
+    /// Last change.
     pub updated_at_ms: i64,
 }
 
@@ -1721,7 +1714,6 @@ pub struct AgentSkill {
 pub struct AgentToolInfo {
     /// Function name.
     pub name: String,
-    /// What it does.
     pub description: String,
     /// Read-only hint.
     pub read_only: bool,
@@ -1892,10 +1884,7 @@ pub enum AgentEvent {
         skills_undelivered: Vec<SkillUndelivered>,
     },
     /// MCP servers of this chat that have no cached tool list are connecting in the background.
-    McpConnecting {
-        /// Their names.
-        server_names: Vec<String>,
-    },
+    McpConnecting { server_names: Vec<String> },
     /// Older history was replaced by a summary.
     ContextCompacted {
         /// Estimated tokens before.
@@ -2027,10 +2016,7 @@ pub enum AgentEvent {
         args: Option<std::collections::BTreeMap<String, String>>,
     },
     /// The chat's task list changed.
-    TodosUpdated {
-        /// The new list.
-        todos: Vec<AgentTodoItem>,
-    },
+    TodosUpdated { todos: Vec<AgentTodoItem> },
     /// A `task` call started a sub-agent.
     SubagentStarted {
         /// The `task` call.
@@ -2068,10 +2054,10 @@ pub enum AgentEvent {
         context_limit_tokens: Option<u64>,
         /// Currency of `cost_micro_usd` (`USD`, `CNY`); `None` while the model has no price.
         currency: Option<String>,
-        /// Milliseconds from sending this call to its first answer content.
+        /// Time from sending this call to its first answer content.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttft_ms: Option<u64>,
-        /// Milliseconds from the first answer content to the end of this call's stream.
+        /// Time from the first answer content to the end of this call's stream.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stream_ms: Option<u64>,
     },
@@ -2122,7 +2108,6 @@ pub enum AgentEvent {
     SessionTitleUpdated {
         /// The chat.
         session_id: String,
-        /// The new title.
         title: String,
     },
     /// Events before `first_seq` were evicted from the replay buffer; reload persisted state.
@@ -2208,7 +2193,6 @@ pub struct AgentAttachment {
     /// Sniffed MIME type.
     pub media_type: String,
     pub size_bytes: u64,
-    /// What it is.
     pub kind: AttachmentKind,
     /// Pixel width of an image.
     pub width: Option<u32>,
@@ -2220,7 +2204,7 @@ pub struct AgentAttachment {
     /// Lines of a text attachment (`None` for an image or a PDF).
     #[serde(default)]
     pub lines: Option<u32>,
-    /// Creation time, Unix milliseconds.
+    /// Creation time.
     pub created_at_ms: i64,
     /// The blob is gone (Settings "Clear attachments" removed it); the row stays so the message
     /// keeps a "removed" marker and the chat still opens. Filled when a message is read, never

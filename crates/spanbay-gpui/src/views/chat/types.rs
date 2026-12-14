@@ -8,9 +8,9 @@ use std::time::Duration;
 use gpui_kit::{Context, ListState, SharedString, Task, WeakEntity};
 use spanbay_desktop::core::agent::tools::process::BackgroundProcess;
 use spanbay_desktop::core::app::{
-    AppState, EnvironmentDto, WorkspaceInfo, agent_changes_list_impl, agent_process_list_impl,
-    agent_queue_list_impl, agent_session_list_impl, agent_session_search_impl,
-    agent_skill_list_impl, agent_workspace_info_impl, environment_list_impl,
+    AppState, EnvironmentDto, WorkspaceInfo, agent_changes_list, agent_process_list,
+    agent_queue_list, agent_session_list, agent_session_search, agent_skill_list,
+    agent_workspace_info, environment_list,
 };
 use spanbay_desktop::core::llm::wire::{Protocol, ReasoningStyle};
 use spanbay_desktop::core::model::agent::{
@@ -149,7 +149,7 @@ pub enum ChatModal {
     },
 }
 
-/// Real configured model entry returned by `llm_provider_list_impl` + `llm_model_list_impl`.
+/// Real configured model entry returned by `llm_provider_list` + `llm_model_list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelOption {
     pub provider_id: String,
@@ -283,14 +283,14 @@ impl ChatView {
             move |state| {
                 let hits = query
                     .as_deref()
-                    .map(|q| agent_session_search_impl(state, q, None).unwrap_or_default())
+                    .map(|q| agent_session_search(state, q, None).unwrap_or_default())
                     .unwrap_or_default();
                 let filter = AgentSessionFilter {
                     include_archived,
                     query,
                     ..AgentSessionFilter::default()
                 };
-                let page = agent_session_list_impl(state, Some(filter), Some(50), None);
+                let page = agent_session_list(state, Some(filter), Some(50), None);
                 (page, hits)
             },
             move |this, (res, hits), cx| {
@@ -473,15 +473,15 @@ pub(super) fn load_session_extras(state: &AppState, session: &AgentSession) -> S
     let sid = session.id.as_str();
     let dir = session.workspace_dir.as_deref();
     SessionExtras {
-        changes: agent_changes_list_impl(state, sid).unwrap_or_default(),
-        processes: agent_process_list_impl(state, Some(sid)).unwrap_or_default(),
-        queue: agent_queue_list_impl(state, sid).unwrap_or_default(),
-        workspace_info: dir.and_then(|p| agent_workspace_info_impl(state, p).ok()),
+        changes: agent_changes_list(state, sid).unwrap_or_default(),
+        processes: agent_process_list(state, Some(sid)).unwrap_or_default(),
+        queue: agent_queue_list(state, sid).unwrap_or_default(),
+        workspace_info: dir.and_then(|p| agent_workspace_info(state, p).ok()),
         environments: session
             .spanbay_workspace_id
             .clone()
-            .and_then(|wid| environment_list_impl(state, wid).ok())
+            .and_then(|wid| environment_list(state, wid).ok())
             .unwrap_or_default(),
-        skills: agent_skill_list_impl(state, dir).unwrap_or_default(),
+        skills: agent_skill_list(state, dir).unwrap_or_default(),
     }
 }

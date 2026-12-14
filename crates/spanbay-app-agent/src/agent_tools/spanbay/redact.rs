@@ -1,6 +1,6 @@
 //! The one redaction step in front of the model.
 //!
-//! Single responsibility: every SpanBay tool result passes through [`redact_for_model`], a pure
+//! Every SpanBay tool result passes through [`redact_for_model`], a pure
 //! function. Values of secret variables (four characters or longer, also URL-encoded, base64 and
 //! JSON-escaped, and base64 embedded in a longer base64 text) become `{{secret:<name>}}`;
 //! credential header values become `<redacted>`; everything else the shared corpus of

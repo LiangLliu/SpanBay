@@ -1,6 +1,6 @@
-//! Showing a file or folder of SpanBay in the system file manager (`reveal_path`).
+//! Showing a file or folder of SpanBay in the system file manager ([`reveal_path`]).
 //!
-//! Single responsibility: decide which paths may be shown and how the OS is asked to show them.
+//! Decide which paths may be shown and how the OS is asked to show them.
 //! A path is allowed when it lies inside the data folder (logs, attachments, exports), the sync
 //! folder, a configured skills folder, the folder a chat is bound to, or is a file the user
 //! chose in a save dialog and the core wrote (`AppStateInner::note_user_file`). The path is
@@ -17,7 +17,7 @@ use spanbay_base::error::AppError;
 use spanbay_base::platform::{HostOs, expand_home};
 use spanbay_store::workspace;
 
-/// Longest path accepted, in bytes.
+/// Longest path accepted.
 const MAX_PATH_BYTES: usize = 4096;
 
 /// The program and arguments that show `path` in the file manager of `os`. A folder is opened;
@@ -63,7 +63,7 @@ pub(super) fn is_allowed(target: &Path, allowed: &[PathBuf]) -> bool {
         .any(|root| target.starts_with(root))
 }
 
-/// The places `reveal_path` may show, before resolving them.
+/// The places [`reveal_path`] may show, before resolving them.
 fn revealable_roots(state: &AppState) -> Result<Vec<PathBuf>, AppError> {
     let mut roots = Vec::new();
     if let Some(dirs) = state.data_dirs() {
@@ -149,7 +149,7 @@ pub(super) fn launch(program: &str, args: Vec<OsString>) -> Result<(), AppError>
 ///
 /// # Errors
 /// As [`reveal_path_validate`]; [`AppError::Io`] when the file manager cannot be started.
-pub fn reveal_path_impl(state: &AppState, path: &str) -> Result<(), AppError> {
+pub fn reveal_path(state: &AppState, path: &str) -> Result<(), AppError> {
     let target = reveal_path_validate(state, path)?;
     let (program, args) = reveal_command(HostOs::current(), &target, target.is_dir());
     launch(program, args)
@@ -295,13 +295,13 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         let path = |dir: &Path| dir.to_str().unwrap().to_owned();
-        spanbay_app_state::settings_update_impl(
+        spanbay_app_state::settings_update(
             &state,
             spanbay_model::settings::SettingsSection::Sync,
             &json!({ "directory": path(&sync) }),
         )
         .unwrap();
-        spanbay_app_state::settings_update_impl(
+        spanbay_app_state::settings_update(
             &state,
             spanbay_model::settings::SettingsSection::Ai,
             &json!({ "agent": { "skill_dirs": [path(&skills)] } }),

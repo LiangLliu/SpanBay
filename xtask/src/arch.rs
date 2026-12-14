@@ -18,6 +18,10 @@
 //!   8. `spanbay-agent-policy` (the agent's permission, path, secret and envelope decisions) has
 //!      no direct dependency that reaches the network, the database, a model or an async runtime:
 //!      no `reqwest*`, `rusqlite`, `spanbay-store`, `spanbay-llm*` or `tokio*`.
+//!   9. Balance modules (`spanbay-llm-domain/src/llm/balance_state` and
+//!      `spanbay-llm-ops/src/llm/balance`) carry no redaction pattern of their own (they use
+//!      `spanbay_base::secrets`), and `spanbay-model/src/variables.rs` keeps
+//!      `dynamic_variable_names()` aligned with the arms of `dynamic_variable`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -279,27 +283,27 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
             ),
             (
                 "spanbay_core::store",
-                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_core::store`",
+                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_core::store`",
             ),
             (
                 "spanbay_desktop::core::store",
-                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_desktop::core::store`",
+                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_desktop::core::store`",
             ),
             (
                 "core::store",
-                "views must go through `spanbay_desktop::core::app::*_impl` instead of `core::store`",
+                "views must go through `spanbay_desktop::core::app::*` instead of `core::store`",
             ),
             (
                 "spanbay_store::",
-                "views must go through `spanbay_desktop::core::app::*_impl` instead of `spanbay_store`",
+                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_store`",
             ),
             (
                 ".db()",
-                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.db()` directly",
+                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db()` directly",
             ),
             (
                 ".db_blocking(",
-                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*_impl` instead of accessing `.db_blocking()` directly",
+                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db_blocking()` directly",
             ),
         ] {
             if trimmed.contains(needle) {
@@ -355,7 +359,7 @@ fn check_core_store_brace_imports(
                 let inside = after.split('}').next().unwrap_or(after);
                 if contains_ident_token(inside, "store") {
                     problems.push(format!(
-                        "{}:{}: views must go through `spanbay_desktop::core::app::*_impl` instead of importing `core::{{store}}`",
+                        "{}:{}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
                         rel.display(),
                         idx + 1
                     ));
@@ -368,7 +372,7 @@ fn check_core_store_brace_imports(
             let inside = code.split('}').next().unwrap_or(code);
             if contains_ident_token(inside, "store") {
                 problems.push(format!(
-                    "{}:{}: views must go through `spanbay_desktop::core::app::*_impl` instead of importing `core::{{store}}`",
+                    "{}:{}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
                     rel.display(),
                     idx + 1
                 ));
@@ -551,6 +555,96 @@ fn check_no_ddl(root: &Path, crate_dir: &Path, problems: &mut Vec<String>) {
     }
 }
 
+const BALANCE_REDACTION_FORBIDDEN: [&str; 5] =
+    ["Regex", "regex::", "LazyLock<Vec<(", "\"sk-", "BODY_KEYS"];
+
+const BALANCE_DIRS: [&str; 2] = [
+    "spanbay-llm-domain/src/llm/balance_state",
+    "spanbay-llm-ops/src/llm/balance",
+];
+
+fn check_balance_no_redaction_patterns(root: &Path, crates_dir: &Path, problems: &mut Vec<String>) {
+    for rel_dir in BALANCE_DIRS {
+        let dir = crates_dir.join(rel_dir);
+        let mut files = Vec::new();
+        collect_rs_files(&dir, &mut files);
+        for file in files
+            .iter()
+            .filter(|file| !is_test_file(file.strip_prefix(&dir).unwrap_or(file)))
+        {
+            let Ok(source) = fs::read_to_string(file) else {
+                continue;
+            };
+            let shown = file.strip_prefix(root).unwrap_or(file);
+            for (number, line) in product_lines(&source) {
+                for forbidden in BALANCE_REDACTION_FORBIDDEN {
+                    if line.contains(forbidden) {
+                        problems.push(format!(
+                            "{}:{number}: balance code must use `spanbay_base::secrets` instead of `{forbidden}`",
+                            shown.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn check_dynamic_variable_names(root: &Path, crates_dir: &Path, problems: &mut Vec<String>) {
+    let file = crates_dir.join("spanbay-model/src/variables.rs");
+    let Ok(source) = fs::read_to_string(&file) else {
+        return;
+    };
+    let shown = file.strip_prefix(root).unwrap_or(&file);
+    let Some(resolver_body) = source
+        .split("fn dynamic_variable(key: &str)")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+    else {
+        problems.push(format!(
+            "{}: missing `fn dynamic_variable(key: &str)`",
+            shown.display()
+        ));
+        return;
+    };
+    let Some(list_body) = source
+        .split("const DYNAMIC_VARIABLE_NAMES: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("\n];\n").next())
+    else {
+        problems.push(format!(
+            "{}: missing `const DYNAMIC_VARIABLE_NAMES`",
+            shown.display()
+        ));
+        return;
+    };
+    let mut arms: Vec<&str> = resolver_body
+        .match_indices("\"$")
+        .filter_map(|(at, _)| {
+            let rest = &resolver_body[at + 1..];
+            let end = rest.find('"')?;
+            let after = rest[end + 1..].trim_start();
+            (after.starts_with("=>") || after.starts_with('|')).then_some(&rest[..end])
+        })
+        .collect();
+    let mut listed: Vec<&str> = list_body
+        .match_indices("\"$")
+        .filter_map(|(at, _)| {
+            let rest = &list_body[at + 1..];
+            let end = rest.find('"')?;
+            Some(&rest[..end])
+        })
+        .collect();
+    arms.sort_unstable();
+    listed.sort_unstable();
+    if arms.is_empty() || arms != listed {
+        problems.push(format!(
+            "{}: `dynamic_variable_names()` ({listed:?}) is out of sync with `dynamic_variable` arms ({arms:?})",
+            shown.display()
+        ));
+    }
+}
+
 pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     let mut problems = Vec::new();
     let crates_dir = root.join("crates");
@@ -629,6 +723,9 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
             check_view_source(rel, &content, &mut problems);
         }
     }
+
+    check_balance_no_redaction_patterns(root, &crates_dir, &mut problems);
+    check_dynamic_variable_names(root, &crates_dir, &mut problems);
 
     if problems.is_empty() {
         Ok(checked_crates)
@@ -760,7 +857,7 @@ use spanbay_core::{
     store::Db,
 };
 // Restore/stored identifiers must not false-positive.
-use spanbay_desktop::core::{app::history_restore_many_impl, app::RestoreOutcome};
+use spanbay_desktop::core::{app::history_restore_many, app::RestoreOutcome};
 "#;
         let mut problems = Vec::new();
         check_view_source(Path::new("views/sample.rs"), src, &mut problems);

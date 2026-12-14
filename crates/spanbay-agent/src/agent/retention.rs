@@ -1,6 +1,6 @@
 //! Agent data retention and attachment-blob clearing, invoked by `spanbay-app::app::data_service`.
 //!
-//! Single responsibility: keep chat-retention selection/soft-deletion and attachment-blob clearing
+//! Keep chat-retention selection/soft-deletion and attachment-blob clearing
 //! inside the agent domain while `spanbay-app::app::data_service` orchestrates settings, storage
 //! reporting and background scheduling.
 
@@ -14,7 +14,7 @@ use crate::agent::runtime::AgentRuntime;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Longest "older than" age accepted, in days (ten years).
+/// Longest "older than" age accepted (ten years).
 pub const MAX_RETENTION_DAYS: u32 = 3650;
 
 /// Summary of cleared attachment blobs.
@@ -28,7 +28,7 @@ pub struct AttachmentClearSummary {
     pub chats: u64,
 }
 
-/// Validates a retention age in days (`0..=MAX_RETENTION_DAYS`).
+/// Validates a retention age (`0..=MAX_RETENTION_DAYS`).
 ///
 /// # Errors
 /// [`AppError::Validation`] when `days > MAX_RETENTION_DAYS`.

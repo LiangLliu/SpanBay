@@ -1,12 +1,12 @@
 //! The request log: paged list, the drawer's detail, body search, count, clear, capture
 //! deletion, "Copy as curl" and "Open in API client".
 //!
-//! Single responsibility: shell-facing reads and deletes over `llm::store::{log, captures}` and
+//! Shell-facing reads and deletes over `llm::store::{log, captures}` and
 //! the pure builders of `llm::capture`. Client-side search, chips and sorting run in the UI over the
 //! rows these calls page in; the core only pages, filters by source and provider,
 //! searches bodies with a bound parameter, and rebuilds what the drawer shows from a stored
 //! capture — the merged reply is decoded here with the hub decoders, never in the UI.
-//! Replay ([`llm_log_replay_impl`]) re-sends a stored client request through the gateway's own
+//! Replay ([`llm_log_replay`]) re-sends a stored client request through the gateway's own
 //! request handler in-process: the pipeline is `llm::gateway::replay`, this module
 //! checks eligibility, registers the cancel id and spawns the task.
 
@@ -98,7 +98,7 @@ pub struct LogDetailDto {
     pub replay: Availability,
 }
 
-/// The input of [`super::llm_diagnostics_bundle_impl`].
+/// The input of [`super::llm_diagnostics_bundle`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticsBundleInput {
     /// The preview switch "Include provider addresses" (off by default).
@@ -116,12 +116,9 @@ pub struct DiagnosticsBundleInput {
 
 /// One page of rows, newest first: those older than `before_id`, at most `limit` (default 200,
 /// at most 500). Of `filter` only `source` and `provider_id` apply to a page (the rest of the
-/// search runs in the UI); [`llm_log_count_impl`] and [`llm_log_clear_impl`] honour
+/// search runs in the UI); [`llm_log_count`] and [`llm_log_clear`] honour
 /// every field.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_log_list_impl(
+pub fn llm_log_list(
     state: &AppState,
     filter: Option<LogFilter>,
     limit: Option<u32>,
@@ -142,10 +139,7 @@ pub fn llm_log_list_impl(
 
 /// One filtered page of rows, newest first, together with the total matching count across the
 /// database. Honours every field of [`LogFilter`].
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_log_page_impl(
+pub fn llm_log_page(
     state: &AppState,
     filter: Option<LogFilter>,
     offset: u64,
@@ -162,10 +156,7 @@ pub fn llm_log_page_impl(
 }
 
 /// Resolves a `request_id` (`rq_<16 hex>`) to its `llm_request_log.id` using the unique index.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_log_id_for_request_id_impl(
+pub fn llm_log_id_for_request_id(
     state: &AppState,
     request_id: &str,
 ) -> Result<Option<i64>, AppError> {
@@ -176,10 +167,7 @@ pub fn llm_log_id_for_request_id_impl(
 }
 
 /// How many rows `filter` selects (the "Delete 3,412 log rows" confirm).
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_log_count_impl(state: &AppState, filter: Option<LogFilter>) -> Result<u64, AppError> {
+pub fn llm_log_count(state: &AppState, filter: Option<LogFilter>) -> Result<u64, AppError> {
     Ok(store::count_log(
         &*state.db().conn()?,
         &filter.unwrap_or_default(),
@@ -201,13 +189,7 @@ impl Drop for CancelOnDrop {
 /// [`store::MAX_SEARCH_ROWS`] captures for at most [`store::SEARCH_TIME_BUDGET`]; when either
 /// runs out, or the caller drops the future, it returns the matches found so far (no marker: the
 /// result type has none).
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_log_search_bodies_impl(
-    state: &AppState,
-    text: &str,
-) -> Result<Vec<i64>, AppError> {
+pub async fn llm_log_search_bodies(state: &AppState, text: &str) -> Result<Vec<i64>, AppError> {
     let text = text.to_owned();
     let cancel = CancelOnDrop(CancelToken::new());
     let budget = store::SearchBudget::new(cancel.0.clone());
@@ -218,10 +200,7 @@ pub async fn llm_log_search_bodies_impl(
 
 /// Deletes the rows `filter` selects (every row without one) and their captures, in bounded
 /// batches on its own connection; the daily usage rollup stays, so Today is unchanged.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_log_clear_impl(
+pub async fn llm_log_clear(
     state: &AppState,
     filter: Option<LogFilter>,
 ) -> Result<ClearReport, AppError> {
@@ -233,30 +212,19 @@ pub async fn llm_log_clear_impl(
 
 /// "Delete captures only": removes every stored capture, keeps rows and the rollup, in
 /// bounded batches on its own connection. Returns the bytes freed.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_log_delete_captures_impl(state: &AppState) -> Result<u64, AppError> {
+pub async fn llm_log_delete_captures(state: &AppState) -> Result<u64, AppError> {
     state.db_blocking(store::delete_captures).await
 }
 
 /// How many captures are stored and the bytes "Delete captures only" would free. Runs
 /// on its own connection.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub async fn llm_log_capture_stats_impl(
-    state: &AppState,
-) -> Result<records::CaptureStats, AppError> {
+pub async fn llm_log_capture_stats(state: &AppState) -> Result<records::CaptureStats, AppError> {
     state.db_blocking(store::capture_stats).await
 }
 
 /// "Delete this capture": removes one row's capture, keeps the row. Returns the bytes
 /// freed, 0 when the row had none.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_log_delete_capture_impl(state: &AppState, log_id: i64) -> Result<u64, AppError> {
+pub fn llm_log_delete_capture(state: &AppState, log_id: i64) -> Result<u64, AppError> {
     Ok(state.db().write(|tx| store::delete_capture(tx, log_id))?)
 }
 
@@ -265,7 +233,7 @@ pub fn llm_log_delete_capture_impl(state: &AppState, log_id: i64) -> Result<u64,
 /// # Errors
 /// [`AppError::NotFound`] when the row was pruned ("This request was removed by log retention"),
 /// [`AppError::Database`] on failure.
-pub fn llm_log_get_impl(state: &AppState, id: i64) -> Result<LogDetailDto, AppError> {
+pub fn llm_log_get(state: &AppState, id: i64) -> Result<LogDetailDto, AppError> {
     let (detail, provider_exists) = row_with_provider(state, id)?;
     let base = gateway_url(state);
     Ok(detail_dto(detail, provider_exists, &base))
@@ -277,11 +245,7 @@ pub fn llm_log_get_impl(state: &AppState, id: i64) -> Result<LogDetailDto, AppEr
 /// # Errors
 /// [`AppError::NotFound`] for a pruned row, [`AppError::Validation`] with the reason
 /// when no command can be built.
-pub fn llm_log_curl_impl(
-    state: &AppState,
-    id: i64,
-    kind: CurlKind,
-) -> Result<CurlOutput, AppError> {
+pub fn llm_log_curl(state: &AppState, id: i64, kind: CurlKind) -> Result<CurlOutput, AppError> {
     let (detail, provider_exists) = row_with_provider(state, id)?;
     let capture = detail
         .capture
@@ -302,10 +266,7 @@ pub fn llm_log_curl_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for a pruned row, [`AppError::Database`] on failure.
-pub fn llm_log_open_in_api_client_impl(
-    state: &AppState,
-    id: i64,
-) -> Result<ApiClientDraft, AppError> {
+pub fn llm_log_open_in_api_client(state: &AppState, id: i64) -> Result<ApiClientDraft, AppError> {
     let (detail, provider_exists) = row_with_provider(state, id)?;
     let capture = detail
         .capture
@@ -449,10 +410,9 @@ fn detail_dto(detail: LogDetail, provider_exists: bool, gateway_base: &str) -> L
     }
 }
 
-/// What starting a replay returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayStarted {
-    /// The id [`llm_log_replay_cancel_impl`] takes.
+    /// The id [`llm_log_replay_cancel`] takes.
     pub replay_id: String,
     /// The row the replay will write, when it is already known; it is stored when the answer
     /// ends, so the end event ([`ReplayEvent::Done`]) carries it.
@@ -471,7 +431,7 @@ pub struct ReplayStarted {
 /// the request cannot be reproduced (a body with redacted values needs `confirm_redacted`) or
 /// when the original had no serving target for `ReplayOnServedTarget`,
 /// [`AppError::Internal`] without a Tokio runtime.
-pub fn llm_log_replay_impl(
+pub fn llm_log_replay(
     state: &AppState,
     log_id: i64,
     mode: ReplayMode,
@@ -537,7 +497,7 @@ pub fn llm_log_replay_impl(
 
 /// Stops a running replay (the Stop button): the upstream request closes within a second and the
 /// row is stored `canceled`. Returns whether the replay was still running.
-pub fn llm_log_replay_cancel_impl(state: &AppState, replay_id: &str) -> bool {
+pub fn llm_log_replay_cancel(state: &AppState, replay_id: &str) -> bool {
     state.cancellations.cancel(replay_id)
 }
 

@@ -1,7 +1,7 @@
 //! Usage use-cases: the Usage tab summary, the gateway "Today" strip, failure/latency breakdowns,
 //! timezone offset and retention pruning.
 //!
-//! Single responsibility: read the daily rollup (`llm_usage_daily`, written by the log writer in
+//! Read the daily rollup (`llm_usage_daily`, written by the log writer in
 //! the same transaction as the log row) and fold it with [`summarize`]. Days are local calendar
 //! days under the UTC offset the shell reports; costs stay per currency and are never added.
 
@@ -39,7 +39,7 @@ pub(super) fn free_providers(
 /// # Errors
 /// [`AppError::Validation`] for an offset beyond 14 hours, an empty range or a bad bucket,
 /// [`AppError::Database`] on SQLite failure.
-pub async fn llm_usage_summary_impl(
+pub async fn llm_usage_summary(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<UsageSummary, AppError> {
@@ -103,7 +103,7 @@ fn prepare_query(state: &AppState, query: &mut UsageQuery, now_ms: i64) -> Resul
 /// # Errors
 /// [`AppError::Validation`] for an offset beyond 14 hours, an empty range or a bad bucket,
 /// [`AppError::Database`] on SQLite failure.
-pub async fn llm_usage_latency_impl(
+pub async fn llm_usage_latency(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatency>, AppError> {
@@ -121,7 +121,7 @@ pub async fn llm_usage_latency_impl(
 /// # Errors
 /// [`AppError::Validation`] for an offset beyond 14 hours, an empty range or a bad bucket,
 /// [`AppError::Database`] on SQLite failure.
-pub async fn llm_usage_latency_modes_impl(
+pub async fn llm_usage_latency_modes(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageLatencyMode>, AppError> {
@@ -138,7 +138,7 @@ pub async fn llm_usage_latency_modes_impl(
 /// # Errors
 /// [`AppError::Validation`] for an offset beyond 14 hours, an empty range or a bad bucket,
 /// [`AppError::Database`] on SQLite failure.
-pub async fn llm_usage_failures_impl(
+pub async fn llm_usage_failures(
     state: &AppState,
     mut query: UsageQuery,
 ) -> Result<Vec<UsageFailure>, AppError> {
@@ -173,7 +173,7 @@ fn today_query(now_ms: i64, tz: i16) -> UsageQuery {
 ///
 /// # Errors
 /// [`AppError::Validation`] for an offset beyond 14 hours.
-pub fn llm_usage_set_tz_offset_impl(state: &AppState, minutes: i16) -> Result<(), AppError> {
+pub fn llm_usage_set_tz_offset(state: &AppState, minutes: i16) -> Result<(), AppError> {
     if minutes.unsigned_abs() > MAX_TZ_OFFSET_MINUTES.unsigned_abs() {
         return Err(AppError::validation("the UTC offset is out of range"));
     }
@@ -186,7 +186,7 @@ pub fn llm_usage_set_tz_offset_impl(state: &AppState, minutes: i16) -> Result<()
 pub struct UsageRetentionPreview {
     /// Daily rollup rows older than `days` that the next prune deletes.
     pub rows_to_delete: u64,
-    /// Size of the rollup table now, in bytes (an estimate of the stored payload).
+    /// Size of the rollup table now (an estimate of the stored payload).
     pub table_bytes: u64,
 }
 
@@ -195,7 +195,7 @@ pub struct UsageRetentionPreview {
 /// # Errors
 /// [`AppError::Validation`] for `days` of 0 or more than a century, [`AppError::Database`] on
 /// SQLite failure.
-pub fn llm_usage_retention_preview_impl(
+pub fn llm_usage_retention_preview(
     state: &AppState,
     days: u16,
 ) -> Result<UsageRetentionPreview, AppError> {
@@ -215,10 +215,7 @@ pub fn llm_usage_retention_preview_impl(
 
 /// Immediately prunes usage rollup rows older than the configured `usage_retention_days` and
 /// returns the number of deleted daily rows.
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
-pub fn llm_usage_prune_now_impl(state: &AppState) -> Result<u64, AppError> {
+pub fn llm_usage_prune_now(state: &AppState) -> Result<u64, AppError> {
     let days = state.settings().ai.providers.usage_retention_days;
     let now_ms = time::now_ms();
     Ok(state

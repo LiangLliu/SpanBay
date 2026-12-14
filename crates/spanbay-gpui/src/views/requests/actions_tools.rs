@@ -3,12 +3,11 @@
 
 use gpui_kit::{Context, Window};
 
-use spanbay_desktop::core::app::request_code_snippet_impl;
+use spanbay_desktop::core::app::request_code_snippet_render;
 use spanbay_desktop::core::app::{
     DefineVariableInput, OAuthTokenInput, VariableScope, environment_variable_define,
-    oauth_token_clear_impl, oauth_token_fetch_impl, oauth_token_refresh_impl,
-    oauth_token_status_impl, oauth_token_store_as_impl,
-    request_body_validate_file_path_with_context_impl,
+    oauth_token_clear, oauth_token_fetch, oauth_token_refresh, oauth_token_status,
+    oauth_token_store_as, request_body_validate_file_path_with_context,
 };
 use spanbay_desktop::core::model::models::RequestExample;
 use spanbay_desktop::core::model::{FormPart, KeyValue, Request, RequestBody};
@@ -67,9 +66,7 @@ impl RequestsView {
         self.run_blocking(
             cx,
             move |state| {
-                request_body_validate_file_path_with_context_impl(
-                    state, ws_id, req_id, env_id, path,
-                )
+                request_body_validate_file_path_with_context(state, ws_id, req_id, env_id, path)
             },
             move |this, res, cx| {
                 if let Some(t) = this.tab_req_mut(&tid) {
@@ -131,7 +128,7 @@ impl RequestsView {
         cx.notify();
     }
 
-    // ── OAuth 2.0 Token Card ─────────────────────────────────────────────────
+    // OAuth 2.0 Token Card
 
     fn build_oauth_input(&self, _cx: &Context<Self>) -> Option<(String, OAuthTokenInput)> {
         let ws = self.workspace_id.clone()?;
@@ -159,7 +156,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| oauth_token_status_impl(state, &input).ok().flatten(),
+            move |state| oauth_token_status(state, &input).ok().flatten(),
             move |this, info, cx| {
                 if let Some(t) = this.tab_req_mut(&tid) {
                     t.oauth_token_info = info;
@@ -182,9 +179,9 @@ impl RequestsView {
             cx,
             move |state| async move {
                 if is_refresh {
-                    oauth_token_refresh_impl(&state, input, None).await
+                    oauth_token_refresh(&state, input, None).await
                 } else {
-                    oauth_token_fetch_impl(&state, input, None).await
+                    oauth_token_fetch(&state, input, None).await
                 }
             },
             move |this, res, cx| {
@@ -216,7 +213,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| oauth_token_clear_impl(state, &input),
+            move |state| oauth_token_clear(state, &input),
             move |this, res, cx| {
                 if res.is_ok()
                     && let Some(t) = this.tab_req_mut(&tid)
@@ -244,7 +241,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| oauth_token_store_as_impl(state, &input, &var_name),
+            move |state| oauth_token_store_as(state, &input, &var_name),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -262,7 +259,7 @@ impl RequestsView {
         );
     }
 
-    // ── Response Examples & Ask Agent Handoff ────────────────────────────────
+    // Response Examples & Ask Agent Handoff
 
     pub fn save_current_response_as_example(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_req_mut() else {
@@ -364,7 +361,7 @@ impl RequestsView {
         );
     }
 
-    // ── Code Snippets ────────────────────────────────────────────────────────
+    // Code Snippets
 
     pub fn copy_request_as_curl(&mut self, req: &Request, cx: &mut Context<Self>) {
         let opts = SnippetOptions {
@@ -375,7 +372,7 @@ impl RequestsView {
         self.run_blocking(
             cx,
             move |state| {
-                request_code_snippet_impl(state, &req_clone, SnippetLanguage::Curl, &opts)
+                request_code_snippet_render(state, &req_clone, SnippetLanguage::Curl, &opts)
                     .unwrap_or_else(|e| format!("# {}", e.message()))
             },
             |_, code, cx| {
@@ -395,7 +392,7 @@ impl RequestsView {
             cx,
             move |state| {
                 let Some(request) =
-                    spanbay_desktop::core::app::request_get_impl(state, &workspace_id, &id)?
+                    spanbay_desktop::core::app::request_get(state, &workspace_id, &id)?
                 else {
                     return Ok(None);
                 };
@@ -404,7 +401,7 @@ impl RequestsView {
                     environment_id,
                 };
                 Ok::<_, spanbay_desktop::core::error::AppError>(Some(
-                    request_code_snippet_impl(state, &request, SnippetLanguage::Curl, &opts)
+                    request_code_snippet_render(state, &request, SnippetLanguage::Curl, &opts)
                         .unwrap_or_else(|e| format!("# {}", e.message())),
                 ))
             },
@@ -463,7 +460,7 @@ impl RequestsView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                request_code_snippet_impl(state, &draft, lang, &opts)
+                request_code_snippet_render(state, &draft, lang, &opts)
                     .unwrap_or_else(|e| format!("// {}", e.message()))
             },
             move |this, code, cx| {

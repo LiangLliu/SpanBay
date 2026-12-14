@@ -1,6 +1,6 @@
 //! Writing and reading files without trusting the path check.
 //!
-//! Single responsibility: close the gap between "the path was checked" and "the file was written
+//! Close the gap between "the path was checked" and "the file was written
 //! or opened" (a process that shares the folder could swap the file, or any parent directory, for
 //! a symlink in between). The file tools read [`identity`] at their path check and
 //! write through [`write_in`]: it walks from the workspace root through `cap_std` directory
@@ -26,7 +26,6 @@ use spanbay_base::error::AppError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileIdentity {
     device: u64,
-    /// Inode number.
     inode: u64,
 }
 
@@ -289,7 +288,7 @@ pub fn confirm_open(
 #[cfg(unix)]
 mod tests {
     use super::*;
-    use crate::agent::test_dir::TempDir;
+    use spanbay_base::test_support::TempDir;
 
     fn scratch(tag: &str) -> TempDir {
         let dir = TempDir::new(tag);

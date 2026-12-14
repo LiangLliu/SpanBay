@@ -1,6 +1,6 @@
 //! Balance use-cases: refresh the balance of a provider's keys and the automatic refresh task.
 //!
-//! Single responsibility: wire `llm::balance` (adapters, throttle, keep-last-good policy) to the
+//! Wire `llm::balance` (adapters, throttle, keep-last-good policy) to the
 //! store, the secret store, the safe transport and the event hub. Credentials are resolved here,
 //! passed to the adapters by reference and never enter a DTO, an event or an error message.
 
@@ -29,7 +29,7 @@ use spanbay_llm::llm::{
 };
 use spanbay_store::write;
 
-use super::status::llm_status_recompute_impl;
+use super::status::llm_status_recompute;
 use super::{SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
 
 /// Most HTTP requests one balance check may send (an adapter needs one to three).
@@ -39,12 +39,10 @@ const MAX_CONCURRENT_KEYS: usize = 2;
 /// How often the automatic refresh task re-reads the setting and looks for keys that are due.
 const SCHEDULER_TICK: Duration = Duration::from_secs(60);
 
-/// What a balance refresh found for one key (`llm_provider_balance`).
+/// What a balance refresh found for one key ([`llm_provider_balance`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeyBalanceResultDto {
-    /// The provider.
     pub provider_id: String,
-    /// The key.
     pub key_id: String,
     /// The newest good report (kept when the last refresh failed).
     pub report: Option<BalanceReport>,
@@ -54,13 +52,13 @@ pub struct KeyBalanceResultDto {
     pub stale: bool,
     /// The key was checked less than 30 s ago: `report` is the stored one and nothing was sent.
     pub throttled: bool,
-    /// Milliseconds until a manual refresh is allowed again; set when `throttled`.
+    /// Time until a manual refresh is allowed again; set when `throttled`.
     pub retry_after_ms: Option<u64>,
     /// A request was sent by this call.
     pub refreshed: bool,
     /// A custom query or an adapter applies to the provider; `false` is "No balance API".
     pub has_adapter: bool,
-    /// When the balance was last attempted, Unix ms.
+    /// When the balance was last attempted.
     pub attempted_at_ms: Option<i64>,
 }
 
@@ -371,7 +369,7 @@ async fn refresh_provider(
     }
     let results: Vec<(KeyBalanceResultDto, bool)> = results.into_iter().flatten().collect();
     if results.iter().any(|(_, stored)| *stored) {
-        llm_status_recompute_impl(state, provider_id).await?;
+        llm_status_recompute(state, provider_id).await?;
     }
     Ok(results.into_iter().map(|(dto, _)| dto).collect())
 }
@@ -389,7 +387,7 @@ async fn refresh_provider(
 /// [`AppError::NotFound`] for an unknown provider or key, [`AppError::Validation`] for an unusable
 /// proxy URL, [`AppError::Database`] when a result cannot be stored. A failing balance request is
 /// not an error: it is the key's `error` record.
-pub async fn llm_provider_balance_impl(
+pub async fn llm_provider_balance(
     state: &AppState,
     provider_id: &str,
     key_id: Option<String>,
@@ -419,8 +417,8 @@ pub async fn llm_provider_balance_impl(
 /// elapsed. [`refresh_due`] decides per key.
 ///
 /// # Errors
-/// As [`llm_provider_balance_impl`].
-pub async fn llm_balance_refresh_if_due_impl(
+/// As [`llm_provider_balance`].
+pub async fn llm_balance_refresh_if_due(
     state: &AppState,
     provider_id: &str,
     trigger: RefreshTrigger,
@@ -438,7 +436,7 @@ pub async fn llm_balance_refresh_if_due_impl(
     .await
 }
 
-// ---------------------------------------------------------------- scheduler
+// Scheduler
 
 /// The token a background job of the LLM use cases runs on: a child of the background token
 /// (stopped with [`stop_balance_scheduler`] at shutdown), or a token of its own before the

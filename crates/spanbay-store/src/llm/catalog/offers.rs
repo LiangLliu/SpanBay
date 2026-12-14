@@ -57,9 +57,6 @@ fn read_offer(row: &Row<'_>) -> rusqlite::Result<(String, String, Offer)> {
 }
 
 /// The offers of `model_key` (none for an unlisted model), family order.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn offers_of(conn: &Connection, model_key: &str) -> Result<ModelOffers, StorageError> {
     let run = || -> rusqlite::Result<ModelOffers> {
         let mut out = ModelOffers::default();
@@ -78,9 +75,6 @@ pub(crate) fn offers_of(conn: &Connection, model_key: &str) -> Result<ModelOffer
 
 /// Batch-fetches offers for every model key in `model_keys` in one query, preserving family order
 /// per key (equivalent to calling [`offers_of`] for each key).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn offers_of_many(
     conn: &Connection,
     model_keys: &[&str],
@@ -141,9 +135,6 @@ fn offer_from_record(record: &ModelRecord) -> Offer {
 
 /// Reads `model_catalog` once to build the lookup index, all model offers, the `(family, id)` key
 /// map, and the family/publisher facets.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn load_index_and_offers(conn: &Connection) -> Result<CatalogLoad, StorageError> {
     let extra_start = COLUMNS.split(", ").count();
     let run = || -> rusqlite::Result<CatalogLoad> {

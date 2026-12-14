@@ -11,16 +11,15 @@ use spanbay_store::{workspace, write};
 
 use crate::app::tree_service::{DeletedKind, delete_at, restore_at};
 use crate::app::{
-    collection_delete_impl, folder_delete_impl, request_delete_impl, restore_deleted_impl,
-    workspace_create_impl,
+    collection_delete, folder_delete, request_delete, restore_deleted, workspace_create,
 };
 
 const SECRET: &str = "col-s3cr3t-value";
 
 fn state() -> AppState {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws1".into(), "One".into()).unwrap();
-    workspace_create_impl(&state, "ws2".into(), "Two".into()).unwrap();
+    workspace_create(&state, "ws1".into(), "One".into()).unwrap();
+    workspace_create(&state, "ws2".into(), "Two".into()).unwrap();
     state
 }
 
@@ -130,23 +129,23 @@ fn ws1() -> WorkspaceId {
 fn a_deleted_request_comes_back_and_the_token_is_spent() {
     let state = state();
     seed(&state);
-    let token = request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
+    let token = request_delete(&state, "ws1".into(), "req_at_root".into()).unwrap();
     assert!(!has_request(&state, "req_at_root"));
 
     // A foreign workspace cannot use the token.
-    let foreign = restore_deleted_impl(&state, "ws2".into(), token.clone()).unwrap_err();
+    let foreign = restore_deleted(&state, "ws2".into(), token.clone()).unwrap_err();
     assert!(matches!(foreign, AppError::NotFound { .. }), "{foreign}");
 
-    let report = restore_deleted_impl(&state, "ws1".into(), token.clone()).unwrap();
+    let report = restore_deleted(&state, "ws1".into(), token.clone()).unwrap();
     assert_eq!(report.restored, vec!["req_at_root".to_owned()]);
     assert!(report.failed.is_empty());
     assert!(has_request(&state, "req_at_root"));
-    let again = restore_deleted_impl(&state, "ws1".into(), token).unwrap_err();
+    let again = restore_deleted(&state, "ws1".into(), token).unwrap_err();
     assert!(matches!(again, AppError::NotFound { .. }), "{again}");
 
     // Foreign and unknown ids are NotFound and delete nothing.
     for (workspace, id) in [("ws2", "req_at_root"), ("ws1", "req_none")] {
-        let error = request_delete_impl(&state, workspace.into(), id.into()).unwrap_err();
+        let error = request_delete(&state, workspace.into(), id.into()).unwrap_err();
         assert!(matches!(error, AppError::NotFound { .. }), "{error}");
     }
     assert!(has_request(&state, "req_at_root"));
@@ -156,7 +155,7 @@ fn a_deleted_request_comes_back_and_the_token_is_spent() {
 fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
     let state = state();
     seed(&state);
-    let token = folder_delete_impl(&state, "ws1".into(), "fld_root".into()).unwrap();
+    let token = folder_delete(&state, "ws1".into(), "fld_root".into()).unwrap();
 
     // The subfolder went with it; the requests stayed, unlinked, at the collection root.
     assert!(!has_folder(&state, "fld_root"));
@@ -183,7 +182,7 @@ fn a_deleted_folder_unlinks_its_requests_and_restores_subfolders_and_links() {
         .write(|tx| workspace::save_request(tx, &moved))
         .unwrap();
 
-    let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws1".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(
         report.restored,
@@ -212,7 +211,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     let state = state();
     seed(&state);
     assert_eq!(secret_rows(&state), 1);
-    let token = collection_delete_impl(&state, "ws1".into(), "col_a".into()).unwrap();
+    let token = collection_delete(&state, "ws1".into(), "col_a".into()).unwrap();
 
     // Everything below went, the secret left the store, only the loose request is left.
     let tree = workspace::workspace_tree(&state.db().conn().unwrap(), &ws1()).unwrap();
@@ -224,7 +223,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
         "no secret outlives the delete in the store"
     );
 
-    let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws1".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.restored[0], "col_a");
     assert_eq!(report.restored.len(), 1 + 3 + 4);
@@ -257,7 +256,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
 fn a_restore_that_restores_nothing_reports_why_and_keeps_the_token() {
     let state = state();
     seed(&state);
-    let token = request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
+    let token = request_delete(&state, "ws1".into(), "req_at_root".into()).unwrap();
     // The id was taken meanwhile.
     state
         .db()
@@ -265,26 +264,26 @@ fn a_restore_that_restores_nothing_reports_why_and_keeps_the_token() {
             workspace::save_request(tx, &request("req_at_root", None, "https://x.test/new"))
         })
         .unwrap();
-    let report = restore_deleted_impl(&state, "ws1".into(), token.clone()).unwrap();
+    let report = restore_deleted(&state, "ws1".into(), token.clone()).unwrap();
     assert!(report.restored.is_empty());
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.failed[0].id, "req_at_root");
     assert_eq!(report.failed[0].kind, DeletedKind::Request);
 
     // The clash is gone: the same token still works.
-    request_delete_impl(&state, "ws1".into(), "req_at_root".into()).unwrap();
-    let retry = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
+    request_delete(&state, "ws1".into(), "req_at_root".into()).unwrap();
+    let retry = restore_deleted(&state, "ws1".into(), token).unwrap();
     assert_eq!(retry.restored, vec!["req_at_root".to_owned()]);
 
     // A collection whose id came back is refused as a whole.
-    let token = collection_delete_impl(&state, "ws1".into(), "col_a".into()).unwrap();
+    let token = collection_delete(&state, "ws1".into(), "col_a".into()).unwrap();
     state
         .db()
         .write(|tx| {
             workspace::save_collection(tx, &Collection::new("col_a", "ws1", "Again").unwrap())
         })
         .unwrap();
-    let report = restore_deleted_impl(&state, "ws1".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws1".into(), token).unwrap();
     assert!(report.restored.is_empty());
     assert_eq!(report.failed[0].kind, DeletedKind::Collection);
 }
@@ -327,5 +326,5 @@ fn the_timer_drops_an_expired_hold_without_anyone_asking() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(state.delete_undo.held_count(), 0);
-    assert!(restore_deleted_impl(&state, "ws1".into(), token).is_err());
+    assert!(restore_deleted(&state, "ws1".into(), token).is_err());
 }

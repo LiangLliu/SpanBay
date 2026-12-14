@@ -1,6 +1,6 @@
 //! Workspace, collection, globals, folder, request and tab-session use-cases.
 //!
-//! Single responsibility: everything the sidebar and request tree need to read
+//! Everything the sidebar and request tree need to read
 //! or write saved configuration, with no UI or dialog code involved.
 
 use spanbay_app_state::AppState;
@@ -98,11 +98,7 @@ pub fn with_folder_revision(mut folder: Folder) -> Folder {
 }
 
 /// Validates and saves a new workspace.
-pub fn workspace_create_impl(
-    state: &AppState,
-    id: String,
-    name: String,
-) -> Result<Workspace, AppError> {
+pub fn workspace_create(state: &AppState, id: String, name: String) -> Result<Workspace, AppError> {
     let workspace = Workspace::new(&id, &name)?;
     state
         .db()
@@ -114,10 +110,7 @@ pub fn workspace_create_impl(
 /// Creates a workspace named `name` when there is none (a fresh data folder, or one a sync
 /// emptied), so the app always has a real workspace to act in. Returns the created workspace;
 /// `None` when one already exists. The check and the insert are one transaction.
-pub fn workspace_seed_default_impl(
-    state: &AppState,
-    name: &str,
-) -> Result<Option<Workspace>, AppError> {
+pub fn workspace_seed_default(state: &AppState, name: &str) -> Result<Option<Workspace>, AppError> {
     let seeded = state.db().write(|tx| -> Result<_, AppError> {
         if workspace::workspace_count(tx)? > 0 {
             return Ok(None);
@@ -133,11 +126,7 @@ pub fn workspace_seed_default_impl(
 }
 
 /// Renames a workspace; `NotFound` when it does not exist, `Validation` for a blank name.
-pub fn workspace_rename_impl(
-    state: &AppState,
-    id: String,
-    name: String,
-) -> Result<Workspace, AppError> {
+pub fn workspace_rename(state: &AppState, id: String, name: String) -> Result<Workspace, AppError> {
     let workspace = Workspace::new(&id, &name)?;
     if !state
         .db()
@@ -154,19 +143,19 @@ pub fn workspace_rename_impl(
 
 /// The number of chats (top-level, not in the trash) bound to the workspace, for the delete
 /// confirmation.
-pub fn workspace_bound_chat_count_impl(state: &AppState, id: &str) -> Result<usize, AppError> {
+pub fn workspace_bound_chat_count(state: &AppState, id: &str) -> Result<usize, AppError> {
     let store = state.db().conn()?;
     Ok(agent::count_bound_sessions(&store, id)?)
 }
 
 /// Lists every workspace.
-pub fn workspace_list_impl(state: &AppState) -> Result<Vec<Workspace>, AppError> {
+pub fn workspace_list(state: &AppState) -> Result<Vec<Workspace>, AppError> {
     let store = state.db().conn()?;
     workspace::list_workspaces(&store).map_err(AppError::from)
 }
 
 /// Marks a workspace as most recently used.
-pub fn workspace_touch_impl(state: &AppState, id: String) -> Result<bool, AppError> {
+pub fn workspace_touch(state: &AppState, id: String) -> Result<bool, AppError> {
     let workspace_id = WorkspaceId::new(&id)?;
     Ok(state
         .db()
@@ -178,13 +167,13 @@ pub const LAST_WORKSPACE_MESSAGE: &str = "cannot delete the last workspace";
 
 /// Deletes a workspace and stops its mock servers (see [`delete_workspace`]). The last workspace
 /// is refused with `Validation` ([`LAST_WORKSPACE_MESSAGE`]) and nothing is deleted.
-pub fn workspace_delete_impl(state: &AppState, id: String) -> Result<(), AppError> {
+pub fn workspace_delete(state: &AppState, id: String) -> Result<(), AppError> {
     delete_workspace(state, &id, true)
 }
 
-/// [`workspace_delete_impl`] for a deletion a sync peer already made: the last workspace is
+/// [`workspace_delete`] for a deletion a sync peer already made: the last workspace is
 /// deleted too, and the next start seeds a default one again.
-pub fn workspace_delete_synced_impl(state: &AppState, id: String) -> Result<(), AppError> {
+pub fn workspace_delete_synced(state: &AppState, id: String) -> Result<(), AppError> {
     delete_workspace(state, &id, false)
 }
 
@@ -220,12 +209,12 @@ fn delete_workspace(state: &AppState, id: &str, keep_last: bool) -> Result<(), A
     Ok(())
 }
 
-/// Validates and saves a collection unconditionally (see [`collection_save_checked_impl`]).
-pub fn collection_save_impl(
+/// Validates and saves a collection unconditionally (see [`collection_save_checked`]).
+pub fn collection_save(
     state: &AppState,
     input: SaveCollectionInput,
 ) -> Result<CollectionDto, AppError> {
-    collection_save_checked_impl(state, input, None)
+    collection_save_checked(state, input, None)
 }
 
 /// Validates and saves a collection.
@@ -234,7 +223,7 @@ pub fn collection_save_impl(
 /// renamed key keeps it) or of the same key; the result carries no secret values. With
 /// `base_revision` (the `revision` the editor loaded), a stored collection that changed since is
 /// refused with `Conflict` (`stale_write`); a collection not stored yet is created.
-pub fn collection_save_checked_impl(
+pub fn collection_save_checked(
     state: &AppState,
     input: SaveCollectionInput,
     base_revision: Option<&str>,
@@ -265,7 +254,7 @@ pub fn collection_save_checked_impl(
 }
 
 /// Lists the collections of a workspace, secret variable values redacted.
-pub fn collection_list_impl(
+pub fn collection_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<CollectionDto>, AppError> {
@@ -274,14 +263,14 @@ pub fn collection_list_impl(
     Ok(collections.iter().map(CollectionDto::from).collect())
 }
 
-/// Validates and saves a folder unconditionally (see [`folder_save_checked_impl`]).
-pub fn folder_save_impl(state: &AppState, input: SaveFolderInput) -> Result<Folder, AppError> {
-    folder_save_checked_impl(state, input, None)
+/// Validates and saves a folder unconditionally (see [`folder_save_checked`]).
+pub fn folder_save(state: &AppState, input: SaveFolderInput) -> Result<Folder, AppError> {
+    folder_save_checked(state, input, None)
 }
 
 /// Validates and saves a folder; the result carries its new revision. With `base_revision`, a
 /// stored folder that changed since is refused with `Conflict` (`stale_write`).
-pub fn folder_save_checked_impl(
+pub fn folder_save_checked(
     state: &AppState,
     input: SaveFolderInput,
     base_revision: Option<&str>,
@@ -315,7 +304,7 @@ pub fn folder_save_checked_impl(
 #[cfg(test)]
 /// Lists the folders of a workspace's collection; an unknown collection, or one owned by another
 /// workspace, is `NotFound`.
-pub(crate) fn folder_list_impl(
+pub(crate) fn folder_list(
     state: &AppState,
     workspace_id: String,
     collection_id: String,
@@ -336,7 +325,7 @@ pub(crate) fn folder_list_impl(
 }
 
 /// Moves a request to another collection/folder/position.
-pub fn request_move_impl(
+pub fn request_move(
     state: &AppState,
     input: MoveRequestInput,
 ) -> Result<Option<Request>, AppError> {
@@ -379,7 +368,7 @@ fn globals_dto(workspace_id: &WorkspaceId, variables: &[EnvironmentVariable]) ->
 }
 
 /// Lists the workspace globals, secret values redacted, with their revision.
-pub fn globals_get_impl(state: &AppState, workspace_id: String) -> Result<GlobalsDto, AppError> {
+pub fn globals_get(state: &AppState, workspace_id: String) -> Result<GlobalsDto, AppError> {
     let workspace_id = WorkspaceId::new(&workspace_id)?;
     let store = state.db().conn()?;
     let variables = workspace::list_global_variables(&store, workspace_id.as_str())?;
@@ -390,10 +379,7 @@ pub fn globals_get_impl(state: &AppState, workspace_id: String) -> Result<Global
 /// key unique. A secret row without a value keeps the stored value of the variable it names by
 /// id, or of the same key. With `base_revision`, globals changed since (a script ran
 /// `pm.globals.set`) refuse the save with `Conflict`.
-pub fn globals_save_impl(
-    state: &AppState,
-    input: GlobalsSaveInput,
-) -> Result<GlobalsDto, AppError> {
+pub fn globals_save(state: &AppState, input: GlobalsSaveInput) -> Result<GlobalsDto, AppError> {
     let workspace_id = WorkspaceId::new(&input.workspace_id)?;
     let variables = state.db().write(|tx| -> Result<_, AppError> {
         ensure_workspace_exists(tx, workspace_id.as_str())?;
@@ -410,7 +396,7 @@ pub fn globals_save_impl(
 }
 
 /// Loads the serialized open-tab session of a workspace.
-pub(crate) fn load_tab_session_impl(
+pub(crate) fn load_tab_session(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Option<String>, AppError> {
@@ -420,7 +406,7 @@ pub(crate) fn load_tab_session_impl(
 }
 
 /// Stores the serialized open-tab session of a workspace.
-pub(crate) fn save_tab_session_impl(
+pub(crate) fn save_tab_session(
     state: &AppState,
     workspace_id: String,
     payload: String,
@@ -468,9 +454,9 @@ pub(crate) fn request_from_input(input: SaveRequestInput) -> Result<Request, App
     Ok(request)
 }
 
-/// Validates and saves a request unconditionally (see [`request_save_checked_impl`]).
-pub fn request_save_impl(state: &AppState, input: SaveRequestInput) -> Result<Request, AppError> {
-    request_save_checked_impl(state, input, None)
+/// Validates and saves a request unconditionally (see [`request_save_checked`]).
+pub fn request_save(state: &AppState, input: SaveRequestInput) -> Result<Request, AppError> {
+    request_save_checked(state, input, None)
 }
 
 /// Validates and saves a request and answers it as stored, with its new revision. An input
@@ -478,7 +464,7 @@ pub fn request_save_impl(state: &AppState, input: SaveRequestInput) -> Result<Re
 /// `base_revision` (the `revision` the editor loaded), a stored request whose content changed
 /// since (the agent, sync, another tab or a script wrote it) is refused with `Conflict`
 /// (`stale_write`) and nothing is written; a request not stored yet is created.
-pub fn request_save_checked_impl(
+pub fn request_save_checked(
     state: &AppState,
     input: SaveRequestInput,
     base_revision: Option<&str>,
@@ -510,7 +496,7 @@ pub fn request_save_checked_impl(
 }
 
 /// Lists the saved requests of a workspace, each with its revision.
-pub fn request_list_impl(state: &AppState, workspace_id: String) -> Result<Vec<Request>, AppError> {
+pub fn request_list(state: &AppState, workspace_id: String) -> Result<Vec<Request>, AppError> {
     let store = state.db().conn()?;
     Ok(workspace::list_requests(&store, &workspace_id)?
         .into_iter()
@@ -520,7 +506,7 @@ pub fn request_list_impl(state: &AppState, workspace_id: String) -> Result<Vec<R
 
 /// Returns `(request_count, mock_server_count)` for `workspace_id` via indexed SQL `COUNT(*)`
 /// queries without loading or deserializing request/mock JSON payloads.
-pub fn workspace_item_counts_impl(
+pub fn workspace_item_counts(
     state: &AppState,
     workspace_id: &str,
 ) -> Result<(usize, usize), AppError> {

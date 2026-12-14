@@ -2,7 +2,7 @@
 //!
 //! Aligned with `docs/design/prototype/index.html:1376-1523`:
 //! - Two-pane `h_resizable` workspace: left provider-scope sidebar + right `统计` / `调用` workspace
-//! - Live `llm_subscribe_impl` stream + local timezone sync (`llm_usage_set_tz_offset_impl`)
+//! - Live `llm_subscribe` stream + local timezone sync (`llm_usage_set_tz_offset`)
 //! - 9 time-range presets, 4 prototype KPI cards, 5-metric interactive trend chart, 6-dimension
 //!   clickable breakdown table, searchable/filterable 7-column Call Log, CSV export, and slide-over
 //!   Call Detail Sheet with Replay / cURL / Diagnostics / Open in Requests / Ask Agent handoffs.
@@ -27,7 +27,7 @@ use gpui_kit::{
     Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::llm::usage::UsageSource;
-use spanbay_desktop::core::{app::settings_get_impl, time};
+use spanbay_desktop::core::{app::settings_get, time};
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::time::format_local_time;
@@ -44,7 +44,7 @@ pub use state::{UsageHandoff, UsageView};
 
 impl UsageView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let settings = settings_get_impl(runtime(cx).state());
+        let settings = settings_get(runtime(cx).state());
         let search_ph = crate::ui::tr(cx).usage().usage_calls_search_placeholder();
         let calls_search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_ph));
         let search_sub = cx.subscribe(
@@ -185,7 +185,7 @@ impl UsageView {
         self.track_blocking(
             cx,
             move |state| {
-                spanbay_desktop::core::app::llm_log_id_for_request_id_impl(state, &request_id)
+                spanbay_desktop::core::app::llm_log_id_for_request_id(state, &request_id)
                     .ok()
                     .flatten()
             },

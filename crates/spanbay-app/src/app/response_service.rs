@@ -1,7 +1,7 @@
 //! Response-body viewing use-cases: formatting and JSONPath over inline text, inline Base64 or a
 //! stored body handle.
 //!
-//! Single responsibility: the one implementation of every body view a shell shows. A large body
+//! The one implementation of every body view a shell shows. A large body
 //! is referenced by its `body_handle`, so its bytes never travel to the shell just to be
 //! formatted; only the (usually smaller) formatted text comes back.
 
@@ -33,7 +33,7 @@ pub enum BodySource {
 /// Formats a body for one view format (JSON, XML, HTML, YAML, Hex, Base64).
 ///
 /// Fails with `NotFound` for an unknown or evicted handle and `Validation` for malformed Base64.
-pub fn response_format_body_impl(
+pub fn response_format_body(
     state: &AppState,
     source: BodySource,
     format: ResponseBodyFormat,
@@ -65,9 +65,9 @@ pub fn response_format_body_impl(
 
 /// Evaluates a JSONPath expression over a JSON body.
 ///
-/// Fails like [`response_format_body_impl`]; an invalid expression or non-JSON body is a normal
+/// Fails like [`response_format_body`]; an invalid expression or non-JSON body is a normal
 /// [`JsonPathFilterOutcomeDto::Error`] outcome, not an `Err`.
-pub fn response_filter_jsonpath_impl(
+pub fn response_filter_jsonpath(
     state: &AppState,
     source: BodySource,
     expression: &str,
@@ -113,17 +113,14 @@ mod tests {
             BodySource::Handle(handle),
         ]
         .into_iter()
-        .map(|source| response_format_body_impl(&state, source, ResponseBodyFormat::Json).unwrap())
+        .map(|source| response_format_body(&state, source, ResponseBodyFormat::Json).unwrap())
         .collect();
         assert!(views.windows(2).all(|pair| pair[0] == pair[1]));
         assert!(views[0].is_valid_json && views[0].text.contains("\n  \"a\""));
 
-        let filtered = response_filter_jsonpath_impl(
-            &state,
-            BodySource::Text(r#"{"a":[1,2]}"#.into()),
-            "$.a[1]",
-        )
-        .unwrap();
+        let filtered =
+            response_filter_jsonpath(&state, BodySource::Text(r#"{"a":[1,2]}"#.into()), "$.a[1]")
+                .unwrap();
         assert_eq!(
             filtered,
             JsonPathFilterOutcomeDto::Filtered {
@@ -132,7 +129,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            response_format_body_impl(
+            response_format_body(
                 &state,
                 BodySource::Handle("body_x".into()),
                 ResponseBodyFormat::Hex
@@ -140,7 +137,7 @@ mod tests {
             Err(AppError::NotFound { .. })
         ));
         assert!(matches!(
-            response_format_body_impl(
+            response_format_body(
                 &state,
                 BodySource::Base64("***".into()),
                 ResponseBodyFormat::Hex
@@ -158,7 +155,7 @@ mod tests {
             .bodies
             .put_with_content_type(gbk.into(), Some("application/json; charset=GBK".into()));
 
-        let view = response_format_body_impl(
+        let view = response_format_body(
             &state,
             BodySource::Handle(handle.clone()),
             ResponseBodyFormat::Json,
@@ -166,7 +163,7 @@ mod tests {
         .unwrap();
         assert!(view.text.contains("中文"), "{}", view.text);
         assert_eq!(
-            response_filter_jsonpath_impl(&state, BodySource::Handle(handle), "$.k").unwrap(),
+            response_filter_jsonpath(&state, BodySource::Handle(handle), "$.k").unwrap(),
             JsonPathFilterOutcomeDto::Filtered {
                 text: "\"中文\"".into(),
                 mode: "1 JSONPath match".into()
@@ -185,7 +182,7 @@ mod tests {
         let handle = state.bodies.put(Bytes::from(body.clone().into_bytes()));
 
         let view =
-            response_format_body_impl(&state, BodySource::Handle(handle), ResponseBodyFormat::Json)
+            response_format_body(&state, BodySource::Handle(handle), ResponseBodyFormat::Json)
                 .unwrap();
 
         assert_eq!(view.mode, "Pretty printed");
@@ -196,7 +193,7 @@ mod tests {
     fn the_response_body_cap_setting_sets_what_the_views_format_and_refuse() {
         use serde_json::json;
 
-        use spanbay_app_state::settings_update_impl;
+        use spanbay_app_state::settings_update;
         use spanbay_model::settings::SettingsSection::Data;
 
         let state = AppState::open_in_memory().unwrap();
@@ -208,30 +205,29 @@ mod tests {
         assert!(big.len() > 10 * 1024 * 1024);
         let text = || BodySource::Text(big.clone());
 
-        let refused = response_format_body_impl(&state, text(), ResponseBodyFormat::Json).unwrap();
+        let refused = response_format_body(&state, text(), ResponseBodyFormat::Json).unwrap();
         assert_eq!(refused.text, big);
         assert!(!refused.is_valid_json);
 
-        settings_update_impl(
+        settings_update(
             &state,
             Data,
             &json!({"response_body_cap_bytes": 32 * 1024 * 1024}),
         )
         .unwrap();
-        let view = response_format_body_impl(&state, text(), ResponseBodyFormat::Json).unwrap();
+        let view = response_format_body(&state, text(), ResponseBodyFormat::Json).unwrap();
         assert_eq!(view.mode, "Pretty printed");
         assert!(matches!(
-            response_filter_jsonpath_impl(&state, text(), "$[0].id").unwrap(),
+            response_filter_jsonpath(&state, text(), "$[0].id").unwrap(),
             JsonPathFilterOutcomeDto::Filtered { .. }
         ));
 
-        settings_update_impl(&state, Data, &json!({"response_body_cap_bytes": 1024})).unwrap();
+        settings_update(&state, Data, &json!({"response_body_cap_bytes": 1024})).unwrap();
         let small = BodySource::Text(format!("[{}]", vec![item; 200].join(",")));
-        let view =
-            response_format_body_impl(&state, small.clone(), ResponseBodyFormat::Json).unwrap();
+        let view = response_format_body(&state, small.clone(), ResponseBodyFormat::Json).unwrap();
         assert_ne!(view.mode, "Pretty printed");
         assert!(matches!(
-            response_filter_jsonpath_impl(&state, small, "$[0].id").unwrap(),
+            response_filter_jsonpath(&state, small, "$[0].id").unwrap(),
             JsonPathFilterOutcomeDto::Error { .. }
         ));
     }
@@ -240,17 +236,17 @@ mod tests {
     fn response_formatting_follows_editor_tab_size_and_indent_style() {
         use serde_json::json;
 
-        use spanbay_app_state::settings_update_impl;
+        use spanbay_app_state::settings_update;
         use spanbay_model::settings::SettingsSection::Editor;
 
         let state = AppState::open_in_memory().unwrap();
-        settings_update_impl(
+        settings_update(
             &state,
             Editor,
             &json!({"tab_size": 4, "indent_style": "spaces"}),
         )
         .unwrap();
-        let json_out = response_format_body_impl(
+        let json_out = response_format_body(
             &state,
             BodySource::Text(r#"{"a":{"b":1}}"#.into()),
             ResponseBodyFormat::Json,
@@ -258,8 +254,8 @@ mod tests {
         .unwrap();
         assert!(json_out.text.contains("\n    \"a\": {\n        \"b\": 1"));
 
-        settings_update_impl(&state, Editor, &json!({"indent_style": "tabs"})).unwrap();
-        let xml_out = response_format_body_impl(
+        settings_update(&state, Editor, &json!({"indent_style": "tabs"})).unwrap();
+        let xml_out = response_format_body(
             &state,
             BodySource::Text("<root><child>ok</child></root>".into()),
             ResponseBodyFormat::Xml,

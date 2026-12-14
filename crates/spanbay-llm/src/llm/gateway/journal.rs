@@ -1,6 +1,6 @@
 //! The request-log row of one gateway call, and its capture.
 //!
-//! Single responsibility: wrap [`JournalCore`] with gateway-specific capture recording and
+//! Wrap [`JournalCore`] with gateway-specific capture recording and
 //! attempt accounting, then queue one [`LogJob`] when the call ends, however it ends.
 
 use serde_json::Value;

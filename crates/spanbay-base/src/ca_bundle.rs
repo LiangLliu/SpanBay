@@ -1,7 +1,7 @@
 //! Bounded, cached reading of PEM CA bundle files (`network.ca_bundle_path` and workspace CA
 //! certificates).
 //!
-//! Single responsibility: enforce the 8 MiB file size cap, basic PEM certificate presence,
+//! Enforce the 8 MiB file size cap, basic PEM certificate presence,
 //! filesystem identity tracking ([`FileStamp`]), and short TTL caching without depending on any
 //! HTTP client crate. Callers convert the returned PEM bytes into their TLS/HTTP library's
 //! certificate type (e.g., `reqwest::Certificate::from_pem_bundle`).
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::AppError;
 
-/// Largest CA bundle file read, in bytes (a system bundle is about 200 KiB).
+/// Largest CA bundle file read (a system bundle is about 200 KiB).
 pub const MAX_CA_BUNDLE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Short revalidation ceiling so even a same-tick, same-inode, same-size in-place edit cannot stay

@@ -30,7 +30,7 @@
 
 use spanbay_model::{VariableScopes, resolve_template_lenient};
 
-/// Longest condition, in bytes.
+/// Longest condition.
 pub const MAX_CONDITION_BYTES: usize = 1024;
 /// Most tokens (operands, operators, parentheses) one condition may have.
 const MAX_TOKENS: usize = 128;

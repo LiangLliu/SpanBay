@@ -1,6 +1,6 @@
 //! The System One request body as the gateway reads and forwards it.
 //!
-//! Single responsibility: TypeSafe's SDKs send `POST /v1/systemone` compressed (`zstd`, or
+//! TypeSafe's SDKs send `POST /v1/systemone` compressed (`zstd`, or
 //! `gzip`) from 1 KiB on, and as `multipart/form-data` (the JSON `request` part, then one part
 //! per image) when the request has image assets. [`read`] undoes one compression layer within the
 //! body limit and finds the JSON request; [`forwarded`] sets the target's model inside it and keeps

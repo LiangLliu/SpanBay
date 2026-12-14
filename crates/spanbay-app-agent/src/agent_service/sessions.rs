@@ -29,10 +29,12 @@ use spanbay_model::settings::{ReasoningEffortOrAuto, ToolApproval};
 use spanbay_model::{EnvironmentId, WorkspaceId};
 use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
+use crate::agent_tools::todo::{MAX_CONTENT_CHARS, MAX_TODOS};
+
 /// Title of a session before its first message names it.
 pub(super) const DEFAULT_TITLE: &str = "New chat";
 
-/// Longest title, in characters.
+/// Longest title.
 const MAX_TITLE_CHARS: usize = 120;
 
 /// Turns per page when the caller names no limit.
@@ -44,10 +46,6 @@ const MAX_RUNS: u32 = 500;
 /// Hits a search returns when the caller names no limit: the command palette shows 20.
 const DEFAULT_SEARCH_HITS: u32 = 20;
 
-/// Most tasks in a session's task list.
-const MAX_TODOS: usize = 100;
-/// Longest task text, in characters.
-const MAX_TODO_CHARS: usize = 500;
 /// Most tool or skill names a session can switch off.
 const MAX_SWITCHES: usize = 256;
 /// Most attachments one message carries.
@@ -78,13 +76,13 @@ fn validate_todos(todos: &[AgentTodoItem]) -> Result<(), AppError> {
         || todos.iter().any(|todo| {
             todo.id.trim().is_empty()
                 || todo.content.trim().is_empty()
-                || todo.content.chars().count() > MAX_TODO_CHARS
+                || todo.content.chars().count() > MAX_CONTENT_CHARS
                 || !ids.insert(todo.id.as_str())
         })
     {
         return Err(AppError::validation(format!(
             "todos must hold at most {MAX_TODOS} tasks with unique ids and \
-             1 to {MAX_TODO_CHARS} characters of text"
+             1 to {MAX_CONTENT_CHARS} characters of text"
         )));
     }
     Ok(())
@@ -276,7 +274,7 @@ fn awaits_review(state: &AppState, target: &spanbay_model::agent::AgentTarget) -
 /// permission mode). An explicit folder must exist; the settings' default folder is used only
 /// while it still does. A SpanBay workspace named in `input` must exist: the chat acts there
 /// from now on, whichever workspace is open later.
-pub fn agent_session_create_impl(
+pub fn agent_session_create(
     state: &AppState,
     input: AgentSessionInput,
 ) -> Result<AgentSession, AppError> {
@@ -441,7 +439,6 @@ fn detail(
     })
 }
 
-/// The newest page of the chat.
 fn newest_page(
     state: &AppState,
     connection: &spanbay_store::DbConnection,
@@ -473,7 +470,7 @@ fn live_run(state: &AppState, session_id: &str) -> Option<LiveRunSnapshot> {
 /// (default 50, at most 500), oldest first, each message with its attachments; `before_seq` pages back, `after_seq` forward, and `around_message_id` opens
 /// the page around the turn of a search hit in one call. `has_more` tells whether earlier turns
 /// exist and `has_more_after` whether later ones do. `runs` lists the session's active runs.
-pub fn agent_session_get_impl(
+pub fn agent_session_get(
     state: &AppState,
     session_id: &str,
     request: AgentPageRequest,
@@ -513,7 +510,7 @@ pub fn agent_session_get_impl(
 /// One page of session summaries, pinned first and then newest first; see
 /// [`AgentSessionFilter`] for what narrows the list (none: every top-level session except
 /// archived and deleted ones). Pass a page's `next_cursor` as `cursor` for the next.
-pub fn agent_session_list_impl(
+pub fn agent_session_list(
     state: &AppState,
     filter: Option<AgentSessionFilter>,
     limit: Option<u32>,
@@ -535,7 +532,7 @@ pub fn agent_session_list_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat, [`AppError::Validation`] for an invalid field,
 /// [`AppError::Conflict`] for a different folder while the chat has an active run.
-pub fn agent_session_update_impl(
+pub fn agent_session_update(
     state: &AppState,
     session_id: &str,
     patch: AgentSessionPatch,
@@ -620,12 +617,12 @@ pub fn agent_session_update_impl(
 }
 
 /// Deletes a session: a tombstone (`deleted_at_ms`) that hides it, its messages and its
-/// sub-agent sessions from every use-case until [`agent_session_restore_impl`] or the purge.
+/// sub-agent sessions from every use-case until [`agent_session_restore`] or the purge.
 ///
 /// The chat's active run is cancelled first (its sub-agents with it) and its background shell
 /// processes are killed; the rows themselves go at the startup purge, together with what lives
 /// outside the database.
-pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(), AppError> {
+pub fn agent_session_delete(state: &AppState, session_id: &str) -> Result<(), AppError> {
     if state.db().write(|tx| {
         let now = time::now_ms();
         // A restored chat finds its board paused, not running with nothing behind it.
@@ -651,12 +648,9 @@ pub fn agent_session_delete_impl(state: &AppState, session_id: &str) -> Result<(
     }
 }
 
-/// Undoes [`agent_session_delete_impl`]. `NotFound` when the session was never deleted, is
+/// Undoes [`agent_session_delete`]. `NotFound` when the session was never deleted, is
 /// already purged or does not exist.
-pub fn agent_session_restore_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<AgentSession, AppError> {
+pub fn agent_session_restore(state: &AppState, session_id: &str) -> Result<AgentSession, AppError> {
     if !state
         .db()
         .write(|tx| agent::restore_session(tx, session_id))?
@@ -671,7 +665,7 @@ pub fn agent_session_restore_impl(
 /// Finds `query` in the messages of every live chat (archived ones too), at most 20 hits, one per
 /// chat, newest first; see [`spanbay_store::agent::search_agent_messages`]. A chat whose only matches
 /// are inside tool results has `in_tool_output` set on its hit.
-pub fn agent_session_search_impl(
+pub fn agent_session_search(
     state: &AppState,
     query: &str,
     limit: Option<u32>,
@@ -682,10 +676,7 @@ pub fn agent_session_search_impl(
 }
 
 /// Dismisses the one-time inline note of a chat; returns whether it had one.
-pub fn agent_session_dismiss_notice_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<bool, AppError> {
+pub fn agent_session_dismiss_notice(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let store = state.db().conn()?;
     live_session(&store, session_id)?;
     Ok(write(&store, |tx| {
@@ -701,7 +692,7 @@ pub fn agent_session_dismiss_notice_impl(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat or workspace, [`AppError::Conflict`] while the chat
 /// is answering.
-pub fn agent_session_bind_spanbay_impl(
+pub fn agent_session_bind_spanbay(
     state: &AppState,
     session_id: &str,
     workspace_id: &str,
@@ -780,7 +771,7 @@ fn forget_truncated_reads(state: &AppState, session_id: &str) {
 
 #[cfg(test)]
 /// What deleting `message_id` would remove, for the confirmation text.
-pub(crate) fn agent_session_delete_message_preview_impl(
+pub(crate) fn agent_session_delete_message_preview(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -793,7 +784,7 @@ pub(crate) fn agent_session_delete_message_preview_impl(
 
 /// Deletes a message and every later one (see [`spanbay_store::agent::delete_message`]) and
 /// returns the session's newest page. Refused while a run is active.
-pub fn agent_session_delete_message_impl(
+pub fn agent_session_delete_message(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -815,7 +806,7 @@ pub fn agent_session_delete_message_impl(
 /// in one transaction, and returns it; the caller then starts the run that answers it. Refused
 /// while a run is active or the chat has no model, so a truncation is never left without the run
 /// that follows it.
-pub fn agent_message_prepare_edit_impl(
+pub fn agent_message_prepare_edit(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -869,8 +860,8 @@ fn context_parts(message: &AgentMessage) -> Vec<HubPart> {
 
 /// Retry: deletes every message after the user message that opened the turn of `message_id` and
 /// returns that user message; the caller then starts the run that answers it again. Refused like
-/// [`agent_message_prepare_edit_impl`].
-pub fn agent_message_prepare_retry_impl(
+/// [`agent_message_prepare_edit`].
+pub fn agent_message_prepare_retry(
     state: &AppState,
     session_id: &str,
     message_id: &str,
@@ -1047,7 +1038,7 @@ fn redacted_export(
 
 /// The session as a Markdown transcript (messages, attachments, documents, citations and task
 /// list), or as JSON holding the session, its messages and its runs. Redacted unless `redact` is `Some(false)`.
-pub fn agent_session_export_redacted_impl(
+pub fn agent_session_export_redacted(
     state: &AppState,
     session_id: &str,
     format: AgentExportFormat,

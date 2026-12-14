@@ -1,6 +1,6 @@
 //! History v2 query types: the filter, the keyset cursor and the run summaries a page carries.
 //!
-//! Single responsibility: describe *which* history rows a query selects and *where* a page
+//! Describe *which* history rows a query selects and *where* a page
 //! resumes, independent of SQL and of the shell. The storage layer turns a [`HistoryFilter`] into
 //! one `WHERE` clause shared by paging, counting and clearing, so "Clear filtered" deletes exactly
 //! the rows the list shows.

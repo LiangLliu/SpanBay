@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use spanbay_core::app::mock_server_issues;
 use spanbay_core::app::{
-    environment_save_impl, history_get_impl, history_page_impl, history_restore_many_impl,
-    mock_server_save_impl, workspace_create_impl,
+    environment_save, history_get, history_page, history_restore_many, mock_server_save,
+    workspace_create,
 };
 use spanbay_core::mock::routes::mock_crud_endpoints;
 use spanbay_core::model::items::{MockRoute, MockServer};
@@ -78,7 +78,7 @@ fn http_server() -> Value {
 #[test]
 fn mock_validation() {
     let w = world("mock");
-    workspace_create_impl(&w.state, WS.into(), "Billing".into()).unwrap();
+    workspace_create(&w.state, WS.into(), "Billing".into()).unwrap();
     let patches: Vec<(&str, Vec<(&str, Value)>)> = vec![
         ("valid", vec![]),
         ("blank name", vec![("name", json!("  "))]),
@@ -134,7 +134,7 @@ fn mock_validation() {
                 .into_iter()
                 .map(|issue| issue.field)
                 .collect();
-            let result = mock_server_save_impl(&w.state, server);
+            let result = mock_server_save(&w.state, server);
             let changes: Vec<Value> = changes
                 .into_iter()
                 .map(|(path, value)| json!([path, value]))
@@ -184,7 +184,7 @@ fn mock_crud_routes() {
 #[test]
 fn history_row_shape() {
     let w = world("history");
-    workspace_create_impl(&w.state, WS.into(), "Billing".into()).unwrap();
+    workspace_create(&w.state, WS.into(), "Billing".into()).unwrap();
     let entry: Value = serde_json::from_str(
         r#"{
         "id": "hist_full",
@@ -273,11 +273,10 @@ fn history_row_shape() {
     }"#,
     )
     .unwrap();
-    history_restore_many_impl(&w.state, vec![serde_json::from_value(entry).unwrap()]).unwrap();
-    let full =
-        serde_json::to_value(history_get_impl(&w.state, WS.into(), "hist_full".into()).unwrap())
-            .unwrap();
-    let page = history_page_impl(&w.state, WS.into(), Default::default(), None, None).unwrap();
+    history_restore_many(&w.state, vec![serde_json::from_value(entry).unwrap()]).unwrap();
+    let full = serde_json::to_value(history_get(&w.state, WS.into(), "hist_full".into()).unwrap())
+        .unwrap();
+    let page = history_page(&w.state, WS.into(), Default::default(), None, None).unwrap();
     let row = serde_json::to_value(&page.entries[0]).unwrap();
     let empty = |v: Option<&Value>| {
         v.is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
@@ -306,7 +305,7 @@ fn history_row_shape() {
 #[test]
 fn environment_duplicates() {
     let w = world("env");
-    workspace_create_impl(&w.state, WS.into(), "Billing".into()).unwrap();
+    workspace_create(&w.state, WS.into(), "Billing".into()).unwrap();
     let attempts = [
         ("distinct keys", ["token", "region"]),
         ("same key twice", ["token", "token"]),
@@ -319,7 +318,7 @@ fn environment_duplicates() {
         .map(|(n, (name, keys))| {
             let variables: Vec<Value> = keys.iter().map(|k| json!({ "id": null, "key": k, "value": "v", "is_secret": false, "enabled": true, "note": "" })).collect();
             let input = serde_json::from_value(json!({ "id": format!("env_conf_{n}"), "workspace_id": WS, "name": format!("Conformance {n}"), "variables": variables })).unwrap();
-            json!({ "name": name, "keys": keys, "expected": outcome(environment_save_impl(&w.state, input), |_| json!("saved")) })
+            json!({ "name": name, "keys": keys, "expected": outcome(environment_save(&w.state, input), |_| json!("saved")) })
         })
         .collect();
     verify(

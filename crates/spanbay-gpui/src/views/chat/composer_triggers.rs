@@ -2,7 +2,7 @@
 //! and off-UI-thread workspace file & SpanBay object search.
 
 use gpui_kit::{Context, Point, ScrollHandle, Window};
-use spanbay_desktop::core::app::{MAX_CONTEXTS_PER_MESSAGE, workspace_search_files_impl};
+use spanbay_desktop::core::app::{MAX_CONTEXTS_PER_MESSAGE, workspace_search_files};
 use spanbay_desktop::state::{
     ComposerChipMeta, DismissedTrigger, SlashActionId, TriggerKind, context_ref_cache_key,
     format_at_drill_in_token, is_trigger_left_boundary, load_spanbay_objects_snapshot,
@@ -506,12 +506,7 @@ impl ChatView {
                 let task = spawn_blocking_into(
                     cx,
                     move |state| {
-                        workspace_search_files_impl(
-                            state,
-                            &dir_bg,
-                            &query_bg,
-                            Some(FILE_SEARCH_LIMIT),
-                        )
+                        workspace_search_files(state, &dir_bg, &query_bg, Some(FILE_SEARCH_LIMIT))
                     },
                     move |this, res, cx| {
                         if this.triggers.search_epoch != epoch

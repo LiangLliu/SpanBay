@@ -1,6 +1,6 @@
 //! The result of a run: status words, the shaped message, timing, usage, cost and the tabs' data.
 //!
-//! Single responsibility: pure assembly from what happened (nothing sent, a send that failed, an
+//! Pure assembly from what happened (nothing sent, a send that failed, an
 //! answer read to its ending) into an [`AiResultDto`], following the result vocabulary:
 //! `Rejected 401: <provider message>`, `Cannot reach <host>: <reason>`, `Timed out`,
 //! `Stopped at 1.0 s`, `The model returned no text`.
@@ -35,7 +35,7 @@ pub(super) struct Head {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub conn: ConnFacts,
-    /// Milliseconds from the send to the head.
+    /// Time from the send to the head.
     pub headers_ms: u64,
 }
 

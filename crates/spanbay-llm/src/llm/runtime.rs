@@ -1,6 +1,6 @@
 //! Shared runtime state of the LLM layer: database access, the routing snapshot cache, health.
 //!
-//! Single responsibility: give the gateway, the chat client and the probes one place to get a
+//! Give the gateway, the chat client and the probes one place to get a
 //! consistent view of the configuration without a database read per request. Reads go through
 //! the cached [`RoutingSnapshot`], rebuilt on a borrowed connection whenever a write
 //! use-case bumped the version counter ([`LlmRuntime::touch`]). Settings are pushed in by the
@@ -52,7 +52,7 @@ struct CachedPriceBook {
     book: Arc<PriceBook>,
 }
 
-/// The LLM layer's shared state; one per [`spanbay_core::app::AppState`].
+/// The LLM layer's shared state; one per `spanbay_app_state::AppState`.
 pub struct LlmRuntime {
     db: Db,
     version: AtomicU64,
@@ -434,9 +434,6 @@ impl LlmRuntime {
     /// The current price book, rebuilt from `connection` when a write bumped [`Self::version`]
     /// since it was cached. Callers that already hold a connection (including in-memory test
     /// stores, where [`LlmRuntime::conn`] fails) use this directly.
-    ///
-    /// # Errors
-    /// [`AppError::Database`] on SQLite failure.
     pub fn price_book_with(&self, connection: &DbConnection) -> Result<Arc<PriceBook>, AppError> {
         if let Some(book) = self.cached_price_book() {
             return Ok(book);
@@ -463,9 +460,6 @@ pub fn circuit_config(settings: &AiGatewaySettings) -> CircuitConfig {
 /// Reads the whole routing configuration with `connection`, extra provider headers resolved
 /// (a provider whose header secret is missing is recorded with the error and skipped by routing,
 /// so one broken header never stops the others).
-///
-/// # Errors
-/// [`AppError::Database`] on SQLite failure.
 pub fn build_snapshot(connection: &DbConnection) -> Result<RoutingSnapshot, AppError> {
     let mut global_scopes = None;
     let mut providers: std::collections::HashMap<String, providers::Provider> =

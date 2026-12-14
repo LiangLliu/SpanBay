@@ -1,6 +1,6 @@
 //! The mock servers' hit history writer the state owns.
 //!
-//! Single responsibility: persist the history rows the mock servers produce, one transaction per
+//! Persist the history rows the mock servers produce, one transaction per
 //! batch, on the writer thread `MockHistoryWriter` runs.
 
 use spanbay_base::logging::{LogLevel, log_line};

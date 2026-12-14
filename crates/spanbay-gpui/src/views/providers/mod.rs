@@ -46,7 +46,7 @@ use spanbay_desktop::core::llm::{
 };
 use spanbay_desktop::core::model::model_catalog::ModelCatalogFamily;
 use spanbay_desktop::core::{
-    app::{ProviderHealthDto, ProviderModelView, ProviderView, settings_get_impl},
+    app::{ProviderHealthDto, ProviderModelView, ProviderView, settings_get},
     llm::price_book::ProviderPricingView,
 };
 use spanbay_desktop::state::SettingsSection;
@@ -212,7 +212,7 @@ impl ProvidersView {
             }
         });
 
-        let balance_refresh_min = settings_get_impl(runtime(cx).state())
+        let balance_refresh_min = settings_get(runtime(cx).state())
             .ai
             .providers
             .balance_refresh_min;

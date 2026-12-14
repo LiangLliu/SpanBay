@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update};
 use spanbay_base::time;
 use spanbay_llm::llm::gateway::GatewayState;
 use spanbay_llm::llm::{
@@ -18,8 +18,8 @@ use spanbay_store::write;
 
 use crate::uc_support::{Fx, wait_status, watch_status};
 use crate::{
-    GatewayStart, StartOptions, llm_gateway_status_impl, llm_gateway_stop_impl, llm_log_count_impl,
-    llm_start_routine_impl, stop_balance_scheduler,
+    GatewayStart, StartOptions, llm_gateway_status, llm_gateway_stop, llm_log_count,
+    llm_start_routine, stop_balance_scheduler,
 };
 
 const OFFLINE: StartOptions = StartOptions {
@@ -28,7 +28,7 @@ const OFFLINE: StartOptions = StartOptions {
 };
 
 fn autostart(fx: &Fx) {
-    settings_update_impl(
+    settings_update(
         &fx.state,
         SettingsSection::Ai,
         &json!({"gateway": {"enabled_on_start": true}}),
@@ -51,7 +51,7 @@ fn row(ts_ms: i64) -> RequestLogEntry {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_routine_prepares_the_ai_layer_and_reports_it() {
     let fx = Fx::new();
-    let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let report = llm_start_routine(&fx.state, OFFLINE).await;
     assert_eq!(report.gateway, GatewayStart::Off);
     assert!(!report.catalog_ready);
     assert!(report.balance_scheduler_started);
@@ -59,7 +59,7 @@ async fn the_routine_prepares_the_ai_layer_and_reports_it() {
     assert_eq!(report.recovered_probe_runs, 0);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     assert!(!report.catalog_refresh_started);
-    assert!(!llm_gateway_status_impl(&fx.state).running);
+    assert!(!llm_gateway_status(&fx.state).running);
     stop_balance_scheduler(&fx.state);
 }
 
@@ -67,9 +67,9 @@ async fn the_routine_prepares_the_ai_layer_and_reports_it() {
 async fn autostart_starts_the_gateway_when_the_setting_is_on() {
     let fx = Fx::new();
     autostart(&fx);
-    let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let report = llm_start_routine(&fx.state, OFFLINE).await;
     assert_eq!(report.gateway, GatewayStart::Started);
-    assert!(llm_gateway_status_impl(&fx.state).running);
+    assert!(llm_gateway_status(&fx.state).running);
     stop_balance_scheduler(&fx.state);
 }
 
@@ -79,18 +79,18 @@ async fn a_gateway_that_cannot_start_is_reported_and_kept_in_its_status_without_
     autostart(&fx);
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
-    settings_update_impl(
+    settings_update(
         &fx.state,
         SettingsSection::Ai,
         &json!({"gateway": {"port": busy}}),
     )
     .unwrap();
-    let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let report = llm_start_routine(&fx.state, OFFLINE).await;
     let GatewayStart::Failed { error } = report.gateway else {
         panic!("{:?}", report.gateway);
     };
     assert_eq!((error.code.as_str(), error.port), ("port_in_use", busy));
-    let status = llm_gateway_status_impl(&fx.state);
+    let status = llm_gateway_status(&fx.state);
     assert_eq!(status.state, GatewayState::Error);
     assert_eq!(status.last_error, Some(error));
     assert!(report.warnings.is_empty());
@@ -103,7 +103,7 @@ async fn the_five_second_delay_hook_does_not_delay_the_call() {
     let fx = Fx::new();
     autostart(&fx);
     let started = Instant::now();
-    let report = llm_start_routine_impl(
+    let report = llm_start_routine(
         &fx.state,
         StartOptions {
             gateway_start_delay: Some(Duration::from_secs(5)),
@@ -117,7 +117,7 @@ async fn the_five_second_delay_hook_does_not_delay_the_call() {
         started.elapsed()
     );
     assert_eq!(report.gateway, GatewayStart::Scheduled { delay_ms: 5_000 });
-    assert!(!llm_gateway_status_impl(&fx.state).running, "not yet");
+    assert!(!llm_gateway_status(&fx.state).running, "not yet");
     assert!(
         !report.catalog_ready && report.balance_scheduler_started,
         "everything else ran"
@@ -130,7 +130,7 @@ async fn a_delayed_start_happens_after_the_delay_and_announces_itself() {
     let fx = Fx::new();
     autostart(&fx);
     let heard = watch_status(&fx);
-    let report = llm_start_routine_impl(
+    let report = llm_start_routine(
         &fx.state,
         StartOptions {
             gateway_start_delay: Some(Duration::from_millis(150)),
@@ -147,7 +147,7 @@ async fn a_delayed_start_happens_after_the_delay_and_announces_itself() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_delay_hook_with_autostart_off_schedules_nothing() {
     let fx = Fx::new();
-    let report = llm_start_routine_impl(
+    let report = llm_start_routine(
         &fx.state,
         StartOptions {
             gateway_start_delay: Some(Duration::from_millis(50)),
@@ -180,17 +180,17 @@ async fn the_first_retention_pass_prunes_rows_older_than_thirty_days() {
             .unwrap();
         }
     }
-    let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let report = llm_start_routine(&fx.state, OFFLINE).await;
     assert_eq!(report.log_rows_pruned, 3);
-    assert_eq!(llm_log_count_impl(&fx.state, None).unwrap(), 1);
+    assert_eq!(llm_log_count(&fx.state, None).unwrap(), 1);
     stop_balance_scheduler(&fx.state);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn running_the_routine_twice_keeps_one_balance_scheduler() {
     let fx = Fx::new();
-    let first = llm_start_routine_impl(&fx.state, OFFLINE).await;
-    let second = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let first = llm_start_routine(&fx.state, OFFLINE).await;
+    let second = llm_start_routine(&fx.state, OFFLINE).await;
     assert!(first.balance_scheduler_started && second.balance_scheduler_started);
     assert!(second.warnings.is_empty(), "{:?}", second.warnings);
     stop_balance_scheduler(&fx.state);
@@ -199,22 +199,22 @@ async fn running_the_routine_twice_keeps_one_balance_scheduler() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_in_memory_state_runs_the_routine_and_reports_the_gateway_it_cannot_start() {
     let state = AppState::open_in_memory().unwrap();
-    let off = llm_start_routine_impl(&state, OFFLINE).await;
+    let off = llm_start_routine(&state, OFFLINE).await;
     assert_eq!(off.gateway, GatewayStart::Off);
     assert!(!off.catalog_ready);
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"gateway": {"enabled_on_start": true}}),
     )
     .unwrap();
-    let on = llm_start_routine_impl(&state, OFFLINE).await;
+    let on = llm_start_routine(&state, OFFLINE).await;
     let GatewayStart::Failed { error } = on.gateway else {
         panic!("{:?}", on.gateway);
     };
     assert!(!error.message.is_empty());
     stop_balance_scheduler(&state);
-    let _ = llm_gateway_stop_impl(&state);
+    let _ = llm_gateway_stop(&state);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -229,7 +229,7 @@ async fn the_routine_leaves_provider_rows_alone() {
         )
         .unwrap();
 
-    let report = llm_start_routine_impl(&fx.state, OFFLINE).await;
+    let report = llm_start_routine(&fx.state, OFFLINE).await;
 
     let stored: String = fx
         .state

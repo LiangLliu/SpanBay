@@ -11,9 +11,9 @@ use spanbay_store::{agent, workspace, write};
 
 use super::*;
 use crate::agent_service::{
-    agent_message_prepare_edit_impl, agent_message_prepare_retry_impl,
-    agent_session_delete_message_impl, agent_session_delete_message_preview_impl,
-    agent_session_export_redacted_impl, agent_session_restore_impl, agent_session_search_impl,
+    agent_message_prepare_edit, agent_message_prepare_retry, agent_session_delete_message,
+    agent_session_delete_message_preview, agent_session_export_redacted, agent_session_restore,
+    agent_session_search,
 };
 
 fn run_row(id: &str, session_id: &str, status: AgentRunStatus) -> AgentRunSummary {
@@ -46,7 +46,7 @@ fn run_row(id: &str, session_id: &str, status: AgentRunStatus) -> AgentRunSummar
 }
 
 fn get(state: &AppState, id: &str) -> AgentSessionDetail {
-    agent_session_get_impl(state, id, AgentPageRequest::default()).expect("get")
+    agent_session_get(state, id, AgentPageRequest::default()).expect("get")
 }
 
 fn todo(id: &str, content: &str, status: AgentTodoStatus) -> AgentTodoItem {
@@ -120,7 +120,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
     let root = TempDir::new("ws-session");
     let canonical =
         spanbay_base::platform::normalize_display_path(&fs::canonicalize(root.path()).expect("c"));
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"agent": {
@@ -132,14 +132,14 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
     )
     .expect("settings");
 
-    let defaulted = agent_session_create_impl(&state, AgentSessionInput::default()).expect("ok");
+    let defaulted = agent_session_create(&state, AgentSessionInput::default()).expect("ok");
     assert_eq!(defaulted.title, "New chat");
     assert!(!defaulted.title_locked);
     assert_eq!(defaulted.permission_mode, ToolApproval::Ask);
     assert_eq!(defaulted.reasoning_effort, Some(ReasoningEffort::High));
     assert_eq!(defaulted.workspace_dir.as_deref(), Some(canonical.as_str()));
 
-    let custom = agent_session_create_impl(
+    let custom = agent_session_create(
         &state,
         AgentSessionInput {
             title: Some("  Spaced \n title  ".to_owned()),
@@ -157,7 +157,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
 
     for bad_ws in ["relative/dir", "missing/path"] {
         assert!(matches!(
-            agent_session_create_impl(
+            agent_session_create(
                 &state,
                 AgentSessionInput {
                     workspace_dir: Some(bad_ws.to_owned()),
@@ -169,7 +169,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
     }
 
     let todos = vec![todo("1", "write tests", AgentTodoStatus::Completed)];
-    let updated = agent_session_update_impl(
+    let updated = agent_session_update(
         &state,
         &custom.id,
         AgentSessionPatch {
@@ -196,10 +196,10 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
         ..AgentSessionPatch::default()
     };
     assert!(matches!(
-        agent_session_update_impl(&state, &custom.id, instructions("é".repeat(2001))),
+        agent_session_update(&state, &custom.id, instructions("é".repeat(2001))),
         Err(AppError::Validation { .. })
     ));
-    let longest = agent_session_update_impl(&state, &custom.id, instructions("é".repeat(2000)))
+    let longest = agent_session_update(&state, &custom.id, instructions("é".repeat(2000)))
         .expect("2,000 characters fit");
     assert_eq!(
         longest.instructions.map(|text| text.chars().count()),
@@ -208,7 +208,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
 
     // Duplicate todo IDs are rejected.
     assert!(matches!(
-        agent_session_update_impl(
+        agent_session_update(
             &state,
             &custom.id,
             AgentSessionPatch {
@@ -222,7 +222,7 @@ fn create_and_update_apply_defaults_overrides_workspaces_and_validations() {
         Err(AppError::Validation { .. })
     ));
     assert!(matches!(
-        agent_session_get_impl(&state, "missing", AgentPageRequest::default()),
+        agent_session_get(&state, "missing", AgentPageRequest::default()),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -263,10 +263,10 @@ fn list_search_and_get_page_turns_live_run_and_attachments() {
         })
         .expect("run");
 
-    let hits = agent_session_search_impl(&state, "deploy", None).expect("search");
+    let hits = agent_session_search(&state, "deploy", None).expect("search");
     assert_eq!(hits[0].message_id, "u1");
     assert!(matches!(
-        agent_session_list_impl(&state, None, None, Some("junk".to_owned())),
+        agent_session_list(&state, None, None, Some("junk".to_owned())),
         Err(AppError::Validation { .. })
     ));
 
@@ -275,7 +275,7 @@ fn list_search_and_get_page_turns_live_run_and_attachments() {
     assert!(newest.has_more);
     assert_eq!(newest.runs[0].run_id, "live");
 
-    let older = agent_session_get_impl(
+    let older = agent_session_get(
         &state,
         &made.id,
         AgentPageRequest {
@@ -303,36 +303,36 @@ fn list_search_and_get_page_turns_live_run_and_attachments() {
 fn delete_is_a_tombstone_until_restored_or_purged() {
     let state = state();
     let made = chat(&state, "Doomed");
-    agent_session_delete_impl(&state, &made.id).expect("deletes");
+    agent_session_delete(&state, &made.id).expect("deletes");
     assert!(matches!(
-        agent_session_get_impl(&state, &made.id, AgentPageRequest::default()),
+        agent_session_get(&state, &made.id, AgentPageRequest::default()),
         Err(AppError::NotFound { .. })
     ));
     assert!(
-        agent_session_list_impl(&state, Some(AgentSessionFilter::default()), None, None)
+        agent_session_list(&state, Some(AgentSessionFilter::default()), None, None)
             .unwrap()
             .sessions
             .is_empty()
     );
 
-    let back = agent_session_restore_impl(&state, &made.id).expect("restores");
+    let back = agent_session_restore(&state, &made.id).expect("restores");
     assert_eq!(back.deleted_at_ms, None);
     assert_eq!(get(&state, &made.id).messages.len(), 4);
 
-    agent_session_delete_impl(&state, &made.id).expect("deletes again");
+    agent_session_delete(&state, &made.id).expect("deletes again");
     state
         .db()
         .write(|tx| agent::purge_deleted_sessions(tx, i64::MAX))
         .expect("purge");
     assert!(matches!(
-        agent_session_restore_impl(&state, &made.id),
+        agent_session_restore(&state, &made.id),
         Err(AppError::NotFound { .. })
     ));
 }
 
 /// Gives `made` a model, so an edit or retry may truncate it.
 fn with_model(state: &AppState, made: &AgentSession) -> AgentSession {
-    agent_session_update_impl(
+    agent_session_update(
         state,
         &made.id,
         AgentSessionPatch {
@@ -349,7 +349,7 @@ fn with_model(state: &AppState, made: &AgentSession) -> AgentSession {
 fn retry_replaces_the_last_answer_and_delete_removes_later_messages() {
     let state = state();
     let made = with_model(&state, &chat(&state, "Linear"));
-    let opener = agent_message_prepare_retry_impl(&state, &made.id, "a2").expect("retry");
+    let opener = agent_message_prepare_retry(&state, &made.id, "a2").expect("retry");
     assert_eq!(opener.id, "u2");
     assert_eq!(tool_message_ids(&get(&state, &made.id)), ["u1", "a1", "u2"]);
     append(
@@ -361,10 +361,9 @@ fn retry_replaces_the_last_answer_and_delete_removes_later_messages() {
         ["u1", "a1", "u2", "a2b"]
     );
 
-    let preview =
-        agent_session_delete_message_preview_impl(&state, &made.id, "u2").expect("preview");
+    let preview = agent_session_delete_message_preview(&state, &made.id, "u2").expect("preview");
     assert_eq!(preview.messages, 2);
-    let after_del = agent_session_delete_message_impl(&state, &made.id, "u2").expect("deletes");
+    let after_del = agent_session_delete_message(&state, &made.id, "u2").expect("deletes");
     assert_eq!(tool_message_ids(&after_del), ["u1", "a1"]);
 
     // An active run blocks truncation and deletion; the chat stays as it was.
@@ -375,11 +374,11 @@ fn retry_replaces_the_last_answer_and_delete_removes_later_messages() {
         })
         .expect("run");
     assert!(matches!(
-        agent_message_prepare_retry_impl(&state, &made.id, "a1"),
+        agent_message_prepare_retry(&state, &made.id, "a1"),
         Err(AppError::Conflict { .. })
     ));
     assert!(matches!(
-        agent_session_delete_message_impl(&state, &made.id, "u1"),
+        agent_session_delete_message(&state, &made.id, "u1"),
         Err(AppError::Conflict { .. })
     ));
     assert_eq!(tool_message_ids(&get(&state, &made.id)), ["u1", "a1"]);
@@ -399,7 +398,7 @@ fn edit_truncates_from_the_edited_message_and_validates_parts() {
         &message(&made.id, "a3", AgentRole::Assistant, "seen", 6),
     );
 
-    let edited = agent_message_prepare_edit_impl(
+    let edited = agent_message_prepare_edit(
         &state,
         &made.id,
         "u3",
@@ -427,12 +426,12 @@ fn edit_truncates_from_the_edited_message_and_validates_parts() {
         }],
     ] {
         assert!(matches!(
-            agent_message_prepare_edit_impl(&state, &made.id, "u2", bad_parts),
+            agent_message_prepare_edit(&state, &made.id, "u2", bad_parts),
             Err(AppError::Validation { .. })
         ));
     }
     assert!(matches!(
-        agent_message_prepare_edit_impl(&state, &made.id, "a2", text_part("x")),
+        agent_message_prepare_edit(&state, &made.id, "a2", text_part("x")),
         Err(AppError::Validation { .. })
     ));
 }
@@ -452,7 +451,7 @@ fn edit_keeps_the_attached_contexts_and_replaces_only_the_written_text() {
     original.meta.contexts = vec![reference.clone()];
     append(&state, &original);
 
-    let edited = agent_message_prepare_edit_impl(
+    let edited = agent_message_prepare_edit(
         &state,
         &made.id,
         "u3",
@@ -492,12 +491,12 @@ fn export_renders_markdown_and_json_of_the_messages_after_a_retry() {
         });
     }
     append(&state, &answer);
-    agent_message_prepare_retry_impl(&state, &made.id, "a1").expect("retry");
+    agent_message_prepare_retry(&state, &made.id, "a1").expect("retry");
     append(
         &state,
         &message(&made.id, "a1b", AgentRole::Assistant, "Second opinion", 9),
     );
-    agent_session_update_impl(
+    agent_session_update(
         &state,
         &made.id,
         AgentSessionPatch {
@@ -508,12 +507,12 @@ fn export_renders_markdown_and_json_of_the_messages_after_a_retry() {
     .expect("todos");
 
     let markdown =
-        agent_session_export_redacted_impl(&state, &made.id, AgentExportFormat::Markdown, None)
+        agent_session_export_redacted(&state, &made.id, AgentExportFormat::Markdown, None)
             .expect("md");
     assert!(markdown.contains("Describe the diagram") && markdown.contains("Second opinion"));
     assert!(!markdown.contains("It shows a graph") && markdown.contains("- [x] done thing"));
 
-    let json = agent_session_export_redacted_impl(&state, &made.id, AgentExportFormat::Json, None)
+    let json = agent_session_export_redacted(&state, &made.id, AgentExportFormat::Json, None)
         .expect("json");
     let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
     assert_eq!(value["messages"].as_array().unwrap().len(), 2);
@@ -537,10 +536,10 @@ fn an_export_is_redacted_by_default_unless_redaction_is_disabled() {
     );
     for format in [AgentExportFormat::Markdown, AgentExportFormat::Json] {
         let default =
-            agent_session_export_redacted_impl(&state, &made.id, format, None).expect("export");
+            agent_session_export_redacted(&state, &made.id, format, None).expect("export");
         assert!(!default.contains(key), "{default}");
-        let plain = agent_session_export_redacted_impl(&state, &made.id, format, Some(false))
-            .expect("plain");
+        let plain =
+            agent_session_export_redacted(&state, &made.id, format, Some(false)).expect("plain");
         assert!(plain.contains(key));
     }
 }
@@ -550,7 +549,7 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
     use spanbay_model::Environment;
     use spanbay_model::models::Workspace;
 
-    use crate::agent_service::agent_session_bind_spanbay_impl;
+    use crate::agent_service::agent_session_bind_spanbay;
     let state = state();
     {
         let store = state.db().conn().unwrap();
@@ -571,7 +570,7 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
         }
     }
     let made = session(&state, "Bound");
-    let bound = agent_session_bind_spanbay_impl(&state, &made.id, "ws_pay", Some("env_stg".into()))
+    let bound = agent_session_bind_spanbay(&state, &made.id, "ws_pay", Some("env_stg".into()))
         .expect("first bind");
     assert_eq!(
         bound.spanbay_workspace_name.as_deref(),
@@ -580,12 +579,11 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
 
     // An environment of another workspace is not part of the target workspace.
     assert!(matches!(
-        agent_session_bind_spanbay_impl(&state, &made.id, "ws_pay", Some("env_prod".into())),
+        agent_session_bind_spanbay(&state, &made.id, "ws_pay", Some("env_prod".into())),
         Err(AppError::NotFound { .. })
     ));
-    let moved =
-        agent_session_bind_spanbay_impl(&state, &made.id, "ws_ops", Some("env_prod".into()))
-            .expect("idle rebind");
+    let moved = agent_session_bind_spanbay(&state, &made.id, "ws_ops", Some("env_prod".into()))
+        .expect("idle rebind");
     assert_eq!(moved.spanbay_workspace_id.as_deref(), Some("ws_ops"));
     assert_eq!(moved.spanbay_environment_id.as_deref(), Some("env_prod"));
 
@@ -595,7 +593,7 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
             agent::insert_agent_run(tx, &run_row("live", &made.id, AgentRunStatus::Running))
         })
         .expect("run");
-    let refused = agent_session_bind_spanbay_impl(&state, &made.id, "ws_pay", None);
+    let refused = agent_session_bind_spanbay(&state, &made.id, "ws_pay", None);
     assert!(
         matches!(&refused, Err(AppError::Conflict { .. }))
             && refused.as_ref().err().map(AppError::message)
@@ -603,15 +601,14 @@ fn an_idle_chat_rebinds_to_another_workspace_and_a_running_one_is_refused() {
         "{refused:?}"
     );
     // The same pair again is a no-op even mid-run.
-    agent_session_bind_spanbay_impl(&state, &made.id, "ws_ops", Some("env_prod".into()))
-        .expect("no-op");
+    agent_session_bind_spanbay(&state, &made.id, "ws_ops", Some("env_prod".into())).expect("no-op");
 }
 
 #[tokio::test]
 async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
     let state = state();
     let made = session(&state, "Context");
-    agent_session_update_impl(
+    agent_session_update(
         &state,
         &made.id,
         AgentSessionPatch {
@@ -644,7 +641,7 @@ async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
             ),
         );
     }
-    let within_keep = crate::agent_service::agent_context_breakdown_impl(&state, &made.id)
+    let within_keep = crate::agent_service::agent_context_breakdown(&state, &made.id)
         .await
         .expect("breakdown");
     assert!(!within_keep.can_compact);
@@ -672,7 +669,7 @@ async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
             ),
         );
     }
-    let compactable = crate::agent_service::agent_context_breakdown_impl(&state, &made.id)
+    let compactable = crate::agent_service::agent_context_breakdown(&state, &made.id)
         .await
         .expect("breakdown");
     assert!(compactable.can_compact);

@@ -15,8 +15,8 @@ use spanbay_llm::llm::hub::HubImage;
 use spanbay_model::agent::mcp::mcp_name_key;
 
 use super::*;
-use crate::agent::test_dir::TempDir;
 use crate::agent::tools::AgentTool;
+use spanbay_base::test_support::TempDir;
 
 const FAKE_SERVER: &str = r#"
 import sys, json, os, time

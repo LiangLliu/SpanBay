@@ -1,6 +1,6 @@
 //! The shared registry of live MCP connections, their cached tool lists, status and logs.
 //!
-//! Single responsibility: one [`McpConnection`] per (server id, working directory), reconnecting
+//! One [`McpConnection`] per (server id, working directory), reconnecting
 //! when it died or its resolved config changed; a failed connect is remembered for a minute so a
 //! broken server is not respawned on every call; `tools/list` answers are cached per server for
 //! five minutes, or until the server announces `notifications/tools/list_changed`; every status

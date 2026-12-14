@@ -12,9 +12,8 @@ use spanbay_model::settings::{SearchBackend, Settings, SettingsEvent, SettingsSe
 use spanbay_store::workspace;
 
 use spanbay_app_state::{
-    AppState, settings_get_impl, settings_reset_all_impl, settings_reset_section_impl,
-    settings_secret_set_impl, settings_subscribe_impl, settings_unsubscribe_impl,
-    settings_update_impl,
+    AppState, settings_get, settings_reset_all, settings_reset_section, settings_secret_set,
+    settings_subscribe, settings_unsubscribe, settings_update,
 };
 use spanbay_model::settings::policy::SettingsSecret;
 
@@ -25,9 +24,9 @@ fn updates_persist_across_reopen_and_reject_bad_values_without_changes() {
     let path = dir.join("spanbay.sqlite3");
     {
         let state = AppState::open(&path).expect("opens");
-        settings_update_impl(&state, SettingsSection::Mock, &json!({"first_port": 4100}))
+        settings_update(&state, SettingsSection::Mock, &json!({"first_port": 4100}))
             .expect("valid update");
-        let error = settings_update_impl(&state, SettingsSection::Mock, &json!({"first_port": 1}))
+        let error = settings_update(&state, SettingsSection::Mock, &json!({"first_port": 1}))
             .expect_err("invalid update");
         assert!(matches!(error, AppError::Validation { .. }));
         assert_eq!(state.settings().mock.first_port, 4100);
@@ -49,11 +48,11 @@ fn subscribers_hear_each_change_until_they_unsubscribe() {
             true
         }) as Arc<dyn EventSink<SettingsEvent>>
     };
-    let id = settings_subscribe_impl(&state, sink).expect("subscribes");
-    settings_update_impl(&state, SettingsSection::Editor, &json!({"tab_size": 4})).expect("ok");
-    settings_reset_section_impl(&state, SettingsSection::Editor, None).expect("ok");
-    assert!(settings_unsubscribe_impl(&state, id));
-    settings_update_impl(&state, SettingsSection::Editor, &json!({"tab_size": 3})).expect("ok");
+    let id = settings_subscribe(&state, sink).expect("subscribes");
+    settings_update(&state, SettingsSection::Editor, &json!({"tab_size": 4})).expect("ok");
+    settings_reset_section(&state, SettingsSection::Editor, None).expect("ok");
+    assert!(settings_unsubscribe(&state, id));
+    settings_update(&state, SettingsSection::Editor, &json!({"tab_size": 3})).expect("ok");
     assert_eq!(
         *heard.lock().expect("lock"),
         vec![SettingsSection::Editor, SettingsSection::Editor]
@@ -72,14 +71,13 @@ fn search_keys_are_stored_as_secrets_and_only_their_hints_are_settings() {
             true
         }) as Arc<dyn EventSink<SettingsEvent>>
     };
-    settings_subscribe_impl(&state, sink).expect("subscribes");
+    settings_subscribe(&state, sink).expect("subscribes");
 
     let key = "tvly-abcdefghijklmnop";
-    let hint =
-        settings_secret_set_impl(&state, SettingsSecret::SearchTavily, &format!("  {key}\n"))
-            .expect("stores");
+    let hint = settings_secret_set(&state, SettingsSecret::SearchTavily, &format!("  {key}\n"))
+        .expect("stores");
     assert!(hint.has_secret && hint.hint == "…mnop");
-    let after = settings_get_impl(&state);
+    let after = settings_get(&state);
     assert_eq!(after.ai.search.tavily_key_hint, "…mnop");
     assert_eq!(after.ai.search.brave_key_hint, "");
     assert_eq!(
@@ -97,7 +95,7 @@ fn search_keys_are_stored_as_secrets_and_only_their_hints_are_settings() {
     );
     drop(events);
 
-    settings_secret_set_impl(&state, SettingsSecret::SearchBrave, "short").expect("stores");
+    settings_secret_set(&state, SettingsSecret::SearchBrave, "short").expect("stores");
     assert_eq!(state.settings().ai.search.brave_key_hint, "••••");
     assert_eq!(
         state.secrets().get(SEARCH_BRAVE).expect("read"),
@@ -105,23 +103,22 @@ fn search_keys_are_stored_as_secrets_and_only_their_hints_are_settings() {
     );
 
     // An empty value deletes the secret and clears its hint.
-    let gone =
-        settings_secret_set_impl(&state, SettingsSecret::SearchTavily, "  ").expect("deletes");
+    let gone = settings_secret_set(&state, SettingsSecret::SearchTavily, "  ").expect("deletes");
     assert!(!gone.has_secret && gone.hint.is_empty());
-    let cleared = settings_get_impl(&state);
+    let cleared = settings_get(&state);
     assert_eq!(cleared.ai.search.tavily_key_hint, "");
     assert_eq!(state.secrets().get(SEARCH_TAVILY).expect("read"), None);
     assert_eq!(cleared.ai.search.brave_key_hint, "••••");
 
     for bad in ["a\nb", "a\0b", &"x".repeat(4097)] {
-        let error = settings_secret_set_impl(&state, SettingsSecret::SearchBrave, bad)
-            .expect_err("rejected");
+        let error =
+            settings_secret_set(&state, SettingsSecret::SearchBrave, bad).expect_err("rejected");
         assert!(matches!(error, AppError::Validation { .. }), "{error:?}");
     }
     assert_eq!(state.settings().ai.search.brave_key_hint, "••••");
 
     // The hints are not settings anyone may write.
-    let error = settings_update_impl(
+    let error = settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"search": {"brave_key_hint": "forged"}}),
@@ -133,19 +130,19 @@ fn search_keys_are_stored_as_secrets_and_only_their_hints_are_settings() {
 #[test]
 fn a_reset_ai_section_keeps_the_stored_keys_and_their_hints() {
     let state = AppState::open_in_memory().expect("state opens");
-    settings_secret_set_impl(
+    settings_secret_set(
         &state,
         SettingsSecret::SearchTavily,
         "tvly-abcdefghijklmnop",
     )
     .expect("stores");
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Ai,
         &json!({"agent": {"max_tool_iterations": 7}, "search": {"backend": "tavily"}}),
     )
     .expect("update");
-    let reset = settings_reset_section_impl(&state, SettingsSection::Ai, None).expect("resets");
+    let reset = settings_reset_section(&state, SettingsSection::Ai, None).expect("resets");
     assert_eq!(reset.ai.agent.max_tool_iterations, 20);
     assert_eq!(reset.ai.search.backend, SearchBackend::Auto);
     assert_eq!(reset.ai.search.tavily_key_hint, "…mnop");
@@ -164,9 +161,9 @@ fn the_ai_section_persists_with_its_hints_across_a_reopen() {
     let path = dir.join("spanbay.sqlite3");
     {
         let state = AppState::open(&path).expect("opens");
-        settings_secret_set_impl(&state, SettingsSecret::SearchBrave, "brave-abcdefghijkl")
+        settings_secret_set(&state, SettingsSecret::SearchBrave, "brave-abcdefghijkl")
             .expect("stores");
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Ai,
             &json!({"gateway": {"port": 4300}, "agent": {"max_concurrent_runs": 2}}),
@@ -192,15 +189,15 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
     let heard: Arc<Mutex<Vec<SettingsSection>>> = Arc::default();
     {
         let state = AppState::open(&path).expect("opens");
-        settings_secret_set_impl(&state, SettingsSecret::SearchBrave, "brave-abcdefghijkl")
+        settings_secret_set(&state, SettingsSecret::SearchBrave, "brave-abcdefghijkl")
             .expect("stores");
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Appearance,
             &json!({"ui_font_size": 20, "theme": "dark"}),
         )
         .expect("update");
-        settings_update_impl(&state, SettingsSection::Editor, &json!({"tab_size": 4})).expect("ok");
+        settings_update(&state, SettingsSection::Editor, &json!({"tab_size": 4})).expect("ok");
         let sink = {
             let heard = Arc::clone(&heard);
             Arc::new(move |event: SettingsEvent| {
@@ -209,9 +206,9 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
                 true
             }) as Arc<dyn EventSink<SettingsEvent>>
         };
-        settings_subscribe_impl(&state, sink).expect("subscribes");
+        settings_subscribe(&state, sink).expect("subscribes");
 
-        let only_font = settings_reset_section_impl(
+        let only_font = settings_reset_section(
             &state,
             SettingsSection::Appearance,
             Some(vec!["ui_font_size".to_owned()]),
@@ -222,7 +219,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
             only_font.appearance.theme,
             spanbay_model::settings::Theme::Dark
         );
-        let error = settings_reset_section_impl(
+        let error = settings_reset_section(
             &state,
             SettingsSection::Appearance,
             Some(vec!["nope".to_owned()]),
@@ -239,7 +236,7 @@ fn reset_with_keys_and_reset_all_persist_and_notify() {
             state.settings().appearance.theme,
             spanbay_model::settings::Theme::Dark
         );
-        let all = settings_reset_all_impl(&state).expect("resets everything");
+        let all = settings_reset_all(&state).expect("resets everything");
         assert_eq!(all.appearance, Default::default());
         assert_eq!(all.editor, Default::default());
         assert_eq!(all.ai.search.brave_key_hint, "…ijkl");
@@ -288,10 +285,10 @@ fn reset_all_keeps_retention_limits_and_the_sync_binding() {
         (SettingsSection::Editor, json!({"tab_size": 4})),
     ];
     for (section, patch) in patches {
-        settings_update_impl(&state, section, &patch).expect("update");
+        settings_update(&state, section, &patch).expect("update");
     }
-    let before = settings_get_impl(&state);
-    let after = settings_reset_all_impl(&state).expect("reset");
+    let before = settings_get(&state);
+    let after = settings_reset_all(&state).expect("reset");
     assert_eq!(after.editor, Settings::default().editor);
     assert_eq!(after.data, before.data);
     assert_eq!(after.ai.providers.usage_retention_days, 90);
@@ -314,7 +311,7 @@ fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
 
     let typed = format!("http://user:{PASSWORD}@proxy.test:8080");
     let masked = proxy_url::split(&typed).masked;
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Network,
         &json!({ "proxy_url": typed }),
@@ -327,7 +324,7 @@ fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
         .expect("network row");
     assert!(row.contains(&masked) && !row.contains(PASSWORD));
 
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Network,
         &json!({ "proxy_url": "http://proxy.test:8080" }),
@@ -336,7 +333,7 @@ fn the_proxy_password_is_stored_with_the_settings_and_redacted_at_once() {
     assert!(!needles().iter().any(|needle| needle == PASSWORD));
 
     // The Undo sends back the masked URL it was shown: the cleared password returns.
-    settings_update_impl(
+    settings_update(
         &state,
         SettingsSection::Network,
         &json!({ "proxy_url": masked }),

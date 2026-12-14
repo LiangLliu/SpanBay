@@ -28,7 +28,7 @@ use spanbay_desktop::core::model::model_catalog::{
     ModelCatalogSyncReport, PricingMode,
 };
 use spanbay_desktop::core::model::settings::Settings;
-use spanbay_desktop::core::{app::llm_subscribe_impl, llm::price_book::ModelPriceDetail};
+use spanbay_desktop::core::{app::llm_subscribe, llm::price_book::ModelPriceDetail};
 use spanbay_desktop::state::models_settings::{
     CustomModelFormDraft, ModelDetailTarget, ModelsRoute, ModelsScope, ModelsSettingsState,
     PricingFormDraft, UnlistedMappingDraft,
@@ -264,7 +264,7 @@ impl CatalogSettingsView {
             cx,
             "catalog llm",
             16,
-            |state, sink| llm_subscribe_impl(state, sink, None),
+            |state, sink| llm_subscribe(state, sink, None),
             |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let relevant = batch.iter().any(|ev| {
                     matches!(

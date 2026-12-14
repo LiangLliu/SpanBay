@@ -29,8 +29,8 @@ use spanbay_llm::llm::{
     store,
 };
 
-use super::balance::llm_balance_refresh_if_due_impl;
-use super::models::llm_models_refresh_impl;
+use super::balance::llm_balance_refresh_if_due;
+use super::models::llm_models_refresh;
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
 use super::{check_id, next_provider_position, unique_provider_id};
 
@@ -42,17 +42,17 @@ pub(super) fn category_text(category: PresetCategory) -> String {
         .unwrap_or_else(|| "official".to_owned())
 }
 
-// ------------------------------------------------------------------ presets
+// Presets
 
 /// The bundled provider presets.
 ///
 /// # Errors
 /// [`AppError::Internal`] if the embedded data is invalid.
-pub fn llm_presets_impl() -> Result<PresetCatalog, AppError> {
+pub fn llm_presets() -> Result<PresetCatalog, AppError> {
     presets::presets().cloned()
 }
 
-/// Input of [`llm_provider_create_from_preset_impl`].
+/// Input of [`llm_provider_create_from_preset`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderFromPresetInput {
     /// Preset id (`openai`, `deepseek`, …).
@@ -131,7 +131,7 @@ fn preset_draft(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown preset, [`AppError::Validation`] for an unknown region
 /// or an unfilled placeholder.
-pub fn llm_provider_create_from_preset_impl(
+pub fn llm_provider_create_from_preset(
     state: &AppState,
     input: ProviderFromPresetInput,
 ) -> Result<Provider, AppError> {
@@ -182,13 +182,10 @@ pub fn llm_provider_create_from_preset_impl(
     Ok(provider)
 }
 
-// ---------------------------------------------------------------- providers
+// Providers
 
 /// Every provider.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_provider_list_impl(state: &AppState) -> Result<Vec<Provider>, AppError> {
+pub fn llm_provider_list(state: &AppState) -> Result<Vec<Provider>, AppError> {
     Ok(store::list_providers(&*state.db().conn()?)?)
 }
 
@@ -198,19 +195,19 @@ pub fn llm_provider_list_impl(state: &AppState) -> Result<Vec<Provider>, AppErro
 ///
 /// # Errors
 /// [`AppError::Validation`] for an unusable provider.
-pub fn llm_provider_save_impl(state: &AppState, provider: Provider) -> Result<Provider, AppError> {
-    llm_provider_save_guarded_impl(state, provider, providers::SaveProviderOptions::default())
+pub fn llm_provider_save(state: &AppState, provider: Provider) -> Result<Provider, AppError> {
+    llm_provider_save_guarded(state, provider, providers::SaveProviderOptions::default())
 }
 
-/// [`llm_provider_save_impl`] refused with `stale_write` when the stored provider is not the
+/// [`llm_provider_save`] refused with `stale_write` when the stored provider is not the
 /// version the page read (`expected_updated_at_ms`), and with `host_change_needs_confirm`
 /// when it moves to a new outbound host without `confirm_host_change`. A confirmed move
 /// switches the provider's keys off.
 ///
 /// # Errors
-/// As [`llm_provider_save_impl`], plus [`AppError::Conflict`] for a stale version or an
+/// As [`llm_provider_save`], plus [`AppError::Conflict`] for a stale version or an
 /// unconfirmed host change.
-pub fn llm_provider_save_guarded_impl(
+pub fn llm_provider_save_guarded(
     state: &AppState,
     mut provider: Provider,
     options: providers::SaveProviderOptions,
@@ -245,7 +242,7 @@ fn clear_default_target(state: &AppState, names_it: impl Fn(&serde_json::Value) 
     let current = serde_json::to_value(&state.settings().ai.agent.default_target)
         .unwrap_or(serde_json::Value::Null);
     if names_it(&current)
-        && let Err(error) = spanbay_app_state::settings_update_impl(
+        && let Err(error) = spanbay_app_state::settings_update(
             state,
             spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({"agent": {"default_target": null}}),
@@ -297,7 +294,7 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
         agent_patch.insert("role_models".to_owned(), serde_json::Value::Object(roles));
     }
     let patch = serde_json::json!({ "agent": agent_patch });
-    if let Err(error) = spanbay_app_state::settings_update_impl(
+    if let Err(error) = spanbay_app_state::settings_update(
         state,
         spanbay_model::settings::SettingsSection::Ai,
         &patch,
@@ -321,7 +318,7 @@ fn drop_agent_fallbacks_to(state: &AppState, gone: impl Fn(&str) -> bool) {
 ///
 /// # Errors
 /// [`AppError::NotFound`] when it does not exist.
-pub fn llm_provider_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {
+pub fn llm_provider_delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let purged = state.db().write(|tx| store::delete_provider(tx, id))?;
     let touched = purged.chains;
     let prefix = format!("{id}/");
@@ -347,15 +344,12 @@ pub fn llm_provider_delete_impl(state: &AppState, id: &str) -> Result<(), AppErr
     Ok(())
 }
 
-// --------------------------------------------------------------------- keys
+// Keys
 
 /// Keys of a provider (all keys when `provider_id` is `None`), with this session's rotation state
 /// (cooldown, last error, last use; a key not called this session shows the request log's newest
 /// use).
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_key_list_impl(
+pub fn llm_key_list(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderKey>, AppError> {
@@ -475,12 +469,12 @@ fn models_listing(key: &ProviderKey, memo: Option<&Option<String>>) -> ModelsLis
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the key does not exist or holds no secret.
-pub fn llm_key_reveal_impl(state: &AppState, key_id: &str) -> Result<String, AppError> {
+pub fn llm_key_reveal(state: &AppState, key_id: &str) -> Result<String, AppError> {
     Ok(store::reveal_key(&*state.db().conn()?, key_id)?)
 }
 
 /// Ends a key's cooldown now, so the next request may use it.
-pub fn llm_key_clear_cooldown_impl(state: &AppState, key_id: &str) {
+pub fn llm_key_clear_cooldown(state: &AppState, key_id: &str) {
     if state.llm.keys.clear_cooldown(key_id) {
         announce_key_runtime(state, key_id);
     }
@@ -501,7 +495,7 @@ pub(crate) fn announce_key_runtime(state: &AppState, key_id: &str) {
     }
 }
 
-/// Input of [`llm_key_save_impl`]. The secret and the management token are write-only: they go
+/// Input of [`llm_key_save_guarded`]. The secret and the management token are write-only: they go
 /// to the secret store and the key shows only masked hints afterwards.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveProviderKeyInput {
@@ -510,7 +504,6 @@ pub struct SaveProviderKeyInput {
     pub id: String,
     /// Owning provider.
     pub provider_id: String,
-    /// Display name.
     pub name: String,
     /// New secret; `None` keeps the stored one, an empty string clears it.
     #[serde(default)]
@@ -567,7 +560,7 @@ impl std::fmt::Debug for SaveProviderKeyInput {
 ///
 /// # Errors
 /// [`AppError::NotFound`] when the provider does not exist, [`AppError::Conflict`] for a stale version.
-pub fn llm_key_save_guarded_impl(
+pub fn llm_key_save_guarded(
     state: &AppState,
     input: SaveProviderKeyInput,
     expected_updated_at_ms: Option<i64>,
@@ -679,7 +672,7 @@ fn queue_key_list_refresh(state: &AppState, provider_id: &str, key_id: &str) {
     super::models::mark_listing(state, key_id, true);
     let (state, provider_id, key_id) = (state.clone(), provider_id.to_owned(), key_id.to_owned());
     runtime.spawn(async move {
-        let _ = llm_models_refresh_impl(&state, &provider_id, Some(&key_id), None).await;
+        let _ = llm_models_refresh(&state, &provider_id, Some(&key_id), None).await;
         super::models::mark_listing(&state, &key_id, false);
         emit_key_change(&state, &provider_id);
     });
@@ -696,13 +689,8 @@ pub(crate) fn queue_balance_refresh(state: &AppState, provider_id: &str) {
     let cancel = super::balance::background_token(state);
     let (state, provider_id) = (state.clone(), provider_id.to_owned());
     runtime.spawn(async move {
-        let _ = llm_balance_refresh_if_due_impl(
-            &state,
-            &provider_id,
-            RefreshTrigger::AfterAdd,
-            &cancel,
-        )
-        .await;
+        let _ = llm_balance_refresh_if_due(&state, &provider_id, RefreshTrigger::AfterAdd, &cancel)
+            .await;
     });
 }
 
@@ -720,7 +708,7 @@ fn emit_key_change(state: &AppState, provider_id: &str) {
 ///
 /// # Errors
 /// [`AppError::NotFound`] when it does not exist.
-pub fn llm_key_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {
+pub fn llm_key_delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let provider_id = state.db().write(|tx| -> Result<_, AppError> {
         let key = store::get_key(tx, id)?
             .ok_or_else(|| AppError::not_found(format!("key {id} not found")))?;
@@ -734,20 +722,17 @@ pub fn llm_key_delete_impl(state: &AppState, id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-// ------------------------------------------------------------------- models
+// Models
 
 /// Models of a provider (all when `provider_id` is `None`).
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_model_list_impl(
+pub fn llm_model_list(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderModel>, AppError> {
     Ok(store::list_models(&*state.db().conn()?, provider_id)?)
 }
 
-/// A stored model with the kind the Providers UI tags it with (`ProviderModelDto`).
+/// A stored model with the kind the Providers UI tags it with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderModelView {
     /// The stored model; its fields stay at the top level of the JSON.
@@ -776,26 +761,22 @@ pub struct ProviderModelView {
     pub effective_price: Option<EffectivePriceState>,
 }
 
-/// An input a model accepts (`ModelInputDto`).
+/// An input a model accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInput {
-    /// The modality.
     pub modality: InputModality,
     /// Who says the model accepts it.
     pub source: CapabilitySource,
 }
 
-/// A kind of model input (`InputModalityDto`), in canonical order.
+/// A kind of model input, in canonical order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputModality {
-    /// Text.
     Text,
     /// Images.
     Image,
-    /// Audio.
     Audio,
-    /// Video.
     Video,
     /// PDF documents.
     Pdf,
@@ -883,11 +864,8 @@ impl ProviderModelView {
     }
 }
 
-/// [`llm_model_list_impl`] as [`ProviderModelView`]s.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_model_list_view_impl(
+/// [`llm_model_list`] as [`ProviderModelView`]s.
+pub fn llm_model_list_view(
     state: &AppState,
     provider_id: Option<&str>,
 ) -> Result<Vec<ProviderModelView>, AppError> {
@@ -927,7 +905,7 @@ pub fn llm_model_list_view_impl(
 ///
 /// # Errors
 /// [`AppError::Validation`] for a blank id.
-pub fn llm_model_save_impl(state: &AppState, model: ProviderModel) -> Result<(), AppError> {
+pub fn llm_model_save(state: &AppState, model: ProviderModel) -> Result<(), AppError> {
     state.db().write(|tx| store::save_model(tx, &model))?;
     state.llm.touch();
     state.sync.notify_changed();
@@ -941,7 +919,7 @@ pub fn llm_model_save_impl(state: &AppState, model: ProviderModel) -> Result<(),
 ///
 /// # Errors
 /// [`AppError::NotFound`] when it does not exist.
-pub fn llm_model_delete_impl(
+pub fn llm_model_delete(
     state: &AppState,
     provider_id: &str,
     model_id: &str,

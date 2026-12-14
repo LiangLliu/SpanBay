@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::test_dir::TempDir;
+use spanbay_base::test_support::TempDir;
 
 fn write_skill(root: &Path, folder: &str, content: &str) -> PathBuf {
     let dir = root.join(folder);

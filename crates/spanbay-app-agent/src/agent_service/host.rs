@@ -1,7 +1,7 @@
 //! The run loop's environment over a real `AppState`: persistence, permissions, approvals, tool
 //! execution, events and the run's concurrency slot.
 //!
-//! Single responsibility: implement [`RunHost`] for one run. Every database call runs on the blocking
+//! Implement [`RunHost`] for one run. Every database call runs on the blocking
 //! pool with a cloned `AppState` (the connection is borrowed inside the blocking closure, never
 //! held across an `.await`, and the secret store is never called while it is held). The run's status,
 //! its summary row and the attention snapshot are kept in step by [`ServiceHost::set_status`].
@@ -63,7 +63,7 @@ use super::untracked::UntrackedWatch;
 
 /// Why Plan mode refuses a call.
 const PLAN_REFUSAL: &str = "Plan mode is read-only";
-/// Bytes of one call's output the live view streams; the rest is in the call's result.
+/// Size of one call's output the live view streams; the rest is in the call's result.
 const LIVE_OUTPUT_BYTES: usize = 256 * 1024;
 /// The note that ends a call's live output once [`LIVE_OUTPUT_BYTES`] streamed.
 const LIVE_OUTPUT_CUT: &str = "\n[live output stops here; the full output is in the result]\n";
@@ -113,7 +113,7 @@ pub(super) fn session_mode(
     session_mode_checked(connection, session_id).ok().flatten()
 }
 
-/// Checked variant of [`session_mode`] that propagates storage failures so `plan_call` fails
+/// Propagates storage failures (unlike test helper `session_mode`) so `plan_call` fails
 /// closed instead of silently falling back to a stale mode.
 fn session_mode_checked(
     connection: &spanbay_store::DbConnection,
@@ -2201,7 +2201,7 @@ impl RunHost for ServiceHost {
             let written =
                 write_spill(&root, &session, &call, &redacted, SpillCaps::DEFAULT, &busy).ok()?;
             // Persist `spill_ref` on the tool-call audit row so watermark-pruned handles also
-            // resolve in `agent_tool_output_read_impl` (`read_output`).
+            // resolve in `agent_tool_output_read` (`read_output`).
             let _ = state
                 .db()
                 .write(|tx| agent::set_tool_call_spill_ref(tx, &session, &call, &call));
@@ -2438,7 +2438,7 @@ mod live_output_tests {
 
     async fn host_for_test() -> ServiceHost {
         let state = AppState::open_in_memory().unwrap();
-        let session = crate::agent_service::agent_session_create_impl(
+        let session = crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
@@ -2708,7 +2708,7 @@ mod live_output_tests {
     #[tokio::test]
     async fn plan_call_fails_closed_when_permission_store_load_errors() {
         let state = AppState::open_in_memory().unwrap();
-        let session = crate::agent_service::agent_session_create_impl(
+        let session = crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
@@ -2769,7 +2769,7 @@ mod live_output_tests {
         state.secrets().put("env.test.api_key", secret).unwrap();
         state.secrets().put("env.test.pin", short_secret).unwrap();
 
-        let session = crate::agent_service::agent_session_create_impl(
+        let session = crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),
@@ -2952,7 +2952,7 @@ mod live_output_tests {
         let dir = temp.path();
         let state = AppState::open(dir.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
-        let session = crate::agent_service::agent_session_create_impl(
+        let session = crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput {
                 permission_mode: Some(ToolApproval::AutoAll),

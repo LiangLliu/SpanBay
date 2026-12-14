@@ -228,7 +228,7 @@ Escape 归最上层、最内层，不按组件种类排全局优先级：对话�
 界面与核心在同一进程，以强类型直接调用核心，授权与确认仍由核心执行。模型输出、MCP 结果、导入内容和网络响应在界面里都按数据显示。
 
 - 没有 HTML 与 DOM，界面全是 GPUI 元素。附件与缩略图由核心给出原始字节后直接渲染。
-- Markdown 由 `markdown_view` / `streaming_markdown_view`（`TextView::markdown`，见 `configure_markdown_security`）渲染成 GPUI 元素。内嵌图片一律不加载，`file:`、相对路径、`data:` 和远程都一样。链接先过核心的 `open_external_validate`，只有 `http`、`https` 与不带 `attach` 参数的 `mailto` 可点，其余画成纯文本。点击经 `system_open_external_impl` 在界面线程之外打开。
+- Markdown 由 `markdown_view` / `streaming_markdown_view`（`TextView::markdown`，见 `configure_markdown_security`）渲染成 GPUI 元素。内嵌图片一律不加载，`file:`、相对路径、`data:` 和远程都一样。链接先过核心的 `open_external_validate`，只有 `http`、`https` 与不带 `attach` 参数的 `mailto` 可点，其余画成纯文本。点击经 `system_open_external` 在界面线程之外打开。
 - 剪贴板写入只发生在用户显式的动作上。导入内容先预览再应用；不可信的 HTML、脚本和 MCP 配置不直接执行。
 - 秘密在界面上的显示规则见[产品手册 §1](product.md#哪些会保存哪些只在当前进程存在)。层间隔离与视图边界规则由 `cargo xtask check-arch` 检查。
 

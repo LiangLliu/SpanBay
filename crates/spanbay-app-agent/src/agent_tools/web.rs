@@ -1,6 +1,6 @@
 //! The `web_search` and `fetch_url` tools.
 //!
-//! Single responsibility: adapt [`spanbay_agent::agent::search`] and [`spanbay_agent::agent::fetch`] to the
+//! Adapt [`spanbay_agent::agent::search`] and [`spanbay_agent::agent::fetch`] to the
 //! [`AgentTool`] contract. Both are class `Network` and parallel-safe, and neither runs without
 //! approval in Approve reads: a query or a URL can carry data out. `web_search`'s backend comes
 //! from the search settings and its API key from the secret store, read before any other lock is
@@ -39,9 +39,9 @@ pub const FETCH_URL: &str = "fetch_url";
 
 /// Results returned when the model gives no `max_results`.
 const DEFAULT_RESULTS: usize = 5;
-/// Largest page `fetch_url` downloads, in bytes.
+/// Largest page `fetch_url` downloads.
 const FETCH_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// Longest text `fetch_url` returns, in characters: everything that can be kept; the runner
+/// Longest text `fetch_url` returns: everything that can be kept; the runner
 /// cuts it for the model and keeps the rest for `offset` and `read_output`.
 const FETCH_MAX_CHARS: usize = 8 * 1024 * 1024;
 

@@ -10,9 +10,7 @@ use spanbay_model::agent::{AgentEvent, AgentRunStatus, GateOutcomeDto, HumanGate
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
-use super::super::{
-    agent_plan_approve_impl, agent_plan_set_impl, agent_run_start_impl, agent_run_steer_impl,
-};
+use super::super::{agent_plan_approve, agent_plan_set, agent_run_start, agent_run_steer};
 use super::run::{chat, events, input, wait_terminal, wait_until, watch, world};
 use super::upstream::{Recorded, Reply, call_answer, has_tool_result, offers, text_answer};
 use super::*;
@@ -46,7 +44,7 @@ fn tool_result_text(seen: &super::run::Seen) -> String {
 async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() {
     let world = world(planner);
     let session = chat(&world, ToolApproval::AutoAll, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     // The switch is stored: a relaunch reads it back.
@@ -55,7 +53,7 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
         std::slice::from_ref(&session.id)
     );
     let seen = watch(&world, &session);
-    let first = agent_run_start_impl(&world.state, input(&session, "plan the retry"))
+    let first = agent_run_start(&world.state, input(&session, "plan the retry"))
         .await
         .unwrap();
     wait_until("the plan gate", || {
@@ -65,8 +63,7 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
     })
     .await;
     // A reload still shows the plan, taken from the call's own argument.
-    let detail =
-        agent_session_get_impl(&world.state, &session.id, AgentPageRequest::default()).unwrap();
+    let detail = agent_session_get(&world.state, &session.id, AgentPageRequest::default()).unwrap();
     assert_eq!(detail.plan_mode, Some(true));
     let gates = detail.live.unwrap().gates;
     assert!(matches!(
@@ -81,7 +78,7 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
     assert_eq!(paused.status, AgentRunStatus::WaitingApproval);
 
     let text = "批准计划并执行：\n1. Read router.rs";
-    let next = agent_plan_approve_impl(
+    let next = agent_plan_approve(
         &world.state,
         &session.id,
         Some(text.to_owned()),
@@ -133,11 +130,11 @@ async fn an_approved_plan_ends_its_run_and_starts_the_next_in_the_chosen_mode() 
 async fn writing_instead_of_approving_keeps_the_run_planning() {
     let world = world(planner);
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    agent_plan_set_impl(&world.state, &session.id, true)
+    agent_plan_set(&world.state, &session.id, true)
         .await
         .unwrap();
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "plan it"))
+    let started = agent_run_start(&world.state, input(&session, "plan it"))
         .await
         .unwrap();
     wait_until("the plan gate", || {
@@ -147,7 +144,7 @@ async fn writing_instead_of_approving_keeps_the_run_planning() {
     })
     .await;
     assert!(
-        agent_run_steer_impl(
+        agent_run_steer(
             &world.state,
             &started.run_id,
             "also cover 503",

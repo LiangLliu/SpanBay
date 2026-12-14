@@ -12,7 +12,7 @@ use spanbay_model::settings::registry::*;
 use spanbay_model::settings::{Settings, SettingsSection};
 
 use crate::AppState;
-use crate::settings_service::settings_secret_set_impl;
+use crate::settings_service::settings_secret_set;
 
 /// The nested merge patch that sets dotted `rest` (relative to its section) to `value`.
 fn nested(rest: &str, value: Value) -> Value {
@@ -366,9 +366,9 @@ fn the_secret_limit_constant_is_what_the_core_enforces() {
     };
     let limit = usize::try_from(limit).expect("positive");
     let state = AppState::open_in_memory().expect("state");
-    settings_secret_set_impl(&state, SettingsSecret::SearchTavily, &"k".repeat(limit))
+    settings_secret_set(&state, SettingsSecret::SearchTavily, &"k".repeat(limit))
         .expect("the limit itself is stored");
-    settings_secret_set_impl(&state, SettingsSecret::SearchTavily, &"k".repeat(limit + 1))
+    settings_secret_set(&state, SettingsSecret::SearchTavily, &"k".repeat(limit + 1))
         .expect_err("one byte more is refused");
 }
 

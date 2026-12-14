@@ -1,6 +1,6 @@
 //! Which reasoning parameters a model generation takes.
 //!
-//! Single responsibility: read a model id (any vendor prefix) and say which thinking request its
+//! Read a model id (any vendor prefix) and say which thinking request its
 //! generation accepts. Claude before 4.6 takes only `{"type": "enabled", "budget_tokens"}`; 4.6
 //! accepts both forms; 4.7 and later (and Fable, Mythos) reject a budget and take only
 //! `adaptive`. Gemini 2.x takes `thinkingBudget`, Gemini 3 and later `thinkingLevel`. An id the
@@ -69,19 +69,9 @@ pub(crate) fn claude_takes_sampling(model: &str) -> bool {
 /// The `(major, minor)` the Anthropic prefill guard reads from a model id; `None` when the id
 /// names no Claude version. `(u32::MAX, 0)` is the sentinel for Mythos, the newest generation.
 ///
-/// This is a second, looser parser than [`claude_version`], and the two disagree:
-/// 1. `claude-fable-preview` gives `None` here (so the prefill guard is skipped even with
-///    thinking on), while [`claude`] calls every `claude-fable` id `Adaptive`.
-/// 2. It matches `claude` without the hyphen, so `claudette-7` is `(7, 0)` here but `Either` in
-///    [`claude`].
-/// 3. It skips non-numeric tokens: `claude-sonnet-beta-4` is `(4, 0)` here, but `claude_version`
-///    gives `None` (`Either`).
-/// 4. Any `mythos` after `claude` gives the sentinel (`claude-opus-4-5-mythos-tuned`), where
-///    [`claude`] only knows `claude-mythos`; a major version of three or more digits is skipped
-///    here but accepted by `claude_version`.
-///
-/// The two parsers are kept apart on purpose: merging them changes which models get the prefill
-/// guard, so it needs an owner decision.
+/// Deliberately looser than [`claude_version`]; the ids where the two disagree are pinned in this
+/// module's tests. Merging them changes which models get the prefill guard, so it needs an owner
+/// decision.
 pub(crate) fn claude_prefill_generation(model: &str) -> Option<(u32, u32)> {
     let lower = model.to_ascii_lowercase();
     let rest = &lower[lower.find("claude")? + "claude".len()..];

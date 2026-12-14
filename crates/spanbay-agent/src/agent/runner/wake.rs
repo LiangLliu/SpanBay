@@ -1,6 +1,6 @@
 //! A stall timer that notices the machine sleeping (sleep and wake).
 //!
-//! Single responsibility: [`wake_aware_sleep`], the real clock's `stall_wait`. The monotonic clock
+//! [`wake_aware_sleep`], the real clock's `stall_wait`. The monotonic clock
 //! does not run while the machine sleeps, so a 90 s stall timer simply pauses across a sleep and
 //! the stream that went silent meanwhile would wait 90 more awake seconds. The timer therefore
 //! also reads the wall clock every tick: when the wall clock advanced by clearly more than the

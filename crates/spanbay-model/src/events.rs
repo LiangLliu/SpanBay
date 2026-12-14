@@ -1,6 +1,6 @@
 //! Push-style events from long-running core operations, independent of any UI framework.
 //!
-//! Single responsibility: define how the core tells a shell about progress while an operation is
+//! Define how the core tells a shell about progress while an operation is
 //! still running. A shell passes an [`EventSink`] (a plain trait object or closure, e.g. one that
 //! forwards to a channel, a WebSocket or a terminal) and receives typed event enums; the
 //! core never learns what is on the other side.

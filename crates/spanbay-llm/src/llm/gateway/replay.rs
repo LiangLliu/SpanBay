@@ -1,6 +1,6 @@
 //! Replay of a logged client request through the gateway's own handler.
 //!
-//! Single responsibility: re-send a stored client request in-process, with no HTTP hop, no token,
+//! Re-send a stored client request in-process, with no HTTP hop, no token,
 //! and no Host or scope check: it tests routing and the upstream, not the client's own path. The
 //! request runs through the same pipeline as a wire request (`chat`, `calls`), so it plans,
 //! fails over, records health and writes a new log row with `source = gateway`, client "SpanBay
@@ -62,7 +62,6 @@ pub enum ReplayEvent {
     },
 }
 
-/// What is replayed.
 #[derive(Debug, Clone)]
 pub struct ReplayRequest {
     /// The log row being replayed.

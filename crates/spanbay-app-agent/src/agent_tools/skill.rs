@@ -1,6 +1,6 @@
 //! The `read_skill` tool: loads a skill's instructions or one of its supporting files.
 //!
-//! Single responsibility: look an enabled skill up by name and return its `SKILL.md` (or a file of
+//! Look an enabled skill up by name and return its `SKILL.md` (or a file of
 //! its folder through [`read_skill_file`], confined to that folder). The file work runs on
 //! `spawn_blocking`.
 

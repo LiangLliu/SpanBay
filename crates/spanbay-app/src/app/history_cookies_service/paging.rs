@@ -25,12 +25,12 @@ pub struct HistoryPageDto {
     /// Totals of the runs (collection runs, flow runs) that have rows on this page, over the rows
     /// the filter keeps: collapse a page's rows by `run_id` and read the counts from here.
     pub runs: Vec<HistoryRunSummary>,
-    /// Rows of the whole workspace whatever the filter; first page of `history_page` only. Zero
+    /// Rows of the whole workspace whatever the filter; first page only. Zero
     /// means nothing was ever recorded, as opposed to nothing in the chosen range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_total: Option<u64>,
-    /// Mock hits this process could not write (the writer's queue was full); first page of
-    /// `history_page` only, and only when some were dropped.
+    /// Mock hits this process could not write (the writer's queue was full); first page only,
+    /// and only when some were dropped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mock_dropped: Option<u64>,
 }
@@ -39,7 +39,7 @@ pub struct HistoryPageDto {
 ///
 /// # Errors
 /// [`AppError::Validation`] for a malformed cursor, [`AppError::Database`] on SQLite failure.
-pub fn history_page_impl(
+pub fn history_page(
     state: &AppState,
     workspace_id: String,
     filter: HistoryFilter,
@@ -85,7 +85,7 @@ fn decode_cursor(cursor: Option<String>) -> Result<Option<HistoryCursor>, AppErr
 /// # Errors
 /// [`AppError::Validation`] for blank `run_id` or malformed cursor, [`AppError::Database`] on
 /// SQLite failure.
-pub fn history_run_children_impl(
+pub fn history_run_children(
     state: &AppState,
     workspace_id: String,
     run_id: String,

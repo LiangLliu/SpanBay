@@ -1,6 +1,6 @@
 //! Answering a tool approval or an `ask_user` question: the use-cases behind those cards.
 //!
-//! Single responsibility: turn the card's choice into a saved permission rule (the answer's scope)
+//! Turn the card's choice into a saved permission rule (the answer's scope)
 //! and deliver the answer to the run that waits. A rule is written before the run is released, so a
 //! scope that cannot be saved (one the card did not offer) is reported to the card and the call
 //! keeps waiting. Edited arguments are only syntax-checked here; the run validates
@@ -80,7 +80,7 @@ fn remembered(
 /// # Errors
 /// [`AppError::Validation`] for unparseable edited arguments or a scope that cannot be saved; the
 /// call then keeps waiting.
-pub fn agent_approval_answer_impl(
+pub fn agent_approval_answer(
     state: &AppState,
     run_id: &str,
     call_id: &str,
@@ -114,7 +114,7 @@ pub fn agent_approval_answer_impl(
 /// # Errors
 /// [`AppError::Validation`] for an answer the question does not take (an option it lacks, two
 /// picks of a single-choice question, nothing chosen); the question keeps waiting.
-pub fn agent_question_answer_impl(
+pub fn agent_question_answer(
     state: &AppState,
     run_id: &str,
     call_id: &str,

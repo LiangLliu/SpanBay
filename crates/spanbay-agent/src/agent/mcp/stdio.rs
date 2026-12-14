@@ -50,7 +50,7 @@ const WINDOWS_ENV: [&str; 6] = [
     "TEMP",
     "TMP",
 ];
-/// Longest stderr line passed to the log, in bytes (longer ones are cut).
+/// Longest stderr line passed to the log (longer ones are cut).
 const MAX_LOG_LINE_BYTES: usize = 4096;
 /// How much of the server's stderr is kept for error messages.
 const STDERR_TAIL_BYTES: usize = 4096;

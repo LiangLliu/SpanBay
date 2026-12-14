@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use tokio::io::AsyncWriteExt as _;
 
-/// Default largest response body the executor reads, in bytes; the
+/// Default largest response body the executor reads; the
 /// `data.response_body_cap_bytes` setting overrides it. Request bodies have their own limit
 /// (`MAX_REQUEST_BODY_BYTES`).
 pub const MAX_RESPONSE_BODY_BYTES: usize = 10 * 1024 * 1024;

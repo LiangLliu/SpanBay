@@ -1,6 +1,6 @@
 //! The bundled provider presets (`fixtures/llm-presets.json`), parsed once.
 //!
-//! Single responsibility: expose the preset catalog as typed data. The JSON is embedded at build
+//! Expose the preset catalog as typed data. The JSON is embedded at build
 //! time; unknown fields, protocols, auth styles or roles fail the parse (and the unit test) so the
 //! file and the code cannot drift apart. A preset is only a starting point: creating a provider
 //! copies it into the database, where the user may edit every field.
@@ -61,7 +61,6 @@ pub enum ModelRole {
 pub struct PresetRegion {
     /// Stable id (`global`, `china`, …).
     pub id: String,
-    /// Display label.
     pub label: String,
     /// Host root; may hold `{resource}` or `{region}` placeholders to fill at creation time.
     pub base_url: String,
@@ -96,13 +95,11 @@ pub struct PresetModel {
     pub notes: Option<String>,
 }
 
-/// One provider preset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderPreset {
     /// Stable id (`openai`, `deepseek`, …).
     pub id: String,
-    /// Display name.
     pub name: String,
     /// Grouping.
     pub category: PresetCategory,
@@ -145,7 +142,6 @@ pub struct PresetCatalog {
 }
 
 impl PresetCatalog {
-    /// The preset with `id`.
     #[must_use]
     pub fn provider(&self, id: &str) -> Option<&ProviderPreset> {
         self.providers.iter().find(|provider| provider.id == id)

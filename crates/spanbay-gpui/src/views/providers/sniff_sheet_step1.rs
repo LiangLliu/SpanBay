@@ -5,7 +5,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::app::llm_url_normalize_impl;
+use spanbay_desktop::core::app::llm_url_normalize;
 
 use crate::ui::{
     Anchor, ScrollableElement as _, UiIcon, choice_chip, field_row, h_row, icon_xs, menu_option,
@@ -140,7 +140,7 @@ pub(super) fn render_step_one(
                         this.selected_region_id = Some(rid.clone());
                         this.url_input
                             .update(cx, |i, cx| i.set_value(url.clone(), window, cx));
-                        this.normalized = llm_url_normalize_impl(&url).ok();
+                        this.normalized = llm_url_normalize(&url).ok();
                         cx.notify();
                     })),
                 );

@@ -1,6 +1,6 @@
 //! LLM providers, model testing and the local gateway.
 //!
-//! Single responsibility: everything about talking to language-model APIs. The [`hub`] format
+//! Everything about talking to language-model APIs. The [`hub`] format
 //! decouples the wire protocols; [`adapters`] convert each protocol to and from it; the
 //! gateway and the client API are built on top.
 

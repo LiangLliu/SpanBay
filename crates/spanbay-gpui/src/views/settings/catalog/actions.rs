@@ -8,8 +8,8 @@ use spanbay_desktop::core::model::model_catalog::{
 };
 use spanbay_desktop::core::{
     app::{
-        llm_model_catalog_list_impl, llm_model_catalog_status_impl, llm_model_price_detail_impl,
-        llm_model_unlisted_impl,
+        llm_model_catalog_list, llm_model_catalog_status, llm_model_price_detail,
+        llm_model_unlisted,
     },
     llm::price_book::UnlistedModel,
 };
@@ -157,7 +157,7 @@ impl CatalogSettingsView {
         let seq = self.reload_seq;
         let task = spawn_blocking_into(
             cx,
-            |state| llm_model_catalog_status_impl(state).ok(),
+            |state| llm_model_catalog_status(state).ok(),
             move |this, status, cx| {
                 if seq == this.reload_seq {
                     this.status = status;
@@ -177,7 +177,7 @@ impl CatalogSettingsView {
         };
         let task = spawn_async_into(
             cx,
-            move |state| async move { llm_model_catalog_list_impl(&state, query).await.ok() },
+            move |state| async move { llm_model_catalog_list(&state, query).await.ok() },
             move |this, page, cx| {
                 if seq == this.reload_seq
                     && let Some(page) = page
@@ -194,7 +194,7 @@ impl CatalogSettingsView {
         let seq = self.reload_seq;
         let task = spawn_async_into(
             cx,
-            |state| async move { llm_model_unlisted_impl(&state).await.ok() },
+            |state| async move { llm_model_unlisted(&state).await.ok() },
             move |this, unlisted, cx| {
                 if seq == this.reload_seq
                     && let Some(items) = unlisted
@@ -224,7 +224,7 @@ impl CatalogSettingsView {
         cx.notify();
         let task = spawn_async_into(
             cx,
-            move |state| async move { llm_model_catalog_list_impl(&state, query).await.ok() },
+            move |state| async move { llm_model_catalog_list(&state, query).await.ok() },
             move |this, page, cx| {
                 if seq != this.page_seq {
                     return;
@@ -267,7 +267,7 @@ impl CatalogSettingsView {
         cx.notify();
         let task = spawn_async_into(
             cx,
-            move |state| async move { llm_model_price_detail_impl(&state, key).await.ok() },
+            move |state| async move { llm_model_price_detail(&state, key).await.ok() },
             move |this, detail, cx| {
                 if seq != this.detail_seq {
                     return;
@@ -514,7 +514,7 @@ impl CatalogSettingsView {
         };
         let task = spawn_async_into(
             cx,
-            move |state| async move { llm_model_catalog_list_impl(&state, query).await.ok() },
+            move |state| async move { llm_model_catalog_list(&state, query).await.ok() },
             move |this, page, cx| {
                 if seq == this.alias_seq
                     && let Some(page) = page

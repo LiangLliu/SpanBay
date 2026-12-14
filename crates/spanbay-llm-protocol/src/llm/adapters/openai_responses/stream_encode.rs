@@ -45,7 +45,7 @@ struct OpenPart {
     kind: PartKind,
     text: String,
     annotations: Vec<Value>,
-    /// The prefix of `text`, in bytes, that `cited_len` already counts: citations count the text
+    /// The prefix of `text` that `cited_len` already counts: citations count the text
     /// lazily, so a stream without citations never counts it.
     counted_bytes: usize,
     /// The length of `text[..counted_bytes]` in UTF-16 units, the unit of citation indices.
@@ -87,7 +87,6 @@ struct ToolItem {
     arguments: String,
 }
 
-/// An item being closed.
 enum Closing {
     Block(OpenBlock, Proof),
     Tool(ToolItem),

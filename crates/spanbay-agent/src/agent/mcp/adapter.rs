@@ -1,6 +1,6 @@
 //! One MCP server tool as an [`AgentTool`].
 //!
-//! Single responsibility: give a server's tool a model-safe function name, classify a call from
+//! Give a server's tool a model-safe function name, classify a call from
 //! the tool's annotations (believed only for trusted servers) and forward the call over the
 //! shared [`McpManager`](super::McpManager) connection with the server's timeout (restarted by
 //! each progress notification) and the run's cancel token. Which servers and tools a run gets is decided by the caller.
@@ -106,7 +106,7 @@ pub struct McpToolAdapter {
 
 impl McpToolAdapter {
     /// Adapts `tool` of `server`; `transport` is the server's config after
-    /// [`resolve_transport`](super::resolve_transport). Only a trusted server's read-only and
+    /// [`resolve_transport_with_globals`](super::resolve_transport_with_globals). Only a trusted server's read-only and
     /// destructive hints count; every tool of another server may change things.
     #[must_use]
     pub fn new(server: &AgentMcpServer, transport: McpTransportConfig, tool: McpTool) -> Arc<Self> {

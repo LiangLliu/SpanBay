@@ -161,7 +161,7 @@ pub struct NetworkOptions {
     #[serde(default = "default_true")]
     pub verify_tls: bool,
     /// The request's own proxy. Serialized masked (`http://user:****@host`): the password lives in
-    /// the secret store (see [`crate::proxy_url`]) and only the in-memory copy carries it.
+    /// the secret store (see [`spanbay_base::proxy_url`]) and only the in-memory copy carries it.
     #[serde(
         default,
         serialize_with = "spanbay_base::proxy_url::serialize_masked_option"

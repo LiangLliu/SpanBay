@@ -1,121 +1,166 @@
 {
+  "$templates": {
+    "mock_route": {
+      "method": "GET",
+      "enabled": true,
+      "description": "",
+      "route_type": "Http",
+      "data_bucket_id": "",
+      "crud_id_key": "id",
+      "response_mode": "FirstMatch",
+      "position": 0
+    },
+    "mock_response": {
+      "label": "200 OK",
+      "status_code": 200,
+      "headers": [
+        {
+          "enabled": true,
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "body": "{\n  \"ok\": true\n}",
+      "latency_ms": 0,
+      "is_default": true,
+      "rules_operator": "And",
+      "rules": [],
+      "callback_ids": [],
+      "position": 0
+    },
+    "flow_step": {
+      "request_id": "",
+      "delay_ms": 0,
+      "extractions": [],
+      "assertions": [],
+      "continue_on_error": false,
+      "method_override": null,
+      "url_override": null,
+      "headers_override": [],
+      "query_override": [],
+      "body_override": null,
+      "condition_expression": "",
+      "retries": 0,
+      "retry_wait_ms": 0,
+      "retry_on": [],
+      "timeout_ms": null
+    },
+    "mock_server": {
+      "workspace_id": "ws_a",
+      "name": "Local mock",
+      "port": 3001,
+      "endpoint_prefix": "/api",
+      "latency_ms": 0,
+      "cors_enabled": true,
+      "headers": [],
+      "routes": [],
+      "data_buckets": [],
+      "callbacks": [],
+      "proxy_enabled": false,
+      "proxy_base_url": "",
+      "proxy_remove_prefix": true,
+      "proxy_req_headers": [],
+      "proxy_res_headers": [],
+      "updated_at_ms": 0
+    },
+    "mock_log": {
+      "server_id": "mock_1",
+      "timestamp_ms": 3723000,
+      "method": "post",
+      "query": "a=1",
+      "request_headers": [],
+      "request_body": "",
+      "request_body_truncated": false,
+      "matched_route_id": null,
+      "matched_response_id": null,
+      "status_code": 418,
+      "response_headers": [
+        {
+          "enabled": true,
+          "key": "X-Tea",
+          "value": "pot"
+        }
+      ],
+      "response_body": "short and stout",
+      "response_body_truncated": false,
+      "proxied": false,
+      "elapsed_ms": 3
+    },
+    "mock_route_out": {
+      "method": "POST",
+      "path": "/users/1",
+      "enabled": true,
+      "route_type": "Http",
+      "data_bucket_id": "",
+      "crud_id_key": "id",
+      "response_mode": "FirstMatch",
+      "responses": [
+        {
+          "body": "short and stout",
+          "callback_ids": [],
+          "headers": [
+            {
+              "enabled": true,
+              "key": "X-Tea",
+              "value": "pot"
+            }
+          ],
+          "id": "<new>",
+          "is_default": true,
+          "label": "418 from log",
+          "latency_ms": 0,
+          "position": 0,
+          "rules": [],
+          "rules_operator": "And",
+          "status_code": 418
+        }
+      ],
+      "position": 1
+    }
+  },
   "mock_route_duplicate": [
     {
       "routes": [
         {
+          "$base": "mock_route",
           "id": "a",
-          "method": "GET",
           "path": "/a",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "a_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "a_resp1"
             }
-          ],
-          "position": 0
+          ]
         },
         {
+          "$base": "mock_route",
           "id": "b",
           "method": "POST",
           "path": "/b",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "b_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "b_resp1"
             },
             {
+              "$base": "mock_response",
               "id": "b_resp2",
               "label": "Response 2",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
               "is_default": false,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
               "position": 1
             }
           ],
           "position": 1
         },
         {
+          "$base": "mock_route",
           "id": "c",
           "method": "ANY",
           "path": "/c",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "c_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "c_resp1"
             }
           ],
           "position": 2
@@ -124,152 +169,57 @@
       "id": "a",
       "expected": [
         {
+          "$base": "mock_route",
           "id": "a",
-          "method": "GET",
           "path": "/a",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "a_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "a_resp1"
             }
-          ],
-          "position": 0
+          ]
         },
         {
+          "$base": "mock_route",
           "id": "b",
           "method": "POST",
           "path": "/b",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "b_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "b_resp1"
             },
             {
+              "$base": "mock_response",
               "id": "b_resp2",
               "label": "Response 2",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
               "is_default": false,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
               "position": 1
             }
           ],
           "position": 1
         },
         {
+          "$base": "mock_route",
           "id": "c",
           "method": "ANY",
           "path": "/c",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "c_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "c_resp1"
             }
           ],
           "position": 2
         },
         {
+          "$base": "mock_route",
           "id": "<new>",
-          "method": "GET",
           "path": "/a-copy",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "<new>",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "<new>"
             }
           ],
           "position": 3
@@ -279,119 +229,45 @@
     {
       "routes": [
         {
+          "$base": "mock_route",
           "id": "a",
-          "method": "GET",
           "path": "/a",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "a_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "a_resp1"
             }
-          ],
-          "position": 0
+          ]
         },
         {
+          "$base": "mock_route",
           "id": "b",
           "method": "POST",
           "path": "/b",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "b_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "b_resp1"
             },
             {
+              "$base": "mock_response",
               "id": "b_resp2",
               "label": "Response 2",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
               "is_default": false,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
               "position": 1
             }
           ],
           "position": 1
         },
         {
+          "$base": "mock_route",
           "id": "c",
           "method": "ANY",
           "path": "/c",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "c_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "c_resp1"
             }
           ],
           "position": 2
@@ -400,170 +276,64 @@
       "id": "b",
       "expected": [
         {
+          "$base": "mock_route",
           "id": "a",
-          "method": "GET",
           "path": "/a",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "a_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "a_resp1"
             }
-          ],
-          "position": 0
+          ]
         },
         {
+          "$base": "mock_route",
           "id": "b",
           "method": "POST",
           "path": "/b",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "b_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "b_resp1"
             },
             {
+              "$base": "mock_response",
               "id": "b_resp2",
               "label": "Response 2",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
               "is_default": false,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
               "position": 1
             }
           ],
           "position": 1
         },
         {
+          "$base": "mock_route",
           "id": "c",
           "method": "ANY",
           "path": "/c",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "c_resp1",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "c_resp1"
             }
           ],
           "position": 2
         },
         {
+          "$base": "mock_route",
           "id": "<new>",
           "method": "POST",
           "path": "/b-copy",
-          "enabled": true,
-          "description": "",
-          "route_type": "Http",
-          "data_bucket_id": "",
-          "crud_id_key": "id",
-          "response_mode": "FirstMatch",
           "responses": [
             {
-              "id": "<new>",
-              "label": "200 OK",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
-              "is_default": true,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
-              "position": 0
+              "$base": "mock_response",
+              "id": "<new>"
             },
             {
+              "$base": "mock_response",
               "id": "<new>",
               "label": "Response 2",
-              "status_code": 200,
-              "headers": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json",
-                  "enabled": true
-                }
-              ],
-              "body": "{\n  \"ok\": true\n}",
-              "latency_ms": 0,
               "is_default": false,
-              "rules_operator": "And",
-              "rules": [],
-              "callback_ids": [],
               "position": 1
             }
           ],
@@ -575,330 +345,122 @@
   "mock_response_duplicate": [
     {
       "route": {
+        "$base": "mock_route",
         "id": "r",
-        "method": "GET",
         "path": "/r",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           },
           {
+            "$base": "mock_response",
             "id": "r_resp2",
             "label": "Response 2",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 1
           },
           {
+            "$base": "mock_response",
             "id": "r_resp3",
             "label": "Response 3",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 2
           }
-        ],
-        "position": 0
+        ]
       },
       "id": "r_resp1",
       "expected": {
+        "$base": "mock_route",
         "id": "r",
-        "method": "GET",
         "path": "/r",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           },
           {
+            "$base": "mock_response",
             "id": "r_resp2",
             "label": "Response 2",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 1
           },
           {
+            "$base": "mock_response",
             "id": "r_resp3",
             "label": "Response 3",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 2
           },
           {
+            "$base": "mock_response",
             "id": "<new>",
             "label": "200 OK copy",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 3
           }
-        ],
-        "position": 0
+        ]
       }
     },
     {
       "route": {
+        "$base": "mock_route",
         "id": "r",
-        "method": "GET",
         "path": "/r",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           },
           {
+            "$base": "mock_response",
             "id": "r_resp2",
             "label": "Response 2",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 1
           },
           {
+            "$base": "mock_response",
             "id": "r_resp3",
             "label": "Response 3",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 2
           }
-        ],
-        "position": 0
+        ]
       },
       "id": "r_resp2",
       "expected": {
+        "$base": "mock_route",
         "id": "r",
-        "method": "GET",
         "path": "/r",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           },
           {
+            "$base": "mock_response",
             "id": "r_resp2",
             "label": "Response 2",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 1
           },
           {
+            "$base": "mock_response",
             "id": "r_resp3",
             "label": "Response 3",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 2
           },
           {
+            "$base": "mock_response",
             "id": "<new>",
             "label": "Response 2 copy",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
             "is_default": false,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
             "position": 3
           }
-        ],
-        "position": 0
+        ]
       }
     }
   ],
@@ -906,384 +468,132 @@
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "from": 0,
       "to": 2,
       "expected": [
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "from": 2,
       "to": 0,
       "expected": [
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "from": 1,
       "to": 0,
       "expected": [
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ]
     }
@@ -1292,441 +602,147 @@
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "a",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "<new>",
           "name": "Step a copy",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 3,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 3
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "b",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "<new>",
           "name": "Step b copy",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 3,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 3
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "c",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         },
         {
+          "$base": "flow_step",
           "id": "<new>",
           "name": "Step c copy",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 3,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 3
         }
       ]
     }
@@ -1735,321 +751,111 @@
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "a",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "b",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         }
       ]
     },
     {
       "steps": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         },
         {
+          "$base": "flow_step",
           "id": "c",
           "name": "Step c",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 2,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 2
         }
       ],
       "id": "c",
       "expected": [
         {
+          "$base": "flow_step",
           "id": "a",
           "name": "Step a",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 0,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 0
         },
         {
+          "$base": "flow_step",
           "id": "b",
           "name": "Step b",
-          "request_id": "",
-          "delay_ms": 0,
-          "extractions": [],
-          "assertions": [],
-          "continue_on_error": false,
-          "position": 1,
-          "method_override": null,
-          "url_override": null,
-          "headers_override": [],
-          "query_override": [],
-          "body_override": null,
-          "condition_expression": "",
-          "retries": 0,
-          "retry_wait_ms": 0,
-          "retry_on": [],
-          "timeout_ms": null
+          "position": 1
         }
       ]
     }
@@ -2057,618 +863,173 @@
   "mock_route_from_log": [
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
         "endpoint_prefix": "",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
         "routes": [
           {
+            "$base": "mock_route",
             "id": "x",
-            "method": "GET",
             "path": "/x",
-            "enabled": true,
-            "description": "",
-            "route_type": "Http",
-            "data_bucket_id": "",
-            "crud_id_key": "id",
-            "response_mode": "FirstMatch",
             "responses": [
               {
-                "id": "x_resp1",
-                "label": "200 OK",
-                "status_code": 200,
-                "headers": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "enabled": true
-                  }
-                ],
-                "body": "{\n  \"ok\": true\n}",
-                "latency_ms": 0,
-                "is_default": true,
-                "rules_operator": "And",
-                "rules": [],
-                "callback_ids": [],
-                "position": 0
+                "$base": "mock_response",
+                "id": "x_resp1"
               }
-            ],
-            "position": 0
+            ]
           }
-        ],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        ]
       },
       "log": {
+        "$base": "mock_log",
         "id": "log_1",
-        "server_id": "mock_1",
-        "timestamp_ms": 3723000,
-        "method": "post",
-        "path": "/users/1",
-        "query": "a=1",
-        "request_headers": [],
-        "request_body": "",
-        "request_body_truncated": false,
-        "matched_route_id": null,
-        "matched_response_id": null,
-        "status_code": 418,
-        "response_headers": [
-          {
-            "key": "X-Tea",
-            "value": "pot",
-            "enabled": true
-          }
-        ],
-        "response_body": "short and stout",
-        "response_body_truncated": false,
-        "proxied": false,
-        "elapsed_ms": 3
+        "path": "/users/1"
       },
       "expected": {
-        "id": "<new>",
-        "method": "POST",
-        "path": "/users/1",
-        "enabled": true,
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
-        "responses": [
-          {
-            "id": "<new>",
-            "label": "418 from log",
-            "status_code": 418,
-            "headers": [
-              {
-                "key": "X-Tea",
-                "value": "pot",
-                "enabled": true
-              }
-            ],
-            "body": "short and stout",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
-          }
-        ],
-        "position": 1
+        "$base": "mock_route_out",
+        "id": "<new>"
       }
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
-        "endpoint_prefix": "/api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
         "routes": [
           {
+            "$base": "mock_route",
             "id": "x",
-            "method": "GET",
             "path": "/x",
-            "enabled": true,
-            "description": "",
-            "route_type": "Http",
-            "data_bucket_id": "",
-            "crud_id_key": "id",
-            "response_mode": "FirstMatch",
             "responses": [
               {
-                "id": "x_resp1",
-                "label": "200 OK",
-                "status_code": 200,
-                "headers": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "enabled": true
-                  }
-                ],
-                "body": "{\n  \"ok\": true\n}",
-                "latency_ms": 0,
-                "is_default": true,
-                "rules_operator": "And",
-                "rules": [],
-                "callback_ids": [],
-                "position": 0
+                "$base": "mock_response",
+                "id": "x_resp1"
               }
-            ],
-            "position": 0
+            ]
           }
-        ],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        ]
       },
       "log": {
+        "$base": "mock_log",
         "id": "log_1",
-        "server_id": "mock_1",
-        "timestamp_ms": 3723000,
-        "method": "post",
-        "path": "/api/users/1",
-        "query": "a=1",
-        "request_headers": [],
-        "request_body": "",
-        "request_body_truncated": false,
-        "matched_route_id": null,
-        "matched_response_id": null,
-        "status_code": 418,
-        "response_headers": [
-          {
-            "key": "X-Tea",
-            "value": "pot",
-            "enabled": true
-          }
-        ],
-        "response_body": "short and stout",
-        "response_body_truncated": false,
-        "proxied": false,
-        "elapsed_ms": 3
+        "path": "/api/users/1"
       },
       "expected": {
-        "id": "<new>",
-        "method": "POST",
-        "path": "/users/1",
-        "enabled": true,
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
-        "responses": [
-          {
-            "id": "<new>",
-            "label": "418 from log",
-            "status_code": 418,
-            "headers": [
-              {
-                "key": "X-Tea",
-                "value": "pot",
-                "enabled": true
-              }
-            ],
-            "body": "short and stout",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
-          }
-        ],
-        "position": 1
+        "$base": "mock_route_out",
+        "id": "<new>"
       }
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
-        "endpoint_prefix": "/api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
         "routes": [
           {
+            "$base": "mock_route",
             "id": "x",
-            "method": "GET",
             "path": "/x",
-            "enabled": true,
-            "description": "",
-            "route_type": "Http",
-            "data_bucket_id": "",
-            "crud_id_key": "id",
-            "response_mode": "FirstMatch",
             "responses": [
               {
-                "id": "x_resp1",
-                "label": "200 OK",
-                "status_code": 200,
-                "headers": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "enabled": true
-                  }
-                ],
-                "body": "{\n  \"ok\": true\n}",
-                "latency_ms": 0,
-                "is_default": true,
-                "rules_operator": "And",
-                "rules": [],
-                "callback_ids": [],
-                "position": 0
+                "$base": "mock_response",
+                "id": "x_resp1"
               }
-            ],
-            "position": 0
+            ]
           }
-        ],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        ]
       },
       "log": {
+        "$base": "mock_log",
         "id": "log_1",
-        "server_id": "mock_1",
-        "timestamp_ms": 3723000,
         "method": "get",
-        "path": "/api",
-        "query": "a=1",
-        "request_headers": [],
-        "request_body": "",
-        "request_body_truncated": false,
-        "matched_route_id": null,
-        "matched_response_id": null,
-        "status_code": 418,
-        "response_headers": [
-          {
-            "key": "X-Tea",
-            "value": "pot",
-            "enabled": true
-          }
-        ],
-        "response_body": "short and stout",
-        "response_body_truncated": false,
-        "proxied": false,
-        "elapsed_ms": 3
+        "path": "/api"
       },
       "expected": {
+        "$base": "mock_route_out",
         "id": "<new>",
         "method": "GET",
-        "path": "/",
-        "enabled": true,
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
-        "responses": [
-          {
-            "id": "<new>",
-            "label": "418 from log",
-            "status_code": 418,
-            "headers": [
-              {
-                "key": "X-Tea",
-                "value": "pot",
-                "enabled": true
-              }
-            ],
-            "body": "short and stout",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
-          }
-        ],
-        "position": 1
+        "path": "/"
       }
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
-        "endpoint_prefix": "/api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
         "routes": [
           {
+            "$base": "mock_route",
             "id": "x",
-            "method": "GET",
             "path": "/x",
-            "enabled": true,
-            "description": "",
-            "route_type": "Http",
-            "data_bucket_id": "",
-            "crud_id_key": "id",
-            "response_mode": "FirstMatch",
             "responses": [
               {
-                "id": "x_resp1",
-                "label": "200 OK",
-                "status_code": 200,
-                "headers": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "enabled": true
-                  }
-                ],
-                "body": "{\n  \"ok\": true\n}",
-                "latency_ms": 0,
-                "is_default": true,
-                "rules_operator": "And",
-                "rules": [],
-                "callback_ids": [],
-                "position": 0
+                "$base": "mock_response",
+                "id": "x_resp1"
               }
-            ],
-            "position": 0
+            ]
           }
-        ],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        ]
       },
       "log": {
+        "$base": "mock_log",
         "id": "log_1",
-        "server_id": "mock_1",
-        "timestamp_ms": 3723000,
         "method": "PROPFIND",
-        "path": "/other",
-        "query": "a=1",
-        "request_headers": [],
-        "request_body": "",
-        "request_body_truncated": false,
-        "matched_route_id": null,
-        "matched_response_id": null,
-        "status_code": 418,
-        "response_headers": [
-          {
-            "key": "X-Tea",
-            "value": "pot",
-            "enabled": true
-          }
-        ],
-        "response_body": "short and stout",
-        "response_body_truncated": false,
-        "proxied": false,
-        "elapsed_ms": 3
+        "path": "/other"
       },
       "expected": {
+        "$base": "mock_route_out",
         "id": "<new>",
         "method": "ANY",
-        "path": "/other",
-        "enabled": true,
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
-        "responses": [
-          {
-            "id": "<new>",
-            "label": "418 from log",
-            "status_code": 418,
-            "headers": [
-              {
-                "key": "X-Tea",
-                "value": "pot",
-                "enabled": true
-              }
-            ],
-            "body": "short and stout",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
-          }
-        ],
-        "position": 1
+        "path": "/other"
       }
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
         "endpoint_prefix": "api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
         "routes": [
           {
+            "$base": "mock_route",
             "id": "x",
-            "method": "GET",
             "path": "/x",
-            "enabled": true,
-            "description": "",
-            "route_type": "Http",
-            "data_bucket_id": "",
-            "crud_id_key": "id",
-            "response_mode": "FirstMatch",
             "responses": [
               {
-                "id": "x_resp1",
-                "label": "200 OK",
-                "status_code": 200,
-                "headers": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "enabled": true
-                  }
-                ],
-                "body": "{\n  \"ok\": true\n}",
-                "latency_ms": 0,
-                "is_default": true,
-                "rules_operator": "And",
-                "rules": [],
-                "callback_ids": [],
-                "position": 0
+                "$base": "mock_response",
+                "id": "x_resp1"
               }
-            ],
-            "position": 0
+            ]
           }
-        ],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        ]
       },
       "log": {
+        "$base": "mock_log",
         "id": "log_1",
-        "server_id": "mock_1",
-        "timestamp_ms": 3723000,
         "method": "delete",
-        "path": "/api/x",
-        "query": "a=1",
-        "request_headers": [],
-        "request_body": "",
-        "request_body_truncated": false,
-        "matched_route_id": null,
-        "matched_response_id": null,
-        "status_code": 418,
-        "response_headers": [
-          {
-            "key": "X-Tea",
-            "value": "pot",
-            "enabled": true
-          }
-        ],
-        "response_body": "short and stout",
-        "response_body_truncated": false,
-        "proxied": false,
-        "elapsed_ms": 3
+        "path": "/api/x"
       },
       "expected": {
+        "$base": "mock_route_out",
         "id": "<new>",
         "method": "DELETE",
-        "path": "/x",
-        "enabled": true,
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
-        "responses": [
-          {
-            "id": "<new>",
-            "label": "418 from log",
-            "status_code": 418,
-            "headers": [
-              {
-                "key": "X-Tea",
-                "value": "pot",
-                "enabled": true
-              }
-            ],
-            "body": "short and stout",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
-          }
-        ],
-        "position": 1
+        "path": "/x"
       }
     }
   ],
   "mock_route_test_request": [
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
-        "endpoint_prefix": "",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "endpoint_prefix": ""
       },
       "route": {
+        "$base": "mock_route",
         "id": "r",
-        "method": "GET",
         "path": "/users",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Get",
@@ -2677,56 +1038,21 @@
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3105,
-        "endpoint_prefix": "/api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "port": 3105
       },
       "route": {
+        "$base": "mock_route",
         "id": "r",
         "method": "post",
         "path": "users",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Post",
@@ -2735,56 +1061,22 @@
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
         "port": 3002,
-        "endpoint_prefix": "api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "endpoint_prefix": "api"
       },
       "route": {
+        "$base": "mock_route",
         "id": "r",
         "method": "ANY",
         "path": "/a",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Get",
@@ -2793,56 +1085,22 @@
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
         "port": 3003,
-        "endpoint_prefix": "/",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "endpoint_prefix": "/"
       },
       "route": {
+        "$base": "mock_route",
         "id": "r",
         "method": "DELETE",
         "path": "/d",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Delete",
@@ -2851,56 +1109,21 @@
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3004,
-        "endpoint_prefix": "/api",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "port": 3004
       },
       "route": {
+        "$base": "mock_route",
         "id": "r",
         "method": "PUT",
         "path": "/p",
-        "enabled": true,
-        "description": "",
-        "route_type": "Http",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "r_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "r_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Put",
@@ -2909,56 +1132,22 @@
     },
     {
       "server": {
+        "$base": "mock_server",
         "id": "mock_1",
-        "workspace_id": "ws_a",
-        "name": "Local mock",
-        "port": 3001,
-        "endpoint_prefix": "",
-        "latency_ms": 0,
-        "cors_enabled": true,
-        "headers": [],
-        "routes": [],
-        "data_buckets": [],
-        "callbacks": [],
-        "proxy_enabled": false,
-        "proxy_base_url": "",
-        "proxy_remove_prefix": true,
-        "proxy_req_headers": [],
-        "proxy_res_headers": [],
-        "updated_at_ms": 0
+        "endpoint_prefix": ""
       },
       "route": {
+        "$base": "mock_route",
         "id": "c",
         "method": "DELETE",
         "path": "/c",
-        "enabled": true,
-        "description": "",
         "route_type": "Crud",
-        "data_bucket_id": "",
-        "crud_id_key": "id",
-        "response_mode": "FirstMatch",
         "responses": [
           {
-            "id": "c_resp1",
-            "label": "200 OK",
-            "status_code": 200,
-            "headers": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "enabled": true
-              }
-            ],
-            "body": "{\n  \"ok\": true\n}",
-            "latency_ms": 0,
-            "is_default": true,
-            "rules_operator": "And",
-            "rules": [],
-            "callback_ids": [],
-            "position": 0
+            "$base": "mock_response",
+            "id": "c_resp1"
           }
-        ],
-        "position": 0
+        ]
       },
       "expected": {
         "method": "Get",

@@ -5,7 +5,7 @@ use super::support::*;
 #[gpui_kit::test]
 fn workspace_switcher_create_cancel_and_counts_lifecycle(cx: &mut TestAppContext) {
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-init".into(), "Initial".into()).expect("workspace");
+    workspace_create(rt.state(), "ws-init".into(), "Initial".into()).expect("workspace");
 
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
@@ -40,7 +40,7 @@ fn workspace_switcher_create_cancel_and_counts_lifecycle(cx: &mut TestAppContext
         window.refresh();
     });
 
-    // Wait for blocking workspace_create_impl task to land on foreground shell.
+    // Wait for blocking workspace_create task to land on foreground shell.
     expect_soon(visual, |visual| {
         visual.update(|_window, cx| {
             shell
@@ -139,14 +139,14 @@ fn no_workspace_blocks_create_and_empty_state_opens_new_workspace_dialog(cx: &mu
 
 #[gpui_kit::test]
 fn workspace_rename_and_delete_lifecycle(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{tab_session_load, workspace_list_impl};
+    use spanbay_desktop::core::app::{tab_session_load, workspace_list};
     use spanbay_desktop::state::ToastKind;
 
     use crate::views::requests::NewRequestKind;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-a".into(), "Alpha".into()).expect("ws a");
-    workspace_create_impl(rt.state(), "ws-b".into(), "Beta".into()).expect("ws b");
+    workspace_create(rt.state(), "ws-a".into(), "Alpha".into()).expect("ws a");
+    workspace_create(rt.state(), "ws-b".into(), "Beta".into()).expect("ws b");
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
     let wait_for = |visual: &mut gpui_kit::VisualTestContext, done: &dyn Fn(&AppShell) -> bool| {
@@ -170,7 +170,7 @@ fn workspace_rename_and_delete_lifecycle(cx: &mut TestAppContext) {
         == "ws-a"
         && w.name == "Payments")));
     assert_eq!(
-        workspace_list_impl(rt.state()).expect("list").len(),
+        workspace_list(rt.state()).expect("list").len(),
         2,
         "rename does not create a workspace"
     );
@@ -232,7 +232,7 @@ fn workspace_rename_and_delete_lifecycle(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     assert!(
-        workspace_list_impl(rt.state())
+        workspace_list(rt.state())
             .expect("list")
             .iter()
             .any(|ws| ws.id.as_str() == "ws-a")
@@ -244,7 +244,7 @@ fn workspace_rename_and_delete_lifecycle(cx: &mut TestAppContext) {
             shell.state.workspaces.len() == 1 && requests.read(cx).pending_task_count() == 0
         })
     });
-    let remaining = workspace_list_impl(rt.state()).expect("list");
+    let remaining = workspace_list(rt.state()).expect("list");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id.as_str(), "ws-b");
     visual.update(|_, cx| {
@@ -278,10 +278,8 @@ fn workspace_switch_with_unsaved_edits_asks_first_and_confirm_switches(cx: &mut 
     use std::sync::atomic::Ordering;
 
     let rt = open_runtime(cx);
-    let ws_a =
-        workspace_create_impl(rt.state(), "ws-guard-a".into(), "Alpha".into()).expect("ws alpha");
-    let ws_b =
-        workspace_create_impl(rt.state(), "ws-guard-b".into(), "Beta".into()).expect("ws beta");
+    let ws_a = workspace_create(rt.state(), "ws-guard-a".into(), "Alpha".into()).expect("ws alpha");
+    let ws_b = workspace_create(rt.state(), "ws-guard-b".into(), "Beta".into()).expect("ws beta");
     let (a, b) = (ws_a.id.as_str().to_owned(), ws_b.id.as_str().to_owned());
     let (shell, visual) = mount_shell(cx);
 
@@ -357,37 +355,17 @@ fn workspace_switch_with_unsaved_edits_asks_first_and_confirm_switches(cx: &mut 
 fn active_environment_single_source_workspace_persistence_flows_and_quick_edit(
     cx: &mut TestAppContext,
 ) {
-    use spanbay_desktop::core::app::{SaveEnvironmentInput, VariableScope, environment_save_impl};
+    use spanbay_desktop::core::app::VariableScope;
     use spanbay_desktop::core::model::EnvColor;
-    use spanbay_desktop::state::NavModule;
 
     let rt = open_runtime(cx);
 
-    let ws_a =
-        workspace_create_impl(rt.state(), "ws-sync-a".into(), "Alpha".into()).expect("ws alpha");
-    let ws_b =
-        workspace_create_impl(rt.state(), "ws-sync-b".into(), "Beta".into()).expect("ws beta");
-    let mk_env = |id: &str, ws: &str, name: &str, color: EnvColor| {
-        environment_save_impl(
-            rt.state(),
-            SaveEnvironmentInput {
-                id: id.into(),
-                workspace_id: ws.into(),
-                name: name.into(),
-                color: Some(color),
-                proxy_url: None,
-                variables: Vec::new(),
-                confirm_before_send: Some(false),
-                confirm_safe_methods: Some(false),
-                declared_hosts: Some(Vec::new()),
-                base_revision: None,
-            },
-        )
-        .expect("seed env")
-    };
-    let env_a_dev = mk_env("env-a-dev", ws_a.id.as_str(), "Dev", EnvColor::Green);
-    let env_a_prod = mk_env("env-a-prod", ws_a.id.as_str(), "Prod", EnvColor::Red);
-    let env_b_stg = mk_env("env-b-stg", ws_b.id.as_str(), "Staging", EnvColor::Amber);
+    let ws_a = workspace_create(rt.state(), "ws-sync-a".into(), "Alpha".into()).expect("ws alpha");
+    let ws_b = workspace_create(rt.state(), "ws-sync-b".into(), "Beta".into()).expect("ws beta");
+    let (a, b) = (ws_a.id.as_str(), ws_b.id.as_str());
+    let env_a_dev = seed_environment(&rt, "env-a-dev", a, "Dev", Some(EnvColor::Green));
+    let env_a_prod = seed_environment(&rt, "env-a-prod", a, "Prod", Some(EnvColor::Red));
+    let env_b_stg = seed_environment(&rt, "env-b-stg", b, "Staging", Some(EnvColor::Amber));
 
     let (shell, visual) = mount_shell(cx);
 
@@ -565,21 +543,17 @@ fn active_environment_single_source_workspace_persistence_flows_and_quick_edit(
 fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
     cx: &mut TestAppContext,
 ) {
-    use spanbay_desktop::core::app::llm_provider_save_impl;
-    use spanbay_desktop::core::llm::providers::Provider;
-    use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
+    use spanbay_desktop::core::llm::wire::AuthStyle;
     use spanbay_desktop::core::model::settings::Language;
     use spanbay_desktop::core::model::{EnvColor, ProfileProxyMode};
-    use spanbay_desktop::state::NavModule;
 
     use crate::ui::apply_language;
     use crate::views::environments::state::{
-        EditableVarRow, EnvModal, EnvResourceTab, PendingNavTransition, VarEditTarget,
+        EnvModal, EnvResourceTab, PendingNavTransition, VarEditTarget,
     };
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-global-ui".into(), "Global UI WS".into())
-        .expect("create ws");
+    workspace_create(rt.state(), "ws-global-ui".into(), "Global UI WS".into()).expect("create ws");
 
     cx.update(|cx| {
         apply_language(Language::ZhCn, cx);
@@ -640,17 +614,8 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
             v.profile_draft_proxy_mode = ProfileProxyMode::Custom;
             v.profile_proxy_input
                 .update(cx, |s, cx| s.set_value("http://127.0.0.1:8888", window, cx));
-            v.profile_draft_vars.push(EditableVarRow {
-                id: None,
-                key: "API_HOST".into(),
-                value: Some("https://vpn.internal".into()),
-                local_value: None,
-                is_secret: false,
-                has_secret: false,
-                secret_hint: None,
-                enabled: true,
-                note: "corp".into(),
-            });
+            v.profile_draft_vars
+                .push(var_row("API_HOST", "https://vpn.internal", false));
             v.save_profile(false, cx);
         });
         window.refresh();
@@ -691,28 +656,10 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
     visual.update(|window, cx| {
         env_view.update(cx, |v, cx| {
             v.open_resource_tab(EnvResourceTab::GlobalVault, cx);
-            v.app_globals_draft.push(EditableVarRow {
-                id: None,
-                key: "RELAY_URL".into(),
-                value: Some("https://relay-a.example.com".into()),
-                local_value: None,
-                is_secret: false,
-                has_secret: false,
-                secret_hint: None,
-                enabled: true,
-                note: String::new(),
-            });
-            v.app_globals_draft.push(EditableVarRow {
-                id: None,
-                key: "RELAY_KEY".into(),
-                value: Some("sk-global-secret-1234".into()),
-                local_value: None,
-                is_secret: true,
-                has_secret: true,
-                secret_hint: None,
-                enabled: true,
-                note: String::new(),
-            });
+            v.app_globals_draft
+                .push(var_row("RELAY_URL", "https://relay-a.example.com", false));
+            v.app_globals_draft
+                .push(var_row("RELAY_KEY", "sk-global-secret-1234", true));
             v.save_app_globals(false, cx);
         });
         window.refresh();
@@ -733,24 +680,13 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
         "Global Vault secret must persist redacted (has_secret=true, value=None)"
     );
 
-    llm_provider_save_impl(
-        rt.state(),
-        Provider {
-            name: "GlobalRefRelay".to_owned(),
-            category: "custom".to_owned(),
-            base_url: "{{global.RELAY_URL}}".to_owned(),
-            auth: AuthStyle::Bearer,
-            endpoints: vec![ProviderEndpoint {
-                protocol: Protocol::OpenaiChat,
-                path_prefix: "/v1".to_owned(),
-                auth: None,
-                url_mode: Default::default(),
-                enabled: true,
-            }],
-            ..Provider::default()
-        },
-    )
-    .expect("seed provider referencing global var");
+    seed_openai_provider(
+        &rt,
+        "GlobalRefRelay",
+        "custom",
+        "{{global.RELAY_URL}}",
+        AuthStyle::Bearer,
+    );
 
     visual.update(|_, cx| {
         env_view.update(cx, |v, cx| v.reload_global_context(cx));
@@ -817,17 +753,8 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
     );
     visual.update(|window, cx| {
         env_view.update(cx, |v, cx| {
-            v.env_draft_vars.push(EditableVarRow {
-                id: None,
-                key: "BASE_URL".into(),
-                value: Some("https://dev.example.com".into()),
-                local_value: None,
-                is_secret: false,
-                has_secret: false,
-                secret_hint: None,
-                enabled: true,
-                note: String::new(),
-            });
+            v.env_draft_vars
+                .push(var_row("BASE_URL", "https://dev.example.com", false));
             v.start_inline_edit(VarEditTarget::WorkspaceEnv, 0, window, cx);
             v.inline_val_input.update(cx, |s, cx| {
                 s.set_value("https://dev2.example.com", window, cx)

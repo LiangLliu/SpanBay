@@ -1,6 +1,6 @@
 //! Scripted [`SafeHttp`] double for tests: canned replies per method and path, a request log.
 //!
-//! Single responsibility: let sniffer, balance and AI-run tests assert exactly which requests
+//! Let sniffer, balance and AI-run tests assert exactly which requests
 //! were sent (count, order, headers, bodies) without opening a socket. Unmatched requests answer
 //! `404` with an empty body, like a server that has no such route.
 

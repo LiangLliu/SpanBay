@@ -562,9 +562,7 @@ fn push_unique(values: &mut Vec<String>, value: String) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Dynamic variables (Postman `{{$name}}`)
-// ---------------------------------------------------------------------------
 
 static RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 
@@ -931,25 +929,13 @@ mod tests {
 
     #[test]
     fn dynamic_names_match_the_resolver() {
-        let source = include_str!("variables.rs");
-        let body = source
-            .split("fn dynamic_variable(key: &str)")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}\n").next())
-            .unwrap();
-        let mut arms: Vec<&str> = body
-            .match_indices("\"$")
-            .filter_map(|(at, _)| {
-                let rest = &body[at + 1..];
-                let end = rest.find('"')?;
-                let after = rest[end + 1..].trim_start();
-                (after.starts_with("=>") || after.starts_with('|')).then_some(&rest[..end])
-            })
-            .collect();
-        let mut listed = dynamic_variable_names().to_vec();
-        arms.sort_unstable();
-        listed.sort_unstable();
-        assert_eq!(arms, listed);
+        for &name in dynamic_variable_names() {
+            assert!(
+                dynamic_variable(name).is_some_and(|v| !v.is_empty()),
+                "{name}"
+            );
+        }
+        assert_eq!(dynamic_variable("$notADynamicVar"), None);
     }
 
     #[test]

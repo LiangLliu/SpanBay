@@ -7,7 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use spanbay_attachments::{AttachmentLimits, AttachmentStore, Ingested};
 
 use super::*;
-use crate::agent::test_dir::TempDir;
+use spanbay_base::test_support::TempDir;
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
     bytes.extend_from_slice(b"IHDR");

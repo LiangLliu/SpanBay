@@ -11,8 +11,7 @@ use gpui_kit::{
 };
 
 use spanbay_desktop::core::app::{
-    agent_attachment_get_bytes_impl, agent_attachment_open_impl, agent_image_open_impl,
-    system_open_external_impl,
+    agent_attachment_get_bytes, agent_attachment_open, agent_image_open, system_open_external,
 };
 use spanbay_desktop::core::attachments::{ContentKind, sniff};
 use spanbay_desktop::core::model::agent::{AgentAttachment, AgentSourceDto, AttachmentKind};
@@ -97,7 +96,7 @@ impl ChatView {
             let key_done = key.to_owned();
             spawn_blocking_into(
                 cx,
-                move |state| agent_attachment_get_bytes_impl(state, &attachment_id),
+                move |state| agent_attachment_get_bytes(state, &attachment_id),
                 move |this, res, cx| {
                     let image = res.ok().and_then(|bytes| image_from(bytes, &media_type));
                     let mut cache = this.media_cache.borrow_mut();
@@ -122,7 +121,7 @@ impl ChatView {
     fn open_external_url(&mut self, url: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |_| system_open_external_impl(&url),
+            move |_| system_open_external(&url),
             |this, res, cx| {
                 if let Err(e) = res {
                     this.status_msg = Some((Tone::Danger, e.message().to_owned()));
@@ -149,9 +148,9 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| match source {
-                ImageViewerSource::Attachment(id) => agent_attachment_open_impl(state, &id),
+                ImageViewerSource::Attachment(id) => agent_attachment_open(state, &id),
                 ImageViewerSource::Inline { bytes, media_type } => {
-                    agent_image_open_impl(state, &bytes, &media_type)
+                    agent_image_open(state, &bytes, &media_type)
                 }
             },
             |this, res, cx| {

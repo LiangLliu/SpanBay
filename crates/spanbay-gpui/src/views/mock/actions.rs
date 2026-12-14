@@ -6,10 +6,9 @@ use gpui_kit::{Context, Focusable as _, ScrollStrategy, Window};
 
 use spanbay_desktop::core::app::mock_server_new;
 use spanbay_desktop::core::app::{
-    environment_list_impl, mock_port_suggest_impl, mock_recording_set_impl,
-    mock_server_data_get_impl, mock_server_list_impl, mock_server_logs_impl,
-    mock_server_logs_subscribe_impl, mock_server_logs_unsubscribe_impl, mock_server_save_impl,
-    mock_server_start_impl, mock_server_status_list_impl, mock_server_stop_impl, settings_get_impl,
+    environment_list, mock_port_suggest, mock_recording_set, mock_server_data_get,
+    mock_server_list, mock_server_logs, mock_server_logs_subscribe, mock_server_logs_unsubscribe,
+    mock_server_save, mock_server_start, mock_server_status_list, mock_server_stop, settings_get,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::mock::routes::mock_server_add_route;
@@ -78,14 +77,14 @@ impl MockView {
     }
 
     pub fn reload(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         let expected_ws = ws_id.clone();
         self.reload_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let servers = mock_server_list_impl(state, ws_id.clone())?;
-                let statuses = mock_server_status_list_impl(state, ws_id.clone())?;
-                let envs = environment_list_impl(state, ws_id).unwrap_or_default();
+                let servers = mock_server_list(state, ws_id.clone())?;
+                let statuses = mock_server_status_list(state, ws_id.clone())?;
+                let envs = environment_list(state, ws_id).unwrap_or_default();
                 Ok::<_, AppError>((servers, statuses, envs))
             },
             move |this, res, cx| {
@@ -157,7 +156,7 @@ impl MockView {
 
     pub fn unsubscribe_logs(&mut self, cx: &Context<Self>) {
         if let Some(sub_id) = self.log_sub_id.take() {
-            let _ = mock_server_logs_unsubscribe_impl(runtime(cx).state(), sub_id);
+            let _ = mock_server_logs_unsubscribe(runtime(cx).state(), sub_id);
         }
         self.log_stream_task = None;
         self.live_attach_task = None;
@@ -175,8 +174,8 @@ impl MockView {
         self.live_attach_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let logs = mock_server_logs_impl(state, ws_for_logs.clone(), sid_for_logs.clone());
-                let live = mock_server_data_get_impl(state, ws_for_logs, sid_for_logs).ok();
+                let logs = mock_server_logs(state, ws_for_logs.clone(), sid_for_logs.clone());
+                let live = mock_server_data_get(state, ws_for_logs, sid_for_logs).ok();
                 Ok::<_, AppError>((logs, live))
             },
             move |this, res, cx| {
@@ -201,12 +200,9 @@ impl MockView {
         ));
         if self.is_running(server_id) {
             let (sink, rx) = channel_sink::<MockLogEvent>();
-            if let Ok(sub_id) = mock_server_logs_subscribe_impl(
-                runtime(cx).state(),
-                ws_id,
-                server_id.to_owned(),
-                sink,
-            ) {
+            if let Ok(sub_id) =
+                mock_server_logs_subscribe(runtime(cx).state(), ws_id, server_id.to_owned(), sink)
+            {
                 self.log_sub_id = Some(sub_id);
                 let sid_match = server_id.to_owned();
                 let sid_again = server_id.to_owned();
@@ -270,7 +266,7 @@ impl MockView {
         let expected_ws = ws_id.clone();
         self.status_refresh_task = Some(spawn_blocking_into(
             cx,
-            move |state| mock_server_status_list_impl(state, ws_id),
+            move |state| mock_server_status_list(state, ws_id),
             move |this, res, cx| {
                 this.status_refresh_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -292,7 +288,7 @@ impl MockView {
             return;
         }
         let idx = self.servers.len() + 1;
-        let first_port = settings_get_impl(runtime(cx).state()).mock.first_port;
+        let first_port = settings_get(runtime(cx).state()).mock.first_port;
         let used_ports: Vec<u16> = self.servers.iter().map(|s| s.port).collect();
         let next_port = suggest_next_mock_port(&used_ports, first_port);
         let default_name = Tr(self.lang).mock().actions_local_mock(idx);
@@ -356,7 +352,7 @@ impl MockView {
                     srv.port = p;
                 }
                 srv = mock_server_add_route(srv, "GET")?;
-                mock_server_save_impl(state, srv)
+                mock_server_save(state, srv)
             },
             move |this, res, cx| {
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -407,12 +403,12 @@ impl MockView {
             cx,
             move |state| {
                 if let Some(d) = draft_to_save {
-                    let _ = mock_server_save_impl(state, d)?;
+                    let _ = mock_server_save(state, d)?;
                 }
                 if running {
-                    mock_server_stop_impl(state, ws_id, sid)
+                    mock_server_stop(state, ws_id, sid)
                 } else {
-                    mock_server_start_impl(state, ws_id, sid)
+                    mock_server_start(state, ws_id, sid)
                 }
             },
             move |this, res, cx| {
@@ -467,7 +463,7 @@ impl MockView {
         let expected_id = self.selected_id.clone();
         self.run_blocking(
             cx,
-            move |state| mock_port_suggest_impl(state, ws_id, from_port),
+            move |state| mock_port_suggest(state, ws_id, from_port),
             move |this, res, cx| {
                 if this.selected_id != expected_id {
                     return;
@@ -496,7 +492,7 @@ impl MockView {
         let sid_ret = sid.clone();
         self.run_blocking(
             cx,
-            move |state| mock_recording_set_impl(state, ws_id, sid, next),
+            move |state| mock_recording_set(state, ws_id, sid, next),
             move |this, res, cx| {
                 match res {
                     Ok(rec) => {

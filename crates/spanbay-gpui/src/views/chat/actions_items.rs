@@ -4,10 +4,10 @@
 use std::path::Path;
 
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_change_keep_impl, agent_change_undo_impl, agent_changes_list_impl,
-    agent_context_compact_impl, agent_process_kill_impl, agent_process_list_impl,
-    agent_queue_clear_impl, agent_queue_remove_impl, agent_session_delete_message_impl,
-    agent_session_get_impl, agent_session_list_impl, agent_tool_output_read_impl, open_path_impl,
+    AgentPageRequest, agent_change_keep, agent_change_undo, agent_changes_list,
+    agent_context_compact, agent_process_kill, agent_process_list, agent_queue_clear,
+    agent_queue_remove, agent_session_delete_message, agent_session_get, agent_session_list,
+    agent_tool_output_read, open_path,
 };
 use spanbay_desktop::core::model::agent::AgentSessionFilter;
 use spanbay_desktop::services::resolve_workspace_open_target;
@@ -29,7 +29,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_session_delete_message_impl(state, &sid, &message_id),
+            move |state| agent_session_delete_message(state, &sid, &message_id),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -92,7 +92,7 @@ impl ChatView {
         let cid = call_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_tool_output_read_impl(state, &sid, &cid, 0, 32_768),
+            move |state| agent_tool_output_read(state, &sid, &cid, 0, 32_768),
             move |this, res, cx| {
                 match res {
                     Ok(chunk) => {
@@ -146,7 +146,7 @@ impl ChatView {
         self.tool_output_loading_more = true;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_tool_output_read_impl(state, &sid, &cid, next_offset, 32_768),
+            move |state| agent_tool_output_read(state, &sid, &cid, next_offset, 32_768),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -178,7 +178,7 @@ impl ChatView {
             cx,
             move |state| {
                 let target = resolve_workspace_open_target(Path::new(&ws_dir), &path)?;
-                open_path_impl(state, &target.to_string_lossy())
+                open_path(state, &target.to_string_lossy())
             },
             |this, res, cx| {
                 if let Err(e) = res {
@@ -195,8 +195,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_change_keep_impl(state, &ids)?;
-                agent_changes_list_impl(state, &sid)
+                agent_change_keep(state, &ids)?;
+                agent_changes_list(state, &sid)
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -224,8 +224,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_change_undo_impl(state, &[change_id], false)?;
-                agent_changes_list_impl(state, &sid)
+                agent_change_undo(state, &[change_id], false)?;
+                agent_changes_list(state, &sid)
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -257,8 +257,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_process_kill_impl(state, &process_id)?;
-                agent_process_list_impl(state, Some(&sid))
+                agent_process_kill(state, &process_id)?;
+                agent_process_list(state, Some(&sid))
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -286,7 +286,7 @@ impl ChatView {
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_context_compact_impl(&state, &sid).await },
+            move |state| async move { agent_context_compact(&state, &sid).await },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -328,7 +328,7 @@ impl ChatView {
                     query,
                     ..AgentSessionFilter::default()
                 };
-                agent_session_list_impl(state, Some(filter), Some(50), Some(cursor))
+                agent_session_list(state, Some(filter), Some(50), Some(cursor))
             },
             move |this, res, cx| {
                 if this.catalog_filter_epoch != filter_epoch
@@ -368,7 +368,7 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_session_get_impl(
+                agent_session_get(
                     state,
                     &sid,
                     AgentPageRequest {
@@ -412,7 +412,7 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_session_get_impl(
+                agent_session_get(
                     state,
                     &sid,
                     AgentPageRequest {
@@ -476,7 +476,7 @@ impl ChatView {
                     deleted_only: true,
                     ..AgentSessionFilter::default()
                 };
-                agent_session_list_impl(state, Some(filter), Some(50), Some(cursor))
+                agent_session_list(state, Some(filter), Some(50), Some(cursor))
             },
             |this, res, cx| {
                 this.trash_loading_more = false;
@@ -505,7 +505,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_queue_remove_impl(state, &sid, &queue_id),
+            move |state| agent_queue_remove(state, &sid, &queue_id),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -527,7 +527,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_queue_clear_impl(state, &sid),
+            move |state| agent_queue_clear(state, &sid),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;

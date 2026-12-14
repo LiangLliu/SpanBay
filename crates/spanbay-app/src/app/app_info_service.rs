@@ -1,6 +1,6 @@
 //! About, workspace counts and the settings registry.
 //!
-//! Single responsibility: read-only facts about this installation for Settings and the workspace
+//! Read-only facts about this installation for Settings and the workspace
 //! switcher. Nothing here writes user data.
 
 use serde::{Deserialize, Serialize};
@@ -115,7 +115,7 @@ pub fn secret_store_state(state: &AppState) -> SecretStoreState {
 ///
 /// # Errors
 /// [`AppError::Database`] when the schema version cannot be read.
-pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, AppError> {
+pub fn app_info(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, AppError> {
     let schema_version = state.db().schema_version()?;
     let (data_dir, db_path) = state.data_dirs().map_or_else(
         || (String::new(), String::new()),
@@ -144,7 +144,7 @@ pub fn app_info_impl(state: &AppState, shell: &ShellInfo) -> Result<AppInfoDto, 
 /// The ranges, allowed values, defaults and flags of every setting, and the read-only retention
 /// and failover constants. Contains no stored value.
 #[must_use]
-pub fn settings_registry_get_impl() -> SettingsRegistryDto {
+pub fn settings_registry_get() -> SettingsRegistryDto {
     settings_registry()
 }
 
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn app_info_reports_versions_places_and_a_working_secret_store() {
         let state = AppState::open_in_memory().unwrap();
-        let info = app_info_impl(&state, &shell()).unwrap();
+        let info = app_info(&state, &shell()).unwrap();
         assert_eq!(
             (info.app_version.as_str(), info.renderer.as_str()),
             ("1.2.3", "GPUI (Metal)")
@@ -192,7 +192,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("info.sqlite3");
         let file_state = AppState::open(&db).unwrap();
-        let on_disk = app_info_impl(&file_state, &shell()).unwrap();
+        let on_disk = app_info(&file_state, &shell()).unwrap();
         assert_eq!(on_disk.db_path, normalize_display_path(&db));
         assert_eq!(on_disk.data_dir, normalize_display_path(dir.path()));
     }
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn the_secret_store_probe_leaves_nothing_behind() {
         let state = AppState::open_in_memory().unwrap();
-        app_info_impl(&state, &shell()).unwrap();
+        app_info(&state, &shell()).unwrap();
         assert!(!state.secrets().hint("app.health_probe").unwrap().has_secret);
     }
 }

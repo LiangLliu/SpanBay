@@ -6,7 +6,7 @@ use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 
 use super::*;
 use crate::uc_support::Fx;
-use crate::{llm_gateway_client_create_impl, llm_model_delete_impl, llm_provider_delete_impl};
+use crate::{llm_gateway_client_create, llm_model_delete, llm_provider_delete};
 
 fn model_ref(provider_id: &str, model: &str) -> ModelRef {
     ModelRef {
@@ -16,7 +16,7 @@ fn model_ref(provider_id: &str, model: &str) -> ModelRef {
 }
 
 fn client_for(fx: &Fx, models: &[&str]) -> String {
-    llm_gateway_client_create_impl(
+    llm_gateway_client_create(
         &fx.state,
         ClientInput {
             name: "Codex".to_owned(),
@@ -53,7 +53,7 @@ fn a_provider_recreated_under_a_deleted_name_inherits_no_grant_price_or_rule() {
         })
         .unwrap();
 
-    let impact = llm_provider_impact_impl(&fx.state, &old.provider_id).unwrap();
+    let impact = llm_provider_impact(&fx.state, &old.provider_id).unwrap();
     assert_eq!(impact.clients.len(), 1);
     assert!(!impact.clients[0].only);
     assert_eq!(impact.gateway_rules, vec![model_ref("other", "o")]);
@@ -62,7 +62,7 @@ fn a_provider_recreated_under_a_deleted_name_inherits_no_grant_price_or_rule() {
         (1, 1, 0)
     );
 
-    llm_provider_delete_impl(&fx.state, &old.provider_id).unwrap();
+    llm_provider_delete(&fx.state, &old.provider_id).unwrap();
     let again = fx.provider("Relay", 1, &["m"]);
     assert_eq!(again.provider_id, "relay-2");
     {
@@ -98,22 +98,22 @@ fn a_rule_whose_primary_was_deleted_is_listed_as_an_orphan_and_can_be_deleted() 
         .unwrap();
     fx.state.llm.touch();
 
-    let rules = llm_gateway_rules_impl(&fx.state).unwrap();
+    let rules = llm_gateway_rules(&fx.state).unwrap();
     assert_eq!(rules.len(), 1);
     assert!(rules[0].orphan);
     assert_eq!(rules[0].fallback_status, vec![RuleStatus::Ok]);
 
-    crate::llm_model_fallbacks_set_impl(&fx.state, "relay", "m", Vec::new()).unwrap();
-    assert!(llm_gateway_rules_impl(&fx.state).unwrap().is_empty());
+    crate::llm_model_fallbacks_set(&fx.state, "relay", "m", Vec::new()).unwrap();
+    assert!(llm_gateway_rules(&fx.state).unwrap().is_empty());
     // A model the user deletes takes its rules along.
     fx.alias("smart", &[("relay", None, "n"), ("relay", None, "x")]);
-    llm_model_delete_impl(&fx.state, "relay", "n").unwrap();
-    assert!(llm_gateway_rules_impl(&fx.state).unwrap().is_empty());
+    llm_model_delete(&fx.state, "relay", "n").unwrap();
+    assert!(llm_gateway_rules(&fx.state).unwrap().is_empty());
 }
 
 #[test]
 fn an_unknown_provider_has_no_impact_to_preview() {
     let fx = Fx::new();
-    let error = llm_provider_impact_impl(&fx.state, "nope").unwrap_err();
+    let error = llm_provider_impact(&fx.state, "nope").unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
 }

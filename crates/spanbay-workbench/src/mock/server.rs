@@ -1,6 +1,6 @@
 //! Live mock-server state and the tokio/hyper listener that serves it.
 //!
-//! Single responsibility: own the lifecycle of the running servers. The manager keeps one small
+//! Own the lifecycle of the running servers. The manager keeps one small
 //! dedicated tokio runtime; every server is an accept task on it that serves HTTP/1.1 connections
 //! (keep-alive, chunked request bodies) with hyper, bounded by a connection semaphore. A server
 //! listens on loopback only: `127.0.0.1`, and `[::1]` on the same port when the machine has
@@ -146,7 +146,7 @@ impl Default for MockServerManager {
 /// Counters of a running server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MockServerStats {
-    /// When the listener was bound, in Unix milliseconds.
+    /// When the listener was bound.
     pub started_at_ms: i64,
     /// Requests served since it started; unlike the log ring, never trimmed.
     pub hit_count: u64,
@@ -234,7 +234,7 @@ pub(super) struct ServerState {
     /// known number of sockets to be accepted instead of sleeping.
     #[cfg(test)]
     pub(super) accepted: AtomicU64,
-    /// When the server started, in Unix milliseconds.
+    /// When the server started.
     pub(super) started_at_ms: i64,
     /// The endpoint prefix this listener serves, normalized and fixed at start: a saved edit
     /// applies after a stop and start, not to the running listener.
@@ -479,7 +479,7 @@ impl MockServerManager {
             .map(|running| running.state.endpoint_prefix.clone())
     }
 
-    /// When the server was last stopped in this session, in Unix milliseconds; `None` while it
+    /// When the server was last stopped in this session; `None` while it
     /// runs or when it has not been stopped since the app started.
     #[must_use]
     pub fn stopped_at_ms(&self, id: &str) -> Option<i64> {
@@ -497,7 +497,7 @@ impl MockServerManager {
 
     /// Pushes the new log entries of a running server to `sink` as batches (at most one
     /// [`MockLogEvent::Batch`] per 33 ms window, the first entry after a quiet spell at once),
-    /// returning the subscription id. The subscription ends on [`unsubscribe_logs`], when the
+    /// returning the subscription id. The subscription ends on [`Self::unsubscribe_logs`], when the
     /// server stops (its last pending batch is delivered first), or when the sink reports
     /// `false`. At most [`MAX_LOG_SUBSCRIBERS`] live subscriptions are accepted per server.
     ///

@@ -54,7 +54,7 @@ pub struct BalanceWindow {
     /// Left in the window.
     #[serde(default)]
     pub remaining: Option<f64>,
-    /// When the window resets, Unix milliseconds.
+    /// When the window resets.
     #[serde(default)]
     pub resets_at_ms: Option<i64>,
 }
@@ -110,7 +110,7 @@ pub struct BalanceReport {
     /// Subscription plan name.
     #[serde(default)]
     pub plan_name: Option<String>,
-    /// Plan or key expiry, Unix milliseconds.
+    /// Plan or key expiry.
     #[serde(default)]
     pub expires_at_ms: Option<i64>,
     /// Rolling quota windows.
@@ -130,6 +130,6 @@ pub struct BalanceReport {
     /// The response body, redacted (account ids and emails removed), for the debug popover.
     #[serde(default)]
     pub raw_json: Value,
-    /// When the reading was taken, Unix milliseconds.
+    /// When the reading was taken.
     pub checked_at_ms: i64,
 }

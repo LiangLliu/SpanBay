@@ -1,6 +1,6 @@
 //! "Add provider" from a scan in one transaction, and the scan's key checks as stored results.
 //!
-//! Single responsibility: write everything a scan decided (provider row, identity and evidence,
+//! Write everything a scan decided (provider row, identity and evidence,
 //! keys with their secrets and first balance, model rows, the Connectivity and Auth results) so
 //! that it all lands or none of it does. Which models start enabled and what the status of the
 //! new provider reads is the caller's and `llm::status`'s business.

@@ -1,7 +1,7 @@
 //! Attachment use-cases: put a file or bytes, describe and read dropped files, read one back,
 //! thumbnails, PDF text, journal blobs, collecting unused blobs, and the retention purges.
 //!
-//! Single responsibility: connect `spanbay_agent::agent::attachments` (the blob store, sniffing, PDF text)
+//! Connect `spanbay_agent::agent::attachments` (the blob store, sniffing, PDF text)
 //! to the attachment rows in the store and the `ai.agent.{max_image_mb, max_file_mb}` settings, and
 //! offer the run service the helpers it needs: loading sendable attachments for a new message and
 //! resolving references in a request. Everything is synchronous (a shell wraps the calls that
@@ -31,13 +31,13 @@ use spanbay_base::time;
 use spanbay_llm::llm::hub::HubMessage;
 use spanbay_model::agent::{AgentAttachment, AttachmentKind};
 use spanbay_store::agent;
-/// Longest display name kept, in characters.
+/// Longest display name kept.
 const MAX_NAME_CHARS: usize = 255;
 
 /// Name of an attachment that arrives without a usable one.
 const DEFAULT_NAME: &str = "attachment";
 
-/// Largest thumbnail image, in bytes (under 16 KB).
+/// Largest thumbnail image (under 16 KB).
 const MAX_THUMB_BYTES: usize = 16 * 1024;
 
 /// Longest edge of a thumbnail, in pixels.
@@ -175,14 +175,14 @@ fn put(
 
 /// Reads the PDF or text file at `path` and stores it. Putting the same content twice returns the
 /// first row. An image is refused: the window reads images, downscales them and puts the result
-/// by bytes ([`agent_attachment_put_bytes_impl`]), so the 2,048 px limit holds on every route.
+/// by bytes ([`agent_attachment_put_bytes`]), so the 2,048 px limit holds on every route.
 ///
 /// # Errors
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Validation`] for a relative
 /// path, a non-regular file, an image, a type that is neither PDF nor text, or a file over
 /// `ai.agent.max_file_mb`, [`AppError::NotFound`] for a missing file, [`AppError::Io`] when a
 /// file or blob IO fails.
-pub fn agent_attachment_put_path_impl(
+pub fn agent_attachment_put_path(
     state: &AppState,
     path: &str,
     name: Option<String>,
@@ -207,10 +207,10 @@ pub fn agent_attachment_put_path_impl(
 /// first row (a thumbnail it lacked is added).
 ///
 /// # Errors
-/// As [`agent_attachment_put_path_impl`], plus [`AppError::Validation`] for an image over 2,250 px
+/// As [`agent_attachment_put_path`], plus [`AppError::Validation`] for an image over 2,250 px
 /// on its long edge or a thumbnail that is not an image's `data:image/(png|jpeg);base64,` URL of
 /// at most 16 KiB and 96 px.
-pub fn agent_attachment_put_bytes_impl(
+pub fn agent_attachment_put_bytes(
     state: &AppState,
     name: &str,
     media_type: &str,
@@ -228,7 +228,7 @@ pub fn agent_attachment_put_bytes_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id.
-pub fn agent_attachment_get_impl(state: &AppState, id: &str) -> Result<AgentAttachment, AppError> {
+pub fn agent_attachment_get(state: &AppState, id: &str) -> Result<AgentAttachment, AppError> {
     agent::get_attachment(&*state.db().conn()?, id)?
         .ok_or_else(|| AppError::not_found(format!("attachment {id} not found")))
 }
@@ -238,29 +238,29 @@ pub fn agent_attachment_get_impl(state: &AppState, id: &str) -> Result<AgentAtta
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id or a lost blob, [`AppError::Unsupported`] without a
 /// data directory.
-pub fn agent_attachment_get_bytes_impl(state: &AppState, id: &str) -> Result<Vec<u8>, AppError> {
-    let attachment = agent_attachment_get_impl(state, id)?;
+pub fn agent_attachment_get_bytes(state: &AppState, id: &str) -> Result<Vec<u8>, AppError> {
+    let attachment = agent_attachment_get(state, id)?;
     store_for(state)?.read(&attachment.sha256)
 }
 
 /// Stores `bytes` as a plain blob (no attachment row) and returns its SHA-256: the file-change
 /// journal's pre-edit bytes. Name the hash in `agent_file_changes` right away; until then a
-/// collection could delete it, so [`agent_attachment_gc_impl`] must not run during a run.
+/// collection could delete it, so [`agent_attachment_gc`] must not run during a run.
 ///
 /// # Errors
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Io`] when writing fails.
-pub fn agent_blob_put_impl(state: &AppState, bytes: &[u8]) -> Result<String, AppError> {
+pub fn agent_blob_put(state: &AppState, bytes: &[u8]) -> Result<String, AppError> {
     let store = store_for(state)?;
     let _guard = blobs_lock();
     store.put_blob(bytes)
 }
 
-/// The content of a blob by its SHA-256 (see [`agent_blob_put_impl`]).
+/// The content of a blob by its SHA-256 (see [`agent_blob_put`]).
 ///
 /// # Errors
 /// [`AppError::Validation`] for a malformed hash, [`AppError::NotFound`] without a blob,
 /// [`AppError::Unsupported`] without a data directory.
-pub fn agent_blob_read_impl(state: &AppState, sha256: &str) -> Result<Vec<u8>, AppError> {
+pub fn agent_blob_read(state: &AppState, sha256: &str) -> Result<Vec<u8>, AppError> {
     store_for(state)?.read(sha256)
 }
 
@@ -273,7 +273,7 @@ pub fn agent_blob_read_impl(state: &AppState, sha256: &str) -> Result<Vec<u8>, A
 ///
 /// # Errors
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Io`] when deleting fails.
-pub fn agent_attachment_gc_impl(state: &AppState) -> Result<usize, AppError> {
+pub fn agent_attachment_gc(state: &AppState) -> Result<usize, AppError> {
     let store = store_for(state)?;
     if let Some(dirs) = state.data_dirs() {
         let _ = fs::remove_dir_all(dirs.tmp.join("open"));
@@ -406,7 +406,7 @@ pub(crate) fn load_sendable(
     let attachments = ids
         .iter()
         .map(|id| {
-            let attachment = agent_attachment_get_impl(state, id)?;
+            let attachment = agent_attachment_get(state, id)?;
             if !store.exists(&attachment.sha256) {
                 return Err(AppError::validation(format!(
                     "{}: this attachment was removed from the store",
@@ -463,7 +463,7 @@ pub(crate) fn resolve_for_model(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PickedKind {
-    /// PNG, JPEG, GIF or WebP: the window reads it ([`agent_attachment_read_image_impl`]),
+    /// PNG, JPEG, GIF or WebP: the window reads it ([`agent_attachment_read_image`]),
     /// downscales it and stores the bytes.
     Image,
     /// A PDF: stored by path.
@@ -483,13 +483,13 @@ pub struct PickedFile {
     pub path: String,
     /// File name for the chip.
     pub name: String,
-    /// Size in bytes (0 for a folder).
+    /// Size (0 for a folder).
     pub size_bytes: u64,
     /// What it is, decided by its first bytes.
     pub kind: PickedKind,
 }
 
-/// Bytes of a file examined to tell what it is: enough for every image header and `%PDF-`.
+/// Size of a file examined to tell what it is: enough for every image header and `%PDF-`.
 const SNIFF_BYTES: u64 = 64 * 1024;
 
 /// Opens `path` (already canonical) as a regular file and returns the handle with its size:
@@ -517,7 +517,7 @@ fn open_regular(path: &Path) -> Result<(File, u64), AppError> {
 ///
 /// # Errors
 /// [`AppError::NotFound`] for a missing path, [`AppError::Io`] when the file cannot be read.
-pub fn agent_attachment_describe_path_impl(path: &Path) -> Result<PickedFile, AppError> {
+pub fn agent_attachment_describe_path(path: &Path) -> Result<PickedFile, AppError> {
     let canonical = fs::canonicalize(path)
         .map_err(|error| AppError::not_found(format!("{}: {error}", path.display())))?;
     let name = canonical.file_name().map_or_else(
@@ -574,10 +574,7 @@ pub fn agent_attachment_describe_path_impl(path: &Path) -> Result<PickedFile, Ap
 /// [`AppError::Unsupported`] without a data directory, [`AppError::NotFound`] for a missing
 /// file, [`AppError::Validation`] for a non-regular file, an oversize file or content that is not
 /// an image.
-pub fn agent_attachment_read_image_impl(
-    state: &AppState,
-    path: &Path,
-) -> Result<Vec<u8>, AppError> {
+pub fn agent_attachment_read_image(state: &AppState, path: &Path) -> Result<Vec<u8>, AppError> {
     let store = store_for(state)?;
     let canonical = fs::canonicalize(path)
         .map_err(|error| AppError::not_found(format!("{}: {error}", path.display())))?;

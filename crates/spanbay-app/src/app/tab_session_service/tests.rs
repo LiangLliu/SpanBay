@@ -8,7 +8,7 @@ use spanbay_base::error::AppError;
 use spanbay_store::workspace;
 
 use super::*;
-use crate::app::workspace_create_impl;
+use crate::app::workspace_create;
 
 fn request(id: &str, name: &str) -> Request {
     let mut request = Request::new(id, "ws_s", "Named", "https://x.test/a").unwrap();
@@ -255,7 +255,7 @@ fn a_typed_proxy_password_is_never_stored_and_its_restored_tab_is_flagged() {
 
 fn state_with_request() -> AppState {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws_s".into(), "S".into()).unwrap();
+    workspace_create(&state, "ws_s".into(), "S".into()).unwrap();
     state
         .db()
         .write(|tx| workspace::save_request(tx, &request("req_live", "Live")))
@@ -286,9 +286,7 @@ fn save_and_load_round_trip_through_the_store() {
     assert_eq!(loaded.tabs[0].draft.name, "Edited");
     assert_eq!(loaded.tabs[1].draft.name, "Live");
     assert_eq!(loaded.dropped.len(), 1);
-    let stored = load_tab_session_impl(&state, "ws_s".into())
-        .unwrap()
-        .unwrap();
+    let stored = load_tab_session(&state, "ws_s".into()).unwrap().unwrap();
     assert!(stored.contains(r#""version":1"#));
     assert!(matches!(
         tab_session_save(&state, "ws_missing", &session(None, vec![])),
@@ -305,13 +303,13 @@ fn load_reads_a_payload_the_opaque_command_stored_and_rejects_unreadable_ones() 
     ))
     .unwrap();
     // The stored request id is not in this store, so the clean tab is dropped.
-    save_tab_session_impl(&state, "ws_s".into(), text).unwrap();
+    save_tab_session(&state, "ws_s".into(), text).unwrap();
     let loaded = tab_session_load(&state, "ws_s").unwrap().unwrap();
     assert!(loaded.tabs.is_empty());
     assert_eq!(loaded.dropped.len(), 1);
-    save_tab_session_impl(&state, "ws_s".into(), String::new()).unwrap();
+    save_tab_session(&state, "ws_s".into(), String::new()).unwrap();
     assert_eq!(tab_session_load(&state, "ws_s").unwrap(), None);
-    save_tab_session_impl(&state, "ws_s".into(), r#"{"version":9,"tabs":[]}"#.into()).unwrap();
+    save_tab_session(&state, "ws_s".into(), r#"{"version":9,"tabs":[]}"#.into()).unwrap();
     assert!(matches!(
         tab_session_load(&state, "ws_s"),
         Err(AppError::Unsupported { .. })

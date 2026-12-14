@@ -1,6 +1,6 @@
 //! Sync folder safety: where a folder sits and which of its files hold secret values.
 //!
-//! Single responsibility: answer "is this folder inside a git working tree or a known cloud-sync
+//! Answer "is this folder inside a git working tree or a known cloud-sync
 //! folder?" (turning on "Include secrets in exports"
 //! there needs a typed confirmation) and rewrite the files of an export that carry values with
 //! placeholders ("Remove secrets from this folder").

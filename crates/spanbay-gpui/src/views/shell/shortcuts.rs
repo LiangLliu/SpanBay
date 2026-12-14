@@ -2,7 +2,7 @@
 //! and overlay toggles for [`AppShell`].
 
 use gpui_kit::{Context, Div, InteractiveElement as _, KeyContext, Stateful, Window};
-use spanbay_desktop::core::app::settings_update_impl;
+use spanbay_desktop::core::app::settings_update;
 use spanbay_desktop::core::model::settings::{
     AppearanceSettings, SettingsSection as CoreSettingsSection,
 };
@@ -339,7 +339,7 @@ impl AppShell {
         });
         self.run_blocking(
             cx,
-            move |state| settings_update_impl(state, CoreSettingsSection::Appearance, &patch),
+            move |state| settings_update(state, CoreSettingsSection::Appearance, &patch),
             |this, res, cx| {
                 if let Ok(settings) = res {
                     this.state.settings = settings;

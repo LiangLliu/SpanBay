@@ -98,7 +98,6 @@ pub enum BalanceOutcome {
     NoAdapter,
     /// The check failed.
     Failed {
-        /// Why.
         error: BalanceError,
         /// HTTP requests issued.
         requests_used: u32,

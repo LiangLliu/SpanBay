@@ -7,9 +7,9 @@ use http::header::{HeaderName, HeaderValue};
 
 use spanbay_base::error::{AppError, ErrorCode};
 
-/// Longest provider or key name, in characters.
+/// Longest provider or key name.
 pub const MAX_NAME_CHARS: usize = 60;
-/// Longest key note, in characters.
+/// Longest key note.
 pub const MAX_KEY_NOTES_CHARS: usize = 200;
 
 /// Checks a provider or key name: 1 to [`MAX_NAME_CHARS`] characters after trimming.
@@ -107,7 +107,7 @@ pub fn validate_relative_path(what: &str, path: &str) -> Result<(), AppError> {
 
 /// Most extra headers a provider may add to its requests.
 pub const MAX_EXTRA_HEADERS: usize = 32;
-/// Longest extra header value, in bytes.
+/// Longest extra header value.
 pub const MAX_HEADER_VALUE_BYTES: usize = 4096;
 /// Headers owned by the HTTP client, the protocol adapters or the provider's auth style.
 const RESERVED_HEADERS: [&str; 17] = [

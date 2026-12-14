@@ -1,6 +1,6 @@
 //! Attachment rows: the metadata of files attached to agent messages and their links to messages.
 //!
-//! The bytes live in [`crate::attachments::AttachmentStore`]; here are only names, kinds, the
+//! The bytes live in `spanbay_attachments::AttachmentStore`; here are only names, kinds, the
 //! stored thumbnail, the `extracted_of` link of a PDF's derived text and the `agent_message_attachments`
 //! links that decide which blobs are still referenced. A derived text attachment has no message
 //! link of its own: it stays as long as its source does.

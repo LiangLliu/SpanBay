@@ -1,7 +1,7 @@
 //! The request log: one-transaction insert (row, capture, rollup), keyset paging, filtered
 //! count/clear and retention pruning (`retention`).
 //!
-//! Single responsibility: SQL over `llm_request_log`. Retention is not applied per insert: the
+//! SQL over `llm_request_log`. Retention is not applied per insert: the
 //! caller runs [`prune_log`] at startup, periodically by the gateway log writer and hourly, with
 //! [`PruneLimits`].
 
@@ -371,9 +371,6 @@ pub fn insert_log_batch(
     Ok(results)
 }
 /// One page of rows, newest first (keyset on `id`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_log(
     connection: &Connection,
     page: &LogPage,
@@ -393,9 +390,6 @@ pub fn list_log(
 }
 
 /// A row with its capture.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_log(connection: &Connection, id: i64) -> Result<Option<LogDetail>, StorageError> {
     let entry = connection
         .prepare_cached(GET_LOG_SQL)?
@@ -420,9 +414,6 @@ pub fn new_request_id() -> String {
 }
 
 /// The row id of a `request_id` (`rq_<16 hex>`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn log_id_for_request_id(
     connection: &Connection,
     request_id: &str,
@@ -488,9 +479,6 @@ pub fn query_log_page(
 }
 
 /// How many rows `filter` selects.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn count_log(connection: &Connection, filter: &LogFilter) -> Result<u64, StorageError> {
     let (where_sql, values) = build_filter_clause(filter)?;
     let mut statement = connection.prepare(&format!(

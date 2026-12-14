@@ -5,9 +5,8 @@ use serde_json::{Value, json};
 
 use spanbay_core::{
     app::{
-        AppState, AuthPreviewLocation, AuthSource, EffectiveAuth, collection_save_impl,
-        draft_normalize, folder_save_impl, request_effective_auth, request_save_impl,
-        workspace_create_impl,
+        AppState, AuthPreviewLocation, AuthSource, EffectiveAuth, collection_save, draft_normalize,
+        folder_save, request_effective_auth, request_save, workspace_create,
     },
     error::AppError,
     model::{
@@ -151,15 +150,15 @@ fn effective(state: &AppState, input: Value) -> Result<EffectiveAuth, AppError> 
 #[test]
 fn effective_auth_walks_folders_then_collection() {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws".into(), "WS".into()).unwrap();
-    collection_save_impl(
+    workspace_create(&state, "ws".into(), "WS".into()).unwrap();
+    collection_save(
         &state,
         save(json!({
             "id": "col", "workspace_id": "ws", "name": "API", "auth": bearer("{{col}}"),
         })),
     )
     .unwrap();
-    collection_save_impl(
+    collection_save(
         &state,
         save(json!({
             "id": "col_inherit", "workspace_id": "ws", "name": "Plain",
@@ -167,7 +166,7 @@ fn effective_auth_walks_folders_then_collection() {
     )
     .unwrap();
     let folder = |id: &str, parent: Option<&str>, auth: AuthConfig| {
-        folder_save_impl(&state, save(json!({
+        folder_save(&state, save(json!({
             "id": id, "collection_id": "col", "parent_folder_id": parent, "name": id, "auth": auth,
         }))).unwrap();
     };
@@ -248,8 +247,8 @@ fn effective_auth_walks_folders_then_collection() {
 #[test]
 fn effective_auth_of_a_saved_request_uses_the_stored_request() {
     let state = AppState::open_in_memory().unwrap();
-    workspace_create_impl(&state, "ws".into(), "WS".into()).unwrap();
-    collection_save_impl(
+    workspace_create(&state, "ws".into(), "WS".into()).unwrap();
+    collection_save(
         &state,
         save(json!({
             "id": "col", "workspace_id": "ws", "name": "API", "auth": bearer("{{col}}"),
@@ -260,7 +259,7 @@ fn effective_auth_of_a_saved_request_uses_the_stored_request() {
         .unwrap()
         .with_collection("col")
         .unwrap();
-    let saved = request_save_impl(&state, save(serde_json::to_value(&draft).unwrap())).unwrap();
+    let saved = request_save(&state, save(serde_json::to_value(&draft).unwrap())).unwrap();
 
     // Draft fields are ignored when a request id is given.
     let resolved = effective(

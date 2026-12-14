@@ -1,6 +1,6 @@
 //! Global application settings: typed, versioned, sectioned, with an `Arc` snapshot for readers.
 //!
-//! Single responsibility: the settings model, merge-patching with validation, the change event
+//! The settings model, merge-patching with validation, the change event
 //! and the in-memory hub core code reads through. Rows are stored by
 //! `spanbay_store::workspace`; the use-cases that tie both together live in
 //! `app::settings_service`.

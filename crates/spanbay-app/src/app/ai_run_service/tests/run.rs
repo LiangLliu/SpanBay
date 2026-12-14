@@ -325,14 +325,11 @@ async fn stop_mid_stream_keeps_the_partial_reply_within_a_second() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let pressed = Instant::now();
-            assert!(crate::app::ai_request_cancel_impl(
-                &state,
-                "stop-me".to_owned()
-            ));
+            assert!(crate::app::ai_request_cancel(&state, "stop-me".to_owned()));
             pressed
         })
     };
-    let result = crate::app::ai_request_run_impl(
+    let result = crate::app::ai_request_run(
         &fx.state,
         crate::app::AiRequestRunInput {
             workspace_id: super::support::WS.to_owned(),
@@ -645,7 +642,7 @@ async fn a_body_that_is_not_a_valid_answer_is_an_invalid_response() {
 #[tokio::test]
 async fn cancel_reports_whether_a_run_was_registered() {
     let fx = Fx::new();
-    assert!(!crate::app::ai_request_cancel_impl(
+    assert!(!crate::app::ai_request_cancel(
         &fx.state,
         "nobody".to_owned()
     ));

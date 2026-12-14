@@ -15,14 +15,6 @@
 //! * [`platform::DataDirs`] defines SpanBay's on-disk data directory layout (`skills`, `attachments`,
 //!   `tmp`, `logs`).
 //!
-//! What is here:
-//!
-//! * contracts: [`error`], [`secrets`];
-//! * primitives: [`cancel`], [`crypto`], [`id`], [`time`];
-//! * platform: [`platform`], [`ca_bundle`], [`logging`];
-//! * network: [`net_guard`], [`proxy_url`], [`url_encode`];
-//! * text: [`regex`], [`yaml`], [`diff`].
-//!
 //! I/O stays at the platform edge: owner-only files, bounded CA PEM reading, the diagnostic log,
 //! and DNS resolution in the SSRF guard.
 
@@ -38,6 +30,8 @@ pub mod platform;
 pub mod proxy_url;
 pub mod regex;
 pub mod secrets;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod time;
 pub mod url_encode;
 pub mod yaml;

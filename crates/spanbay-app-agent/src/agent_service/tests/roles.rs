@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use spanbay_agent::agent::dto::AgentRunInput;
-use spanbay_app_llm::llm_model_save_impl;
+use spanbay_app_llm::llm_model_save;
 use spanbay_llm::llm::capabilities::{Capability, CapabilitySource, ModelCapabilities};
 use spanbay_llm::llm::hub::text_of;
 use spanbay_llm::llm::records::{ModelSource, ProviderModel};
@@ -18,10 +18,10 @@ use super::upstream::{
     MODEL, Recorded, Reply, call_answer, has_tool_result, is_subagent, json_answer, text_answer,
 };
 use super::*;
-use crate::agent_service::{RoleWarning, agent_roles_get_impl, agent_run_start_impl};
+use crate::agent_service::{RoleWarning, agent_roles_get, agent_run_start};
 
 fn add_model(state: &AppState, model: &str) {
-    llm_model_save_impl(
+    llm_model_save(
         state,
         ProviderModel {
             provider_id: "fake".into(),
@@ -47,7 +47,7 @@ fn set_capability(state: &AppState, model: &str, capability: Capability, support
 }
 
 fn set_roles(state: &AppState, roles: serde_json::Value) -> Result<(), AppError> {
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"agent": {"role_models": roles}}),
@@ -56,7 +56,7 @@ fn set_roles(state: &AppState, roles: serde_json::Value) -> Result<(), AppError>
 }
 
 fn set_fallbacks(state: &AppState, chains: serde_json::Value) -> Result<(), AppError> {
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"agent": {"fallbacks": chains}}),
@@ -118,7 +118,7 @@ async fn explore_role_and_fallback_chains_route_parent_and_child_models() {
     let workspace = workspace_with("note.txt", "x");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "who calls it?"))
+    agent_run_start(&world.state, input(&session, "who calls it?"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;
@@ -148,7 +148,7 @@ async fn a_model_that_cannot_see_reads_the_image_role_transcription() {
     add_model(&world.state, "fake-vl");
     set_roles(&world.state, json!({"vision": "fake/fake-vl"})).unwrap();
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
-    let picture = crate::agent_service::agent_attachment_put_bytes_impl(
+    let picture = crate::agent_service::agent_attachment_put_bytes(
         &world.state,
         "shot.png",
         "image/png",
@@ -157,7 +157,7 @@ async fn a_model_that_cannot_see_reads_the_image_role_transcription() {
     )
     .unwrap();
     let seen = watch(&world, &session);
-    agent_run_start_impl(
+    agent_run_start(
         &world.state,
         AgentRunInput {
             session_id: session.id.clone(),
@@ -222,7 +222,7 @@ async fn role_models_and_fallbacks_are_validated_and_reported() {
     )
     .unwrap();
 
-    let statuses = agent_roles_get_impl(state).unwrap();
+    let statuses = agent_roles_get(state).unwrap();
     assert_eq!(
         statuses[0].model_label.as_deref(),
         Some("Fake upstream/fake-mini")
@@ -264,7 +264,7 @@ async fn a_board_node_whose_role_model_is_gone_fails_instead_of_running_on_the_c
     let state = &world.state;
     add_model(state, "fake-mini");
     set_roles(state, json!({"fast": "fake/fake-mini"})).unwrap();
-    llm_model_save_impl(
+    llm_model_save(
         state,
         ProviderModel {
             provider_id: "fake".into(),
@@ -300,17 +300,17 @@ async fn a_board_node_whose_role_model_is_gone_fails_instead_of_running_on_the_c
         .unwrap();
 
     assert!(
-        crate::agent_service::agent_board_resume_impl(state, &session.id)
+        crate::agent_service::agent_board_resume(state, &session.id)
             .await
             .unwrap()
     );
     super::run::wait_until("the board stops", || {
-        crate::agent_service::agent_board_get_impl(state, &session.id)
+        crate::agent_service::agent_board_get(state, &session.id)
             .unwrap()
             .is_some_and(|view| view.board.status == BoardStatus::Error)
     })
     .await;
-    let view = crate::agent_service::agent_board_get_impl(state, &session.id)
+    let view = crate::agent_service::agent_board_get(state, &session.id)
         .unwrap()
         .unwrap();
     let node = &view.board.stages[0].tasks[0];

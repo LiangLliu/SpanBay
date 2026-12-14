@@ -7,9 +7,7 @@ use spanbay_llm::llm::hub::text_of;
 use spanbay_model::agent::{AgentEvent, AgentQuestionAnswer, GateOutcomeDto, HumanGateBody};
 use spanbay_model::settings::ToolApproval;
 
-use super::super::{
-    agent_question_answer_impl, agent_run_start_impl, agent_run_steer_impl, agent_run_stop_impl,
-};
+use super::super::{agent_question_answer, agent_run_start, agent_run_steer, agent_run_stop};
 use super::run::{chat, events, input, wait_terminal, wait_until, watch, workspace_with, world};
 use super::upstream::{
     Recorded, Reply, call_answer, has_tool_result, is_subagent, offers, text_answer,
@@ -66,13 +64,12 @@ async fn an_answer_is_information_and_a_later_write_still_asks() {
     let workspace = workspace_with("a.txt", "a");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "fix 429"))
+    let started = agent_run_start(&world.state, input(&session, "fix 429"))
         .await
         .unwrap();
     asked(&seen).await;
     // A reload still shows the question.
-    let detail =
-        agent_session_get_impl(&world.state, &session.id, AgentPageRequest::default()).unwrap();
+    let detail = agent_session_get(&world.state, &session.id, AgentPageRequest::default()).unwrap();
     let gates = detail.live.unwrap().gates;
     assert!(matches!(
         &gates[..],
@@ -83,12 +80,12 @@ async fn an_answer_is_information_and_a_later_write_still_asks() {
         choices: vec![4],
         ..AgentQuestionAnswer::default()
     };
-    assert!(agent_question_answer_impl(&world.state, &started.run_id, "tc_ask", wrong).is_err());
+    assert!(agent_question_answer(&world.state, &started.run_id, "tc_ask", wrong).is_err());
     let pick = AgentQuestionAnswer {
         choices: vec![2],
         ..AgentQuestionAnswer::default()
     };
-    assert!(agent_question_answer_impl(&world.state, &started.run_id, "tc_ask", pick).unwrap());
+    assert!(agent_question_answer(&world.state, &started.run_id, "tc_ask", pick).unwrap());
 
     // The answer approves nothing: the write that follows still waits for approval.
     wait_until("the write's approval", || {
@@ -105,7 +102,7 @@ async fn an_answer_is_information_and_a_later_write_still_asks() {
             ..
         }
     )));
-    assert!(agent_run_stop_impl(&world.state, &started.run_id));
+    assert!(agent_run_stop(&world.state, &started.run_id));
     wait_terminal(&seen, 1).await;
 }
 
@@ -120,12 +117,12 @@ async fn a_composer_message_instead_of_an_option_is_the_answer() {
     });
     let session = chat(&world, ToolApproval::AutoReadOnly, None);
     let seen = watch(&world, &session);
-    let started = agent_run_start_impl(&world.state, input(&session, "fix 429"))
+    let started = agent_run_start(&world.state, input(&session, "fix 429"))
         .await
         .unwrap();
     asked(&seen).await;
     assert!(
-        agent_run_steer_impl(
+        agent_run_steer(
             &world.state,
             &started.run_id,
             "only the docs",
@@ -165,7 +162,7 @@ async fn a_subagent_cannot_ask_and_is_told_to_report() {
     let workspace = workspace_with("a.txt", "a");
     let session = chat(&world, ToolApproval::AutoReadOnly, Some(workspace.path()));
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "delegate"))
+    agent_run_start(&world.state, input(&session, "delegate"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;

@@ -12,7 +12,7 @@ use spanbay_model::agent::{AgentEvent, NodeFunction};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::{agent, agent::SpanBayBinding, workspace, write};
 
-use super::super::agent_run_start_impl;
+use super::super::agent_run_start;
 use super::super::resolve::{fingerprint, resolve};
 use super::super::tools::Role;
 use super::run::{chat, events, input, wait_terminal, watch, world};
@@ -139,7 +139,7 @@ async fn a_scoped_tool_called_in_an_unbound_chat_reads_not_bound_first() {
     });
     let session = chat(&world, ToolApproval::AutoAll, None);
     let seen = watch(&world, &session);
-    agent_run_start_impl(&world.state, input(&session, "list my requests"))
+    agent_run_start(&world.state, input(&session, "list my requests"))
         .await
         .unwrap();
     wait_terminal(&seen, 1).await;

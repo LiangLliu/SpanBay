@@ -1,6 +1,6 @@
 //! Environment use-cases: redacted wire DTOs, save, duplicate, delete with undo, compare.
 //!
-//! Single responsibility: everything the Environments module needs besides the Postman import
+//! Everything the Environments module needs besides the Postman import
 //! and export (see `import_export_service`) and the unresolved-variable scan
 //! (see `unresolved_scan`). Secret values never leave the core in a DTO: a secret
 //! variable is sent as `value: None` plus `has_secret`, and an editor row that sends no value
@@ -131,7 +131,7 @@ pub struct EnvironmentDto {
     pub confirm_before_send: bool,
     /// Whether the guard also covers GET, HEAD and OPTIONS.
     pub confirm_safe_methods: bool,
-    /// Hosts the user added by hand; see `environment_declared_hosts_impl` for the
+    /// Hosts the user added by hand; see `environment_declared_hosts` for the
     /// whole declared list.
     pub declared_hosts: Vec<String>,
     /// Opaque version of the saved environment: send it back as `base_revision` so a save
@@ -160,7 +160,7 @@ impl From<&Environment> for EnvironmentDto {
     }
 }
 
-/// The workspace globals as the UI sees them (`globals_get_impl`, `globals_save_impl`).
+/// The workspace globals as the UI sees them (`globals_get`, `globals_save`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlobalsDto {
     /// Variables in editor order, secrets redacted.
@@ -176,7 +176,6 @@ pub struct CollectionDto {
     pub id: String,
     /// Owning workspace.
     pub workspace_id: String,
-    /// Display name.
     pub name: String,
     /// Markdown description.
     pub description: String,
@@ -308,7 +307,7 @@ pub fn first_free_environment_name(
 /// With `base_revision`, the save is refused with `Conflict` (`stale_write`) when the stored
 /// environment is no longer the version the caller read (a script, OAuth or sync wrote it
 /// meanwhile); without it the save overwrites as before.
-pub fn environment_save_impl(
+pub fn environment_save(
     state: &AppState,
     input: SaveEnvironmentInput,
 ) -> Result<EnvironmentDto, AppError> {
@@ -387,7 +386,7 @@ pub(crate) fn ensure_revision(
 }
 
 /// Converts editor rows into domain variables, refusing a key used twice; errors come in row
-/// order, matching the first issue `validate_environment` / `validate_globals` list.
+/// order, matching the first issue the environment or globals validation lists.
 pub(crate) fn variables_from_rows(
     rows: Vec<EnvironmentVariableInput>,
     owner: &str,
@@ -410,7 +409,7 @@ pub(crate) fn duplicate_key_message(key: &str) -> String {
 }
 
 /// Lists the environments of a workspace, secrets redacted.
-pub fn environment_list_impl(
+pub fn environment_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<EnvironmentDto>, AppError> {
@@ -442,7 +441,7 @@ fn load_environment(
 ///
 /// # Errors
 /// `NotFound` as above; whatever `write` returns.
-pub fn environment_secret_copy_impl(
+pub fn environment_secret_copy(
     state: &AppState,
     workspace_id: &str,
     environment_id: Option<&str>,
@@ -476,7 +475,7 @@ pub fn environment_secret_copy_impl(
 /// Copies an environment with its variables (fresh variable ids), secret values, flags and
 /// declared hosts under a fresh id, named
 /// `"<name> copy"` (`copy 2`, … while taken).
-pub fn environment_duplicate_impl(
+pub fn environment_duplicate(
     state: &AppState,
     workspace_id: String,
     environment_id: String,
@@ -505,9 +504,9 @@ pub fn environment_duplicate_impl(
 }
 
 /// Deletes a workspace's environment and its secrets, holding the removed environment in
-/// memory so [`environment_restore_impl`] can undo it for 60 s. An unknown id, or one owned by
+/// memory so [`environment_restore`] can undo it for 60 s. An unknown id, or one owned by
 /// another workspace, is `NotFound` and leaves every row untouched.
-pub fn environment_delete_impl(
+pub fn environment_delete(
     state: &AppState,
     workspace_id: String,
     id: String,
@@ -554,10 +553,10 @@ pub fn environment_delete_discarding_secrets(
     deleted_or_not_found(deleted, "environment", id, workspace_id)
 }
 
-/// Re-creates the environment a [`environment_delete_impl`] token names, with its id,
+/// Re-creates the environment a [`environment_delete`] token names, with its id,
 /// variables, secrets and flags. An expired, unknown or foreign-workspace token is `NotFound`;
 /// a name or id taken meanwhile is `Conflict` and keeps the token usable until it expires.
-pub fn environment_restore_impl(
+pub fn environment_restore(
     state: &AppState,
     workspace_id: String,
     token: UndoToken,
@@ -602,7 +601,7 @@ pub(crate) fn environment_restore_at(
 /// then the keys only the right one has, then the keys only the globals have. Two plain values
 /// compare as text. When a side is a secret the core compares in-core (constant time) and that
 /// side's text is never returned; a secret against a plain value always `Differs`.
-pub fn environment_compare_impl(
+pub fn environment_compare(
     state: &AppState,
     workspace_id: String,
     env_a: String,
@@ -713,7 +712,7 @@ pub fn notify_environments_changed(
     });
 }
 
-/// Where `environment_variable_save` writes the variable.
+/// Where [`environment_variable_define`] writes the variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VariableScope {
@@ -727,7 +726,7 @@ pub enum VariableScope {
     AppGlobal,
 }
 
-/// Input of `environment_variable_save`: define one variable in place (the Define variable
+/// Input of [`environment_variable_define`]: define one variable in place (the Define variable
 /// dialog, OAuth "Use"), without the editor's snapshot of the other rows.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DefineVariableInput {
@@ -747,7 +746,7 @@ pub struct DefineVariableInput {
     pub is_secret: bool,
 }
 
-/// What `environment_variable_save` wrote.
+/// What [`environment_variable_define`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefineVariableResult {
     /// The layer written.
@@ -933,7 +932,7 @@ pub struct ResolvedVariable {
 /// that wins: the order is the core's (`VariableScopes::resolve_trace`), so the tab cannot drift
 /// from what a send does. Runtime layers (script locals, runner data) exist only during a run
 /// and are not listed. Secret values never leave the core.
-pub fn environment_resolved_list_impl(
+pub fn environment_resolved_list(
     state: &AppState,
     workspace_id: String,
     environment_id: Option<String>,

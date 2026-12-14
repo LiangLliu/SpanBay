@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use spanbay_core::app::{llm_subscribe_impl, llm_unsubscribe_impl};
+use spanbay_core::app::{llm_subscribe, llm_unsubscribe};
 use spanbay_core::llm::events::LlmEvent;
 use spanbay_core::model::events::{EventSink, Sequenced};
 
@@ -50,8 +50,8 @@ fn subscribe_resume() {
             w.state.llm().emit(LlmEvent::ProvidersChanged);
         }
         let seen = Seen::default();
-        let id = llm_subscribe_impl(&w.state, sink(&seen), from).unwrap();
-        llm_unsubscribe_impl(&w.state, id);
+        let id = llm_subscribe(&w.state, sink(&seen), from).unwrap();
+        llm_unsubscribe(&w.state, id);
         cases.push(json!({ "name": name, "from": from, "expected": summary(&seen) }));
     }
     let note = "Emit `emitted` events (seq 1 upwards) on a fresh stream, then subscribe with `from` (null = live only): an evicted position first yields a Gap envelope, then the remembered ring.";
@@ -71,7 +71,7 @@ fn subscribe_cap() {
     let mut cases = Vec::new();
     let mut accepted = 0;
     loop {
-        match llm_subscribe_impl(&w.state, sink(&seen), None) {
+        match llm_subscribe(&w.state, sink(&seen), None) {
             Ok(id) => {
                 ids.push(id);
                 accepted += 1;
@@ -83,8 +83,8 @@ fn subscribe_cap() {
         }
         assert!(accepted <= 1024, "the stream has no subscriber cap");
     }
-    llm_unsubscribe_impl(&w.state, ids[0]);
-    let again = llm_subscribe_impl(&w.state, sink(&seen), None);
+    llm_unsubscribe(&w.state, ids[0]);
+    let again = llm_subscribe(&w.state, sink(&seen), None);
     cases.push(json!({ "name": "an unsubscribe frees a slot", "expected": outcome(again, |_| json!("subscribed")) }));
     verify(
         "llm-subscribe-cap",

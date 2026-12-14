@@ -14,7 +14,7 @@ use spanbay_model::{Assertion, ExecutionHistoryResultKind};
 use spanbay_store::workspace;
 
 use super::support::{Fx, WS, body_for, pong, upstream};
-use crate::app::history_get_impl;
+use crate::app::history_get;
 
 async fn streamed_fixture() -> (Fx, Fake, String) {
     let fake = upstream(Protocol::OpenaiChat, pong()).await;
@@ -160,7 +160,7 @@ async fn one_history_entry_per_run_with_the_ai_shape() {
     let (fx, _fake, _) = streamed_fixture().await;
     let run = fx.run("r1").await;
     let dto = run.ok();
-    let page = crate::app::history_cookies_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page(
         &fx.state,
         WS.to_owned(),
         spanbay_model::HistoryFilter::default(),
@@ -169,7 +169,7 @@ async fn one_history_entry_per_run_with_the_ai_shape() {
     )
     .unwrap();
     assert_eq!(page.entries.len(), 1);
-    let entry = history_get_impl(
+    let entry = history_get(
         &fx.state,
         WS.to_owned(),
         page.entries[0].id.as_str().to_owned(),
@@ -232,7 +232,7 @@ async fn a_failed_call_without_an_answer_is_a_failure_entry() {
     );
     let run = fx.run("r1").await;
     assert_eq!(run.ok().status, AiRunStatus::Unreachable);
-    let page = crate::app::history_cookies_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page(
         &fx.state,
         WS.to_owned(),
         spanbay_model::HistoryFilter::default(),
@@ -386,7 +386,7 @@ async fn a_failing_pre_request_script_sends_nothing_and_leaves_a_failure_entry()
         "{error}"
     );
     assert_eq!(fake.count(), 0);
-    let page = crate::app::history_cookies_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page(
         &fx.state,
         WS.to_owned(),
         spanbay_model::HistoryFilter::default(),
@@ -402,7 +402,7 @@ async fn a_draft_or_a_saved_request_but_never_both_or_neither() {
     let fx = Fx::new();
     let sink = spanbay_model::events::NoEvents;
     let run = |request_id: Option<&str>| {
-        crate::app::ai_request_run_impl(
+        crate::app::ai_request_run(
             &fx.state,
             crate::app::AiRequestRunInput {
                 workspace_id: WS.to_owned(),

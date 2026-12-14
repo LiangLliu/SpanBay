@@ -12,8 +12,8 @@ use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::agent::attention::AgentAttention;
 use spanbay_desktop::core::agent::dto::AgentSubscribeTarget;
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_attention_subscribe_impl, agent_run_subscribe_impl,
-    agent_run_unsubscribe_impl, agent_session_dismiss_notice_impl, agent_session_get_impl,
+    AgentPageRequest, agent_attention_subscribe, agent_run_subscribe, agent_run_unsubscribe,
+    agent_session_dismiss_notice, agent_session_get,
 };
 use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentRole, AgentSessionDetail};
 use spanbay_desktop::core::model::events::{EventSink, Sequenced};
@@ -42,7 +42,7 @@ impl ChatView {
             cx,
             "chat attention",
             16,
-            |state, sink| agent_attention_subscribe_impl(state, None, sink),
+            |state, sink| agent_attention_subscribe(state, None, sink),
             |this, batch: Vec<Sequenced<AgentAttention>>, cx| {
                 if !batch.is_empty() {
                     this.load_board(cx);
@@ -89,7 +89,7 @@ impl ChatView {
     pub(super) fn drop_subscription(&mut self, cx: &mut Context<Self>) {
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         if let Some(old) = self.active_sub_id.take() {
-            agent_run_unsubscribe_impl(runtime(cx).state(), old);
+            agent_run_unsubscribe(runtime(cx).state(), old);
         }
         self.active_stream_sink = None;
         self.stream_task = None;
@@ -123,10 +123,10 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let detail = agent_session_get_impl(state, &sid, page);
+                let detail = agent_session_get(state, &sid, page);
                 let sub = detail.as_ref().ok().map(|d| {
                     let from = ChatThreadState::subscribe_from(d.live.as_ref());
-                    agent_run_subscribe_impl(state, &target, from, sink_for_sub)
+                    agent_run_subscribe(state, &target, from, sink_for_sub)
                 });
                 let extras = detail
                     .as_ref()
@@ -151,7 +151,7 @@ impl ChatView {
                         this.start_stream(rx, cx);
                     }
                     (_, Some(Ok(sub_id))) => {
-                        agent_run_unsubscribe_impl(runtime(cx).state(), sub_id);
+                        agent_run_unsubscribe(runtime(cx).state(), sub_id);
                     }
                     _ if current => this.schedule_resubscribe(cx),
                     _ => {}
@@ -208,7 +208,7 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let read = || agent_session_get_impl(state, &sid, AgentPageRequest::default());
+                let read = || agent_session_get(state, &sid, AgentPageRequest::default());
                 // Flush & bypass the 33 ms coalescer around the snapshot read so a coalesced
                 // envelope can never straddle `live.seq` and trigger another resync loop.
                 match sink.as_deref() {
@@ -510,7 +510,7 @@ impl ChatView {
         let sid = session.id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_session_dismiss_notice_impl(state, &sid),
+            move |state| agent_session_dismiss_notice(state, &sid),
             |this, res, cx| {
                 if let Err(e) = res {
                     this.status_msg = Some((Tone::Danger, e.message().to_owned()));

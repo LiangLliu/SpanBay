@@ -1,6 +1,6 @@
 //! The chat client API: call any configured provider model through the hub format.
 //!
-//! Single responsibility: let in-process callers (the agent harness, the model tests) talk to an
+//! Let in-process callers (the agent harness, the model tests) talk to an
 //! alias or a provider model with [`HubRequest`] in and [`HubResponse`] / [`HubEvent`]s out,
 //! whatever protocol the provider speaks. Routing, failover, `Retry-After`, the circuit breaker and
 //! the first-byte timeout are the gateway's rules (`router::plan`, `failover`, `health`): a chat
@@ -104,7 +104,7 @@ pub struct ChatError {
     pub attempts: Vec<AttemptSummary>,
     /// HTTP status of the last attempt, when the upstream answered.
     pub status: Option<u16>,
-    /// The upstream's `Retry-After` on the last attempt, in milliseconds.
+    /// The upstream's `Retry-After` on the last attempt.
     pub retry_after_ms: Option<u64>,
     /// What the last failure was about, when an attempt was judged.
     pub scope: Option<FailureScope>,
@@ -241,7 +241,6 @@ pub enum CallPurpose {
     Step,
     /// A compaction summary.
     Compaction,
-    /// A chat title.
     Title,
     /// A step of a sub-agent of the run.
     Subagent,

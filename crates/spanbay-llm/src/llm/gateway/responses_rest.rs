@@ -1,7 +1,7 @@
 //! The OpenAI Responses endpoints besides `POST /v1/responses`, and the bindings that route
 //! follow-ups to the key that created a response.
 //!
-//! Single responsibility: a stored response lives in one upstream account. A same-protocol
+//! A stored response lives in one upstream account. A same-protocol
 //! Responses passthrough that the upstream stores (`store` not `false`, or `background`) records
 //! response id → (provider, key, upstream model) for the calling client in the bounded in-memory
 //! `bindings` book. A later `previous_response_id` (in `POST /v1/responses`,
@@ -130,7 +130,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<ResponsesCall> {
     }
 }
 
-// ------------------------------------------------------------------------------------ bindings
+// Bindings
 
 /// `(provider id, key id, upstream model)`: the one key a follow-up goes to.
 pub(super) type Pinned = (String, String, String);
@@ -196,7 +196,7 @@ pub(super) fn bind_stream<'a>(
     }
 }
 
-// ----------------------------------------------------------------------------------- endpoints
+// Endpoints
 
 /// The URL of `suffix` under the target's Responses endpoint (`…/v1/responses` →
 /// `…/v1/responses/compact`), keeping the endpoint's own query and adding `query`.

@@ -9,8 +9,7 @@ use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::{
     app::{
         EnvironmentVariableInput, RunCollectionInput, SaveCollectionInput, SaveFolderInput,
-        collection_save_checked_impl, execution_cancel_impl, folder_save_checked_impl,
-        run_collection_impl,
+        collection_save_checked, execution_cancel, folder_save_checked, run_collection,
     },
     time,
 };
@@ -25,7 +24,7 @@ use super::model::{
 };
 
 impl RequestsView {
-    // ── Collection / Folder Runner ───────────────────────────────────────────
+    // Collection / Folder Runner
 
     pub fn open_first_collection_runner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(first) = self.collections.first().map(|c| c.id.clone()) {
@@ -146,7 +145,7 @@ impl RequestsView {
         self.run_async(
             cx,
             move |state| async move {
-                Box::pin(run_collection_impl(
+                Box::pin(run_collection(
                     &state,
                     input,
                     Some(cancel_id),
@@ -209,7 +208,7 @@ impl RequestsView {
         if let Some(OpenTab::Runner(r)) = self.tabs.iter().find(|t| t.tab_id() == tab_id)
             && let Some(tok) = r.cancel_token.clone()
         {
-            execution_cancel_impl(runtime(cx).state(), tok);
+            execution_cancel(runtime(cx).state(), tok);
             self.status_msg = Some((
                 Tone::Warning,
                 crate::ui::tr(cx).requests().act_stopping_runner().into(),
@@ -218,7 +217,7 @@ impl RequestsView {
         }
     }
 
-    // ── Collection / Folder Settings Tabs ────────────────────────────────────
+    // Collection / Folder Settings Tabs
 
     pub fn open_collection_settings_tab(
         &mut self,
@@ -363,7 +362,7 @@ impl RequestsView {
                         test_script: snapshot.test_script,
                         position: snapshot.position,
                     };
-                    collection_save_checked_impl(state, input, snapshot.revision.as_deref())
+                    collection_save_checked(state, input, snapshot.revision.as_deref())
                         .map(|d| d.revision)
                 } else {
                     let input = SaveFolderInput {
@@ -377,7 +376,7 @@ impl RequestsView {
                         test_script: snapshot.test_script,
                         position: snapshot.position,
                     };
-                    folder_save_checked_impl(state, input, snapshot.revision.as_deref())
+                    folder_save_checked(state, input, snapshot.revision.as_deref())
                         .map(|f| f.revision)
                 }
             },
@@ -408,5 +407,5 @@ impl RequestsView {
         cx.notify();
     }
 
-    // ── Import & Export ──────────────────────────────────────────────────────
+    // Import & Export
 }

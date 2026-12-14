@@ -1,6 +1,6 @@
 //! A server's resources as one read tool for the model.
 //!
-//! Single responsibility: [`parse_resources`] caps a `resources/list` answer (count, sizes,
+//! [`parse_resources`] caps a `resources/list` answer (count, sizes,
 //! hidden characters made visible) and [`McpResourceTool`] offers it to the run loop as
 //! `mcp__<server>__resources`: without a `uri` it lists the resources, with one it reads it.
 //! Resources are read-only by the protocol, but only a trusted server is believed: an untrusted
@@ -26,7 +26,7 @@ use crate::agent::tools::{AgentTool, ToolContext, ToolOutput};
 const MAX_RESOURCES: usize = 200;
 /// Longest URI kept; a longer one drops the entry.
 const MAX_URI_BYTES: usize = 2 * 1024;
-/// Longest name or description kept, in characters.
+/// Longest name or description kept.
 const MAX_LABEL_CHARS: usize = 300;
 /// The server-side name the resource tool's policy key uses.
 const RESOURCE_TOOL: &str = "resources";
@@ -36,7 +36,6 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// One entry of `resources/list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpResource {
-    /// `uri`.
     pub uri: String,
     /// `name` (or `title`), hidden characters made visible.
     pub name: String,

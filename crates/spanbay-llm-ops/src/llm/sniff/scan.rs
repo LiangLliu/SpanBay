@@ -51,7 +51,6 @@ pub(super) struct ModelsState {
     pub answered: Vec<(ModelSource, String)>,
     /// Per source: the first mount that answered with anything but 404/405.
     pub first_alive: Vec<(ModelSource, String)>,
-    /// The first model-list request.
     pub first_request: Option<FirstModelsRequest>,
 }
 

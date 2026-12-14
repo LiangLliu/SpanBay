@@ -1,6 +1,6 @@
 //! From a [`ProbeRunInput`] to rows, a plan and the targets to call.
 //!
-//! Single responsibility: resolve keys and models against the routing snapshot, derive each
+//! Resolve keys and models against the routing snapshot, derive each
 //! row's kind and declared context, and build the plan of a new run, a retry or a resume with
 //! the planner of `llm::probe::plan`. Reads only; the run and the estimate both
 //! start here, so they can never disagree about what a run touches.

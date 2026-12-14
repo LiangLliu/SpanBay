@@ -5,7 +5,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
 };
-use spanbay_desktop::core::app::agent_plan_approve_impl;
+use spanbay_desktop::core::app::agent_plan_approve;
 use spanbay_desktop::core::model::agent::{HumanGateBody, HumanGateDto};
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::shortcuts::contexts;
@@ -62,7 +62,7 @@ impl ChatView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_plan_approve_impl(&state, &sid, Some(text), mode, skills, contexts).await
+                agent_plan_approve(&state, &sid, Some(text), mode, skills, contexts).await
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {

@@ -1,6 +1,6 @@
 //! What Settings › AI › Tools, Skills and Permissions show on top of the plain lists.
 //!
-//! Single responsibility: enrich the lists of [`super::config`] and [`super::policies`] with
+//! Enrich the lists of [`super::config`] and [`super::policies`] with
 //! derived facts so the UI does not repeat the tables behind them: a tool's permission class, whether
 //! "Always allow" may be offered for it and whether an MCP tool appeared since the page was last
 //! read; why a skill cannot be used; whether a saved rule can still match; and the state of the
@@ -22,9 +22,9 @@ use spanbay_model::agent::tools::ToolClass;
 use spanbay_model::agent::{AgentSkill, AgentToolInfo};
 use spanbay_store::agent;
 
-use super::config::{agent_skill_list_impl, agent_tool_list_impl};
+use super::config::{agent_skill_list, agent_tool_list};
 #[cfg(test)]
-use super::policies::agent_permission_rule_list_impl;
+use super::policies::agent_permission_rule_list;
 use super::tools::builtin_specs;
 
 /// The `source` of a built-in tool in [`AgentToolInfo`].
@@ -107,12 +107,12 @@ fn allow_offered(info: &AgentToolInfo, class: ToolClass) -> bool {
 /// a persisted marker if tools that appear while the app is closed must be flagged).
 ///
 /// # Errors
-/// As [`agent_tool_list_impl`].
-pub async fn agent_tool_entries_impl(
+/// As [`agent_tool_list`].
+pub async fn agent_tool_entries(
     state: &AppState,
     session_id: Option<&str>,
 ) -> Result<Vec<AgentToolEntry>, AppError> {
-    let tools = agent_tool_list_impl(state, session_id).await?;
+    let tools = agent_tool_list(state, session_id).await?;
     let new = state.agent.seen_tools.observe(
         tools
             .iter()
@@ -122,7 +122,7 @@ pub async fn agent_tool_entries_impl(
     Ok(tool_entries(tools, &new))
 }
 
-/// What [`agent_tool_entries_impl`] derives from the plain tool facts, without touching the
+/// What [`agent_tool_entries`] derives from the plain tool facts, without touching the
 /// "seen" baseline: readers that only want the class and the Allow rule (the AI snapshot) pass an
 /// empty `new` set.
 pub fn tool_entries(tools: Vec<AgentToolInfo>, new: &HashSet<String>) -> Vec<AgentToolEntry> {
@@ -148,12 +148,12 @@ pub fn tool_entries(tools: Vec<AgentToolInfo>, new: &HashSet<String>) -> Vec<Age
 /// is listed but never offered to the model).
 ///
 /// # Errors
-/// As [`agent_skill_list_impl`].
-pub fn agent_skill_entries_impl(
+/// As [`agent_skill_list`].
+pub fn agent_skill_entries(
     state: &AppState,
     workspace_dir: Option<&str>,
 ) -> Result<Vec<AgentSkillEntry>, AppError> {
-    Ok(agent_skill_list_impl(state, workspace_dir)?
+    Ok(agent_skill_list(state, workspace_dir)?
         .into_iter()
         .map(|skill| AgentSkillEntry {
             invalid: skill
@@ -246,23 +246,20 @@ fn build_rule_views(state: &AppState, rules: Vec<PermissionRule>) -> Vec<Permiss
 /// Without `session_id` only the global/folder rules (those of no chat) are listed.
 ///
 /// # Errors
-/// As [`agent_permission_rule_list_impl`].
-fn agent_permission_rule_views_impl(
+/// As [`agent_permission_rule_list`].
+fn agent_permission_rule_views(
     state: &AppState,
     session_id: Option<&str>,
     workspace_dir: Option<&str>,
 ) -> Result<Vec<PermissionRuleView>, AppError> {
-    let rules = agent_permission_rule_list_impl(state, session_id, workspace_dir)?;
+    let rules = agent_permission_rule_list(state, session_id, workspace_dir)?;
     Ok(build_rule_views(state, rules))
 }
 
 /// Every saved permission rule across all folders and all chats (oldest first), with
 /// `folder_exists`, `inactive`, and `session_title` (for chat-scoped rules): what Settings ›
 /// Agent › Permissions displays so chat-scoped rules are inspectable and deletable.
-///
-/// # Errors
-/// A storage failure.
-pub fn agent_permission_rule_views_all_impl(
+pub fn agent_permission_rule_views_all(
     state: &AppState,
 ) -> Result<Vec<PermissionRuleView>, AppError> {
     let rules = agent::list_all_permission_rules(&*state.db().conn()?)?;
@@ -350,7 +347,7 @@ mod tests {
     #[test]
     fn rule_views_leave_out_chat_rules_without_a_chat_and_check_the_folder() {
         let state = AppState::open_in_memory().unwrap();
-        let session = crate::agent_service::agent_session_create_impl(
+        let session = crate::agent_service::agent_session_create(
             &state,
             spanbay_model::agent::AgentSessionInput::default(),
         )
@@ -377,7 +374,7 @@ mod tests {
             ..rule("fetch_url", None, None)
         });
 
-        let global = agent_permission_rule_views_impl(&state, None, None).unwrap();
+        let global = agent_permission_rule_views(&state, None, None).unwrap();
         assert_eq!(global.len(), 3, "the chat's own rule needs its chat");
         let by_dir = |dir: &str| {
             global
@@ -394,10 +391,10 @@ mod tests {
         assert_eq!(sudo.inactive, Some(RuleInactive::SafetyRule));
         assert!(sudo.folder_exists);
 
-        let with_chat = agent_permission_rule_views_impl(&state, Some(&session.id), None).unwrap();
+        let with_chat = agent_permission_rule_views(&state, Some(&session.id), None).unwrap();
         assert_eq!(with_chat.len(), 4);
 
-        let all = agent_permission_rule_views_all_impl(&state).unwrap();
+        let all = agent_permission_rule_views_all(&state).unwrap();
         assert_eq!(all.len(), 4);
         let chat_view = all
             .iter()
@@ -421,14 +418,14 @@ mod tests {
             std::fs::write(root.join(dir).join("SKILL.md"), text).unwrap();
         }
         let state = AppState::open_in_memory().unwrap();
-        spanbay_app_state::settings_update_impl(
+        spanbay_app_state::settings_update(
             &state,
             spanbay_model::settings::SettingsSection::Ai,
             &serde_json::json!({ "agent": { "skill_dirs": [root.to_string_lossy()] } }),
         )
         .unwrap();
 
-        let skills = agent_skill_entries_impl(&state, None).unwrap();
+        let skills = agent_skill_entries(&state, None).unwrap();
         let invalid = |name: &str| {
             skills
                 .iter()
@@ -466,7 +463,7 @@ mod tests {
     async fn the_tool_list_carries_classes_and_never_marks_built_ins_new() {
         let state = AppState::open_in_memory().unwrap();
         for _ in 0..2 {
-            let tools = agent_tool_entries_impl(&state, None).await.unwrap();
+            let tools = agent_tool_entries(&state, None).await.unwrap();
             assert!(tools.iter().all(|entry| !entry.is_new));
             assert!(tools.iter().any(|entry| entry.class == ToolClass::Exec));
         }
@@ -475,13 +472,10 @@ mod tests {
     #[tokio::test]
     async fn a_chats_tool_list_needs_a_chat_that_exists() {
         let state = AppState::open_in_memory().unwrap();
-        let error = agent_tool_list_impl(&state, Some("missing"))
-            .await
-            .unwrap_err();
+        let error = agent_tool_list(&state, Some("missing")).await.unwrap_err();
         assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
-        let chat =
-            crate::agent_service::agent_session_create_impl(&state, Default::default()).unwrap();
-        let tools = agent_tool_list_impl(&state, Some(&chat.id)).await.unwrap();
+        let chat = crate::agent_service::agent_session_create(&state, Default::default()).unwrap();
+        let tools = agent_tool_list(&state, Some(&chat.id)).await.unwrap();
         assert!(tools.iter().any(|tool| tool.name == "shell"));
     }
 }

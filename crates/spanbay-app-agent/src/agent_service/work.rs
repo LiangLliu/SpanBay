@@ -1,9 +1,9 @@
 //! What is running, for the quit and close confirm, and the ordered stop of agent work
 //!
-//! Single responsibility: [`app_running_work_impl`] counts, at any time, the work a quit would
+//! [`app_running_work`] counts, at any time, the work a quit would
 //! cut off: agent runs (waiting ones, background ones and sub-agents included), background shell
 //! processes, MCP servers, mock servers, the gateway, flow runs, collection runs and Test-bench
-//! runs. [`agent_work_stop_impl`] is the agent half of a confirmed quit: cancel the runs and give
+//! runs. [`agent_work_stop`] is the agent half of a confirmed quit: cancel the runs and give
 //! them up to [`RUN_DRAIN`] to store their tool results, then close the MCP children and kill the
 //! background process groups, in that order. The shell stops mock servers and the gateway after
 //! it (`AppState::shutdown`).
@@ -81,7 +81,7 @@ pub(super) fn running_process_count(state: &AppState) -> u32 {
 
 /// The work a quit would cut off right now.
 #[must_use]
-pub fn app_running_work_impl(state: &AppState) -> RunningWork {
+pub fn app_running_work(state: &AppState) -> RunningWork {
     let runs = state.agent.runs.active_runs();
     let subagents = runs
         .iter()
@@ -111,8 +111,8 @@ pub fn app_running_work_impl(state: &AppState) -> RunningWork {
 /// Stops the agent's work for a confirmed quit: cancels every run and waits up to two seconds for
 /// them to end (their tool calls answered, results stored), then closes the MCP children and
 /// kills the background process groups.
-pub async fn agent_work_stop_impl(state: &AppState) {
-    super::run::agent_run_stop_all_impl(state);
+pub async fn agent_work_stop(state: &AppState) {
+    super::run::agent_run_stop_all(state);
     let deadline = tokio::time::Instant::now() + RUN_DRAIN;
     while !state.agent.runs.active_runs().is_empty() && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(DRAIN_POLL).await;

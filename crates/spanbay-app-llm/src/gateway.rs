@@ -1,7 +1,7 @@
 //! Gateway use-cases: status, start/stop/restart, settings hooks, the page's overview, circuit
 //! reset, the event subscription and the launch-time autostart.
 //!
-//! Single responsibility: the shell-facing calls over [`spanbay_llm::llm::gateway::GatewayManager`].
+//! The shell-facing calls over [`spanbay_llm::llm::gateway::GatewayManager`].
 //! Lifecycle calls block (a stop drains for up to 10 s), so the shell runs them on its blocking
 //! pool. The overview is a read of the stores plus the in-memory circuit snapshot, cheap enough
 //! to poll every 5 s while the page is visible.
@@ -19,25 +19,25 @@ use spanbay_model::events::{EventSink, Sequenced};
 
 use super::overview::{GatewayOverviewDto, OverviewInputs, build_overview};
 
-// ------------------------------------------------------------------ lifecycle
+// Lifecycle
 
 /// The gateway's status.
 #[must_use]
-pub fn llm_gateway_status_impl(state: &AppState) -> GatewayStatus {
+pub fn llm_gateway_status(state: &AppState) -> GatewayStatus {
     state.llm.gateway.status(&state.llm)
 }
 
 /// Starts the gateway on the configured port.
 ///
 /// # Errors
-/// See [`GatewayManager::start`].
-pub fn llm_gateway_start_impl(state: &AppState) -> Result<GatewayStatus, AppError> {
+/// See [`spanbay_llm::llm::gateway::GatewayManager::start`].
+pub fn llm_gateway_start(state: &AppState) -> Result<GatewayStatus, AppError> {
     state.llm.gateway.start(&state.llm)
 }
 
 /// Stops the gateway, letting in-flight requests finish for up to 10 s. Blocks.
 #[must_use]
-pub fn llm_gateway_stop_impl(state: &AppState) -> GatewayStatus {
+pub fn llm_gateway_stop(state: &AppState) -> GatewayStatus {
     state.llm.gateway.stop(&state.llm)
 }
 
@@ -45,16 +45,16 @@ pub fn llm_gateway_stop_impl(state: &AppState) -> GatewayStatus {
 /// for the confirm text. Blocks.
 ///
 /// # Errors
-/// See [`GatewayManager::start`]; a failed start is also in the status (`last_error`).
-pub fn llm_gateway_restart_impl(state: &AppState) -> Result<RestartReport, AppError> {
+/// See [`spanbay_llm::llm::gateway::GatewayManager::start`]; a failed start is also in the status (`last_error`).
+pub fn llm_gateway_restart(state: &AppState) -> Result<RestartReport, AppError> {
     state.llm.gateway.restart(&state.llm)
 }
 
 /// Starts the gateway when `gateway.enabled_on_start` is set. A gateway that cannot start must
 /// not keep the app from starting: the failure stays in the manager (`last_error` of the status)
-/// and is returned here so the shell can toast "Gateway did not start: <reason>. Open
+/// and is returned here so the shell can toast "Gateway did not start: `<reason>`. Open
 /// Providers." once. `None`: autostart is off, or the gateway is running.
-pub fn llm_gateway_autostart_impl(state: &AppState) -> Option<GatewayError> {
+pub fn llm_gateway_autostart(state: &AppState) -> Option<GatewayError> {
     if !state.settings().ai.gateway.enabled_on_start {
         return None;
     }
@@ -75,7 +75,7 @@ pub fn llm_gateway_autostart_impl(state: &AppState) -> Option<GatewayError> {
     }
 }
 
-// ------------------------------------------------------------------ overview
+// Overview
 
 /// Everything the gateway page renders: the
 /// aliases panel with a state word per target and the target that served last, today's numbers
@@ -87,7 +87,7 @@ pub fn llm_gateway_autostart_impl(state: &AppState) -> Option<GatewayError> {
 ///
 /// # Errors
 /// [`AppError::Database`] when the routing data or clients cannot be read.
-pub fn llm_gateway_overview_impl(state: &AppState) -> Result<GatewayOverviewDto, AppError> {
+pub fn llm_gateway_overview(state: &AppState) -> Result<GatewayOverviewDto, AppError> {
     let now_ms = time::now_ms();
     let settings = state.llm.settings();
     let status = state.llm.gateway.status(&state.llm);
@@ -151,12 +151,12 @@ fn today_figures(
     Ok((rows, summary.today))
 }
 
-// ------------------------------------------------------------------ health
+// Health
 
 /// Resets one key's health, or all when `key_id` is `None`. A key's reset also ends its cooldown
 /// ("Reset circuit breaker" makes the key usable now); the UI hears `HealthChanged` and,
 /// when a cooldown ended, `KeysChanged`.
-pub fn llm_health_reset_impl(state: &AppState, key_id: Option<&str>) {
+pub fn llm_health_reset(state: &AppState, key_id: Option<&str>) {
     state.llm.health.reset(key_id);
     if let Some(key_id) = key_id
         && state.llm.keys.clear_cooldown(key_id)
@@ -170,11 +170,11 @@ pub fn llm_health_reset_impl(state: &AppState, key_id: Option<&str>) {
 
 /// Closes every circuit and clears the failure counts (Settings › AI › Failover "Reset
 /// circuits").
-pub fn llm_gateway_reset_circuits_impl(state: &AppState) {
+pub fn llm_gateway_reset_circuits(state: &AppState) {
     state.llm.health.reset(None);
 }
 
-// ------------------------------------------------------------------ events
+// Events
 
 /// Pushes every [`LlmEvent`] (providers, keys, models, aliases, balances, health, gateway status
 /// and log batches) to `sink`, numbered. With `from_seq` the events after it that the hub still
@@ -185,7 +185,7 @@ pub fn llm_gateway_reset_circuits_impl(state: &AppState) {
 ///
 /// # Errors
 /// [`AppError::Conflict`] when too many subscriptions are live.
-pub fn llm_subscribe_impl(
+pub fn llm_subscribe(
     state: &AppState,
     sink: Arc<dyn EventSink<Sequenced<LlmEvent>>>,
     from_seq: Option<u64>,
@@ -201,7 +201,7 @@ pub fn llm_subscribe_impl(
 
 /// Ends the subscription `subscription_id` (other subscribers keep listening); returns whether
 /// it was still active.
-pub fn llm_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+pub fn llm_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     state.llm.events().unsubscribe(subscription_id)
 }
 

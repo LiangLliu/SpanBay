@@ -1,6 +1,6 @@
 //! The `get_request` tool: one saved request as the model may read it.
 //!
-//! Single responsibility: find a saved request of the chat's workspace by id or by its
+//! Find a saved request of the chat's workspace by id or by its
 //! `Collection/Folder/Name` path and return its definition: method, URL template, query, headers,
 //! auth, assertions, place and the agent marker. A credential header, query parameter or auth
 //! field keeps only its name unless its value is a `{{variable}}` reference; known secret values

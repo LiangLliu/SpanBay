@@ -14,7 +14,6 @@ use crate::llm::sse::write_json_frame;
 pub(super) enum PartKind {
     /// `output_text`.
     Text,
-    /// `refusal`.
     Refusal,
 }
 

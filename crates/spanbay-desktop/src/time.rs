@@ -8,7 +8,7 @@ use crate::i18n::tr;
 const MS_PER_MIN: i64 = 60_000;
 const MS_PER_DAY: i64 = 86_400_000;
 
-/// Returns the local timezone offset east of UTC in minutes (matches `UsageQuery::tz_offset_minutes`).
+/// Returns the local timezone offset east of UTC (matches `UsageQuery::tz_offset_minutes`).
 #[must_use]
 pub fn local_tz_offset_minutes() -> i16 {
     let mins = Local::now().offset().local_minus_utc() / 60;

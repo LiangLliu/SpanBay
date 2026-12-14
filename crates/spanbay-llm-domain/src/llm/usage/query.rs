@@ -119,11 +119,11 @@ pub struct UsageLatencyMode {
     pub stream: bool,
     /// Successful calls in `latency_ms`.
     pub timed_requests: u64,
-    /// Sum of their end-to-end latencies, ms.
+    /// Sum of their end-to-end latencies.
     pub latency_ms: u64,
     /// Calls among them that recorded a time to first token (streamed calls only).
     pub ttft_requests: u64,
-    /// Sum of those times to first token, ms.
+    /// Sum of those times to first token.
     pub ttft_ms: u64,
 }
 
@@ -149,7 +149,7 @@ pub struct UsageQuery {
     /// Sources to count; empty means [`DEFAULT_SOURCES`].
     #[serde(default)]
     pub sources: Vec<UsageSource>,
-    /// UI UTC offset in minutes (east positive).
+    /// UI UTC offset (east positive).
     #[serde(default)]
     pub tz_offset_minutes: i16,
     /// Minute-rollup mode: `Some(n)` reads `llm_usage_minute` for exactly `[from_ms, to_ms)` (by

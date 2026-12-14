@@ -1,7 +1,7 @@
 //! Per-client gateway tokens: list, create, update, rotate, revoke, delete, and the first request
 //! a new token brought in.
 //!
-//! Single responsibility: the shell-facing calls over `llm::store::clients`. A token is returned
+//! The shell-facing calls over `llm::store::clients`. A token is returned
 //! once, by create and by "rotate and copy"; only its SHA-256 and a masked hint are stored. Every
 //! change refreshes the gateway's token cache at once (a revoked or rotated token gets 401 on
 //! the next request), turns "Serve on local network" off when the last active client goes
@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update};
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_base::time;
@@ -28,7 +28,7 @@ use spanbay_model::settings::SettingsSection;
 pub(super) fn clients_changed(state: &AppState) {
     if state.llm.gateway.on_clients_changed(&state.llm) {
         let off = serde_json::json!({"gateway": {"serve_lan": false}});
-        if let Err(error) = settings_update_impl(state, SettingsSection::Ai, &off) {
+        if let Err(error) = settings_update(state, SettingsSection::Ai, &off) {
             log_line(
                 LogLevel::Warn,
                 "llm.clients",
@@ -43,10 +43,7 @@ pub(super) fn clients_changed(state: &AppState) {
 }
 
 /// Every client, oldest first, active and revoked (the token is never part of a record).
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_gateway_client_list_impl(state: &AppState) -> Result<Vec<GatewayClient>, AppError> {
+pub fn llm_gateway_client_list(state: &AppState) -> Result<Vec<GatewayClient>, AppError> {
     Ok(store::list_clients(&*state.db().conn()?)?)
 }
 
@@ -56,7 +53,7 @@ pub fn llm_gateway_client_list_impl(state: &AppState) -> Result<Vec<GatewayClien
 /// # Errors
 /// [`AppError::Validation`] for a bad name or allow-list, a duplicate name or the 65th record;
 /// [`AppError::Internal`] without OS randomness (nothing is created).
-pub fn llm_gateway_client_create_impl(
+pub fn llm_gateway_client_create(
     state: &AppState,
     input: ClientInput,
 ) -> Result<ClientWithToken, AppError> {
@@ -98,7 +95,7 @@ fn free_name(clients: &[GatewayClient], name: &str) -> String {
 ///
 /// # Errors
 /// [`AppError::Validation`] when `model` names no model of this gateway, as for create otherwise.
-pub fn llm_gateway_client_create_for_setup_impl(
+pub fn llm_gateway_client_create_for_setup(
     state: &AppState,
     name: &str,
     model: Option<&str>,
@@ -149,7 +146,7 @@ pub fn llm_gateway_client_create_for_setup_impl(
 ///
 /// # Errors
 /// [`AppError::Validation`] as for create, [`AppError::NotFound`] for an unknown id.
-pub fn llm_gateway_client_update_impl(
+pub fn llm_gateway_client_update(
     state: &AppState,
     client_id: &str,
     input: ClientInput,
@@ -167,7 +164,7 @@ pub fn llm_gateway_client_update_impl(
 ///
 /// # Errors
 /// [`AppError::Validation`] for limits out of range, [`AppError::NotFound`] for an unknown id.
-pub fn llm_gateway_client_set_policy_impl(
+pub fn llm_gateway_client_set_policy(
     state: &AppState,
     client_id: &str,
     input: ClientPolicyInput,
@@ -185,7 +182,7 @@ pub fn llm_gateway_client_set_policy_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a revoked client.
-pub fn llm_gateway_client_rotate_impl(
+pub fn llm_gateway_client_rotate(
     state: &AppState,
     client_id: &str,
 ) -> Result<ClientWithToken, AppError> {
@@ -207,7 +204,7 @@ pub fn llm_gateway_client_rotate_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id.
-pub fn llm_gateway_client_revoke_impl(
+pub fn llm_gateway_client_revoke(
     state: &AppState,
     client_id: &str,
 ) -> Result<GatewayClient, AppError> {
@@ -222,7 +219,7 @@ pub fn llm_gateway_client_revoke_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for an active client.
-pub fn llm_gateway_client_delete_impl(state: &AppState, client_id: &str) -> Result<(), AppError> {
+pub fn llm_gateway_client_delete(state: &AppState, client_id: &str) -> Result<(), AppError> {
     state.db().write(|tx| store::delete_client(tx, client_id))?;
     state
         .llm
@@ -251,10 +248,7 @@ pub struct FirstRequest {
 /// while the tool has not called the gateway yet. Read it again on each
 /// [`LlmEvent::GatewayLogBatch`]. It is the only proof that a hand-edited config works: SpanBay
 /// sends no test request of its own.
-///
-/// # Errors
-/// [`AppError::Database`] on failure.
-pub fn llm_client_first_request_impl(
+pub fn llm_client_first_request(
     state: &AppState,
     client_id: &str,
 ) -> Result<Option<FirstRequest>, AppError> {

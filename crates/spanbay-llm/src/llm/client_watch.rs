@@ -1,6 +1,6 @@
 //! The first-request watcher.
 //!
-//! Single responsibility: the small in-memory fact the gateway's request path shares with the
+//! The small in-memory fact the gateway's request path shares with the
 //! client use cases. Creating or rotating a client *arms* it; the gateway's log writer then
 //! records the first finished request of the client with its status ([`FirstRequests::mark`]),
 //! which is how "Waiting for the first request" turns into "Seen" or "Rejected" without a token.

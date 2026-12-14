@@ -1,6 +1,6 @@
 //! Usage persistence: the daily and minute rollups and the exact failure counters.
 //!
-//! Single responsibility: SQL over `llm_usage_daily`, `llm_usage_minute` and
+//! SQL over `llm_usage_daily`, `llm_usage_minute` and
 //! `llm_usage_failures` for the pure types of `llm::usage`. `insert_log` writes both rollups in
 //! the same transaction as the log row; the gateway log writer's overflow path
 //! (`roll_up_overflow`) calls [`upsert_rollup`] on its own, outside any transaction. The rollups
@@ -34,9 +34,6 @@ pub(crate) const MINUTE_RETENTION_DAYS: i64 = 92;
 /// (UTC, floored) plus the daily row's key and the failure kind (`''` for a success), so the
 /// exact failure counts of any window are sums of `requests`. A success adds its latency.
 /// Runs inside the caller's transaction.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(crate) fn upsert_minute(
     tx: &Tx<'_>,
     delta: &RollupDelta,
@@ -94,9 +91,6 @@ pub(crate) fn upsert_minute(
 ///
 /// Both upserts run in the caller's transaction, so the daily and failure counters move
 /// together.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn upsert_rollup(tx: &Tx<'_>, delta: &RollupDelta) -> Result<(), StorageError> {
     tx.prepare_cached(
         "INSERT INTO llm_usage_daily (day, source, provider_id, key_id, model, client_id, alias, \
@@ -154,9 +148,6 @@ pub(super) fn upsert_rollup(tx: &Tx<'_>, delta: &RollupDelta) -> Result<(), Stor
 }
 
 /// Writes a batch of [`RollupDelta`]s in the caller's transaction (for overflow rollups).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn upsert_rollup_batch(tx: &Tx<'_>, deltas: &[RollupDelta]) -> Result<(), StorageError> {
     if deltas.is_empty() {
         return Ok(());
@@ -171,9 +162,6 @@ pub fn upsert_rollup_batch(tx: &Tx<'_>, deltas: &[RollupDelta]) -> Result<(), St
 /// [`upsert_rollup`] just wrote): `latency_ms` sums it, `timed_requests` counts it, so the
 /// average is their ratio. Failed and cancelled requests are not timed: their latency says how
 /// fast the failure came, not how fast the model answers. Runs inside the caller's transaction.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn add_rollup_latency(
     tx: &Tx<'_>,
     delta: &RollupDelta,
@@ -211,7 +199,7 @@ pub struct UsageLatency {
     /// Successful requests whose latency is in `latency_ms` (rows written without a latency have
     /// none, so this can be lower than the request count).
     pub timed_requests: u64,
-    /// Sum of their end-to-end latencies, ms; the average is `latency_ms / timed_requests`.
+    /// Sum of their end-to-end latencies; the average is `latency_ms / timed_requests`.
     pub latency_ms: u64,
     /// Values of the query's `group_by` dimensions, in its order; empty (and left off the
     /// wire) when the query has no `group_by`.
@@ -222,9 +210,6 @@ pub struct UsageLatency {
 /// The latency sums of `query` (window, sources, provider, key, client) per provider, model and
 /// the values of `query.group_by`; only groups with at least one timed request, ordered by
 /// provider, model, then the grouped values.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_latency(
     connection: &Connection,
     query: &UsageQuery,
@@ -259,9 +244,6 @@ pub fn usage_latency(
 /// whether the call streamed, with their end-to-end and first-token sums. Success is the
 /// rollups' rule (`request_succeeded`): outcome `success`, status below 400, not truncated. The
 /// log keeps fewer days than the rollups, so an older window has fewer rows or none.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_latency_modes(
     connection: &Connection,
     query: &UsageQuery,
@@ -329,9 +311,6 @@ pub struct UsageFailure {
 /// the values of `query.group_by`, from the minute rollup; ordered by kind, then the grouped
 /// values. Only bucket queries have failure kinds per key, alias and client: a daily query
 /// returns nothing.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_failures(
     connection: &Connection,
     query: &UsageQuery,
@@ -483,9 +462,6 @@ fn rollup_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupRow> {
 /// The rollup rows of `query`: days (or, in bucket mode, buckets summed over their minutes) of
 /// its window, its sources (all but probes by default), provider, key and client; ordered by
 /// day, then the row key.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_rows(
     connection: &Connection,
     query: &UsageQuery,
@@ -516,9 +492,6 @@ pub fn usage_rows(
 
 /// The gateway rows of the local day of `now_ms` (all providers, keys and clients): the exact
 /// "Today" figures, read from the rollup and not from the capped log.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn today_gateway_rows(
     connection: &Connection,
     now_ms: i64,
@@ -552,7 +525,7 @@ pub struct GatewayTodayOps {
     pub failover_recovered: u64,
     /// Gateway calls rejected before routing to any provider (401/403/429/unknown model).
     pub rejected: u64,
-    /// Median streaming time-to-first-token (ms) among successful gateway calls today.
+    /// Median streaming time-to-first-token among successful gateway calls today.
     pub median_ttft_ms: Option<u64>,
     /// Today's gateway request count keyed by `requested_model`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -560,9 +533,6 @@ pub struct GatewayTodayOps {
 }
 
 /// Operational breakdown for today's local gateway traffic (`source = 'gateway'`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn today_gateway_ops(
     connection: &Connection,
     now_ms: i64,
@@ -658,9 +628,6 @@ pub fn today_gateway_ops(
 /// The exact failure counters of `query` (window, sources and provider; keys and clients are not
 /// tracked here), for the "most frequent failure" figure. In bucket mode they are the failed
 /// requests of the minute rollup per bucket.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn failure_counts(
     connection: &Connection,
     query: &UsageQuery,
@@ -701,9 +668,6 @@ pub fn failure_counts(
 /// [`MINUTE_RETENTION_DAYS`]); returns the number of daily rows deleted. The daily cut is made at
 /// UTC and one day is added, so a day inside the retention is never deleted whatever the user's
 /// time zone. The three deletes run in the caller's transaction.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn prune_usage(tx: &Tx<'_>, retention_days: u16, now_ms: i64) -> Result<u64, StorageError> {
     let Some(cutoff) = daily_cutoff(retention_days, now_ms) else {
         return Ok(0);
@@ -733,7 +697,7 @@ fn daily_cutoff(retention_days: u16, now_ms: i64) -> Option<String> {
     add_days(&oldest_kept, -1)
 }
 
-/// Days the minute rollup keeps under a usage retention of `retention_days`: the
+/// How long the minute rollup keeps under a usage retention of `retention_days`: the
 /// retention plus two days of time-zone slack, at most [`MINUTE_RETENTION_DAYS`].
 #[must_use]
 fn minute_retention_days(retention_days: u16) -> i64 {
@@ -744,9 +708,6 @@ fn minute_retention_days(retention_days: u16) -> i64 {
 /// now: the daily rows [`prune_usage`] would remove at `now_ms`, and the table's size
 /// in bytes. SQLite's page statistics are not compiled in, so the size is the stored payload of
 /// every row (text lengths plus 8 bytes per number) and 16 bytes of row overhead.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn usage_retention_preview(
     connection: &Connection,
     retention_days: u16,

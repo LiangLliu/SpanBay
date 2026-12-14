@@ -285,9 +285,7 @@ pub(super) fn decode_string(lexeme: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/* ------------------------------------------------------------------ *
- * Writers: lexical pretty-printer and JSON-to-YAML.
- * ------------------------------------------------------------------ */
+// Writers: lexical pretty-printer and JSON-to-YAML.
 
 fn push_indent(out: &mut String, indent: &str, levels: usize) {
     out.extend(std::iter::repeat_n(indent, levels));
@@ -447,8 +445,6 @@ fn write_padded(out: &mut String, indent: usize, inline_first: bool) {
     }
 }
 
-/* ------------------------------------------------------------------ *
- * JSONPath: `$`, `.name`, `['name']`, `[n]` (negative too), `[*]`, `.*`,
- * `..name`, `[start:end]`, `[a,b]` unions and `[?(@.path OP literal)]`
- * filters. Anything richer is rejected with a readable error.
- * ------------------------------------------------------------------ */
+// JSONPath: `$`, `.name`, `['name']`, `[n]` (negative too), `[*]`, `.*`,
+// `..name`, `[start:end]`, `[a,b]` unions and `[?(@.path OP literal)]`
+// filters. Anything richer is rejected with a readable error.

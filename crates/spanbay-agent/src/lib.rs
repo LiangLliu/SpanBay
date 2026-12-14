@@ -12,8 +12,5 @@
 //! need the application state, which this crate must not name. The contract they implement, and
 //! the host tools that need nothing above `spanbay-store` (file, process and shell tools), are
 //! here.
-//!
-//! Dependency direction: [`spanbay_agent_policy`], [`spanbay_base`], [`spanbay_attachments`],
-//! [`spanbay_model`], [`spanbay_store`] and [`spanbay_llm`]. Nothing above it may be named from
-//! here.
+
 pub mod agent;

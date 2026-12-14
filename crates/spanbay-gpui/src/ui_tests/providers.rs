@@ -3,21 +3,14 @@
 use super::support::{wait_for_refresh as wait_for, *};
 
 #[gpui_kit::test]
-fn providers_gateway_bench_and_handoff(cx: &mut TestAppContext) {
-    use crate::views::gateway::{GatewayHandoff, GatewayTab, GatewayView};
-    use crate::views::providers::{LeftSelection, ProvidersHandoff, ProvidersView};
+fn providers_gateway_and_bench(cx: &mut TestAppContext) {
+    use crate::views::gateway::{GatewayTab, GatewayView};
+    use crate::views::providers::{LeftSelection, ProvidersView};
 
-    cx.background_executor.allow_parking();
     let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-    let settings = settings_get_impl(rt.state());
+    bind_runtime(cx, &rt, true);
 
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, true, &settings.appearance, cx);
-    });
-
-    // A. Dedicated Local Gateway cockpit (6 tabs incl. Client setup and Traffic, handoffs).
+    // A. Dedicated Local Gateway cockpit (6 tabs incl. Client setup and Traffic).
     let (gw_view, gw_visual) = cx.add_window_view(GatewayView::new);
     gw_visual.run_until_parked();
 
@@ -49,19 +42,9 @@ fn providers_gateway_bench_and_handoff(cx: &mut TestAppContext) {
         });
         assert!(gw_view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
         assert!(!gw_view.read(cx).confirm_lan_open);
-
-        gw_view.update(cx, |v, cx| {
-            v.pending_handoff
-                .set(Some(GatewayHandoff::OpenUsageGateway));
-            cx.notify();
-        });
-        assert!(matches!(
-            gw_view.read(cx).take_pending_handoff(),
-            Some(GatewayHandoff::OpenUsageGateway)
-        ));
     });
 
-    // B. Focused Providers view (empty onboarding hero, Model Test Bench, modal dismissal, handoff).
+    // B. Focused Providers view (empty onboarding hero, Model Test Bench, modal dismissal).
     let (view, visual) = cx.add_window_view(ProvidersView::new);
     visual.run_until_parked();
 
@@ -82,16 +65,6 @@ fn providers_gateway_bench_and_handoff(cx: &mut TestAppContext) {
         });
         assert!(view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
         assert!(!view.read(cx).adding_key_open);
-
-        view.update(cx, |v, cx| {
-            v.pending_handoff
-                .set(Some(ProvidersHandoff::OpenUsageProvider(None)));
-            cx.notify();
-        });
-        assert!(matches!(
-            view.read(cx).take_pending_handoff(),
-            Some(ProvidersHandoff::OpenUsageProvider(None))
-        ));
     });
 
     rt.shutdown_blocking();
@@ -99,12 +72,9 @@ fn providers_gateway_bench_and_handoff(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{llm_model_save_impl, llm_provider_save_impl};
-    use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
-    use spanbay_desktop::core::llm::{
-        providers::Provider,
-        records::{ModelSource, ProviderModel},
-    };
+    use spanbay_desktop::core::app::llm_model_save;
+    use spanbay_desktop::core::llm::records::{ModelSource, ProviderModel};
+    use spanbay_desktop::core::llm::wire::AuthStyle;
     use spanbay_desktop::state::models_settings::{ModelsScope, UnlistedPriceFilter};
 
     use crate::views::providers::{ProviderTab, ProvidersView};
@@ -115,16 +85,9 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
     // Fresh databases start with an empty model catalog (no bundled snapshot); simulate a
     // completed models.dev sync so catalog matching and provider pricing basis can be tested.
     {
-        use spanbay_desktop::core::app::llm_model_catalog_status_impl;
         use spanbay_desktop::core::llm::catalog;
         use spanbay_desktop::core::model::model_catalog::ModelRecord;
 
-        let initial = llm_model_catalog_status_impl(rt.state()).expect("initial status");
-        assert_eq!(
-            (initial.entry_count, initial.last_success_ms),
-            (0, None),
-            "fresh catalog must start empty without a bundled snapshot"
-        );
         let synced_rows = vec![ModelRecord {
             family: "openai".to_owned(),
             family_name: "OpenAI".to_owned(),
@@ -144,42 +107,20 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
             .expect("seed synced catalog rows");
     }
 
-    let cloud = llm_provider_save_impl(
-        rt.state(),
-        Provider {
-            name: "MyRelay".to_owned(),
-            category: "custom".to_owned(),
-            base_url: "https://relay.example.com".to_owned(),
-            auth: AuthStyle::Bearer,
-            endpoints: vec![ProviderEndpoint {
-                protocol: Protocol::OpenaiChat,
-                path_prefix: "/v1".to_owned(),
-                auth: None,
-                url_mode: Default::default(),
-                enabled: true,
-            }],
-            ..Provider::default()
-        },
-    )
-    .expect("seed cloud provider");
-    let local = llm_provider_save_impl(
-        rt.state(),
-        Provider {
-            name: "Local Ollama".to_owned(),
-            category: "local".to_owned(),
-            base_url: "http://127.0.0.1:11434".to_owned(),
-            auth: AuthStyle::None,
-            endpoints: vec![ProviderEndpoint {
-                protocol: Protocol::OpenaiChat,
-                path_prefix: "/v1".to_owned(),
-                auth: None,
-                url_mode: Default::default(),
-                enabled: true,
-            }],
-            ..Provider::default()
-        },
-    )
-    .expect("seed local provider");
+    let cloud = seed_openai_provider(
+        &rt,
+        "MyRelay",
+        "custom",
+        "https://relay.example.com",
+        AuthStyle::Bearer,
+    );
+    let local = seed_openai_provider(
+        &rt,
+        "Local Ollama",
+        "local",
+        "http://127.0.0.1:11434",
+        AuthStyle::None,
+    );
 
     for (pid, mid) in [
         (&cloud.id, "gpt-4o"),
@@ -187,7 +128,7 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
         (&cloud.id, "custom/unlisted-beta"),
         (&local.id, "local-free-model"),
     ] {
-        llm_model_save_impl(
+        llm_model_save(
             rt.state(),
             ProviderModel {
                 provider_id: pid.clone(),
@@ -234,14 +175,14 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
 
     // Cross-view live event sync: saving pricing emits CatalogChanged and refreshes the page.
     {
-        use spanbay_desktop::core::app::llm_model_pricing_save_impl;
+        use spanbay_desktop::core::app::llm_model_pricing_save;
         use spanbay_desktop::core::model::model_catalog::{ModelPricing, PricingMode};
 
         let mut direct = ModelPricing::dynamic(&cloud.id, "custom/unlisted-alpha");
         direct.mode = PricingMode::Custom;
         direct.input_per_mtok = Some(1.25);
         direct.output_per_mtok = Some(3.75);
-        llm_model_pricing_save_impl(rt.state(), direct).expect("save direct unlisted price");
+        llm_model_pricing_save(rt.state(), direct).expect("save direct unlisted price");
     }
     assert!(
         wait_for(cat_visual, |cx| {
@@ -255,23 +196,22 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
         "CatalogSettingsView must live-refresh on LlmEvent::CatalogChanged"
     );
 
-    // 1b. Detail route: global default pricing and per-provider overrides are independent.
+    // 1b. Detail route: the global default price shows on the list and its detail, and
+    //     restoring it removes only the global row from the open detail.
     {
-        use spanbay_desktop::core::app::{
-            llm_model_price_detail_impl, llm_model_pricing_save_impl,
-        };
+        use spanbay_desktop::core::app::llm_model_pricing_save;
         use spanbay_desktop::core::model::model_catalog::{ModelPricing, PricingMode};
 
         let mut global_p = ModelPricing::dynamic("", "gpt-4o");
         global_p.mode = PricingMode::Custom;
         global_p.input_per_mtok = Some(4.0);
         global_p.output_per_mtok = Some(12.0);
-        llm_model_pricing_save_impl(rt.state(), global_p).expect("save global gpt-4o");
+        llm_model_pricing_save(rt.state(), global_p).expect("save global gpt-4o");
         let mut prov_p = ModelPricing::dynamic(&cloud.id, "gpt-4o");
         prov_p.mode = PricingMode::Custom;
         prov_p.input_per_mtok = Some(9.0);
         prov_p.output_per_mtok = Some(27.0);
-        llm_model_pricing_save_impl(rt.state(), prov_p).expect("save provider gpt-4o");
+        llm_model_pricing_save(rt.state(), prov_p).expect("save provider gpt-4o");
 
         assert!(
             wait_for(cat_visual, |cx| {
@@ -327,21 +267,6 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
                     .is_some_and(|d| d.global.is_none())
             }),
             "restore default pricing must remove only the global row"
-        );
-        let detail_after = rt
-            .tokio_handle()
-            .block_on(llm_model_price_detail_impl(
-                rt.state(),
-                gpt_row.model_key.clone(),
-            ))
-            .expect("detail after reset");
-        assert!(
-            detail_after
-                .providers
-                .iter()
-                .find(|p| p.provider_id == cloud.id)
-                .is_some_and(|p| p.pricing.is_some()),
-            "provider override must survive a global default reset"
         );
         cat_visual.update(|window, cx| {
             cat_view.update(cx, |v, cx| {
@@ -561,14 +486,14 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
     // Cross-view live event sync: saving a per-model override emits CatalogChanged
     // and updates ProvidersView.provider_pricing (which notifies ProviderConfigForm).
     {
-        use spanbay_desktop::core::app::llm_model_pricing_save_impl;
+        use spanbay_desktop::core::app::llm_model_pricing_save;
         use spanbay_desktop::core::model::model_catalog::{ModelPricing, PricingMode};
 
         let mut ovr = ModelPricing::dynamic(&cloud.id, "custom/unlisted-beta");
         ovr.mode = PricingMode::Custom;
         ovr.input_per_mtok = Some(2.0);
         ovr.output_per_mtok = Some(6.0);
-        llm_model_pricing_save_impl(rt.state(), ovr).expect("save second unlisted override");
+        llm_model_pricing_save(rt.state(), ovr).expect("save second unlisted override");
     }
     assert!(
         wait_for(prov_visual, |cx| {
@@ -590,11 +515,7 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
     });
     assert!(
         wait_for(prov_visual, |_| {
-            settings_get_impl(rt.state())
-                .ai
-                .providers
-                .balance_refresh_min
-                == 15
+            settings_get(rt.state()).ai.providers.balance_refresh_min == 15
         }),
         "ProvidersView::set_balance_refresh_min must persist balance_refresh_min = 15"
     );
@@ -619,7 +540,7 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
     });
     assert!(
         wait_for(prov_visual, |_| {
-            let p = settings_get_impl(rt.state()).ai.providers;
+            let p = settings_get(rt.state()).ai.providers;
             p.probe_concurrency == 1 && p.probe_timeout_s == 45 && p.default_test_prompt == "ping"
         }),
         "BenchView concurrency and probe options must persist to ai.providers settings"

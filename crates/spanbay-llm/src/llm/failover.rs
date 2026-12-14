@@ -1,6 +1,6 @@
 //! Failover decisions shared by the gateway pipeline, the in-process client and AI runs.
 //!
-//! Single responsibility: the failover rules as pure code. A failed attempt is described by a
+//! The failover rules as pure code. A failed attempt is described by a
 //! [`FailureObservation`]; the [`Failure::verdict`] of its [`assess`] says whether the next *key*
 //! of the same provider, the next *target*, or nothing (return the answer to the caller) is the
 //! right move; [`AttemptPlan`] walks the resolved groups with the attempt budget, the one

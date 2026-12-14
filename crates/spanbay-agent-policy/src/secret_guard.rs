@@ -1,6 +1,6 @@
 //! Keeping secret values out of what the model controls.
 //!
-//! Single responsibility: recognise a resolved secret value in text the model wrote (a `fetch_url`
+//! Recognise a resolved secret value in text the model wrote (a `fetch_url`
 //! URL, a `web_search` query) and widen the redaction needles for model-bound results to the
 //! forms a value takes on the wire. A value of [`MIN_SECRET_CHARS`] or more is found raw,
 //! URL-encoded (form and percent style, either hex case), JSON-escaped and base64 (standard and
@@ -177,8 +177,8 @@ fn known_needle_forms(needles: &[String]) -> Vec<String> {
 #[derive(Debug, Default)]
 pub struct StreamRedactor {
     carry: String,
-    /// Cached `(source_needles, deduplicated_forms, overlap_bytes)` so repeated `push` calls with
-    /// the same needles reuse the encoded forms without reallocating on every chunk.
+    /// Cached needles, deduplicated encoded forms, and overlap window so repeated `push` calls
+    /// with the same needles reuse the encoded forms without reallocating on every chunk.
     cached_needles: Vec<String>,
     cached_forms: Vec<String>,
     cached_overlap: usize,

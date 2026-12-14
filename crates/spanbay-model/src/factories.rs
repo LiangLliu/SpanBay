@@ -1,6 +1,6 @@
 //! Pure entity defaults (`*_new`) and list reorder/duplicate/remove helpers.
 //!
-//! Single responsibility: build unsaved workspace entities and rearrange mock route, response and
+//! Build unsaved workspace entities and rearrange mock route, response and
 //! flow step lists with dense `0..len` positions without needing a database connection.
 
 use std::collections::{HashMap, HashSet};

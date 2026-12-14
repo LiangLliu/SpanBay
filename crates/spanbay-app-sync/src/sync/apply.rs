@@ -12,18 +12,16 @@ use serde::de::DeserializeOwned;
 
 use spanbay_app::app::{
     DeletedKind, delete_discarding, ensure_workspace_exists, environment_delete_discarding_secrets,
-    first_free_environment_name, first_issue_error, flow_delete_impl, mock_server_delete_impl,
-    notify_environments_changed, validate_flow, validate_mock_server, workspace_delete_synced_impl,
+    first_free_environment_name, first_issue_error, flow_delete, mock_server_delete,
+    notify_environments_changed, validate_flow, validate_mock_server, workspace_delete_synced,
 };
-use spanbay_app_agent::{agent_mcp_server_delete_impl, agent_mcp_server_save_from_sync_impl};
+use spanbay_app_agent::{agent_mcp_server_delete, agent_mcp_server_save_from_sync};
 use spanbay_app_llm::import_policy::{
     ImportOptions, ImportedKey, ImportedProvider, apply_imported_provider,
 };
-use spanbay_app_llm::llm_provider_delete_impl;
+use spanbay_app_llm::llm_provider_delete;
 use spanbay_app_state::AppState;
-use spanbay_app_state::settings_service::{
-    settings_replace_section_impl, settings_secret_set_impl,
-};
+use spanbay_app_state::settings_service::{settings_replace_section, settings_secret_set};
 use spanbay_base::error::AppError;
 use spanbay_base::time;
 use spanbay_llm::llm::catalog;
@@ -640,8 +638,8 @@ fn put(
             }
             // Atomic save + MCP_REVIEW_PENDING baseline: a new or changed server is never
             // auto-started and has zero race window where it looks reviewed.
-            let saved = agent_mcp_server_save_from_sync_impl(state, server)
-                .map_err(|e| text(e.message()))?;
+            let saved =
+                agent_mcp_server_save_from_sync(state, server).map_err(|e| text(e.message()))?;
             if let Some(ms) = doc.updated_at_ms {
                 state
                     .db()
@@ -680,7 +678,7 @@ fn put(
             // The replace path keeps the local-only fields (LAN binding, token requirement,
             // folders, rules, key hints); the search keys are not settings, a value in the
             // file goes to the secret store.
-            settings_replace_section_impl(
+            settings_replace_section(
                 state,
                 section,
                 &super::secrets::without_search_keys(&doc.body),
@@ -692,8 +690,7 @@ fn put(
                 (brave, SettingsSecret::SearchBrave),
             ] {
                 if !value.is_empty() {
-                    settings_secret_set_impl(state, secret, &value)
-                        .map_err(|e| text(e.message()))?;
+                    settings_secret_set(state, secret, &value).map_err(|e| text(e.message()))?;
                 }
             }
             Ok(())
@@ -722,7 +719,7 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
             spanbay_app::app::notify_global_context_changed(state, "sync");
             Ok(())
         }
-        SyncKind::Workspace => done(workspace_delete_synced_impl(state, local.key.clone())),
+        SyncKind::Workspace => done(workspace_delete_synced(state, local.key.clone())),
         SyncKind::Collection => done(delete_discarding(
             state,
             &workspace,
@@ -755,9 +752,9 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
             notify_environments_changed(state, &workspace, vec![workspace.clone()], "sync");
             Ok(())
         }
-        SyncKind::Mock => done(mock_server_delete_impl(state, workspace, local.key.clone())),
-        SyncKind::Flow => done(flow_delete_impl(state, workspace, local.key.clone())),
-        SyncKind::LlmProvider => done(llm_provider_delete_impl(state, &local.key)),
+        SyncKind::Mock => done(mock_server_delete(state, workspace, local.key.clone())),
+        SyncKind::Flow => done(flow_delete(state, workspace, local.key.clone())),
+        SyncKind::LlmProvider => done(llm_provider_delete(state, &local.key)),
         SyncKind::LlmCustomModels => {
             let deleted = state
                 .db()
@@ -780,7 +777,7 @@ fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
         }
         SyncKind::McpServer => {
             let body: McpBody = parse(local)?;
-            done(agent_mcp_server_delete_impl(state, &body.server.id).map(drop))
+            done(agent_mcp_server_delete(state, &body.server.id).map(drop))
         }
         SyncKind::Skills | SyncKind::Settings => Ok(()),
     }

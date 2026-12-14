@@ -136,3 +136,65 @@ fn backup_copies_database_and_vault_and_compaction_returns_free_pages() {
     compact_database(&store).unwrap();
     assert_eq!(free_bytes(&store).unwrap(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_failed_rename_puts_back_every_file_already_moved() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let db = dir.join("a.sqlite3");
+    std::fs::write(&db, b"db").unwrap();
+    std::fs::write(vault_path(&db), b"vault").unwrap();
+    // The extra directory sits in a folder that refuses renames, after the database and vault.
+    let locked = dir.join("locked");
+    let blobs = locked.join("attachments");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let enforced = std::fs::write(locked.join("probe"), b"").is_err();
+    let result = set_aside(&db, std::slice::from_ref(&blobs), "stamp");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if !enforced {
+        // Running as root: directory permissions are not enforced, nothing to observe.
+        return;
+    }
+    let error = result.unwrap_err();
+    assert!(
+        matches!(&error, StorageError::Io(io) if io.kind() == std::io::ErrorKind::PermissionDenied),
+        "{error:?}"
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), b"db");
+    assert_eq!(std::fs::read(vault_path(&db)).unwrap(), b"vault");
+    assert!(blobs.is_dir());
+    assert!(!with_suffix(&db, ".bak-stamp").exists());
+    assert!(!with_suffix(&vault_path(&db), ".bak-stamp").exists());
+}
+
+#[test]
+fn a_writer_blocked_by_another_transaction_reports_busy_and_a_failed_compaction_restores_the_timeout()
+ {
+    use spanbay_base::error::{AppError, ErrorCode};
+    let temp = tempfile::tempdir().unwrap();
+    let store = Db::open(temp.path().join("busy.sqlite3")).unwrap();
+    let holder = store.conn().unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // `VACUUM` cannot run inside a transaction; the connection still goes back with the default
+    // wait, not the long compaction one.
+    assert!(compact_database(&holder).is_err());
+    let wait_ms: i64 = holder
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        u128::try_from(wait_ms).unwrap(),
+        crate::db::schema::DEFAULT_BUSY_TIMEOUT.as_millis()
+    );
+
+    let writer = store.conn().unwrap();
+    writer.busy_timeout(Duration::from_millis(50)).unwrap();
+    let error = write(&writer, |tx| {
+        workspace::save_workspace(tx, &Workspace::new("ws_busy", "Busy").unwrap())
+    })
+    .unwrap_err();
+    assert_eq!(AppError::from(error).code(), Some(ErrorCode::DatabaseBusy));
+    holder.execute_batch("ROLLBACK").unwrap();
+}

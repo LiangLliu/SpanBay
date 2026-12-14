@@ -1,8 +1,8 @@
 //! Wire shapes of the run lifecycle commands: what starts a run, what a start returns, what a
 //! subscription follows and how the run list is filtered.
 //!
-//! Single responsibility: plain serde data shared by `app::agent_service::run` and the shell. The
-//! events a run emits are [`super::model::AgentEvent`]; the global attention snapshot is
+//! Plain serde data shared by `app::agent_service::run` and the shell. The
+//! events a run emits are [`spanbay_model::agent::AgentEvent`]; the global attention snapshot is
 //! [`super::attention::AgentAttention`].
 
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,7 @@ pub struct AgentRunInput {
     pub board_mode: BoardMode,
 }
 
-/// A change to a chat's run board, for live views (`agent_board_subscribe_impl`). A view keeps
+/// A change to a chat's run board, for live views (`agent_board_subscribe`). A view keeps
 /// the board id it shows and drops events of any other id, so a replaced board's late events
 /// change nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +52,7 @@ pub struct BoardEvent {
     pub kind: BoardEventKind,
 }
 
-/// What a [`BoardEvent`] reports; the view reloads the board (`agent_board_get_impl`).
+/// What a [`BoardEvent`] reports; the view reloads the board (`agent_board_get`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardEventKind {
@@ -65,7 +65,6 @@ pub enum BoardEventKind {
 /// What `agent_run_start` returns at once, before the run has done anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRunStarted {
-    /// The new run.
     pub run_id: String,
     /// Its chat.
     pub session_id: String,
@@ -145,7 +144,7 @@ pub struct AgentBoardRow {
     pub title: String,
     /// The chat's Folder.
     pub folder: Option<String>,
-    /// Elapsed run time without machine sleep, in milliseconds.
+    /// Elapsed run time without machine sleep.
     pub awake_ms: u64,
     /// The run is queued: "Waiting for a free slot".
     pub waiting_for_slot: bool,
@@ -154,7 +153,6 @@ pub struct AgentBoardRow {
     /// The oldest approval waiting in the run or its sub-agents: tool, risk, one-line summary and,
     /// for a Low-risk call, the whole text.
     pub pending_approval: Option<PendingApprovalSummary>,
-    /// Plan items done.
     pub plan_done: u32,
     /// Plan items in total (dropped ones not counted).
     pub plan_total: u32,
@@ -186,7 +184,7 @@ pub struct BoardLimits {
     pub max_subagents: u8,
     /// Steps per run.
     pub max_steps: u32,
-    /// Seconds an unattended run waits for an approval.
+    /// How long an unattended run waits for an approval.
     pub approval_timeout_s: u32,
 }
 
@@ -383,7 +381,6 @@ pub enum ContextUse {
 pub struct ContextField {
     /// What it is (`status`, `latency`).
     pub name: String,
-    /// Its value.
     pub value: String,
 }
 
@@ -419,7 +416,6 @@ pub enum ContextRef {
         check: String,
         /// Its status word.
         status: String,
-        /// Latency in milliseconds.
         latency_ms: Option<u64>,
     },
     /// A failed assertion.

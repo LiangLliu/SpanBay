@@ -13,9 +13,6 @@ use crate::{StorageError, Tx};
 pub const MAX_FALLBACKS: usize = 5;
 
 /// Every stored chain, keyed by its primary model.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_fallbacks(
     connection: &Connection,
 ) -> Result<HashMap<ModelRef, Vec<ModelRef>>, StorageError> {
@@ -44,9 +41,6 @@ pub fn list_fallbacks(
 }
 
 /// The chain of one model, in order (empty when it has none).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn fallbacks_of(
     connection: &Connection,
     provider_id: &str,

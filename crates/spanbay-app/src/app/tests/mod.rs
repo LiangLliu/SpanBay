@@ -12,6 +12,6 @@ mod oauth;
 mod reimport;
 mod secret_hosts;
 mod settings;
-mod support;
+pub(crate) mod support;
 mod tree;
 mod workspace;

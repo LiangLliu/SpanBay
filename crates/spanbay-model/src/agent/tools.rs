@@ -108,14 +108,10 @@ pub enum ToolApprovalPreview {
     Diff {
         /// Path relative to the workspace.
         path: String,
-        /// The diff text.
         unified_diff: String,
     },
     /// A URL the tool will contact.
-    Url {
-        /// The URL.
-        url: String,
-    },
+    Url { url: String },
     /// A plain-words card for a call whose risk is not a command, a diff or a URL: the sentence
     /// the user reads before approving (`send_request`, `run_probe`).
     Summary {

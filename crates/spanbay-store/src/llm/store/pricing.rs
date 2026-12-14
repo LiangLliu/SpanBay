@@ -40,9 +40,6 @@ const KEYED_FOR_PRICE: &str =
 
 /// The price of `model_id` at `provider_id` in three states: the effective price, free for a
 /// local runtime without a key, or unknown (with whether the catalogue knows the model).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn resolve_price(
     connection: &Connection,
     provider_id: &str,
@@ -120,9 +117,6 @@ pub fn pick_rows<'a>(
 
 /// Every pricing row, or those saved under or resolving to one model id or key, ordered by
 /// provider then model.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn list_pricing(
     connection: &Connection,
     model_id: Option<&str>,
@@ -207,9 +201,6 @@ pub fn save_pricing(
 
 /// Removes one pricing row ("back to inheriting"); `true` when one existed. For every provider
 /// (`provider_id` empty) it removes every global row of the model `model_id` stands for.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn delete_pricing(
     tx: &Tx<'_>,
     provider_id: &str,
@@ -231,9 +222,6 @@ pub fn delete_pricing(
 }
 
 /// Every provider that follows a catalog family's prices.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn list_provider_pricing(
     connection: &Connection,
 ) -> Result<Vec<ProviderPricing>, StorageError> {
@@ -313,9 +301,6 @@ pub fn save_provider_pricing(
 /// model's every-provider row, the official offer, the reference offer, else `None` (no cost is
 /// invented). Rows without a model key still match by their saved id. Every price but the
 /// provider's own row is then multiplied by the relay's multiplier (`llm::usage::apply_relay`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn effective_priced(
     connection: &Connection,
     provider_id: &str,
@@ -353,9 +338,6 @@ pub fn effective_priced(
 }
 
 /// [`effective_priced`] without the reason.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub(crate) fn effective_price(
     connection: &Connection,
     provider_id: &str,
@@ -529,9 +511,6 @@ pub fn replace_pricing_from_sync(
 
 /// Removes all `model_alias`, `provider_pricing`, and `model_pricing` rows in one transaction
 /// (used when a sync removal deletes `llm/pricing.json`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn clear_pricing_from_sync(tx: &Tx<'_>) -> Result<(), StorageError> {
     tx.execute("DELETE FROM model_alias", [])?;
     tx.execute("DELETE FROM provider_pricing", [])?;

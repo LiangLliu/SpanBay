@@ -569,6 +569,5 @@ async fn with_nothing_available_no_request_is_made_and_the_tool_says_so() {
     let error = web_search(&cfg, &client(), "rust", 3, None)
         .await
         .unwrap_err();
-    assert!(error.message().contains("No search backend is set up"));
-    assert!(error.message().contains("Settings > AI > Agent"));
+    assert_eq!(error.message(), NO_BACKEND);
 }

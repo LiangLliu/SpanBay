@@ -5,8 +5,7 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    llm_model_alias_delete_impl, llm_model_alias_save_impl, llm_model_pricing_delete_impl,
-    llm_model_pricing_save_impl,
+    llm_model_alias_delete, llm_model_alias_save, llm_model_pricing_delete, llm_model_pricing_save,
 };
 use spanbay_desktop::core::model::model_catalog::{
     CatalogKind, DEFAULT_CURRENCY, ModelAlias, ModelPricing, PricingMode,
@@ -102,7 +101,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_pricing_save_impl(state, pricing),
+            move |state| llm_model_pricing_save(state, pricing),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -136,7 +135,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_pricing_delete_impl(state, &provider_id, &model_id),
+            move |state| llm_model_pricing_delete(state, &provider_id, &model_id),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -160,7 +159,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { llm_model_alias_delete_impl(&state, provider_id, model_id).await },
+            move |state| async move { llm_model_alias_delete(&state, provider_id, model_id).await },
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -212,9 +211,9 @@ impl CatalogSettingsView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                llm_model_alias_save_impl(&state, alias).await?;
+                llm_model_alias_save(&state, alias).await?;
                 if !clear && let Some(pricing) = previous {
-                    llm_model_pricing_save_impl(&state, pricing)?;
+                    llm_model_pricing_save(&state, pricing)?;
                 }
                 Ok::<(), spanbay_desktop::core::error::AppError>(())
             },
@@ -257,7 +256,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_pricing_save_impl(state, pricing),
+            move |state| llm_model_pricing_save(state, pricing),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {

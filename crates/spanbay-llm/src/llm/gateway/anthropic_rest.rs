@@ -1,7 +1,7 @@
 //! Anthropic's REST surface beyond `/v1/messages`: `models.retrieve`, message batches and the
 //! Files API.
 //!
-//! Single responsibility: route these paths and forward them as they are to a target that speaks
+//! Route these paths and forward them as they are to a target that speaks
 //! Messages. A batch or a file lives in the workspace of the API key that made it, so the
 //! `anthropic` bindings remember which provider key made each one: every follow-up goes to that
 //! key, and so does a `/v1/messages` or batch that names a remembered `file_id` (`bindings`).

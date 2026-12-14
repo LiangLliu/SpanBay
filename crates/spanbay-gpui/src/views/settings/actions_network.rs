@@ -3,7 +3,7 @@
 //! Split out of `actions_core.rs` to keep every view file well within the 600 non-test line budget.
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::network_ca_test_impl;
+use spanbay_desktop::core::app::network_ca_test;
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec};
 use spanbay_desktop::shortcuts::{UNBOUND_KEY, spec_by_id};
@@ -94,7 +94,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            move |_| network_ca_test_impl(&path),
+            move |_| network_ca_test(&path),
             |this, res, cx| {
                 this.ca_testing = false;
                 match res {
@@ -106,7 +106,7 @@ impl SettingsView {
         );
     }
 
-    // --------------------------------------------------- Mock extra hosts
+    // Mock extra hosts
 
     pub fn add_mock_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.inputs.mock_host_add.read(cx).value().trim().to_owned();

@@ -5,9 +5,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, ParentElement as _, Styled as _, WeakEntity, Window, px};
-use spanbay_desktop::core::app::{
-    LogDetailDto, llm_log_get_impl, llm_log_page_impl, llm_log_search_bodies_impl,
-};
+use spanbay_desktop::core::app::{LogDetailDto, llm_log_get, llm_log_page, llm_log_search_bodies};
 use spanbay_desktop::core::llm::records::{LogFilter, StatusClass};
 use spanbay_desktop::core::llm::usage::UsageSource;
 
@@ -104,7 +102,7 @@ impl GatewayView {
 
         self.tasks.traffic_page_task = Some(spawn_blocking_into(
             cx,
-            move |state| llm_log_page_impl(state, Some(filter), offset, Some(page_size as u32)),
+            move |state| llm_log_page(state, Some(filter), offset, Some(page_size as u32)),
             move |this, res, cx| {
                 this.tasks.traffic_page_task = None;
                 this.traffic_loading = false;
@@ -181,9 +179,7 @@ impl GatewayView {
                         };
                         let state = rt.state_cloned();
                         let res = rt
-                            .spawn_async(
-                                async move { llm_log_search_bodies_impl(&state, &term).await },
-                            )
+                            .spawn_async(async move { llm_log_search_bodies(&state, &term).await })
                             .await
                             .ok();
                         let _ = this.update(cx, |this, cx| {
@@ -231,7 +227,7 @@ impl GatewayView {
     ) {
         self.tasks.drawer_load_task = Some(spawn_blocking_into(
             cx,
-            move |state| llm_log_get_impl(state, row_id),
+            move |state| llm_log_get(state, row_id),
             |this, res, cx| {
                 this.tasks.drawer_load_task = None;
                 match res {

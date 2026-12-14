@@ -5,11 +5,11 @@ use spanbay_model::{ExecutionHistoryEntry, ExecutionHistoryResultKind, HistoryFi
 use spanbay_store::{workspace, write};
 
 use super::*;
-use crate::app::workspace_create_impl;
+use crate::app::workspace_create;
 
 fn state_with_workspace() -> AppState {
     let state = AppState::open_in_memory().expect("state opens");
-    workspace_create_impl(&state, "ws_1".into(), "Workspace".into()).expect("workspace");
+    workspace_create(&state, "ws_1".into(), "Workspace".into()).expect("workspace");
     state
 }
 
@@ -67,7 +67,7 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
             .collect::<Vec<_>>()
     };
     let page = |filter: HistoryFilter, limit, cursor: Option<String>| {
-        history_page_impl(&state, "ws_1".into(), filter, limit, cursor).expect("page")
+        history_page(&state, "ws_1".into(), filter, limit, cursor).expect("page")
     };
 
     let first = page(HistoryFilter::default(), Some(2), None);
@@ -114,7 +114,7 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
         (vec!["hist_3".to_owned()], None, Some(1))
     );
 
-    let invalid = history_page_impl(
+    let invalid = history_page(
         &state,
         "ws_1".into(),
         HistoryFilter::default(),
@@ -127,7 +127,7 @@ fn history_page_reports_has_more_in_server_order_and_searches() {
         "{invalid:?}"
     );
 
-    let cleared = crate::app::history_clear_filtered_impl(
+    let cleared = crate::app::history_clear_filtered(
         &state,
         "ws_1".into(),
         HistoryFilter {

@@ -1,13 +1,10 @@
 //! SQLite persistence of the LLM data: providers, keys, models with their fallback chains, probe
 //! results, the gateway request log.
 //!
-//! Reads take a [`Connection`], writes the caller's [`crate::Tx`]; the data is app-global (no
+//! Reads take a [`rusqlite::Connection`], writes the caller's [`crate::Tx`]; the data is app-global (no
 //! workspace). The batch deletes (`clear_log`, `delete_captures`) take a connection and commit
 //! one batch per transaction. The model catalog lives in `catalog`, the user's pricing in
 //! `pricing`, the gateway settings in `app_settings`.
-//!
-//! Tests: a module's own suite lives in `<module>/tests.rs`, suites spanning several modules in
-//! `tests/`, shared fixtures in a `#[cfg(test)]` `test_support.rs`.
 
 use crate::{StorageError, Tx};
 

@@ -9,7 +9,7 @@ use spanbay_agent::agent::tools::ProcessState;
 use spanbay_model::agent::AgentToolCallRecord;
 use spanbay_store::agent;
 
-use super::super::{agent_process_kill_impl, agent_process_list_impl, agent_tool_output_read_impl};
+use super::super::{agent_process_kill, agent_process_list, agent_tool_output_read};
 use super::run::wait_until;
 use super::*;
 
@@ -50,26 +50,26 @@ async fn processes_are_listed_per_chat_and_killed_by_id() {
         .unwrap();
     let pid = mine.pid.unwrap();
 
-    let all = agent_process_list_impl(&state, None).unwrap();
+    let all = agent_process_list(&state, None).unwrap();
     assert_eq!(all.len(), 2);
-    let only_one = agent_process_list_impl(&state, Some(&one.id)).unwrap();
+    let only_one = agent_process_list(&state, Some(&one.id)).unwrap();
     assert_eq!(only_one.len(), 1);
     assert_eq!(only_one[0].id, mine.id);
     assert_eq!(only_one[0].state, ProcessState::Running);
     assert!(alive(pid));
 
-    assert!(agent_process_kill_impl(&state, &mine.id).unwrap());
+    assert!(agent_process_kill(&state, &mine.id).unwrap());
     wait_until("the process is gone", || !alive(pid)).await;
     wait_until("the listing updates", || {
-        agent_process_list_impl(&state, Some(&one.id)).unwrap()[0].state == ProcessState::Killed
+        agent_process_list(&state, Some(&one.id)).unwrap()[0].state == ProcessState::Killed
     })
     .await;
     // The other chat's process is untouched, and a finished one has nothing left to kill.
     assert!(alive(other.pid.unwrap()));
-    assert!(!agent_process_kill_impl(&state, &mine.id).unwrap());
-    let error = agent_process_kill_impl(&state, "proc_missing").unwrap_err();
+    assert!(!agent_process_kill(&state, &mine.id).unwrap());
+    let error = agent_process_kill(&state, "proc_missing").unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
-    assert!(agent_process_kill_impl(&state, &other.id).unwrap());
+    assert!(agent_process_kill(&state, &other.id).unwrap());
     wait_until("the other process is gone", || !alive(other.pid.unwrap())).await;
 }
 
@@ -133,7 +133,7 @@ fn spilled(content: &str, call_id: &str) -> (TempDir, AppState, AgentSession) {
 fn a_chat_reads_only_output_of_its_own_calls_and_only_safe_names() {
     let (_root, state, owner) = spilled("secret output", "call-1");
     assert_eq!(
-        agent_tool_output_read_impl(&state, &owner.id, "call-1", 0, 100)
+        agent_tool_output_read(&state, &owner.id, "call-1", 0, 100)
             .unwrap()
             .text,
         "secret output"
@@ -141,20 +141,20 @@ fn a_chat_reads_only_output_of_its_own_calls_and_only_safe_names() {
     let stranger = session(&state, "stranger");
 
     // Another chat has no such call, whatever the file holds.
-    let error = agent_tool_output_read_impl(&state, &stranger.id, "call-1", 0, 100).unwrap_err();
+    let error = agent_tool_output_read(&state, &stranger.id, "call-1", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
-    assert!(agent_tool_output_read_impl(&state, "no-such-chat", "call-1", 0, 100).is_err());
+    assert!(agent_tool_output_read(&state, "no-such-chat", "call-1", 0, 100).is_err());
     // A call that never spilled has no output to show.
     state
         .db()
         .write(|tx| agent::upsert_tool_call(tx, &call_record(&owner.id, "call-2")))
         .unwrap();
-    let error = agent_tool_output_read_impl(&state, &owner.id, "call-2", 0, 100).unwrap_err();
+    let error = agent_tool_output_read(&state, &owner.id, "call-2", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
 
     // Names that could leave the folder are refused before anything is looked up.
     for call_id in ["../spanbay.sqlite3", "a/b", "..", ".", "", "x\0y"] {
-        let error = agent_tool_output_read_impl(&state, &owner.id, call_id, 0, 100).unwrap_err();
+        let error = agent_tool_output_read(&state, &owner.id, call_id, 0, 100).unwrap_err();
         assert!(
             matches!(error, AppError::Validation { .. }),
             "{call_id:?}: {error:?}"
@@ -170,7 +170,7 @@ fn a_chat_reads_only_output_of_its_own_calls_and_only_safe_names() {
         .db()
         .write(|tx| agent::upsert_tool_call(tx, &kept_record(&owner.id, "call-3")))
         .unwrap();
-    let error = agent_tool_output_read_impl(&state, &owner.id, "call-3", 0, 100).unwrap_err();
+    let error = agent_tool_output_read(&state, &owner.id, "call-3", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::NotFound { .. }), "{error:?}");
 }
 
@@ -182,7 +182,7 @@ fn a_state_without_a_data_folder_has_no_output_to_read() {
         .db()
         .write(|tx| agent::upsert_tool_call(tx, &call_record(&chat.id, "call-1")))
         .unwrap();
-    let error = agent_tool_output_read_impl(&state, &chat.id, "call-1", 0, 100).unwrap_err();
+    let error = agent_tool_output_read(&state, &chat.id, "call-1", 0, 100).unwrap_err();
     assert!(matches!(error, AppError::Unsupported { .. }), "{error:?}");
 }
 
@@ -193,7 +193,7 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
     state.secrets().put("env.test.token", secret).unwrap();
 
     // Healthy store: secret is redacted from kept output.
-    let redacted = agent_tool_output_read_impl(&state, &owner.id, "call-1", 0, 200).unwrap();
+    let redacted = agent_tool_output_read(&state, &owner.id, "call-1", 0, 200).unwrap();
     assert!(!redacted.text.contains(secret), "{}", redacted.text);
 
     // Break the vault table so `try_active_redaction_needles` fails closed.
@@ -204,7 +204,7 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
         .execute_batch("DROP TABLE vault.secrets")
         .unwrap();
 
-    let chunk = agent_tool_output_read_impl(&state, &owner.id, "call-1", 0, 200).unwrap();
+    let chunk = agent_tool_output_read(&state, &owner.id, "call-1", 0, 200).unwrap();
     assert!(
         !chunk.text.contains(secret),
         "paged tool output must never leak raw secret: {}",
@@ -217,7 +217,7 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
     assert!(chunk.eof);
 
     let read_all_err =
-        crate::agent_service::agent_tool_output_read_all_impl(&state, &owner.id, "call-1")
+        crate::agent_service::agent_tool_output_read_all(&state, &owner.id, "call-1")
             .expect_err("read_all must fail closed when secret store is unreadable");
     assert!(!read_all_err.message().contains(secret), "{read_all_err:?}");
 
@@ -226,7 +226,7 @@ fn unreadable_secret_store_withholds_tool_output_instead_of_leaking_raw_secret()
         "vault_redaction_needles must propagate secret store read errors"
     );
 
-    let export_err = crate::agent_service::agent_session_export_redacted_impl(
+    let export_err = crate::agent_service::agent_session_export_redacted(
         &state,
         &owner.id,
         spanbay_model::agent::AgentExportFormat::Markdown,

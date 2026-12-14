@@ -5,11 +5,10 @@ use std::path::PathBuf;
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    EnvironmentVariableInput, ImportConflict, SaveEnvironmentInput, environment_compare_impl,
-    environment_declared_hosts_impl, environment_delete_impl, environment_duplicate_impl,
-    environment_export_impl, environment_import_text_impl, environment_list_impl,
-    environment_resolved_list_impl, environment_restore_impl, environment_save_impl,
-    environment_secret_copy_impl, environment_unresolved_scan_impl, settings_get_impl,
+    EnvironmentVariableInput, ImportConflict, SaveEnvironmentInput, environment_compare,
+    environment_declared_hosts, environment_delete, environment_duplicate, environment_export,
+    environment_import_text, environment_list, environment_resolved_list, environment_restore,
+    environment_save, environment_secret_copy, environment_unresolved_scan, settings_get,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::factories::environment_new;
@@ -38,7 +37,7 @@ impl EnvironmentsView {
     }
 
     pub fn reload_all(&mut self, ws_id: String, cx: &mut Context<Self>) {
-        self.lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         self.reload_environments(ws_id.clone(), cx);
         self.reload_globals(ws_id.clone(), cx);
         self.reload_cookies(ws_id.clone(), cx);
@@ -49,7 +48,7 @@ impl EnvironmentsView {
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| environment_list_impl(state, ws_id),
+            move |state| environment_list(state, ws_id),
             move |this, res, cx| {
                 this.envs_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -123,20 +122,16 @@ impl EnvironmentsView {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let resolved = environment_resolved_list_impl(
-                    state,
-                    ws_id.clone(),
-                    Some(env_id.clone()),
-                    None,
-                )
-                .unwrap_or_default();
-                let unresolved =
-                    environment_unresolved_scan_impl(state, ws_id.clone(), Some(env_id.clone()))
+                let resolved =
+                    environment_resolved_list(state, ws_id.clone(), Some(env_id.clone()), None)
                         .unwrap_or_default();
-                let hosts = environment_declared_hosts_impl(state, ws_id.clone(), env_id.clone())
+                let unresolved =
+                    environment_unresolved_scan(state, ws_id.clone(), Some(env_id.clone()))
+                        .unwrap_or_default();
+                let hosts = environment_declared_hosts(state, ws_id.clone(), env_id.clone())
                     .unwrap_or_default();
                 let compare = if let Some(rhs) = target {
-                    environment_compare_impl(state, ws_id, env_id, rhs, Some(include_globals))
+                    environment_compare(state, ws_id, env_id, rhs, Some(include_globals))
                         .unwrap_or_default()
                 } else {
                     Vec::new()
@@ -230,7 +225,7 @@ impl EnvironmentsView {
             move |state| {
                 let mut env = environment_new(&ws_id)?;
                 env.name = name;
-                environment_save_impl(
+                environment_save(
                     state,
                     SaveEnvironmentInput {
                         id: env.id.as_str().to_owned(),
@@ -302,7 +297,7 @@ impl EnvironmentsView {
         };
         self.run_blocking_for_ws(
             cx,
-            move |state| environment_save_impl(state, input),
+            move |state| environment_save(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -333,7 +328,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| environment_duplicate_impl(state, ws_id, env_id),
+            move |state| environment_duplicate(state, ws_id, env_id),
             move |this, res, cx| {
                 match res {
                     Ok(copy) => {
@@ -362,7 +357,7 @@ impl EnvironmentsView {
         let deleted_id = id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| environment_delete_impl(state, ws_id, id),
+            move |state| environment_delete(state, ws_id, id),
             move |this, res, cx| {
                 this.active_modal = None;
                 match res {
@@ -389,7 +384,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| environment_restore_impl(state, ws_id, token),
+            move |state| environment_restore(state, ws_id, token),
             move |this, res, cx| {
                 match res {
                     Ok(restored) => {
@@ -422,7 +417,7 @@ impl EnvironmentsView {
         self.run_blocking_for_ws(
             cx,
             move |state| {
-                environment_secret_copy_impl(state, &ws_id, env_id.as_deref(), &var_id, |secret| {
+                environment_secret_copy(state, &ws_id, env_id.as_deref(), &var_id, |secret| {
                     clipboard::set_secret_text(secret)
                 })
             },
@@ -467,7 +462,7 @@ impl EnvironmentsView {
             this.run_blocking_for_ws(
                 cx,
                 move |state| {
-                    let json = environment_export_impl(state, ws_id, id, include_secrets)?;
+                    let json = environment_export(state, ws_id, id, include_secrets)?;
                     spanbay_desktop::core::platform::write_private_file(&path, json)
                         .map_err(|e| spanbay_desktop::core::error::AppError::io(e.to_string()))?;
                     Ok::<_, AppError>(())
@@ -503,9 +498,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| {
-                environment_import_text_impl(state, ws_id, payload, ImportConflict::KeepBoth)
-            },
+            move |state| environment_import_text(state, ws_id, payload, ImportConflict::KeepBoth),
             move |this, res, cx| {
                 match res {
                     Ok(env) => {

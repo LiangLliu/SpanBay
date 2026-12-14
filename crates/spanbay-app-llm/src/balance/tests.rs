@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use spanbay_app_state::settings_update_impl;
+use spanbay_app_state::settings_update;
 use spanbay_llm::llm::balance_state::{BalanceScope, BalanceUnit};
 use spanbay_llm::llm::safe_http::SafeMethod;
 use spanbay_llm::llm::safe_http::scripted::{Reply, ScriptedHttp};
@@ -15,7 +15,7 @@ use super::super::test_support::{
     stored_keys,
 };
 use super::*;
-use crate::{SaveProviderKeyInput, llm_key_save_guarded_impl, llm_provider_save_impl};
+use crate::{SaveProviderKeyInput, llm_key_save_guarded, llm_provider_save};
 
 pub(super) fn deepseek_body(total: &str) -> Value {
     json!({"is_available": true, "balance_infos": [
@@ -59,7 +59,7 @@ pub(super) async fn run(
 }
 
 fn set_interval(state: &AppState, minutes: u16) {
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"providers": {"balance_refresh_min": minutes}}),
@@ -147,7 +147,7 @@ async fn done_hub_management_token_and_redaction_never_leak_secrets() {
     let state = open();
     let provider = add_provider(&state, "Hub", "https://hub.example.net", None);
     set_family(&state, &provider.id, GatewayFamily::DoneHub, true);
-    llm_key_save_guarded_impl(
+    llm_key_save_guarded(
         &state,
         SaveProviderKeyInput {
             provider_id: provider.id.clone(),
@@ -215,12 +215,12 @@ async fn scheduler_tick_and_balance_off_respect_settings_and_provider_state() {
     add_key(&state, &plain.id, "k", SECRET, 0, true);
 
     assert!(
-        llm_provider_balance_impl(&state, "ghost", None, true, None)
+        llm_provider_balance(&state, "ghost", None, true, None)
             .await
             .is_err()
     );
     assert!(
-        llm_balance_refresh_if_due_impl(
+        llm_balance_refresh_if_due(
             &state,
             "ghost",
             RefreshTrigger::AfterAdd,
@@ -250,9 +250,9 @@ async fn scheduler_tick_and_balance_off_respect_settings_and_provider_state() {
 
     let mut off = provider.clone();
     off.balance_off = true;
-    llm_provider_save_impl(&state, off).expect("save");
+    llm_provider_save(&state, off).expect("save");
     assert!(
-        llm_provider_balance_impl(&state, &provider.id, None, true, None)
+        llm_provider_balance(&state, &provider.id, None, true, None)
             .await
             .unwrap()
             .is_empty()

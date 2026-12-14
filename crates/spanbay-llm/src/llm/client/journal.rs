@@ -1,6 +1,6 @@
 //! The request-log row of one in-process chat call (source `agent`).
 //!
-//! Single responsibility: wrap [`JournalCore`] with agent-specific metadata (`run_id`,
+//! Wrap [`JournalCore`] with agent-specific metadata (`run_id`,
 //! `message_id`, `purpose`, `finish_reason`) and submit one `agent` row on the runtime's log
 //! writer when the call ends, however it ends.
 

@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    mock_openapi_import_impl, mock_recording_routes_impl, mock_route_from_log_impl,
-    mock_server_clear_logs_impl, mock_server_data_get_impl, mock_server_data_reset_impl,
-    mock_server_export_save_to_path_impl, mock_server_export_suggested_filename,
-    mock_server_import_json_impl, mock_server_import_mockoon_impl, mock_server_save_impl,
+    mock_openapi_import, mock_recording_routes, mock_route_build_from_log, mock_server_clear_logs,
+    mock_server_data_get, mock_server_data_reset, mock_server_export_save_to_path,
+    mock_server_export_suggested_filename, mock_server_import_json, mock_server_import_mockoon,
+    mock_server_save,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::mock::routes::mock_server_add_route;
@@ -35,7 +35,7 @@ impl MockView {
         let saved_snapshot = draft.clone();
         self.run_blocking(
             cx,
-            move |state| mock_server_save_impl(state, draft),
+            move |state| mock_server_save(state, draft),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -86,14 +86,14 @@ impl MockView {
         self.run_blocking(
             cx,
             move |state| {
-                let res = mock_recording_routes_impl(state, ws_id, srv.clone())?;
+                let res = mock_recording_routes(state, ws_id, srv.clone())?;
                 if res.routes.is_empty() {
                     return Ok::<_, AppError>((srv, 0, res.skipped));
                 }
                 let added = res.routes.len();
                 let mut updated = srv;
                 updated.routes.extend(res.routes);
-                let saved = mock_server_save_impl(state, updated)?;
+                let saved = mock_server_save(state, updated)?;
                 Ok::<_, AppError>((saved, added, res.skipped))
             },
             move |this, res, cx| {
@@ -129,7 +129,7 @@ impl MockView {
         let Some(mut srv) = self.draft.clone() else {
             return;
         };
-        let route = mock_route_from_log_impl(runtime(cx).state(), &srv, &log);
+        let route = mock_route_build_from_log(runtime(cx).state(), &srv, &log);
         let route_id = route.id.clone();
         srv.routes.push(route);
         self.draft = Some(srv);
@@ -155,7 +155,7 @@ impl MockView {
         let expected_id = Some(sid.clone());
         self.run_blocking(
             cx,
-            move |state| mock_server_clear_logs_impl(state, ws_id, sid),
+            move |state| mock_server_clear_logs(state, ws_id, sid),
             move |this, res, cx| {
                 if this.selected_id != expected_id {
                     return;
@@ -180,7 +180,7 @@ impl MockView {
         let expected_sid = sid.clone();
         self.live_data_task = Some(spawn_blocking_into(
             cx,
-            move |state| mock_server_data_get_impl(state, ws_id, sid),
+            move |state| mock_server_data_get(state, ws_id, sid),
             move |this, res, cx| {
                 this.live_data_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str())
@@ -203,7 +203,7 @@ impl MockView {
         let expected_id = Some(sid.clone());
         self.run_blocking(
             cx,
-            move |state| mock_server_data_reset_impl(state, ws_id, sid, bucket_id),
+            move |state| mock_server_data_reset(state, ws_id, sid, bucket_id),
             move |this, res, cx| {
                 if this.selected_id != expected_id {
                     return;
@@ -244,7 +244,7 @@ impl MockView {
             this.run_blocking(
                 cx,
                 move |state| {
-                    mock_server_export_save_to_path_impl(
+                    mock_server_export_save_to_path(
                         state,
                         ws_id,
                         Some(vec![sid]),
@@ -300,7 +300,7 @@ impl MockView {
             cx,
             move |state| match format {
                 MockImportFormat::SpanBayJson => {
-                    let res = mock_server_import_json_impl(state, ws_id, payload)?;
+                    let res = mock_server_import_json(state, ws_id, payload)?;
                     Ok::<_, AppError>((
                         res.servers.first().map(|s| s.id.clone()),
                         res.servers.len(),
@@ -308,11 +308,11 @@ impl MockView {
                     ))
                 }
                 MockImportFormat::Mockoon => {
-                    let res = mock_server_import_mockoon_impl(state, ws_id, payload)?;
+                    let res = mock_server_import_mockoon(state, ws_id, payload)?;
                     Ok::<_, AppError>((Some(res.server.id), 1, res.warnings))
                 }
                 MockImportFormat::OpenApi => {
-                    let res = mock_openapi_import_impl(state, ws_id, payload)?;
+                    let res = mock_openapi_import(state, ws_id, payload)?;
                     Ok::<_, AppError>((Some(res.server.id), 1, res.warnings))
                 }
             },

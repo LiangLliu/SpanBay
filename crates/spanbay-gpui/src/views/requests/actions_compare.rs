@@ -4,7 +4,7 @@ use gpui_kit::Context;
 use spanbay_desktop::core::model::ai_request::CompareModel;
 use spanbay_desktop::core::model::script_result::ConsoleLevel;
 use spanbay_desktop::core::{
-    app::{AiCompareEvent, AiCompareRunInput, ai_compare_estimate_impl, ai_compare_run_impl},
+    app::{AiCompareEvent, AiCompareRunInput, ai_compare_estimate, ai_compare_run},
     time,
 };
 use spanbay_desktop::streams::channel_sink;
@@ -101,7 +101,7 @@ impl RequestsView {
         };
         let task = spawn_blocking_into(
             cx,
-            move |state| ai_compare_estimate_impl(state, &input),
+            move |state| ai_compare_estimate(state, &input),
             |this, res, cx| {
                 match res {
                     Ok(est) => {
@@ -202,7 +202,7 @@ impl RequestsView {
         self.run_async(
             cx,
             move |state| async move {
-                ai_compare_run_impl(&state, input, Some(cancel_id), sink.as_ref()).await
+                ai_compare_run(&state, input, Some(cancel_id), sink.as_ref()).await
             },
             move |this, res, cx| {
                 this.compare_stream_tasks.remove(&tid_r);
@@ -237,7 +237,7 @@ mod compare_cancel_tests {
     use std::sync::Arc;
 
     use gpui_kit::TestAppContext;
-    use spanbay_desktop::core::app::{settings_get_impl, workspace_create_impl};
+    use spanbay_desktop::core::app::{settings_get, workspace_create};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -250,9 +250,9 @@ mod compare_cancel_tests {
     fn closing_tab_and_switching_workspace_cancel_active_compare_token(cx: &mut TestAppContext) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        workspace_create_impl(rt.state(), "ws-1".into(), "WS 1".into()).unwrap();
-        workspace_create_impl(rt.state(), "ws-2".into(), "WS 2".into()).unwrap();
-        let settings = settings_get_impl(rt.state());
+        workspace_create(rt.state(), "ws-1".into(), "WS 1".into()).unwrap();
+        workspace_create(rt.state(), "ws-2".into(), "WS 2".into()).unwrap();
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

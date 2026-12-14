@@ -1,6 +1,6 @@
 //! How a call that could not be answered with a model's answer ends.
 //!
-//! Single responsibility: the final answers of the request pipeline when no upstream served the
+//! The final answers of the request pipeline when no upstream served the
 //! call: a planning error (unknown model, nothing usable, every circuit open, a missing
 //! capability), an upstream error that is the client's own answer, an exhausted
 //! walk (every attempt failed, or every target refused the request), a local fault, a cancel.

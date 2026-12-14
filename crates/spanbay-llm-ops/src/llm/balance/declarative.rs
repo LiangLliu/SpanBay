@@ -43,7 +43,6 @@ pub(super) struct ProbeCatalog {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeMatch {
-    /// Preset ids.
     #[serde(default)]
     pub preset_ids: Vec<String>,
     /// Host suffixes of the provider origin.
@@ -57,7 +56,6 @@ pub struct ProbeMatch {
 /// The only method of this release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProbeMethod {
-    /// `GET`.
     #[serde(rename = "GET")]
     Get,
 }
@@ -93,9 +91,7 @@ pub struct RecordedBody {
     /// Host the body was recorded from.
     pub host: String,
     pub body: Value,
-    /// Expected `remaining`.
     pub expect_remaining: f64,
-    /// Expected unit.
     pub expect_unit: BalanceUnit,
 }
 
@@ -103,7 +99,6 @@ pub struct RecordedBody {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProbeEntry {
-    /// Adapter id.
     pub id: AdapterId,
     /// How well the endpoint is established; drives the evidence tooltip.
     pub evidence: Evidence,
@@ -113,7 +108,6 @@ pub(super) struct ProbeEntry {
     #[serde(rename = "match")]
     pub matches: ProbeMatch,
     pub request: ProbeRequest,
-    /// Where the numbers are.
     pub extract: ExtractRules,
     /// Units inferred but not verified on a live key. They are never applied: a host that is
     /// only listed here reads as `Unit unknown` with the raw number. After

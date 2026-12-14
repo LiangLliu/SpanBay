@@ -1,7 +1,7 @@
 //! The answers of the request pipeline: errors in the client's dialect, an upstream error passed
 //! on, the success headers.
 //!
-//! Single responsibility: build `hyper` responses for the pipeline. An error the gateway words
+//! Build `hyper` responses for the pipeline. An error the gateway words
 //! itself (every attempt failed, nothing to try, a feature it cannot translate) uses the client
 //! protocol's error shape; an upstream error that is the client's own answer (any
 //! other 4xx) keeps the upstream's status and body (the caller redacts it first) but never its

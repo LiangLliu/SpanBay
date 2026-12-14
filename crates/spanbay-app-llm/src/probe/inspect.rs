@@ -41,7 +41,7 @@ fn keeps(filter: &ProbeExportFilter, row: &probe::ProbeResult, status: ProbeStat
 /// # Errors
 /// [`AppError::NotFound`] for a run that does not exist, [`AppError::Internal`] when the JSON
 /// cannot be written.
-pub fn llm_probe_export_impl(
+pub fn llm_probe_export(
     state: &AppState,
     run_id: &str,
     filter: &ProbeExportFilter,

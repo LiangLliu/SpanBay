@@ -23,6 +23,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p spanbay-gpui --features test-support --locked            # 无头 GPUI UI 集成测试
 cargo deny check advisories bans sources
+RUSTDOCFLAGS="-D warnings -A rustdoc::private_intra_doc_links" cargo doc --workspace --no-deps --locked --document-private-items   # 改 rustdoc 或注释后跑；CI 只在 Ubuntu 跑
 cargo xtask check-arch                                                  # 4 层架构解耦与视图行数守卫
 cargo xtask check-i18n                                                  # locales/ 中英键对齐、占位符与排版守卫
 cargo xtask check-tokens                                                # tokens/tokens.json OKLCH 色域、WCAG 对比度与原型 CSS 同步
@@ -98,6 +99,7 @@ model → response, base     response → (leaf)
 
 - `cargo xtask check-arch`：验证 4 层 crate 的直接依赖隔离，识别 `package = …` 改名；除 `spanbay-store` 外任何 crate 不得直接依赖 `rusqlite`，产品代码（测试文件与 `#[cfg(test)]` 模块除外）不得写 DDL。
 - `cargo xtask check-arch` 还要求 `spanbay-agent-policy` 不直接依赖 `reqwest*`、`rusqlite`、`spanbay-store`、`spanbay-llm*` 或 `tokio*`，权限、路径、秘密与信封的判定碰不到网络、数据库、模型和异步运行时（D-404）。
+- `cargo xtask check-arch` 另检查余额代码（`spanbay-llm-domain` 的 `balance_state`、`spanbay-llm-ops` 的 `balance`）不自带脱敏规则、只用 `spanbay_base::secrets`，以及 `spanbay-model` 的 `dynamic_variable_names()` 与 `dynamic_variable` 的分支一致。
 - `cargo xtask check-arch` 另拦截 `crates/spanbay-gpui/src/views/` 中直接引用 `gpui_kit::component`、`gpui_component::`、`spanbay_core::store`、`spanbay_desktop::core::store`、`core::store`、`core::{...store...}`、`spanbay_store::`、任何 `tokio` 路径、`.db()` 或 `.db_blocking()`；视图文件非测试代码 ≤ 600 行。
 - `cargo xtask check-i18n`：`locales/` 下 14 域的 `en.json` 与 `zh-CN.json` 键完全对齐、占位符与复数一致、中英文间距合规，拒绝虚假的加密或系统钥匙串说法，并拦截视图里硬编码的中文与英文文案。
 - `cargo xtask check-tokens`：`tokens/tokens.json` 中 4 套色系（8 变体）在 OKLCH 色域内、所有配对 WCAG 对比度 ≥ 4.5，且与原型 `tokens.css` 一致。

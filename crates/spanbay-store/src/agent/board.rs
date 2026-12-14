@@ -26,7 +26,7 @@ pub struct RunExtras {
     pub approval_timed_out: bool,
     /// Currency of the run's cost (`USD`, `CNY`); `None` while no priced call was made.
     pub cost_currency: Option<String>,
-    /// Elapsed run time without machine sleep, in milliseconds.
+    /// Elapsed run time without machine sleep.
     pub awake_ms: u64,
 }
 

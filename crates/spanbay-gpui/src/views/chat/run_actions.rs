@@ -3,9 +3,8 @@
 
 use spanbay_desktop::core::agent::dto::BoardEvent;
 use spanbay_desktop::core::app::{
-    agent_board_get_impl, agent_board_impl, agent_message_edit_impl, agent_message_retry_impl,
-    agent_run_stop_impl, agent_session_delete_impl, agent_session_export_redacted_impl,
-    environment_list_impl,
+    agent_board, agent_board_get, agent_message_edit, agent_message_retry, agent_run_stop,
+    agent_session_delete, agent_session_export_redacted, environment_list,
 };
 use spanbay_desktop::core::model::agent::{
     AgentExportFormat, AgentRole, AgentRunStatus, AgentStopReason, ApprovalDecision, ApprovalScope,
@@ -46,7 +45,7 @@ impl ChatView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_message_retry_impl(&state, &sid, &message_id, undo_first).await
+                agent_message_retry(&state, &sid, &message_id, undo_first).await
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -88,7 +87,7 @@ impl ChatView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_message_edit_impl(&state, &sid, &message_id, text, attachment_ids, undo_first)
+                agent_message_edit(&state, &sid, &message_id, text, attachment_ids, undo_first)
                     .await
             },
             move |this, res, cx| {
@@ -160,7 +159,7 @@ impl ChatView {
         let generation = self.has_board_gen;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_board_get_impl(state, &sid).is_ok_and(|b| b.is_some()),
+            move |state| agent_board_get(state, &sid).is_ok_and(|b| b.is_some()),
             move |this, has_board, cx| {
                 if this.has_board_gen == generation {
                     this.has_board = has_board;
@@ -174,7 +173,7 @@ impl ChatView {
     pub fn stop_run_by_id(&mut self, run_id: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_run_stop_impl(state, &run_id),
+            move |state| agent_run_stop(state, &run_id),
             |this, _, cx| this.load_board(cx),
         );
     }
@@ -187,20 +186,16 @@ impl ChatView {
             self.tasks.board_dirty = true;
             return;
         }
-        self.tasks.board_task = Some(spawn_blocking_into(
-            cx,
-            agent_board_impl,
-            |this, res, cx| {
-                this.tasks.board_task = None;
-                if let Ok(board) = res {
-                    this.board = Some(board);
-                    cx.notify();
-                }
-                if std::mem::take(&mut this.tasks.board_dirty) {
-                    this.load_board(cx);
-                }
-            },
-        ));
+        self.tasks.board_task = Some(spawn_blocking_into(cx, agent_board, |this, res, cx| {
+            this.tasks.board_task = None;
+            if let Ok(board) = res {
+                this.board = Some(board);
+                cx.notify();
+            }
+            if std::mem::take(&mut this.tasks.board_dirty) {
+                this.load_board(cx);
+            }
+        }));
     }
 
     /// One-off background tasks still in flight (headless tests count submissions with it).
@@ -313,7 +308,7 @@ impl ChatView {
         let wid_check = wid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| environment_list_impl(state, wid).unwrap_or_default(),
+            move |state| environment_list(state, wid).unwrap_or_default(),
             move |this, envs, cx| {
                 let current_ws = match &this.session {
                     Some(s) => s.spanbay_workspace_id.as_deref(),
@@ -357,7 +352,7 @@ impl ChatView {
                 } else {
                     AgentExportFormat::Markdown
                 };
-                let text = agent_session_export_redacted_impl(state, &sid, format, Some(true))?;
+                let text = agent_session_export_redacted(state, &sid, format, Some(true))?;
                 std::fs::write(&dest, text).map_err(|e| {
                     spanbay_desktop::core::error::AppError::io(format!("export write failed: {e}"))
                 })?;
@@ -383,7 +378,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_session_delete_impl(state, &sid),
+            move |state| agent_session_delete(state, &sid),
             move |this, res, cx| {
                 if res.is_ok() {
                     if this.thread.session_id == sid_check {

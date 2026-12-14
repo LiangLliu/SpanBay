@@ -24,7 +24,6 @@ pub const MAX_PAGES: usize = 5;
 /// The keys a list object keeps its entries under, in lookup order.
 const LIST_KEYS: [&str; 3] = ["data", "models", "items"];
 
-/// What a model is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelKind {
@@ -142,7 +141,6 @@ impl ListCursor {
     }
 }
 
-/// One parsed page.
 #[derive(Debug, Default)]
 pub(super) struct ParsedPage {
     /// Entries in list order.

@@ -1,7 +1,7 @@
 //! Request execution, draft execution, script orchestration, collection runs and
 //! request-body file resolution.
 //!
-//! Single responsibility: turn a saved or draft request into an executed
+//! Turn a saved or draft request into an executed
 //! [`ExecutionResult`] through one pipeline shared by Send, the collection runner, tools and
 //! flows, persisting script variable changes (and, for [`Persistence::Record`], history) exactly
 //! once per attempt. No UI or dialog code lives here.
@@ -45,7 +45,7 @@ pub use pipeline::{Persistence, execute_request_pipeline, execute_request_pipeli
 pub(crate) use pipeline::{
     persist_failure, run_pipeline, save_execution_history_if_workspace_exists,
 };
-pub use runner::run_collection_impl;
+pub use runner::run_collection;
 pub(crate) use scripts::{
     ScriptDiagnostics, apply_script_variables, persist_script_state, run_script_phase,
     script_input, script_sources,
@@ -63,11 +63,11 @@ pub fn runs_pre_request_scripts(context: &ExecutionContext, request: &Request) -
     .is_empty()
 }
 
-/// Executes a saved request and records history; `cancel_token` lets `execution_cancel_impl`
+/// Executes a saved request and records history; `cancel_token` lets `execution_cancel`
 /// abort it. Before the response headers that returns [`AppError::Cancelled`] without a history
 /// row; after them the partial response is returned and recorded (Stop on a stream).
 #[cfg(any(test, feature = "test-support"))]
-pub async fn request_execute_impl(
+pub async fn request_execute(
     state: &AppState,
     input: ExecuteRequestInput,
     cancel_token: Option<String>,
@@ -113,12 +113,12 @@ pub async fn request_execute_impl(
     Ok(result)
 }
 
-/// Executes an unsaved draft request; cancellation behaves like [`request_execute_impl`].
+/// Executes an unsaved draft request; cancellation behaves like `request_execute`.
 ///
 /// The UI sends through here, so a draft clears the agent marker of the stored request with the
 /// same id, but only when the stored request targets the host the draft went to: a draft edited
 /// to another host leaves the agent's target unreviewed.
-pub async fn request_execute_draft_impl(
+pub async fn request_execute_draft(
     state: &AppState,
     input: ExecuteDraftRequestInput,
     cancel_token: Option<String>,
@@ -126,10 +126,10 @@ pub async fn request_execute_draft_impl(
     execute_draft(state, input, cancel_token, None).await
 }
 
-/// "Send and save to file": executes a draft like [`request_execute_draft_impl`] and streams the
+/// "Send and save to file": executes a draft like [`request_execute_draft`] and streams the
 /// whole response body to `path` as it arrives, with no size cap; the result captures what the
 /// cap allows and names the file. `path` comes from the native save dialog the shell opened.
-pub async fn request_execute_draft_to_file_impl(
+pub async fn request_execute_draft_to_file(
     state: &AppState,
     input: ExecuteDraftRequestInput,
     cancel_token: Option<String>,
@@ -496,7 +496,7 @@ async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: 
 
 /// Keeps a response body above [`spanbay_model::settings::limits::INLINE_BODY_LIMIT_BYTES`] (1 MiB) out of the
 /// in-memory result struct: the full bytes go to the body store and the result keeps a 64 KiB text
-/// preview, the total byte size and a `body_handle` for [`response_body_fetch_impl`]. Smaller
+/// preview, the total byte size and a `body_handle` for [`spanbay_app_state::bodies::BodyStore::get`]. Smaller
 /// bodies stay inline. Scripts, assertions and history have already seen the full body by the time
 /// this runs.
 pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
@@ -526,12 +526,12 @@ pub(crate) fn externalize_body(state: &AppState, result: &mut ExecutionResult) {
 }
 
 /// Cancels the operation registered under `cancel_token`; `false` when none is running.
-pub fn execution_cancel_impl(state: &AppState, cancel_token: String) -> bool {
+pub fn execution_cancel(state: &AppState, cancel_token: String) -> bool {
     state.cancellations.cancel(&cancel_token)
 }
 
 /// Checks whether a literal request-body file path exists and is a readable file.
-pub(crate) fn request_body_validate_file_path_impl(
+pub(crate) fn request_body_validate_file_path(
     path: String,
 ) -> Result<RequestBodyFileValidationResult, AppError> {
     let trimmed_path = path.trim();
@@ -570,8 +570,8 @@ pub(crate) fn request_body_validate_file_path_impl(
     }
 }
 
-/// Like [`request_body_validate_file_path_impl`] after resolving `{{variables}}` in `path`.
-pub fn request_body_validate_file_path_with_context_impl(
+/// Like [`request_body_validate_file_path`] after resolving `{{variables}}` in `path`.
+pub fn request_body_validate_file_path_with_context(
     state: &AppState,
     workspace_id: String,
     request_id: String,
@@ -599,5 +599,5 @@ pub fn request_body_validate_file_path_with_context_impl(
         }
     };
 
-    request_body_validate_file_path_impl(resolved_path)
+    request_body_validate_file_path(resolved_path)
 }

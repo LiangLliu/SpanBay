@@ -1,7 +1,7 @@
 //! What a provider's model list says about its models: the model `kind` and the drift between
 //! the stored models and a fresh list.
 //!
-//! Single responsibility: pure derivations over ids and list entries; the refresh stores their
+//! Pure derivations over ids and list entries; the refresh stores their
 //! output, the Models tab shows it.
 
 use std::collections::HashSet;
@@ -158,7 +158,7 @@ pub enum Presence {
 /// The comparison a refresh stores in `model_drift_json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelDrift {
-    /// When the list was fetched, Unix ms.
+    /// When the list was fetched.
     pub checked_at_ms: i64,
     /// Listed ids that are not stored (the "From provider" ghost rows).
     pub added: Vec<String>,
@@ -183,7 +183,7 @@ const fn is_complete(value: &bool) -> bool {
     *value
 }
 
-/// A key whose model list could not be read (`KeyListFailureDto`).
+/// A key whose model list could not be read (`KeyListFailure`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyListFailure {
     pub key_id: String,

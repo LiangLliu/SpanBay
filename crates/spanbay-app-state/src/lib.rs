@@ -2,7 +2,7 @@
 
 //! The composition root ([`AppState`]) and the infrastructure it owns.
 //!
-//! Single responsibility: build and hold the one SpanBay application handle (database, secrets,
+//! Build and hold the one SpanBay application handle (database, secrets,
 //! settings, LLM and agent runtimes, mock servers, sync hook, undo holds, body cache) so every
 //! use-case crate (`spanbay-app`, `spanbay-app-llm`, `spanbay-app-agent`, `spanbay-app-sync`)
 //! depends on it without depending on each other's use-cases. Settings use-cases live here
@@ -45,9 +45,9 @@ pub mod user_files;
 
 // Shell-facing API: the settings use-cases the desktop host and UI shell call.
 pub use settings_service::{
-    settings_get_impl, settings_reset_all_impl, settings_reset_section_impl, settings_restore_impl,
-    settings_secret_set_impl, settings_subscribe_impl, settings_undo_last_reset_impl,
-    settings_unsubscribe_impl, settings_update_impl,
+    settings_get, settings_reset_all, settings_reset_section, settings_restore,
+    settings_secret_set, settings_subscribe, settings_undo_last_reset, settings_unsubscribe,
+    settings_update,
 };
 pub use undo_store::UndoToken;
 

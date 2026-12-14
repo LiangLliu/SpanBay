@@ -5,12 +5,11 @@ use std::path::PathBuf;
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    GlobalsSaveInput, TlsCertificateDto, certificate_delete_impl, certificate_list_impl,
-    certificate_save_impl, cookie_jar_delete_expired_impl, cookie_jar_delete_many_impl,
-    cookie_jar_export_save_suggested_filename, cookie_jar_export_save_to_path_impl,
-    cookie_jar_import_impl, cookie_jar_import_open_file_from_path_impl, cookie_jar_list_impl,
-    cookie_jar_restore_many_impl, cookie_jar_update_flags_impl, cookie_jar_update_value_impl,
-    globals_get_impl, globals_save_impl,
+    GlobalsSaveInput, TlsCertificateDto, certificate_delete, certificate_list, certificate_save,
+    cookie_jar_delete_expired, cookie_jar_delete_many, cookie_jar_export_save_suggested_filename,
+    cookie_jar_export_save_to_path, cookie_jar_import, cookie_jar_import_open_file_from_path,
+    cookie_jar_list, cookie_jar_restore_many, cookie_jar_update_flags, cookie_jar_update_value,
+    globals_get, globals_save,
 };
 use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::WorkspaceId;
@@ -28,7 +27,7 @@ impl EnvironmentsView {
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| globals_get_impl(state, ws_id),
+            move |state| globals_get(state, ws_id),
             move |this, res, cx| {
                 this.globals_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -60,7 +59,7 @@ impl EnvironmentsView {
         };
         self.run_blocking_for_ws(
             cx,
-            move |state| globals_save_impl(state, input),
+            move |state| globals_save(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(dto) => {
@@ -89,7 +88,7 @@ impl EnvironmentsView {
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| cookie_jar_list_impl(state, ws_id),
+            move |state| cookie_jar_list(state, ws_id),
             move |this, res, cx| {
                 this.cookies_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -121,7 +120,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_update_value_impl(state, ws_id, id, val),
+            move |state| cookie_jar_update_value(state, ws_id, id, val),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -155,9 +154,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| {
-                cookie_jar_update_flags_impl(state, ws_id, id, secure, http_only, same_site)
-            },
+            move |state| cookie_jar_update_flags(state, ws_id, id, secure, http_only, same_site),
             move |this, res, cx| {
                 match res {
                     Ok(_) => this.reload_cookies(ws_reload, cx),
@@ -181,7 +178,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_delete_many_impl(state, ws_id, vec![id]),
+            move |state| cookie_jar_delete_many(state, ws_id, vec![id]),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -212,7 +209,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_delete_many_impl(state, ws_id, ids),
+            move |state| cookie_jar_delete_many(state, ws_id, ids),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -241,7 +238,7 @@ impl EnvironmentsView {
         };
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_restore_many_impl(state, entries),
+            move |state| cookie_jar_restore_many(state, entries),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -268,7 +265,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_delete_expired_impl(state, ws_id),
+            move |state| cookie_jar_delete_expired(state, ws_id),
             move |this, res, cx| {
                 match res {
                     Ok(ids) => {
@@ -319,7 +316,7 @@ impl EnvironmentsView {
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.run_blocking_for_ws(
             cx,
-            move |state| cookie_jar_import_impl(state, ws_id, line),
+            move |state| cookie_jar_import(state, ws_id, line),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -356,7 +353,7 @@ impl EnvironmentsView {
             let ws_reload = ws_id.clone();
             this.run_blocking_for_ws(
                 cx,
-                move |state| cookie_jar_import_open_file_from_path_impl(state, ws_id, Some(path)),
+                move |state| cookie_jar_import_open_file_from_path(state, ws_id, Some(path)),
                 move |this, res, cx| {
                     match res {
                         Ok(r) if r.opened => {
@@ -395,7 +392,7 @@ impl EnvironmentsView {
         crate::ui::prompt_save_file(cx, spec, move |this, path: PathBuf, cx| {
             this.run_blocking_for_ws(
                 cx,
-                move |state| cookie_jar_export_save_to_path_impl(state, ws_id, Some(path)),
+                move |state| cookie_jar_export_save_to_path(state, ws_id, Some(path)),
                 |this, res, cx| {
                     match res {
                         Ok(r) if r.saved => {
@@ -420,7 +417,7 @@ impl EnvironmentsView {
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
             cx,
-            move |state| certificate_list_impl(state, ws_id),
+            move |state| certificate_list(state, ws_id),
             move |this, res, cx| {
                 this.certs_task = None;
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
@@ -472,7 +469,7 @@ impl EnvironmentsView {
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.run_blocking_for_ws(
             cx,
-            move |state| certificate_save_impl(state, dto),
+            move |state| certificate_save(state, dto),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -501,7 +498,7 @@ impl EnvironmentsView {
         cert.passphrase = None;
         self.run_blocking_for_ws(
             cx,
-            move |state| certificate_save_impl(state, cert),
+            move |state| certificate_save(state, cert),
             move |this, res, cx| {
                 match res {
                     Ok(_) => this.reload_certificates(ws_id, cx),
@@ -519,7 +516,7 @@ impl EnvironmentsView {
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
-            move |state| certificate_delete_impl(state, ws_id, cert_id),
+            move |state| certificate_delete(state, ws_id, cert_id),
             move |this, res, cx| {
                 this.active_modal = None;
                 match res {

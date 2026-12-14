@@ -198,9 +198,6 @@ fn acked_models(
 
 /// Stamps `listed_confirmed_at_ms` on the stored models of `provider_id` among `ids` that carry
 /// none yet: some key's list named them, so a key whose list lacks them no longer calls them.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn confirm_listed(
     tx: &Tx<'_>,
     provider_id: &str,

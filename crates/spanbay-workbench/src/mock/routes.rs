@@ -25,7 +25,6 @@ pub struct MockRouteTestRequest {
 /// One endpoint a CRUD route answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MockCrudEndpoint {
-    /// HTTP method.
     pub method: HttpMethod,
     /// Full path including the server's endpoint prefix.
     pub path: String,

@@ -1,6 +1,6 @@
 //! The run orchestrator: executes a [`ProbePlan`] with its concurrency rules.
 //!
-//! Single responsibility: run planned checks against [`Target`]s through
+//! Run planned checks against [`Target`]s through
 //! [`super::run_timed`], at most `concurrency` in flight across the run, at most two per provider
 //! and exclusive (one) per key once that key answered 429 (restored after 60 s without one);
 //! one model's checks run in order, key-scoped checks run once per key before its models; skip

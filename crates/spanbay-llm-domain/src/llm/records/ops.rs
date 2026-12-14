@@ -12,7 +12,7 @@ pub struct BulkEnableReport {
     /// The flag of every model that actually changed, before and after. Empty when nothing
     /// changed; then nothing was logged and there is nothing to undo.
     pub previous: Vec<PreviousState>,
-    /// When it was applied, Unix ms.
+    /// When it was applied.
     pub applied_at_ms: i64,
 }
 
@@ -32,7 +32,7 @@ pub struct ProbeApplyRecord {
     pub run_id: String,
     /// The provider whose models changed.
     pub provider_id: String,
-    /// When it was applied, Unix ms.
+    /// When it was applied.
     pub applied_at_ms: i64,
     /// What it did; `report.previous` holds the flag of every changed model before and after.
     pub report: ApplyReport,

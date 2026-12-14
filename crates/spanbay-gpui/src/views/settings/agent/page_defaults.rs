@@ -29,7 +29,7 @@ pub(super) fn render_defaults(
         .map(|c| c.providers.as_slice())
         .unwrap_or(&[]);
 
-    // ── Section 1: New chat defaults ─────────────────────────────────────────
+    // Section 1: New chat defaults
     let (active_ref, active_label) = match &ag.default_target {
         None => (None, s.agent_target_last().to_owned()),
         Some(AgentTarget::Pinned {
@@ -90,7 +90,6 @@ pub(super) fn render_defaults(
         cx,
     );
 
-    // Fallback chain control
     let fallback_ctl = render_fallback_chain(view, "main", &ag.fallbacks.main, providers, cx);
 
     // Default reasoning effort segmented switch
@@ -154,7 +153,6 @@ pub(super) fn render_defaults(
             ))
         }));
 
-    // Prompt cache mode
     let cache_idx = usize::from(ag.prompt_cache == PromptCacheMode::Off);
     let ent_cache = cx.entity().clone();
     let cache_labels = [s.opt_network_http_version_auto(), s.notify_off()];
@@ -262,7 +260,7 @@ pub(super) fn render_defaults(
         cx,
     );
 
-    // ── Section 2: Context window ────────────────────────────────────────────
+    // Section 2: Context window
     let reset_ctx_btn = btn_ghost("agent-reset-ctx-sec", s.page_defaults_reset())
         .icon(icon_xs(UiIcon::RotateCcw))
         .on_click(cx.listener(|this, _, window, cx| {

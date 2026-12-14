@@ -1,6 +1,6 @@
 //! Raw HTTP helpers of the probes: the paginated model list and credentialed GETs.
 //!
-//! Single responsibility: GET JSON from a provider (no gateway, no breaker), follow model-list
+//! GET JSON from a provider (no gateway, no breaker), follow model-list
 //! pagination and parse the list shapes the supported providers use.
 
 use std::time::{Duration, Instant};

@@ -333,34 +333,11 @@ async fn malformed_credentials_are_never_anonymous_and_are_throttled() {
 async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_log() {
     use std::sync::Arc;
 
-    use spanbay_base::error::AppError;
-    use spanbay_base::secrets::{SecretHint, SecretStore};
+    use spanbay_base::secrets::SecretStore;
+    use spanbay_base::test_support::NeedlesUnavailable;
 
     use super::{Fake, Reply};
     use crate::llm::wire::Protocol;
-    struct BrokenNeedles {
-        inner: spanbay_store::secrets::SqliteSecretStore,
-    }
-    impl SecretStore for BrokenNeedles {
-        fn get(&self, secret_ref: &str) -> Result<Option<String>, AppError> {
-            self.inner.get(secret_ref)
-        }
-        fn put(&self, secret_ref: &str, plaintext: &str) -> Result<SecretHint, AppError> {
-            self.inner.put(secret_ref, plaintext)
-        }
-        fn delete(&self, secret_ref: &str) -> Result<bool, AppError> {
-            self.inner.delete(secret_ref)
-        }
-        fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError> {
-            self.inner.hint(secret_ref)
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-    }
 
     let leaked = "sk-provider-secret-echo-987654321";
     let fake = Fake::start(move |n, _| {
@@ -378,9 +355,9 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
     })
     .await;
 
-    let secrets = Arc::new(BrokenNeedles {
-        inner: spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap(),
-    }) as Arc<dyn SecretStore>;
+    let secrets = Arc::new(NeedlesUnavailable(
+        spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap(),
+    )) as Arc<dyn SecretStore>;
     let h = Harness::start_with_secrets(secrets, |_| {});
     h.add_provider("p", fake.port, &[Protocol::OpenaiChat], &["k1"], &["m"]);
 
@@ -449,7 +426,7 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
         let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("stream-secret", leaked_stream).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
-            Arc::new(BrokenNeedles { inner })
+            Arc::new(NeedlesUnavailable(inner))
         } else {
             Arc::new(inner)
         };
@@ -511,35 +488,11 @@ async fn unreadable_secret_store_withholds_upstream_error_text_from_client_and_l
 async fn passthrough_redacts_or_withholds_non_json_event_error_frames() {
     use std::sync::Arc;
 
-    use spanbay_base::error::AppError;
-    use spanbay_base::secrets::{SecretHint, SecretStore};
+    use spanbay_base::secrets::SecretStore;
+    use spanbay_base::test_support::NeedlesUnavailable;
 
     use super::{Fake, Reply};
     use crate::llm::wire::Protocol;
-
-    struct BrokenNeedles {
-        inner: spanbay_store::secrets::SqliteSecretStore,
-    }
-    impl SecretStore for BrokenNeedles {
-        fn get(&self, r: &str) -> Result<Option<String>, AppError> {
-            self.inner.get(r)
-        }
-        fn put(&self, r: &str, p: &str) -> Result<SecretHint, AppError> {
-            self.inner.put(r, p)
-        }
-        fn delete(&self, r: &str) -> Result<bool, AppError> {
-            self.inner.delete(r)
-        }
-        fn hint(&self, r: &str) -> Result<SecretHint, AppError> {
-            self.inner.hint(r)
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-            Err(AppError::database("vault offline"))
-        }
-    }
 
     let leaked = "opaque-nonjson-secret-99887766";
     let fake = Fake::start(move |_, _| {
@@ -557,7 +510,7 @@ async fn passthrough_redacts_or_withholds_non_json_event_error_frames() {
         let inner = spanbay_store::secrets::SqliteSecretStore::in_memory().unwrap();
         inner.put("nonjson-secret", leaked).unwrap();
         let secrets: Arc<dyn SecretStore> = if unavailable {
-            Arc::new(BrokenNeedles { inner })
+            Arc::new(NeedlesUnavailable(inner))
         } else {
             Arc::new(inner)
         };

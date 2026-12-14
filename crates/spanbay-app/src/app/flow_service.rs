@@ -1,7 +1,7 @@
 //! Flow use-cases.
 //!
-//! Single responsibility: CRUD and execution of a workspace's flows, delegating step logic to
-//! [`crate::flows`] and sending to the shared request pipeline.
+//! CRUD and execution of a workspace's flows, delegating step logic to
+//! [`spanbay_workbench::flows`] and sending to the shared request pipeline.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, PoisonError};
@@ -35,7 +35,7 @@ use super::{
     execution_context, execution_context_for, new_run_id,
 };
 
-/// A flow with its most recent stored run, as `flow_list` returns it.
+/// A flow with its most recent stored run, as [`flow_list`] returns it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FlowListEntryDto {
     #[serde(flatten)]
@@ -45,7 +45,7 @@ pub struct FlowListEntryDto {
 }
 
 /// Lists the flows of a workspace with their last run (one query for all runs).
-pub fn flow_list_impl(
+pub fn flow_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<FlowListEntryDto>, AppError> {
@@ -64,7 +64,7 @@ pub fn flow_list_impl(
 
 /// The stored runs of a flow, newest first (the newest 20 are kept). A flow that is unknown, or
 /// owned by another workspace, is `NotFound`.
-pub fn flow_run_list_impl(
+pub fn flow_run_list(
     state: &AppState,
     workspace_id: String,
     flow_id: String,
@@ -78,7 +78,7 @@ pub fn flow_run_list_impl(
 
 /// Validates the flow (see [`validate_flow`]), then persists it. A step issue names the step id
 /// and the field in the error's keys.
-pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError> {
+pub fn flow_save(state: &AppState, mut flow: Flow) -> Result<Flow, AppError> {
     flow.workspace_id = WorkspaceId::new(flow.workspace_id.as_str())?;
     first_flow_issue_error(&flow, validate_flow(&flow))?;
     flow.updated_at_ms = time::now_ms();
@@ -93,12 +93,12 @@ pub fn flow_save_impl(state: &AppState, mut flow: Flow) -> Result<Flow, AppError
 }
 
 /// Saves a flow without blocking an async runtime worker.
-pub async fn flow_save_async_impl(state: &AppState, flow: Flow) -> Result<Flow, AppError> {
-    blocking(state, move |state| flow_save_impl(state, flow)).await
+pub async fn flow_save_async(state: &AppState, flow: Flow) -> Result<Flow, AppError> {
+    blocking(state, move |state| flow_save(state, flow)).await
 }
 
 /// Deletes a flow, failing with not-found if it is absent from the workspace.
-pub fn flow_delete_impl(
+pub fn flow_delete(
     state: &AppState,
     workspace_id: String,
     flow_id: String,
@@ -112,13 +112,13 @@ pub fn flow_delete_impl(
 }
 
 /// Deletes a flow from the Flows pane with its run summaries; both stay restorable with
-/// `restore_deleted_impl` until it expires (60 s).
-pub fn flow_delete_with_undo_impl(
+/// `restore_deleted` until it expires (60 s).
+pub fn flow_delete_with_undo(
     state: &AppState,
     workspace_id: String,
     flow_id: String,
 ) -> Result<spanbay_app_state::undo_store::UndoToken, AppError> {
-    super::tree_service::delete_impl(
+    super::tree_service::delete_with_undo(
         state,
         &workspace_id,
         super::tree_service::DeletedKind::Flow,
@@ -126,7 +126,7 @@ pub fn flow_delete_with_undo_impl(
     )
 }
 
-/// Runs a flow; `cancel_token` lets `execution_cancel_impl` abort it between and during steps.
+/// Runs a flow; `cancel_token` lets `execution_cancel` abort it between and during steps.
 ///
 /// `initial_variables` and `cookie_session` fall back to the flow's stored options. `only_step`
 /// runs one step (execution order, from 0) from `initial_variables`; `max_steps` stops early.
@@ -147,7 +147,7 @@ pub fn flow_delete_with_undo_impl(
 /// flow). `events` receives the coalesced progress stream and is closed by
 /// [`FlowEvent::RunFinished`]; a sink that discards events costs nothing.
 #[allow(clippy::too_many_arguments)]
-pub async fn flow_run_impl(
+pub async fn flow_run(
     state: &AppState,
     workspace_id: String,
     flow_id: String,

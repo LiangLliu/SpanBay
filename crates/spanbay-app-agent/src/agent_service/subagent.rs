@@ -1,6 +1,6 @@
 //! Running one `task` sub-agent from creation to its report.
 //!
-//! Single responsibility: turn a [`ChildRequest`] into a finished child run. The child is a chat of
+//! Turn a [`ChildRequest`] into a finished child run. The child is a chat of
 //! its own (hidden, linked to the parent chat, run and call; it copies the parent's model, folder
 //! and permission mode) with a run of kind `Subagent` whose cancellation hangs off the parent's, so
 //! stopping the parent, deleting the parent chat or stopping the child alone all end it. It takes

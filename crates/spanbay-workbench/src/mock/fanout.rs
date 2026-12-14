@@ -1,6 +1,6 @@
 //! The request log of one running server and the batched fan-out to its live subscribers.
 //!
-//! Single responsibility: keep the bounded ring of served requests and deliver new rows to every
+//! Keep the bounded ring of served requests and deliver new rows to every
 //! subscriber as [`MockLogEvent::Batch`] events. Each subscriber stream is rate
 //! limited on its own by a [`BatchWindow`]: the first row after an idle window is emitted at once
 //! (leading edge), rows that arrive inside the 33 ms window that emission opened wait and leave

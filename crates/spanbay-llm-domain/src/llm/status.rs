@@ -1,6 +1,6 @@
 //! Provider status: the one word on every provider card and the reasons behind it.
 //!
-//! Single responsibility: a pure function from the stored evidence of one provider
+//! A pure function from the stored evidence of one provider
 //! ([`StatusInputs`]) to a [`ProviderStatusDto`]. The use-case layer gathers the inputs with a
 //! few indexed reads; the UI never re-derives the status. Rule order: Disabled,
 //! Unverified (no key), Unreachable, Needs attention, Healthy, Unverified ("no model has answered
@@ -136,11 +136,11 @@ pub struct ProviderStatusDto {
     pub status: ProviderStatus,
     /// Why, most important first; empty for Healthy and Disabled.
     pub reasons: Vec<StatusReason>,
-    /// TTFT in ms ([`latency`]); `None` is shown as "—".
+    /// TTFT ([`latency`]); `None` is shown as "—".
     pub latency_ms: Option<u64>,
     /// Where `latency_ms` came from.
     pub latency_source: Option<LatencySource>,
-    /// When the newest evidence was recorded, Unix ms.
+    /// When the newest evidence was recorded.
     pub evidence_at_ms: Option<i64>,
 }
 
@@ -158,7 +158,7 @@ pub enum GatewayOutcome {
 /// One forwarded gateway request to the provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GatewayAttempt {
-    /// When it ended, Unix ms.
+    /// When it ended.
     pub at_ms: i64,
     /// How it ended.
     pub outcome: GatewayOutcome,
@@ -169,7 +169,7 @@ pub struct GatewayAttempt {
 pub struct ModelEvidence {
     /// The newest result's status; `None` when the model was never tested.
     pub newest_test: Option<ProbeStatus>,
-    /// When the newest result was stored, Unix ms; `None` is treated as current.
+    /// When the newest result was stored; `None` is treated as current.
     pub tested_at_ms: Option<i64>,
     /// The newest result is a refused request (HTTP 400 or 422 on Chat or Stream,
     /// [`ProbeStatus::InvalidResponse`] with `probe::status::is_request_refused`):
@@ -230,7 +230,6 @@ pub struct StatusInputs {
     pub models: Vec<ModelEvidence>,
     /// (key, model) circuits that are open or half-open.
     pub open_circuits: u32,
-    /// Balance signals.
     pub balance: BalanceSignal,
     /// Health of every enabled pair.
     pub pairs: Vec<PairHealth>,

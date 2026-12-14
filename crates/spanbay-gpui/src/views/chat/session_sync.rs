@@ -5,11 +5,10 @@ use std::collections::HashMap;
 
 use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_board_impl, agent_changes_list_impl, agent_process_list_impl,
-    agent_queue_list_impl, agent_session_create_impl, agent_session_generate_title_impl,
-    agent_session_get_impl, agent_session_list_impl, agent_session_search_impl,
-    agent_session_update_impl, agent_skill_list_impl, agent_workspace_info_impl,
-    workspace_list_impl,
+    AgentPageRequest, agent_board, agent_changes_list, agent_process_list, agent_queue_list,
+    agent_session_create, agent_session_generate_title, agent_session_get, agent_session_list,
+    agent_session_search, agent_session_update, agent_skill_list, agent_workspace_info,
+    workspace_list,
 };
 use spanbay_desktop::core::model::agent::{
     AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord,
@@ -57,7 +56,7 @@ impl ChatView {
                 let hits = if with_search_hits {
                     query
                         .as_deref()
-                        .map(|q| agent_session_search_impl(state, q, None).unwrap_or_default())
+                        .map(|q| agent_session_search(state, q, None).unwrap_or_default())
                         .unwrap_or_default()
                 } else {
                     Vec::new()
@@ -67,11 +66,11 @@ impl ChatView {
                     query,
                     ..AgentSessionFilter::default()
                 };
-                let page = agent_session_list_impl(state, Some(filter), Some(50), None);
+                let page = agent_session_list(state, Some(filter), Some(50), None);
                 let catalog = load_model_options(state);
-                let board = agent_board_impl(state).ok();
-                let workspaces = workspace_list_impl(state).unwrap_or_default();
-                let skills = agent_skill_list_impl(state, dir.as_deref()).unwrap_or_default();
+                let board = agent_board(state).ok();
+                let workspaces = workspace_list(state).unwrap_or_default();
+                let skills = agent_skill_list(state, dir.as_deref()).unwrap_or_default();
                 (page, hits, catalog, board, workspaces, skills)
             },
             move |this, (res, hits, (opts, meta), board, workspaces, skills), cx| {
@@ -149,12 +148,8 @@ impl ChatView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_session_generate_title_impl(
-                    &state,
-                    &session_id,
-                    expected_current_title.as_deref(),
-                )
-                .await
+                agent_session_generate_title(&state, &session_id, expected_current_title.as_deref())
+                    .await
             },
             move |this, res, cx| {
                 if let Ok(Some(new_title)) = res {
@@ -180,10 +175,10 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let detail = agent_session_get_impl(state, &sid, AgentPageRequest::default());
-                let changes = agent_changes_list_impl(state, &sid).unwrap_or_default();
-                let procs = agent_process_list_impl(state, Some(&sid)).unwrap_or_default();
-                let queue = agent_queue_list_impl(state, &sid).unwrap_or_default();
+                let detail = agent_session_get(state, &sid, AgentPageRequest::default());
+                let changes = agent_changes_list(state, &sid).unwrap_or_default();
+                let procs = agent_process_list(state, Some(&sid)).unwrap_or_default();
+                let queue = agent_queue_list(state, &sid).unwrap_or_default();
                 (detail, changes, procs, queue)
             },
             move |this, (res, changes, procs, queue), cx| {
@@ -436,7 +431,7 @@ impl ChatView {
                     .or_else(|| resolve_fallback_target(state));
                 let (spanbay_workspace_id, spanbay_environment_id) =
                     resolve_active_binding(state, active_ws, active_env);
-                let session = agent_session_create_impl(
+                let session = agent_session_create(
                     state,
                     AgentSessionInput {
                         target,
@@ -446,7 +441,7 @@ impl ChatView {
                         ..AgentSessionInput::default()
                     },
                 )?;
-                agent_session_update_impl(state, &session.id, patch)
+                agent_session_update(state, &session.id, patch)
             },
             move |this, res, cx| {
                 if this.stream_epoch != epoch || !this.thread.session_id.is_empty() {
@@ -488,12 +483,12 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let updated = agent_session_update_impl(state, &sid, patch)?;
+                let updated = agent_session_update(state, &sid, patch)?;
                 let ws_info = refresh_folder_info.then(|| {
                     updated
                         .workspace_dir
                         .as_deref()
-                        .and_then(|p| agent_workspace_info_impl(state, p).ok())
+                        .and_then(|p| agent_workspace_info(state, p).ok())
                 });
                 Ok::<_, spanbay_desktop::core::error::AppError>((updated, ws_info))
             },

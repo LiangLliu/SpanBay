@@ -1,12 +1,12 @@
 //! The `shell` tool family: `shell`, `shell_output` and `shell_kill`.
 //!
-//! Single responsibility: validate the workspace, spawn the command with a scrubbed environment in
+//! Validate the workspace, spawn the command with a scrubbed environment in
 //! its own process group, stream its output, enforce the timeout and the run's cancellation by
 //! killing the whole group, and shape the result the model reads: at most
 //! [`crate::agent::context::MAX_RESULT_BYTES`] of output (head and tail kept, the complete output
 //! spilled to disk, see [`spill`]). With `background` the process is handed to the
 //! [`ProcessRegistry`](crate::agent::tools::process::ProcessRegistry) and the call returns at
-//! once. The environment lives in [`env`], approval decisions in `spanbay_agent_policy::permissions`.
+//! once. The environment lives in [`mod@env`], approval decisions in `spanbay_agent_policy::permissions`.
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +54,7 @@ pub use meta::*;
 pub use spill::read_tool_output;
 use spill::{Capture, TOOL_OUTPUT_FILE_BYTES, cap_text};
 
-/// Longest command line `shell` accepts, in characters.
+/// Longest command line `shell` accepts.
 const MAX_COMMAND_CHARS: usize = 8000;
 /// Longest `wait_ms` of `shell_output`.
 const MAX_WAIT_MS: u64 = 30_000;
@@ -118,7 +118,7 @@ fn effective_timeout(requested: Option<u64>, max: Duration) -> Duration {
 struct ShellArgs {
     /// The command line.
     command: String,
-    /// Requested timeout in seconds.
+    /// Requested timeout.
     timeout_s: Option<u64>,
     /// Start the command in the background and return at once.
     #[serde(default, alias = "run_in_background")]
@@ -150,7 +150,7 @@ struct OutputArgs {
     /// Byte offset the previous call ended at.
     #[serde(default)]
     since: u64,
-    /// Milliseconds to wait for new output (0 to 30,000).
+    /// How long to wait for new output (0 to 30,000).
     #[serde(default)]
     wait_ms: u64,
 }
@@ -347,7 +347,6 @@ impl<'a> Pump<'a> {
         }
     }
 
-    /// The lane of `stream`.
     fn lane(&mut self, stream: OutputStream) -> &mut Lane {
         match stream {
             OutputStream::Stdout => &mut self.out,
@@ -798,7 +797,6 @@ fn shell_spec(
     }
 }
 
-/// The `shell` tool.
 pub struct ShellTool {
     /// Name, description and schema.
     spec: ToolSpec,
@@ -973,7 +971,6 @@ impl AgentTool for ShellTool {
     }
 }
 
-/// The `shell_output` tool.
 pub struct ShellOutputTool {
     /// Name, description and schema.
     spec: ToolSpec,
@@ -1069,7 +1066,6 @@ impl AgentTool for ShellOutputTool {
     }
 }
 
-/// The `shell_kill` tool.
 pub struct ShellKillTool {
     /// Name, description and schema.
     spec: ToolSpec,

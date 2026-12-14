@@ -11,11 +11,10 @@ use spanbay_desktop::core::response_viewer::{
 };
 use spanbay_desktop::core::{
     app::{
-        BodySource, ExecuteDraftRequestInput, ResponseBodyEncoding, ai_request_cancel_impl,
-        execution_cancel_impl, request_execute_draft_impl, request_execute_draft_to_file_impl,
-        response_filter_jsonpath_impl, response_format_body_impl,
-        response_save_handle_to_path_impl, response_save_to_path_impl,
-        response_suggested_file_name,
+        BodySource, ExecuteDraftRequestInput, ResponseBodyEncoding, ai_request_cancel,
+        execution_cancel, request_execute_draft, request_execute_draft_to_file,
+        response_filter_jsonpath, response_format_body, response_save_handle_to_path,
+        response_save_to_path, response_suggested_file_name,
     },
     time,
 };
@@ -69,7 +68,7 @@ impl RequestsView {
             move |state| async move {
                 match save_to_file {
                     Some(path) => {
-                        Box::pin(request_execute_draft_to_file_impl(
+                        Box::pin(request_execute_draft_to_file(
                             &state,
                             input,
                             Some(cancel_id),
@@ -77,9 +76,7 @@ impl RequestsView {
                         ))
                         .await
                     }
-                    None => {
-                        Box::pin(request_execute_draft_impl(&state, input, Some(cancel_id))).await
-                    }
+                    None => Box::pin(request_execute_draft(&state, input, Some(cancel_id))).await,
                 }
             },
             move |this, res, cx| {
@@ -140,7 +137,7 @@ impl RequestsView {
                                 }
                                 _ => detect_response_format(resp_ct.as_deref(), &preview_text),
                             };
-                            let pretty = response_format_body_impl(state, body_src, default_fmt)
+                            let pretty = response_format_body(state, body_src, default_fmt)
                                 .ok()
                                 .map(|f| SharedString::from(f.text));
                             (default_fmt, pretty)
@@ -237,9 +234,9 @@ impl RequestsView {
                 let rt = runtime(cx);
                 let st = rt.state();
                 if t.is_ai() || t.ai_compare_running {
-                    ai_request_cancel_impl(st, tok);
+                    ai_request_cancel(st, tok);
                 } else {
-                    execution_cancel_impl(st, tok);
+                    execution_cancel(st, tok);
                 }
                 true
             }
@@ -247,7 +244,7 @@ impl RequestsView {
                 let Some(tok) = r.cancel_token.clone() else {
                     return false;
                 };
-                execution_cancel_impl(runtime(cx).state(), tok);
+                execution_cancel(runtime(cx).state(), tok);
                 true
             }
             _ => false,
@@ -304,7 +301,7 @@ impl RequestsView {
                     let cache = body.is_handle().then(|| raw.clone());
                     (raw, cache)
                 } else {
-                    match response_format_body_impl(state, body.src.clone(), format) {
+                    match response_format_body(state, body.src.clone(), format) {
                         Ok(fmt) => {
                             let s = SharedString::from(fmt.text);
                             (s.clone(), Some(s))
@@ -392,7 +389,7 @@ impl RequestsView {
             cx,
             move |state| {
                 if expr.starts_with('$') {
-                    match response_filter_jsonpath_impl(state, body.src, &expr) {
+                    match response_filter_jsonpath(state, body.src, &expr) {
                         Ok(JsonPathFilterOutcomeDto::Filtered { text, mode }) => {
                             (true, SharedString::from(text), mode, true)
                         }
@@ -473,22 +470,18 @@ impl RequestsView {
                 let cap = st.settings().data.response_body_cap();
                 match body.src {
                     BodySource::Handle(handle) => {
-                        response_save_handle_to_path_impl(st, &handle, Some(path))
+                        response_save_handle_to_path(st, &handle, Some(path))
                     }
-                    BodySource::Base64(b64) => response_save_to_path_impl(
+                    BodySource::Base64(b64) => response_save_to_path(
                         st,
                         cap,
                         b64,
                         ResponseBodyEncoding::Base64,
                         Some(path),
                     ),
-                    BodySource::Text(text) => response_save_to_path_impl(
-                        st,
-                        cap,
-                        text,
-                        ResponseBodyEncoding::Text,
-                        Some(path),
-                    ),
+                    BodySource::Text(text) => {
+                        response_save_to_path(st, cap, text, ResponseBodyEncoding::Text, Some(path))
+                    }
                 }
             },
             |this, res, cx| {
@@ -510,7 +503,7 @@ impl RequestsView {
         );
     }
 
-    // ── Binary / Multipart file pickers & validation ─────────────────────────
+    // Binary / Multipart file pickers & validation
 }
 
 #[cfg(test)]
@@ -520,7 +513,7 @@ mod response_line_count_tests {
     use std::time::Duration;
 
     use gpui_kit::{TestAppContext, VisualTestContext};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::core::executor::{CookieReport, ExecutionResult, SuggestedView};
     use spanbay_desktop::core::model::Workspace;
     use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
@@ -583,7 +576,7 @@ mod response_line_count_tests {
                 )
             })
             .unwrap();
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
@@ -700,7 +693,7 @@ mod response_line_count_tests {
                 )
             })
             .unwrap();
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

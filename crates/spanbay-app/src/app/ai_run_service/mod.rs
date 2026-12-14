@@ -1,6 +1,6 @@
 //! AI API mode use cases: run a request, cancel it, run it on several models, detect an endpoint
 //!
-//! Single responsibility: glue the HTTP pipeline's pieces (variable resolution, pre-request and
+//! Glue the HTTP pipeline's pieces (variable resolution, pre-request and
 //! test scripts, assertions, the production guard, history) to the AI run core
 //! (`llm::ai_run`): only the transport and the result differ from a plain Send. The core fixes
 //! URL and credential of a provider target after scripts ran, so a script cannot redirect the
@@ -22,11 +22,11 @@ use spanbay_model::ai_request::CompareModel;
 use crate::app::dto::SaveRequestInput;
 
 pub use compare::{
-    AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow,
-    ai_compare_estimate_impl, ai_compare_run_impl,
+    AiCompareEstimateDto, AiCompareEvent, AiCompareResultDto, AiCompareRow, ai_compare_estimate,
+    ai_compare_run,
 };
 pub(crate) use run::run_in_pipeline;
-pub use run::{ai_request_cancel_impl, ai_request_run_impl};
+pub use run::{ai_request_cancel, ai_request_run};
 
 fn keep_by_default() -> bool {
     true
@@ -36,7 +36,7 @@ fn default_concurrency() -> u8 {
     3
 }
 
-/// Input of `ai_request_run`: a saved request or an unsaved draft, run in AI API mode.
+/// Input of [`ai_request_run`]: a saved request or an unsaved draft, run in AI API mode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiRequestRunInput {
     /// Workspace that owns the request and the environment.
@@ -58,7 +58,7 @@ pub struct AiRequestRunInput {
     pub keep_exchange: bool,
 }
 
-/// Input of `ai_compare_run` and `ai_compare_estimate`: one request on several models.
+/// Input of [`ai_compare_run`] and [`ai_compare_estimate`]: one request on several models.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiCompareRunInput {
     /// Workspace that owns the request and the environment.

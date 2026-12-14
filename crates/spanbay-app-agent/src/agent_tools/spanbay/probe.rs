@@ -1,7 +1,7 @@
 //! The `run_probe` tool: test models of a provider from the chat.
 //!
-//! Single responsibility: map `{provider, models, checks}` onto the Test bench use case
-//! (`llm_probe_run_impl`) and report each cell with the fixed status vocabulary. The
+//! Map `{provider, models, checks}` onto the Test bench use case
+//! (`llm_probe_run`) and report each cell with the fixed status vocabulary. The
 //! cost rule of the bench holds: a run whose estimate needs the cost dialog starts only with the
 //! user's approval. [`AgentTool::inspect`] puts the one estimate string on the approval card and
 //! forces the card in every mode; the call it let through carries the approval, which maps to
@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 
 use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
 use spanbay_app_llm::{
-    ProbeCellDto, ProbeEstimateDto, ProbeEvent, ProbeItem, ProbeRunInput, llm_key_list_impl,
-    llm_probe_estimate_impl, llm_probe_run_impl, llm_provider_list_impl,
+    ProbeCellDto, ProbeEstimateDto, ProbeEvent, ProbeItem, ProbeRunInput, llm_key_list,
+    llm_probe_estimate, llm_probe_run, llm_provider_list,
 };
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
@@ -43,8 +43,7 @@ const MAX_MODELS: usize = 8;
 const PROBE_TIMEOUT_SECS: u64 = 60;
 /// Output tokens from which a tokens-per-second figure is meaningful.
 const TPS_MIN_TOKENS: u64 = 300;
-/// Cap of one result.
-const RESULT_CAP: usize = 16 * 1024;
+const RUN_PROBE_RESULT_CAP_BYTES: usize = 16 * 1024;
 /// The checks of a call that names none.
 const DEFAULT_CHECKS: [&str; 4] = ["connectivity", "auth", "chat", "stream"];
 /// The checks the tool accepts; they all send real requests except `connectivity` and `auth`.
@@ -115,7 +114,7 @@ fn bench_input(
     args: &ProbeArgs,
     confirmed: bool,
 ) -> Result<(ProbeRunInput, (String, String)), AppError> {
-    let providers = llm_provider_list_impl(state)?;
+    let providers = llm_provider_list(state)?;
     let wanted = args.provider.trim();
     let provider = providers
         .iter()
@@ -139,7 +138,7 @@ fn bench_input(
                 }
             ))
         })?;
-    let key = llm_key_list_impl(state, Some(&provider.id))?
+    let key = llm_key_list(state, Some(&provider.id))?
         .into_iter()
         .find(|key| key.enabled)
         .ok_or_else(|| {
@@ -195,7 +194,7 @@ fn estimate_blocking(state: &AppState, input: ProbeRunInput) -> Result<ProbeEsti
                 .enable_all()
                 .build()
                 .map_err(|error| AppError::internal(format!("estimate runtime failed: {error}")))?;
-            runtime.block_on(llm_probe_estimate_impl(&state, input))
+            runtime.block_on(llm_probe_estimate(&state, input))
         })
         .map_err(|error| AppError::internal(format!("estimate thread failed: {error}")))?
         .join()
@@ -271,12 +270,12 @@ async fn run(
         )));
     }
     // The bench's own estimate prices what the probe spends against the run's cost cap.
-    let estimate = llm_probe_estimate_impl(crate::agent_tools::app_state(ctx), input.clone())
+    let estimate = llm_probe_estimate(crate::agent_tools::app_state(ctx), input.clone())
         .await
         .ok();
     let token = format!("agent-probe-{}-{}", ctx.run_id, ctx.call_id);
     let cells = Cells(Mutex::new(Vec::new()));
-    let run = llm_probe_run_impl(
+    let run = llm_probe_run(
         crate::agent_tools::app_state(ctx),
         input,
         Some(token.clone()),
@@ -323,7 +322,7 @@ async fn run(
         // `provider_id` is for the UI's "Open in Providers" link; the typed meta keeps `run_id` only.
         "view": {"kind": "probe", "run_id": summary.run_id, "provider_id": provider_id},
     });
-    Ok(json_output(&value, &secrets, RESULT_CAP))
+    Ok(json_output(&value, &secrets, RUN_PROBE_RESULT_CAP_BYTES))
 }
 
 impl AgentTool for RunProbeTool {

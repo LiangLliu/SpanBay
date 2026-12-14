@@ -1,7 +1,7 @@
 //! Background shell processes: the registry behind `shell` with `background`, `shell_output` and
 //! `shell_kill`, and the `agent_process_list` rows.
 //!
-//! Single responsibility: own every background process group the agent started: cap their number
+//! Own every background process group the agent started: cap their number
 //! (4 per session, 8 app-wide), keep a bounded ring of each one's output, end them (process-group
 //! `SIGTERM`, then `SIGKILL`) on request, at the 8-hour lifetime and for a deleted session, and
 //! forget finished ones after a while. Spawning the command is the shell tool's job; the registry

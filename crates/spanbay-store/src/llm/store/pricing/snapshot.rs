@@ -44,9 +44,6 @@ pub struct PriceBookSnapshot {
 }
 
 /// Reads everything [`PriceBookSnapshot`] holds in one pass.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn load_price_book_snapshot(
     connection: &Connection,
 ) -> Result<PriceBookSnapshot, StorageError> {
@@ -83,9 +80,6 @@ pub struct ModelDetailCatalog {
 }
 
 /// Reads the catalog row and offer rows for `model_key` with precomputed `in_use` provider count.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn model_detail_catalog(
     connection: &Connection,
     model_key: &str,

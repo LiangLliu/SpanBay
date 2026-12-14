@@ -25,7 +25,7 @@ use super::execution_service::{ExecutionContext, execution_scopes_context};
 /// [`AppError::Unsupported`] for WebSocket/gRPC or missing provider endpoint,
 /// [`AppError::NotFound`] when a referenced provider is gone, and [`AppError::Validation`] when
 /// its endpoint URL cannot be built.
-pub fn request_code_snippet_impl(
+pub fn request_code_snippet_render(
     state: &AppState,
     request: &Request,
     language: SnippetLanguage,

@@ -97,7 +97,6 @@ pub struct ExtractRules {
     pub total: Option<String>,
     /// Whether the numbers are about the key or the account.
     pub scope: BalanceScope,
-    /// Unit of the numbers.
     pub unit: UnitSpec,
     /// Divisor of a quota unit.
     #[serde(default)]

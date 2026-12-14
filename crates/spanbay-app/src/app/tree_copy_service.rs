@@ -1,6 +1,6 @@
 //! Copying a request, folder or collection, inside its workspace or into another one.
 //!
-//! Single responsibility: write a fresh-id copy of a stored subtree in one transaction. Secret
+//! Write a fresh-id copy of a stored subtree in one transaction. Secret
 //! values travel with it (collection secret variables, a request's proxy password) because both
 //! ends are this machine's store; nothing about the source changes. Flows, history and cookies
 //! stay with the source.
@@ -27,7 +27,7 @@ pub enum CopyItemKind {
     Collection,
 }
 
-/// Input of `tree_copy_apply`.
+/// Input of [`tree_copy`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyItemInput {
     /// Workspace that owns the source.
@@ -129,7 +129,7 @@ fn copy_requests(
 /// # Errors
 /// `NotFound` for an unknown source, target workspace, collection or folder; `Validation` for a
 /// folder copy without a target collection or into its own subtree.
-pub fn tree_copy_impl(state: &AppState, input: CopyItemInput) -> Result<CopyItemResult, AppError> {
+pub fn tree_copy(state: &AppState, input: CopyItemInput) -> Result<CopyItemResult, AppError> {
     let source_workspace = WorkspaceId::new(&input.workspace_id)?;
     let target_workspace = WorkspaceId::new(&input.target_workspace_id)?;
     let target_collection = input

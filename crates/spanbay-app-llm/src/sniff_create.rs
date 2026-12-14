@@ -1,7 +1,7 @@
 //! Saving the outcome of a scan: "Add provider", "Add anyway as Unverified", "Add this key to it"
 //! and "Apply changes" of a re-sniff.
 //!
-//! Single responsibility: turn a cached [`SniffReport`] plus the user's selection into one
+//! Turn a cached [`SniffReport`] plus the user's selection into one
 //! `llm::store` transaction. The report comes from core's own cache, so a forged report cannot
 //! be submitted; the selection is validated against it. Duplicate detection (address and key
 //! hash) happens here and never leaves core.
@@ -464,7 +464,7 @@ fn emit_created(state: &AppState, provider: &Provider, with_models: bool) {
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown or expired `report_id`.
-pub fn llm_provider_duplicate_check_impl(
+pub fn llm_provider_duplicate_check(
     state: &AppState,
     report_id: &str,
     api_key: Option<&str>,
@@ -487,8 +487,8 @@ pub fn llm_provider_duplicate_check_impl(
 /// [`AppError::NotFound`] for an unknown or expired report, [`AppError::Validation`] for a
 /// selection that names a protocol, primary or model the scan does not support, or a refused
 /// key, [`AppError::Conflict`] carrying a [`DuplicateInfo`] (see
-/// [`DuplicateInfo::from_conflict`]) when the address exists and `allow_duplicate` is false.
-pub fn llm_provider_create_from_sniff_impl(
+/// [`DuplicateInfo::into_conflict`]) when the address exists and `allow_duplicate` is false.
+pub fn llm_provider_create_from_sniff(
     state: &AppState,
     report_id: &str,
     selection: SniffSelection,
@@ -595,7 +595,7 @@ pub struct UnverifiedExtras<'a> {
 /// # Errors
 /// [`AppError::Validation`] for an unusable or always-refused address, [`AppError::NotFound`]
 /// for an unknown preset.
-pub fn llm_provider_create_unverified_impl(
+pub fn llm_provider_create_unverified(
     state: &AppState,
     typed_url: &str,
     protocol: Option<Protocol>,
@@ -652,7 +652,7 @@ pub fn llm_provider_create_unverified_impl(
 /// # Errors
 /// [`AppError::Validation`] for a blank key, [`AppError::NotFound`] for an unknown provider,
 /// [`AppError::Conflict`] when the provider holds this key already.
-pub fn llm_provider_add_key_from_sniff_impl(
+pub fn llm_provider_add_key_from_sniff(
     state: &AppState,
     provider_id: &str,
     api_key: &str,
@@ -719,7 +719,7 @@ pub fn llm_provider_add_key_from_sniff_impl(
 /// [`AppError::NotFound`] for an unknown report or provider, [`AppError::Validation`] for a
 /// report that is not a re-sniff of this provider's address or a selection the scan does not
 /// support.
-pub fn llm_provider_apply_resniff_impl(
+pub fn llm_provider_apply_resniff(
     state: &AppState,
     report_id: &str,
     provider_id: &str,

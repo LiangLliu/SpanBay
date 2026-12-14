@@ -2,7 +2,6 @@
 
 use super::{Body, HttpMethod, PROVIDER_KEY_VARIABLE, Part, Prepared, SnippetLanguage};
 
-/// Renders `prepared` as `language`.
 pub(super) fn render(prepared: &Prepared, language: SnippetLanguage) -> String {
     match language {
         SnippetLanguage::Curl => curl(prepared),

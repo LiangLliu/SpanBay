@@ -1,7 +1,7 @@
-//! The transaction API: [`write`] hands out the only [`Tx`], [`read`] pins one snapshot.
+//! The transaction API: [`fn@write`] hands out the only [`Tx`], [`read`] pins one snapshot.
 //!
 //! Repository writes take `&Tx` and never open a transaction themselves, so a caller composes
-//! several writes into one all-or-nothing unit by running them in one [`write`]. The closures are
+//! several writes into one all-or-nothing unit by running them in one [`fn@write`]. The closures are
 //! synchronous, so a transaction can never be held across an `.await`.
 
 use std::ops::Deref;
@@ -10,8 +10,8 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, TransactionState};
 
 use crate::StorageError;
 
-/// A write transaction on a borrowed connection. Only [`write`] creates one: `BEGIN IMMEDIATE`
-/// on an autocommit connection, a savepoint inside an enclosing `Tx`. Reads run on it through
+/// A write transaction on a borrowed connection. Only [`fn@write`] creates one (see its docs for
+/// `BEGIN IMMEDIATE` and nested savepoint semantics). Reads run on it through
 /// `Deref`.
 pub struct Tx<'c> {
     connection: &'c Connection,

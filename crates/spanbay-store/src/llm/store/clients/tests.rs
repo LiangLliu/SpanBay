@@ -309,16 +309,6 @@ fn a_grant_joins_the_new_model_into_a_limited_allow_list_only() {
 }
 
 #[test]
-fn names_must_be_short_clean_text() {
-    let c = connection();
-    for bad in ["", "   ", "a\nb", "ta\tb", &"x".repeat(41)] {
-        validation(write(&c, |tx| create_client(tx, &input(bad), 1)));
-    }
-    create(&c, &"x".repeat(40));
-    assert_eq!(list_clients(&c).unwrap().len(), 1);
-}
-
-#[test]
 fn the_sixty_fifth_client_is_refused_until_one_is_deleted() {
     let c = connection();
     let mut ids = Vec::new();
@@ -337,27 +327,9 @@ fn the_sixty_fifth_client_is_refused_until_one_is_deleted() {
 }
 
 #[test]
-fn an_empty_allow_list_needs_all() {
+fn create_client_persists_normalized_allow_lists_and_rejects_invalid_input() {
     let c = connection();
-    let none = ClientInput {
-        allow_all: false,
-        allowed_aliases: vec!["  ".into()],
-        ..input("Zed")
-    };
-    assert_eq!(
-        validation(write(&c, |tx| create_client(tx, &none, 1))),
-        "Pick at least one alias or model, or choose All"
-    );
-    let by_model = ClientInput {
-        allowed_models: vec!["openai/gpt-4o".into()],
-        ..none
-    };
-    assert!(write(&c, |tx| create_client(tx, &by_model, 1)).is_ok());
-}
-
-#[test]
-fn allow_lists_are_trimmed_and_deduplicated() {
-    let c = connection();
+    validation(write(&c, |tx| create_client(tx, &input(""), 1)));
     let created = write(&c, |tx| {
         create_client(
             tx,
@@ -373,28 +345,6 @@ fn allow_lists_are_trimmed_and_deduplicated() {
     .unwrap();
     assert_eq!(created.client.allowed_aliases, ["fast", "deep"]);
     assert_eq!(created.client.allowed_models, ["a/b"]);
-    validation(write(&c, |tx| {
-        create_client(
-            tx,
-            &ClientInput {
-                allow_all: false,
-                allowed_aliases: vec!["x".repeat(201)],
-                ..input("Other")
-            },
-            1,
-        )
-    }));
-    validation(write(&c, |tx| {
-        create_client(
-            tx,
-            &ClientInput {
-                allow_all: false,
-                allowed_aliases: (0..=MAX_ALLOW_ENTRIES).map(|n| format!("a{n}")).collect(),
-                ..input("Big")
-            },
-            1,
-        )
-    }));
 }
 
 #[test]

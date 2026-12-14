@@ -1,7 +1,7 @@
 //! Complete Execution History module (`NavModule::History`).
 //!
-//! Server-side filtered, keyset-paginated audit & replay browser backed by
-//! `spanbay_core::app::misc_logic_service` and `history_cookies_service`:
+//! Server-side filtered, keyset-paginated audit & replay browser backed by the core's history
+//! use-cases:
 //! - Search + source / status-class / failed / environment filters
 //! - Delete with 60s undo banner, confirmed Clear Filtered, and redacted HAR 1.2 export
 //! - 6-tab inspector (Body, Headers, Sent Request, Request Snapshot, Timing & Call-Chain Trace,
@@ -20,7 +20,7 @@ use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::settings_get;
 use spanbay_desktop::core::model::HistoryFilter;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::i18n::resolve_language;
@@ -37,7 +37,7 @@ pub use state::{HistoryHandoff, HistoryView};
 
 impl HistoryView {
     pub fn new(workspace_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let lang = resolve_language(settings_get_impl(runtime(cx).state()).general.language);
+        let lang = resolve_language(settings_get(runtime(cx).state()).general.language);
         let ph = crate::ui::tr(cx).history().search_placeholder();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let sub = cx.subscribe(&search_input, |this, _, ev: &InputEvent, cx| match ev {
@@ -60,9 +60,7 @@ impl HistoryView {
             mock_dropped: None,
             environments: Vec::new(),
             filter: HistoryFilter::default(),
-            history_retention: settings_get_impl(runtime(cx).state())
-                .data
-                .history_retention,
+            history_retention: settings_get(runtime(cx).state()).data.history_retention,
             search_input,
             search_debounce: Default::default(),
             loading: false,
@@ -291,7 +289,7 @@ mod ui_tests {
     use std::time::Duration;
 
     use gpui_kit::{TestAppContext, VisualTestContext};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::core::model::{ExecutionHistoryEntry, Request, Workspace};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
@@ -345,7 +343,7 @@ mod ui_tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
@@ -452,7 +450,7 @@ mod ui_tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

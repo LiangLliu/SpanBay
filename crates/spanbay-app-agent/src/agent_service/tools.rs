@@ -1,6 +1,6 @@
 //! The tools a chat offers its run, and the helpers the settings screens use to list them.
 //!
-//! Single responsibility: build the [`ToolRegistry`] of one run from the chat's switches
+//! Build the [`ToolRegistry`] of one run from the chat's switches
 //! ([`register_session_tools`] is the one place every tool family is added; sub-agent and task-list
 //! tools register there too), and describe the built-in and MCP tools for the tool picker. The
 //! tools themselves live in `spanbay_agent::agent::tools` and `spanbay_agent::agent::mcp`.

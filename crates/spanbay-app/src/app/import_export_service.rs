@@ -1,6 +1,6 @@
 //! Collection/environment import and export, plus response-body file saving.
 //!
-//! Single responsibility: convert between SpanBay's stored tree and the file
+//! Convert between SpanBay's stored tree and the file
 //! formats users exchange (Postman v2.1, environment JSON, cURL, HAR,
 //! OpenAPI/Swagger, Insomnia, Bruno, Hoppscotch) and persist exported text or captured bytes
 //! to disk.
@@ -170,7 +170,7 @@ pub(crate) fn persist_imported_collection(
 
 /// Imports a Postman v2.1 collection payload; `on_conflict` decides what a collection of the
 /// same name means (see [`ImportConflict`]).
-pub fn postman_import_text_impl(
+pub fn postman_import_text(
     state: &AppState,
     workspace_id: String,
     payload: String,
@@ -180,7 +180,7 @@ pub fn postman_import_text_impl(
     import_collection_text(state, &workspace_id, "postman", &payload, on_conflict)
 }
 
-/// Largest import file (Postman collection, cookie jar) read into memory, in bytes.
+/// Largest import file (Postman collection, cookie jar) read into memory.
 pub const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Reads a UTF-8 text file of at most `max_bytes` that the user picked; a bigger file is refused
@@ -223,7 +223,7 @@ pub(super) const SPANBAY_EXTENSION: &str = "_spanbay";
 /// (`confirm_before_send`, `confirm_safe_methods`, per-variable `note`) when present.
 /// With [`ImportConflict::KeepBoth`] a name another environment of the workspace already uses
 /// becomes `Name (2)`, `Name (3)`, …; the result carries no secret values.
-pub fn environment_import_text_impl(
+pub fn environment_import_text(
     state: &AppState,
     workspace_id: String,
     payload: String,
@@ -272,7 +272,7 @@ pub(crate) fn save_imported_environment(
 /// Imports a cURL, HAR, OpenAPI/Swagger, Insomnia, Bruno or Hoppscotch payload as a new
 /// collection; `on_conflict` decides what a collection of the same name means (see
 /// [`ImportConflict`]).
-pub fn collection_import_text_impl(
+pub fn collection_import_text(
     state: &AppState,
     workspace_id: String,
     format: String,
@@ -292,7 +292,7 @@ pub fn collection_import_text_impl(
 ///
 /// Secret values are left out (blank value, type `secret`) unless `include_secrets`, which
 /// writes the real values from the secret store.
-pub fn environment_export_impl(
+pub fn environment_export(
     state: &AppState,
     workspace_id: String,
     environment_id: String,
@@ -343,7 +343,7 @@ pub fn environment_export_impl(
 /// over the collection's (the environment wins for a shared key, as at send time), and
 /// the warnings of what the export could not carry. Literal credentials are left empty unless
 /// `include_literal_credentials`.
-pub fn postman_export_impl(
+pub fn postman_export(
     state: &AppState,
     workspace_id: String,
     collection_id: String,
@@ -461,7 +461,7 @@ pub(crate) fn postman_export_suggested_filename(
 /// Exports a collection as Postman v2.1 JSON to the chosen path. The path is checked first
 /// so a canceled dialog builds no export; the file is owner-only because exports can carry
 /// secrets.
-pub fn postman_export_save_to_path_impl(
+pub fn postman_export_save_to_path(
     state: &AppState,
     workspace_id: String,
     collection_id: String,
@@ -477,7 +477,7 @@ pub fn postman_export_save_to_path_impl(
         });
     };
 
-    let export = postman_export_impl(
+    let export = postman_export(
         state,
         workspace_id,
         collection_id,
@@ -498,7 +498,7 @@ pub fn postman_export_save_to_path_impl(
 /// Saves a captured response body to the chosen path (owner-only permissions: it may hold
 /// credentials); a `None` path reports the cancel and writes nothing. A body over `max_bytes`
 /// (`data.response_body_cap_bytes`) is rejected.
-pub fn response_save_to_path_impl(
+pub fn response_save_to_path(
     state: &AppState,
     max_bytes: usize,
     body: String,
@@ -524,7 +524,7 @@ pub fn response_save_to_path_impl(
     if body.len() > max_bytes {
         return Err(too_large());
     }
-    response_save_bytes_to_path_impl(state, body, selected_path)
+    response_save_bytes_to_path(state, body, selected_path)
 }
 
 /// The file name a save dialog should offer: `suggested_name` reduced to its last path
@@ -545,19 +545,19 @@ pub fn response_suggested_file_name(suggested_name: &str) -> String {
 ///
 /// The body is fetched before the path is looked at, so an evicted handle is `NotFound` even
 /// for a cancelled dialog.
-pub fn response_save_handle_to_path_impl(
+pub fn response_save_handle_to_path(
     state: &AppState,
     handle: &str,
     selected_path: Option<PathBuf>,
 ) -> Result<ResponseSaveResult, AppError> {
     let body = state.bodies.get(handle)?;
-    response_save_bytes_to_path_impl(state, body, selected_path)
+    response_save_bytes_to_path(state, body, selected_path)
 }
 
 /// Writes `body` owner-only to `selected_path` (it may hold credentials); `None` reports the
 /// cancelled dialog and writes nothing. For shells that already hold the bytes, e.g. fetched
-/// with `response_body_fetch_impl` before the dialog opened.
-pub fn response_save_bytes_to_path_impl(
+/// from the body store before the dialog opened.
+pub fn response_save_bytes_to_path(
     state: &AppState,
     body: impl AsRef<[u8]>,
     selected_path: Option<PathBuf>,

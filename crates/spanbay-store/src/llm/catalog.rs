@@ -192,9 +192,6 @@ fn lookup_ids(model_id: &str) -> impl Iterator<Item = &str> {
 /// Finds the row that describes `model_id`: for each of `lookup_ids`, exact id,
 /// case-insensitive id, then id ending in `/<id>` (shortest first). Rows of several families
 /// share most ids; `TIE_ORDER` picks among them.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn lookup_record(
     conn: &Connection,
     model_id: &str,
@@ -208,9 +205,6 @@ pub(crate) fn lookup_record(
 }
 
 /// [`lookup_record`] as the frozen [`CatalogEntry`] view.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn lookup(
     conn: &Connection,
     model_id: &str,
@@ -220,9 +214,6 @@ pub(crate) fn lookup(
 
 /// One entry per model id that contains `query` (case-insensitive) — the best family's row, by
 /// `TIE_ORDER` — ordered by id.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn search(
     conn: &Connection,
     query: &str,

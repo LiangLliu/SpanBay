@@ -179,9 +179,6 @@ fn squash(text: &str) -> String {
 
 impl PriceBook {
     /// Reads everything once.
-    ///
-    /// # Errors
-    /// [`AppError::Database`] on `SQLite` failure.
     pub fn load(conn: &Connection) -> Result<Self, AppError> {
         Ok(Self::from_snapshot(load_price_book_snapshot(conn)?))
     }
@@ -402,9 +399,6 @@ impl PriceBook {
     }
 
     /// One model's prices at every provider of the user's that serves it, its offers and rows.
-    ///
-    /// # Errors
-    /// [`AppError::Database`] on `SQLite` failure.
     pub fn detail(&self, conn: &Connection, model_key: &str) -> Result<ModelPriceDetail, AppError> {
         let mut providers: Vec<ProviderModelPrice> = Vec::new();
         let mut push = |provider_id: &str, model_id: &str, listed: bool| {

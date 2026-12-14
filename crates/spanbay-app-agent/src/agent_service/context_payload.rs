@@ -1,6 +1,6 @@
 //! Objects as context for a message: `@` mentions and "Ask agent".
 //!
-//! Single responsibility: turn a [`ContextRef`] (workspace file/folder, saved request, history
+//! Turn a [`ContextRef`] (workspace file/folder, saved request, history
 //! entry, environment, flow, mock server, chat session, gateway log row, probe result, or failed
 //! assertion) into one tagged text part (`<context kind="…" label="…">…</context>`) for the model.
 //!
@@ -8,7 +8,7 @@
 //! and reads it. File and folder references are always confined to the session's bound
 //! `workspace_dir` via [`PathGuard`] (rejecting absolute paths, `..` escapes, symlinks out, and
 //! protected locations) and confirmed after open with [`fs_safe::confirm_open`]. SpanBay objects
-//! pass through [`redact_for_model`] (`{{secret:name}}`, credential headers stripped, key-like
+//! pass through [`crate::agent_tools::spanbay::redact_for_model`] (`{{secret:name}}`, credential headers stripped, key-like
 //! text masked). Every block escapes `</context>` to `<\/context>`.
 //!
 //! Budgets:
@@ -69,7 +69,7 @@ const MENTION_BODY: usize = 4 * 1024;
 const ASK_BODY: usize = 16 * 1024;
 /// Most bytes of an "Ask agent" payload (the preview plus the facts around it).
 const ASK_TOTAL: usize = 24 * 1024;
-/// Longest value of one fact line, in characters.
+/// Longest value of one fact line.
 const FACT_CHARS: usize = 400;
 /// Maximum number of context items that may be attached to a single message.
 pub const MAX_CONTEXTS_PER_MESSAGE: usize = 20;
@@ -95,7 +95,7 @@ const FLOW_MAX_STEPS: usize = 60;
 const MOCK_MAX_ROUTES: usize = 60;
 /// Recent turns loaded for a `<context kind="chat_session">` summary.
 const CHAT_SESSION_RECENT_TURNS: u32 = 4;
-/// Longest snippet of one message in a `<context kind="chat_session">` summary, in characters.
+/// Longest snippet of one message in a `<context kind="chat_session">` summary.
 const CHAT_MSG_CHARS: usize = 500;
 const fn total_budget(usage: ContextUse) -> usize {
     match usage {
@@ -2316,7 +2316,7 @@ mod tests {
             })
             .unwrap();
         }
-        let session = super::super::sessions::agent_session_create_impl(
+        let session = super::super::sessions::agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("Debug auth timeout".into()),
@@ -2484,7 +2484,7 @@ mod tests {
         assert!(dir_untrusted.text.ends_with("</context>"));
 
         // Trusting the folder pins its digest -> no `<external_data>` fence.
-        super::super::trust::agent_folder_trust_set_impl(&state, ws.path(), true).unwrap();
+        super::super::trust::agent_folder_trust_set(&state, ws.path(), true).unwrap();
         let file_trusted = build_with_budget(
             &mut ContextBatch::new(&state, Some(ws.path()), None, &[]),
             &ContextRef::File {
@@ -2932,7 +2932,7 @@ mod tests {
             })
             .unwrap();
         }
-        let chat_b = super::super::sessions::agent_session_create_impl(
+        let chat_b = super::super::sessions::agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("B Chat".into()),

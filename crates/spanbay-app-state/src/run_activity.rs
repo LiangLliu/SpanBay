@@ -1,6 +1,6 @@
 //! Live counts of long-running operations: flow runs, collection runs and test-bench runs.
 //!
-//! Single responsibility: answer "how much work is running?" for the quit/close confirm.
+//! Answer "how much work is running?" for the quit/close confirm.
 //! A run holds a [`RunGuard`] for its whole duration; the guard decrements the count on
 //! drop, whether the run finishes, fails, is cancelled or its future is dropped. A single request
 //! execution is not a run.

@@ -1,6 +1,6 @@
 //! Runtime health of upstream keys: a circuit breaker and moving averages.
 //!
-//! Single responsibility: remember how each `(key, model)` pair has been behaving, so routing can
+//! Remember how each `(key, model)` pair has been behaving, so routing can
 //! skip a pair that keeps failing and prefer the one that answers fast. Everything is in memory
 //! (it describes the current session) and cheap: short mutex sections, never held across an
 //! await.
@@ -92,24 +92,23 @@ pub enum Permit {
 pub struct HealthSnapshot {
     pub key_id: String,
     pub model_id: String,
-    /// Circuit state.
     pub state: CircuitState,
     /// Failures counted toward opening (consecutive, inside the window at the last failure).
     pub consecutive_failures: u32,
     /// Moving average of the failure rate, 0 to 1.
     pub failure_rate: f64,
-    /// Moving average of latency in milliseconds.
+    /// Moving average of latency.
     pub latency_ms: f64,
     /// Requests recorded.
     pub total: u64,
     /// When the circuit may be probed again, Unix ms; `Some` while open.
     pub open_until_ms: Option<i64>,
-    /// The cooldown of the current (or next) open period in seconds: doubles from `open_for` up
+    /// The cooldown of the current (or next) open period: doubles from `open_for` up
     /// to `max(open_max, open_for)`; 30, 60, 120, 240, 300 with the defaults.
     pub cooldown_s: u32,
     /// Whole seconds until the probe, rounded up and at least 1; `Some` while open.
     pub retry_in_s: Option<u64>,
-    /// Milliseconds since the circuit opened; `Some` while open.
+    /// Time since the circuit opened; `Some` while open.
     pub opened_for_ms: Option<u64>,
     /// The words of the UI: "Healthy", "Recovering" or "Circuit open, retry in N s".
     pub label: String,
@@ -370,7 +369,7 @@ impl HealthBook {
         Duration::from_millis(self.skew_ms.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    /// The current instant; tests shift it with [`HealthBook::advance`].
+    /// The current instant; tests shift it with `HealthBook::advance`.
     fn now(&self) -> Instant {
         #[cfg(any(test, feature = "test-support"))]
         let now = self.fixed_now.unwrap_or_else(Instant::now) + self.skew();

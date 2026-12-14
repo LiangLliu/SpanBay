@@ -1,4 +1,4 @@
-//! `llm_probe_run_impl`: whole runs against fake upstreams, the concurrency limits, Stop,
+//! `llm_probe_run`: whole runs against fake upstreams, the concurrency limits, Stop,
 //! single-run refusal, the cost rule and the "probes never touch routing state" rules.
 
 use std::sync::Arc;
@@ -15,9 +15,7 @@ use super::support::{
     add_model, attach, custom, healthy, open_state, quick, run, run_ok, standard, status_of,
     upstream,
 };
-use crate::{
-    ProbeEvent, ProbeItem, llm_model_list_impl, llm_probe_results_impl, llm_probe_run_impl,
-};
+use crate::{ProbeEvent, ProbeItem, llm_model_list, llm_probe_results, llm_probe_run};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn standard_run_records_cells_capabilities_and_logs_while_isolating_credentials() {
@@ -44,17 +42,12 @@ async fn standard_run_records_cells_capabilities_and_logs_while_isolating_creden
     );
 
     // The run is evidence only: the matrix routing filters on waits for "Apply results".
-    let models = llm_model_list_impl(&state, Some("a")).unwrap();
+    let models = llm_model_list(&state, Some("a")).unwrap();
     assert_ne!(
         models[0].capabilities.get(Capability::Vision).source,
         CapabilitySource::Measured
     );
-    assert_eq!(
-        llm_probe_results_impl(&state, Some(&a.key_id))
-            .unwrap()
-            .len(),
-        8
-    );
+    assert_eq!(llm_probe_results(&state, Some(&a.key_id)).unwrap().len(), 8);
     assert_eq!(
         store::probe_run_results(&state.db().conn().unwrap(), &summary.run_id)
             .unwrap()
@@ -97,7 +90,7 @@ async fn single_active_run_stop_cancellation_and_quit_counter_work() {
         let state = Arc::clone(&state);
         let items = a.items(&["a1"]);
         tokio::spawn(async move {
-            llm_probe_run_impl(&state, quick(items), Some("stop-1".to_owned()), &NoEvents).await
+            llm_probe_run(&state, quick(items), Some("stop-1".to_owned()), &NoEvents).await
         })
     };
     while a.posts().is_empty() {
@@ -108,7 +101,7 @@ async fn single_active_run_stop_cancellation_and_quit_counter_work() {
     let queued = {
         let (state, items) = (Arc::clone(&state), a.items(&["a1"]));
         tokio::spawn(async move {
-            llm_probe_run_impl(&state, quick(items), Some("stop-2".to_owned()), &NoEvents).await
+            llm_probe_run(&state, quick(items), Some("stop-2".to_owned()), &NoEvents).await
         })
     };
     while !state.cancellations.cancel("stop-2") {
@@ -141,7 +134,7 @@ async fn cost_confirmation_and_input_validation_guard_runs() {
         Err(AppError::ConfirmationRequired { .. })
     ));
     assert!(
-        llm_probe_results_impl(&state, Some(&a.key_id))
+        llm_probe_results(&state, Some(&a.key_id))
             .unwrap()
             .is_empty()
     );

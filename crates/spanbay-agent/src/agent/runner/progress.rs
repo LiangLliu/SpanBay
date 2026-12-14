@@ -1,6 +1,6 @@
 //! Telling the model it is going in circles (doom-loop protection).
 //!
-//! Single responsibility: a small state over the settled tool calls of a run, no I/O. Signals:
+//! A small state over the settled tool calls of a run, no I/O. Signals:
 //! - exact repeat: the same call with the same result [`REPEAT_NOTICE_AFTER`] times in a row
 //!   (nudge at 3, stuck at 5), or the same failing call with identical arguments (ignoring volatile
 //!   timestamps/PIDs in stderr/stdout),

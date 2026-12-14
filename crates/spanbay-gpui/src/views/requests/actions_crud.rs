@@ -5,9 +5,8 @@ use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
     CopyItemInput, CopyItemKind, MoveRequestInput, SaveCollectionInput, SaveFolderInput,
-    collection_delete_impl, collection_save_impl, folder_delete_impl, folder_save_impl,
-    request_delete_impl, request_move_impl, request_save_impl, restore_deleted_impl,
-    tree_copy_impl,
+    collection_delete, collection_save, folder_delete, folder_save, request_delete, request_move,
+    request_save, restore_deleted, tree_copy,
 };
 use spanbay_desktop::core::id::prefixed_uuid;
 use spanbay_desktop::core::model::AuthConfig;
@@ -51,7 +50,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| collection_save_impl(state, input),
+            move |state| collection_save(state, input),
             move |this, res, cx| {
                 let same_modal = this.modal_submit_gen == submit_gen;
                 if same_modal {
@@ -121,7 +120,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| folder_save_impl(state, input),
+            move |state| folder_save(state, input),
             move |this, res, cx| {
                 let same_modal = this.modal_submit_gen == submit_gen;
                 if same_modal {
@@ -196,7 +195,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| tree_copy_impl(state, input),
+            move |state| tree_copy(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(r) => {
@@ -226,9 +225,9 @@ impl RequestsView {
         self.run_blocking(
             cx,
             move |state| match kind {
-                TreeItemKind::Collection => collection_delete_impl(state, ws_id, id),
-                TreeItemKind::Folder => folder_delete_impl(state, ws_id, id),
-                TreeItemKind::Request => request_delete_impl(state, ws_id, id),
+                TreeItemKind::Collection => collection_delete(state, ws_id, id),
+                TreeItemKind::Folder => folder_delete(state, ws_id, id),
+                TreeItemKind::Request => request_delete(state, ws_id, id),
             },
             move |this, res, cx| {
                 match res {
@@ -265,7 +264,7 @@ impl RequestsView {
         let ws_reload = ws_id.clone();
         self.run_blocking(
             cx,
-            move |state| restore_deleted_impl(state, ws_id, token),
+            move |state| restore_deleted(state, ws_id, token),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {
@@ -326,7 +325,7 @@ impl RequestsView {
                 };
                 self.run_blocking(
                     cx,
-                    move |state| collection_save_impl(state, input),
+                    move |state| collection_save(state, input),
                     move |this, res, cx| {
                         if res.is_ok() {
                             this.active_modal = None;
@@ -359,7 +358,7 @@ impl RequestsView {
                 };
                 self.run_blocking(
                     cx,
-                    move |state| folder_save_impl(state, input),
+                    move |state| folder_save(state, input),
                     move |this, res, cx| {
                         if res.is_ok() {
                             this.active_modal = None;
@@ -381,14 +380,14 @@ impl RequestsView {
                     cx,
                     move |state| {
                         let Some(mut req) =
-                            spanbay_desktop::core::app::request_get_impl(state, &ws_id, &id)?
+                            spanbay_desktop::core::app::request_get(state, &ws_id, &id)?
                         else {
                             return Ok(None);
                         };
                         req.name = name_for_save;
                         let input =
                             RequestTabState::from_request("tmp".into(), req, true).to_save_input();
-                        request_save_impl(state, input).map(Some)
+                        request_save(state, input).map(Some)
                     },
                     move |this, res, cx| {
                         match res {
@@ -435,7 +434,7 @@ impl RequestsView {
         };
         self.run_blocking(
             cx,
-            move |state| request_move_impl(state, input),
+            move |state| request_move(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(moved) => {
@@ -454,7 +453,7 @@ impl RequestsView {
         );
     }
 
-    // ── URL ⇄ Query Params & Path Variables Sync ─────────────────────────────
+    // URL ⇄ Query Params & Path Variables Sync
 
     pub fn on_url_input_changed(&mut self, cx: &mut Context<Self>) {
         let url = self.url_input.read(cx).value().to_string();

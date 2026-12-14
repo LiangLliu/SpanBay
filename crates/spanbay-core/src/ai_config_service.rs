@@ -1,6 +1,6 @@
 //! The aggregated, zero-secret read behind Settings › AI (`ai_config_get`).
 //!
-//! Single responsibility: gather what the AI pages list (providers, keys, models, aliases,
+//! Gather what the AI pages list (providers, keys, models, aliases,
 //! statuses, gateway clients, MCP servers, skills, tool policies, rules, prices and the last test
 //! of each model) in one call, so the UI paints from one snapshot instead of fifteen requests.
 //! Every part is read through the use-case that already serves it, so nothing here can show more
@@ -16,13 +16,13 @@ use serde::{Deserialize, Serialize};
 use spanbay_agent::agent::mcp::AgentMcpServerView;
 use spanbay_app::app::{SecretStoreState, secret_store_state};
 use spanbay_app_agent::agent_service::{
-    AgentToolEntry, BlockedRule, agent_blocked_rules_impl, agent_mcp_last_seq,
-    agent_mcp_server_list_impl, agent_permission_rule_list_impl, agent_skill_list_impl,
-    agent_tool_list_impl, agent_tool_policy_list_impl, tool_entries,
+    AgentToolEntry, BlockedRule, agent_blocked_rules, agent_mcp_last_seq, agent_mcp_server_list,
+    agent_permission_rule_list, agent_skill_list, agent_tool_list, agent_tool_policy_list,
+    tool_entries,
 };
 use spanbay_app_llm::{
-    ProviderView, llm_gateway_client_list_impl, llm_key_list_impl, llm_model_list_impl,
-    llm_probe_results_impl, llm_provider_list_view_impl, llm_provider_status_list_impl,
+    ProviderView, llm_gateway_client_list, llm_key_list, llm_model_list, llm_probe_results,
+    llm_provider_list_view, llm_provider_status_list,
 };
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
@@ -51,7 +51,6 @@ pub enum ModelVerdict {
 /// The last test verdict of one provider model; a model never tested has no entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelTestDto {
-    /// The provider.
     pub provider_id: String,
     /// The model id as the provider names it.
     pub model_id: String,
@@ -74,27 +73,17 @@ pub struct SkillFolderDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiResource {
-    /// `providers`.
     Providers,
-    /// `keys`.
     Keys,
-    /// `models`.
     Models,
-    /// `model_tests`.
     ModelTests,
-    /// `statuses`.
     Statuses,
-    /// `clients`.
     Clients,
-    /// `mcp_servers`.
     McpServers,
     /// `skills` and `skill_folders`.
     Skills,
-    /// `tools`.
     Tools,
-    /// `tool_policies`.
     ToolPolicies,
-    /// `rules`.
     Rules,
 }
 
@@ -221,39 +210,31 @@ fn part<T: Default>(
 /// Everything except the provider statuses (those are computed asynchronously), read on the
 /// calling thread: short store reads only.
 fn read_stored(state: &AppState, degraded: &mut BTreeSet<AiResource>) -> AiConfigDto {
-    let keys = part(llm_key_list_impl(state, None), AiResource::Keys, degraded);
+    let keys = part(llm_key_list(state, None), AiResource::Keys, degraded);
     let results = part(
-        llm_probe_results_impl(state, None),
+        llm_probe_results(state, None),
         AiResource::ModelTests,
         degraded,
     );
-    let skills = part(
-        agent_skill_list_impl(state, None),
-        AiResource::Skills,
-        degraded,
-    );
+    let skills = part(agent_skill_list(state, None), AiResource::Skills, degraded);
     let skill_folders = skill_folders(&state.settings().ai.agent.skill_dirs, &skills);
     AiConfigDto {
         providers: part(
-            llm_provider_list_view_impl(state),
+            llm_provider_list_view(state),
             AiResource::Providers,
             degraded,
         ),
-        models: part(
-            llm_model_list_impl(state, None),
-            AiResource::Models,
-            degraded,
-        ),
+        models: part(llm_model_list(state, None), AiResource::Models, degraded),
         model_tests: model_tests(&results, &keys),
         keys,
         statuses: Vec::new(),
         clients: part(
-            llm_gateway_client_list_impl(state),
+            llm_gateway_client_list(state),
             AiResource::Clients,
             degraded,
         ),
         mcp_servers: part(
-            agent_mcp_server_list_impl(state),
+            agent_mcp_server_list(state),
             AiResource::McpServers,
             degraded,
         ),
@@ -261,16 +242,16 @@ fn read_stored(state: &AppState, degraded: &mut BTreeSet<AiResource>) -> AiConfi
         skill_folders,
         tools: Vec::new(),
         tool_policies: part(
-            agent_tool_policy_list_impl(state),
+            agent_tool_policy_list(state),
             AiResource::ToolPolicies,
             degraded,
         ),
         rules: part(
-            agent_permission_rule_list_impl(state, None, None),
+            agent_permission_rule_list(state, None, None),
             AiResource::Rules,
             degraded,
         ),
-        blocked: agent_blocked_rules_impl(state),
+        blocked: agent_blocked_rules(state),
         secret_store: secret_store_state(state),
         degraded: Vec::new(),
         last_seq: 0,
@@ -287,7 +268,7 @@ fn read_stored(state: &AppState, degraded: &mut BTreeSet<AiResource>) -> AiConfi
 /// # Errors
 /// [`AppError::Internal`] when the reading thread dies; a failing part is reported in
 /// `degraded` instead.
-pub async fn ai_config_get_impl(state: &AppState) -> Result<AiConfigDto, AppError> {
+pub async fn ai_config_get(state: &AppState) -> Result<AiConfigDto, AppError> {
     let last_seq = state.llm.events().last_seq();
     let mcp_last_seq = agent_mcp_last_seq(state);
     let stored_state = state.clone();
@@ -299,14 +280,14 @@ pub async fn ai_config_get_impl(state: &AppState) -> Result<AiConfigDto, AppErro
     .await
     .map_err(|_| AppError::internal("reading the AI configuration was interrupted"))?;
     config.statuses = part(
-        llm_provider_status_list_impl(state).await,
+        llm_provider_status_list(state).await,
         AiResource::Statuses,
         &mut degraded,
     );
     // The class and the Allow rule only; the "new since last read" baseline belongs to the Tools
     // page, whose own read marks it.
     config.tools = part(
-        agent_tool_list_impl(state, None)
+        agent_tool_list(state, None)
             .await
             .map(|tools| tool_entries(tools, &HashSet::new())),
         AiResource::Tools,
@@ -406,8 +387,8 @@ mod tests {
     /// appear in the snapshot.
     fn private_profile(state: &AppState) -> Vec<String> {
         use crate::app::{
-            ProviderFromPresetInput, agent_mcp_server_save_impl, llm_gateway_client_create_impl,
-            llm_provider_create_from_preset_impl, settings_secret_set_impl, settings_update_impl,
+            ProviderFromPresetInput, agent_mcp_server_save, llm_gateway_client_create,
+            llm_provider_create_from_preset, settings_secret_set, settings_update,
         };
         use crate::llm::records::ClientInput;
         use crate::model::agent::AgentMcpServer;
@@ -415,7 +396,7 @@ mod tests {
         use crate::model::settings::SettingsSection;
         use crate::model::settings::policy::SettingsSecret;
 
-        llm_provider_create_from_preset_impl(
+        llm_provider_create_from_preset(
             state,
             ProviderFromPresetInput {
                 preset_id: "deepseek".into(),
@@ -426,7 +407,7 @@ mod tests {
             },
         )
         .unwrap();
-        let client = llm_gateway_client_create_impl(
+        let client = llm_gateway_client_create(
             state,
             ClientInput {
                 name: "Laptop".into(),
@@ -436,7 +417,7 @@ mod tests {
             },
         )
         .unwrap();
-        agent_mcp_server_save_impl(
+        agent_mcp_server_save(
             state,
             AgentMcpServer {
                 id: String::new(),
@@ -455,19 +436,19 @@ mod tests {
             true,
         )
         .unwrap();
-        settings_secret_set_impl(
+        settings_secret_set(
             state,
             SettingsSecret::SearchTavily,
             "tvly-secret-key-9876543210",
         )
         .unwrap();
-        settings_update_impl(
+        settings_update(
             state,
             SettingsSection::Network,
             &serde_json::json!({ "proxy_url": "http://user:pa55word@proxy.corp.internal:8080" }),
         )
         .unwrap();
-        settings_update_impl(
+        settings_update(
             state,
             SettingsSection::Ai,
             &serde_json::json!({
@@ -496,7 +477,7 @@ mod tests {
 
         let state = AppState::open_in_memory().unwrap();
         let private = private_profile(&state);
-        let config = ai_config_get_impl(&state).await.unwrap();
+        let config = ai_config_get(&state).await.unwrap();
         assert!(config.degraded.is_empty(), "{:?}", config.degraded);
         assert_eq!(config.providers.len(), 1);
         assert_eq!(config.keys.len(), 1);

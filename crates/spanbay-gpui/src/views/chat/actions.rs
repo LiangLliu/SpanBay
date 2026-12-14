@@ -6,9 +6,9 @@ use gpui_kit::{Context, FollowMode, Window};
 use spanbay_desktop::core::agent::approvals::ApprovalAnswer;
 use spanbay_desktop::core::agent::dto::{AgentRunInput, ContextRef, ContextUse};
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_approval_answer_impl, agent_plan_set_impl, agent_run_continue_impl,
-    agent_run_start_impl, agent_run_stop_impl, agent_session_create_impl, agent_session_get_impl,
-    agent_session_update_impl, agent_workspace_info_impl, environment_list_impl,
+    AgentPageRequest, agent_approval_answer, agent_plan_set, agent_run_continue, agent_run_start,
+    agent_run_stop, agent_session_create, agent_session_get, agent_session_update,
+    agent_workspace_info, environment_list,
 };
 use spanbay_desktop::core::model::agent::board::BoardMode;
 use spanbay_desktop::core::model::agent::{
@@ -113,7 +113,7 @@ impl ChatView {
                     let target = resolve_fallback_target(state);
                     let (spanbay_workspace_id, spanbay_environment_id) =
                         resolve_active_binding(state, active_ws, active_env);
-                    let session = agent_session_create_impl(
+                    let session = agent_session_create(
                         state,
                         AgentSessionInput {
                             target,
@@ -126,12 +126,12 @@ impl ChatView {
                     let envs = session
                         .spanbay_workspace_id
                         .as_deref()
-                        .and_then(|wid| environment_list_impl(state, wid.to_owned()).ok())
+                        .and_then(|wid| environment_list(state, wid.to_owned()).ok())
                         .unwrap_or_default();
                     let ws_info = session
                         .workspace_dir
                         .as_deref()
-                        .and_then(|p| agent_workspace_info_impl(state, p).ok());
+                        .and_then(|p| agent_workspace_info(state, p).ok());
                     Ok::<_, spanbay_desktop::core::error::AppError>((session, envs, ws_info))
                 },
                 move |this, res, cx| {
@@ -261,7 +261,7 @@ impl ChatView {
                     if let Ok(Ok((updated, eligible, ws_id, env_id))) = rt_bind
                         .run_state(move |st| {
                             let detail =
-                                agent_session_get_impl(st, &sid_pre, AgentPageRequest::default())?;
+                                agent_session_get(st, &sid_pre, AgentPageRequest::default())?;
                             let eligible = check_first_turn
                                 && st.settings().ai.agent.auto_title
                                 && !detail.session.title_locked
@@ -271,7 +271,7 @@ impl ChatView {
                                 && detail.session.target.is_none()
                                 && let Some(target) = resolve_fallback_target(st)
                             {
-                                let s = agent_session_update_impl(
+                                let s = agent_session_update(
                                     st,
                                     &sid_pre,
                                     AgentSessionPatch {
@@ -300,7 +300,7 @@ impl ChatView {
                 }
                 // Without Plan the turn would run with full tools: a failed switch refuses it.
                 let plan_set = if enable_plan {
-                    agent_plan_set_impl(&state, &sid, true).await.map(|_| ())
+                    agent_plan_set(&state, &sid, true).await.map(|_| ())
                 } else {
                     Ok(())
                 };
@@ -318,7 +318,7 @@ impl ChatView {
                     board_mode,
                 };
                 let res = match plan_set {
-                    Ok(()) => agent_run_start_impl(&state, input).await,
+                    Ok(()) => agent_run_start(&state, input).await,
                     Err(err) => Err(err),
                 };
                 let mut provisional_title = None;
@@ -328,13 +328,13 @@ impl ChatView {
                     && let Ok(Ok((after, envs))) = rt_bind
                         .run_state(move |st| {
                             let after =
-                                agent_session_get_impl(st, &sid_post, AgentPageRequest::default())?;
+                                agent_session_get(st, &sid_post, AgentPageRequest::default())?;
                             let envs = if bound_on_start {
                                 after
                                     .session
                                     .spanbay_workspace_id
                                     .as_deref()
-                                    .and_then(|wid| environment_list_impl(st, wid.to_owned()).ok())
+                                    .and_then(|wid| environment_list(st, wid.to_owned()).ok())
                                     .unwrap_or_default()
                             } else {
                                 Vec::new()
@@ -466,7 +466,7 @@ impl ChatView {
                         .active_for_session(&sid)
                         .map(|r| r.run_id.clone())
                 });
-                id.is_some_and(|run_id| agent_run_stop_impl(state, &run_id))
+                id.is_some_and(|run_id| agent_run_stop(state, &run_id))
             },
             |this, stopped, cx| {
                 if !stopped {
@@ -485,7 +485,7 @@ impl ChatView {
         let run_check = run_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_run_continue_impl(state, &run_id, proceed),
+            move |state| agent_run_continue(state, &run_id, proceed),
             move |this, _, cx| {
                 if this.thread.session_id == sid_check
                     && this
@@ -536,7 +536,7 @@ impl ChatView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_approval_answer_impl(state, &run_id, &call_id, answer),
+            move |state| agent_approval_answer(state, &run_id, &call_id, answer),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;

@@ -1,6 +1,6 @@
 //! Loading an AI request and turning it into the call the core runs.
 //!
-//! Single responsibility: variable resolution of everything a call sends (builder text, Raw
+//! Variable resolution of everything a call sends (builder text, Raw
 //! JSON, the model, a custom URL, headers, the custom target's key) exactly as in HTTP mode, and
 //! the choice of destination: a provider target gets the core's URL and key (never a variable),
 //! a custom target the user's own URL through the guarded transport.

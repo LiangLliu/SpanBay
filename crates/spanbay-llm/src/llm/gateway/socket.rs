@@ -1,6 +1,6 @@
 //! The gateway's listening socket and the guard on every accepted one.
 //!
-//! Single responsibility: socket-level hygiene that hyper's HTTP/1 server does not have. The
+//! Socket-level hygiene that hyper's HTTP/1 server does not have. The
 //! listener enables `SO_KEEPALIVE` (accepted sockets inherit it), so a half-dead peer is noticed
 //! by the OS. [`StallGuard`] fails the connection when the peer stops accepting response bytes:
 //! hyper stops polling a response body once its write buffer is full, so without it a client that

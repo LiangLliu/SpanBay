@@ -1,6 +1,6 @@
 //! Which saved MCP servers a global change leaves running on stale values.
 //!
-//! Single responsibility: a running server keeps the `{{global.KEY}}` values and the outbound
+//! A running server keeps the `{{global.KEY}}` values and the outbound
 //! network it was started with, so a change to either must mark it for a restart.
 
 use std::collections::BTreeSet;

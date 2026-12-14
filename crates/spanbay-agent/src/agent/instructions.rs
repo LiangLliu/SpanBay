@@ -1,7 +1,7 @@
 //! A folder's project instructions file (`AGENTS.md`, else `CLAUDE.md`) and the trust digest that
 //! pins it.
 //!
-//! Single responsibility: [`select`] is the one place that picks the file and reads the bytes the
+//! [`select`] is the one place that picks the file and reads the bytes the
 //! prompt injects; the prompt builder, the trust digest and the folder info all call it.
 //! [`trust_digest`] hashes those bytes together with the folder's own skills, so editing either
 //! asks "Trust this folder?" again. Nothing in this module decides whether a folder is trusted.
@@ -227,7 +227,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::agent::test_dir::TempDir;
+    use spanbay_base::test_support::TempDir;
 
     #[test]
     fn the_digest_follows_the_injected_file_and_the_folder_skills() {

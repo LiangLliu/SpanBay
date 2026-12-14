@@ -1,6 +1,6 @@
 //! Rotating diagnostic log and panic hook.
 //!
-//! Single responsibility: append one redacted line per record to `<root>/logs/spanbay.log`
+//! Append one redacted line per record to `<root>/logs/spanbay.log`
 //! (owner-only, rotated at 5 MiB, three files kept), without any logging framework. Every record
 //! goes through [`crate::secrets::redact_secrets`] before it touches the disk; there is no way to
 //! switch that off. Line format: `ts level target msg`, with `ts` an RFC 3339 UTC timestamp and

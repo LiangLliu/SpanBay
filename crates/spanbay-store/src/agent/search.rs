@@ -19,7 +19,7 @@ use spanbay_model::agent::SessionSearchHit;
 use crate::StorageError;
 use crate::sql::escape_like;
 
-/// Shortest query, in characters, the trigram index can answer.
+/// Shortest query the trigram index can answer.
 pub(super) const MIN_FTS_CHARS: usize = 3;
 /// Most hits a chat search returns (the command palette shows 20).
 const MAX_HITS: u32 = 20;

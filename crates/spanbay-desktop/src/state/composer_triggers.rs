@@ -1013,7 +1013,7 @@ fn non_empty_file_label(candidate: &str, full_clean_path: &str) -> String {
     "file".to_owned()
 }
 
-/// Fuzzy match evaluation reusing [`fuzzy_score`] plus matched character indices and strength.
+/// Fuzzy match evaluation reusing the command palette's fuzzy scoring plus matched character indices and strength.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriggerMatch {
     pub score: i64,

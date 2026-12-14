@@ -15,9 +15,7 @@ use super::{
     url::{NormalizedUrl, same_origin_path},
 };
 
-/// Budget with a key.
 const BUDGET_WITH_KEY: u32 = 12;
-/// Budget without a key.
 const BUDGET_WITHOUT_KEY: u32 = 8;
 /// Budget of an extended scan.
 const BUDGET_EXTENDED: u32 = 20;
@@ -65,7 +63,6 @@ impl ModelSource {
         }
     }
 
-    /// The query of the first page.
     const fn first_page_query(self) -> Option<&'static str> {
         match self {
             Self::Anthropic => Some("limit=1000"),
@@ -111,7 +108,6 @@ pub(super) struct RouteSpec {
     pub follows_models: bool,
 }
 
-/// The plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Plan {
     /// Request budget.

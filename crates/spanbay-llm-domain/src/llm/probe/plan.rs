@@ -1,6 +1,6 @@
 //! Check sets, prerequisites and skipping as a pure planner.
 //!
-//! Single responsibility: turn the rows of a bench run and a check selection into a
+//! Turn the rows of a bench run and a check selection into a
 //! [`ProbePlan`] (what runs, what is skipped up front and why), and decide at run time, from the
 //! outcomes so far, which later checks to skip. "Retry failed" and "Run remaining" plans live in
 //! the private `retry` submodule and are re-exported here. No I/O: the orchestrator executes the
@@ -354,7 +354,6 @@ pub fn key_gate(test: ProbeTest, key: &KeyOutcome) -> Option<SkipReason> {
 pub enum ChatGate {
     /// Run it.
     Open,
-    /// Skip it with this reason.
     Skip(SkipReason),
     /// Leave it "Not tested" (no cell, no event): the Chat check was rate limited, so nothing is
     /// known yet and a later run can take the cell.

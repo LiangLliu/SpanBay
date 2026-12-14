@@ -9,8 +9,8 @@ use serde_json::json;
 use spanbay_store::{Db, secrets::SqliteSecretStore};
 
 use super::*;
-use crate::agent::test_dir::TempDir as Scratch;
 use crate::agent::tools::TestParts;
+use spanbay_base::test_support::TempDir as Scratch;
 
 const CAP: usize = 100 * 1024;
 const HEAD_BYTES: usize = CAP / 2;
@@ -113,19 +113,30 @@ fn pure_helpers_handle_utf8_capture_lane_workspace_and_args() {
     let scratch = Scratch::new("ws");
     let ws = subdir(&scratch, "ws");
     let host = HostPaths::default();
+    let refused = |result: Result<PathBuf, AppError>, why: &str| {
+        let error = result.expect_err(why);
+        assert!(
+            matches!(error, AppError::Validation { .. }),
+            "{why}: {error:?}"
+        );
+        assert!(error.message().contains(why), "{why}: {error:?}");
+    };
     assert_eq!(validate_workspace(Some(&ws), &host).unwrap(), ws);
-    assert!(validate_workspace(None, &host).is_err());
-    assert!(validate_workspace(Some(Path::new("/")), &host).is_err());
+    refused(validate_workspace(None, &host), "needs a workspace folder");
+    refused(
+        validate_workspace(Some(Path::new("/")), &host),
+        "filesystem root",
+    );
     let home = HostPaths {
         home: Some(ws.clone()),
         ..HostPaths::default()
     };
-    assert!(validate_workspace(Some(&ws), &home).is_err());
+    refused(validate_workspace(Some(&ws), &home), "home directory");
     #[cfg(unix)]
     {
         let link = scratch.path().join("link");
         std::os::unix::fs::symlink(&ws, &link).unwrap();
-        assert!(validate_workspace(Some(&link), &home).is_err());
+        refused(validate_workspace(Some(&link), &home), "home directory");
     }
 
     let max = Duration::from_secs(120);

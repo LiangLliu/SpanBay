@@ -326,7 +326,6 @@ pub fn render_auth_tab(
                         }),
                     cx,
                 ))
-                // OAuth 2.0 Token Card
                 .child(render_oauth_token_card(view, cx));
         }
         AuthConfig::AwsSignatureV4 { .. } => {

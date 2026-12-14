@@ -3,8 +3,8 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    SyncFolderKind, inspect_sync_folder_impl, remove_secrets_from_folder_impl, reveal_path_impl,
-    sync_export_impl, sync_import_impl, sync_preview_impl,
+    SyncFolderKind, inspect_sync_folder, remove_secrets_from_folder, reveal_path, sync_export,
+    sync_import, sync_preview,
 };
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::sync::SyncImportOptions;
@@ -22,7 +22,7 @@ impl SettingsView {
         }
         self.run_blocking(
             cx,
-            move |state| reveal_path_impl(state, &path),
+            move |state| reveal_path(state, &path),
             |this, res, cx| {
                 if let Err(err) = res {
                     this.set_flash(Tone::Danger, err.message().to_owned(), cx);
@@ -83,7 +83,7 @@ impl SettingsView {
         let dir_clone = dir.clone();
         self.run_blocking(
             cx,
-            move |state| inspect_sync_folder_impl(state, &dir_clone),
+            move |state| inspect_sync_folder(state, &dir_clone),
             move |this, res, cx| {
                 let (kind, cloud_name) = match res {
                     Ok(info) => {
@@ -119,7 +119,7 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        self.run_blocking(cx, remove_secrets_from_folder_impl, move |this, res, cx| {
+        self.run_blocking(cx, remove_secrets_from_folder, move |this, res, cx| {
             this.sync_busy = false;
             match res {
                 Ok(n) => {
@@ -145,7 +145,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            |state| sync_export_impl(state, None),
+            |state| sync_export(state, None),
             move |this, res, cx| {
                 this.sync_busy = false;
                 match res {
@@ -184,7 +184,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            |state| sync_preview_impl(state, None),
+            |state| sync_preview(state, None),
             |this, res, cx| {
                 this.sync_busy = false;
                 match res {
@@ -220,7 +220,7 @@ impl SettingsView {
         cx.notify();
         self.run_blocking(
             cx,
-            move |state| sync_import_impl(state, None, &opts),
+            move |state| sync_import(state, None, &opts),
             move |this, res, cx| {
                 this.sync_busy = false;
                 match res {

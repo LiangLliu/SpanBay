@@ -1,7 +1,7 @@
 //! Reading the kept full output of a tool call back in pages ("Show full
 //! output", `read_output`), and clearing it.
 //!
-//! Single responsibility: check that the call belongs to the chat and that the core kept its
+//! Check that the call belongs to the chat and that the core kept its
 //! output (`agent_tool_calls.spill_ref`), then page through the file the runner wrote
 //! (`<data_dir>/tool-output/<session_id>/<call_id>`); the file name, offset and size limits are
 //! `spanbay_agent::agent::tools::shell::read_tool_output`'s. Purge removes the files of one chat or all.
@@ -21,7 +21,7 @@ use spanbay_store::agent;
 /// [`AppError::Validation`] for a call id that is not a safe file name, [`AppError::NotFound`]
 /// when the chat made no such call, no full output was kept for it, or it was cleared since,
 /// [`AppError::Unsupported`] without a data directory.
-pub fn agent_tool_output_read_impl(
+pub fn agent_tool_output_read(
     state: &AppState,
     session_id: &str,
     call_id: &str,
@@ -78,8 +78,8 @@ pub fn agent_tool_output_read_impl(
 /// when `grep` is supplied.
 ///
 /// # Errors
-/// Same error cases as [`agent_tool_output_read_impl`].
-pub(crate) fn agent_tool_output_read_all_impl(
+/// Same error cases as [`agent_tool_output_read`].
+pub(crate) fn agent_tool_output_read_all(
     state: &AppState,
     session_id: &str,
     call_id: &str,

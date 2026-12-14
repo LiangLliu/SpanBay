@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 
 use spanbay_agent::agent::tools::{AgentTool, TestParts, ToolContext, ToolOutput};
 use spanbay_app_llm::{
-    SaveProviderKeyInput, llm_key_save_guarded_impl, llm_model_save_impl, llm_provider_save_impl,
+    SaveProviderKeyInput, llm_key_save_guarded, llm_model_save, llm_provider_save,
 };
 use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
@@ -300,7 +300,7 @@ pub(super) fn http_response(headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
 
 /// A provider `id` that speaks OpenAI chat to `base_url`, with one enabled key and models.
 pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &[&str]) {
-    llm_provider_save_impl(
+    llm_provider_save(
         state,
         Provider {
             id: id.to_owned(),
@@ -323,7 +323,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
         },
     )
     .expect("provider");
-    llm_key_save_guarded_impl(
+    llm_key_save_guarded(
         state,
         SaveProviderKeyInput {
             id: format!("k-{id}"),
@@ -342,7 +342,7 @@ pub(super) fn add_provider(state: &AppState, id: &str, base_url: &str, models: &
     )
     .expect("key");
     for model in models {
-        llm_model_save_impl(
+        llm_model_save(
             state,
             ProviderModel {
                 provider_id: id.to_owned(),

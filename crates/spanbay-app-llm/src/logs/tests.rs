@@ -19,10 +19,9 @@ use spanbay_store::write;
 
 use crate::uc_support::Fx;
 use crate::{
-    llm_gateway_overview_impl, llm_log_capture_stats_impl, llm_log_clear_impl, llm_log_count_impl,
-    llm_log_curl_impl, llm_log_delete_capture_impl, llm_log_delete_captures_impl, llm_log_get_impl,
-    llm_log_id_for_request_id_impl, llm_log_list_impl, llm_log_open_in_api_client_impl,
-    llm_log_page_impl, llm_log_search_bodies_impl,
+    llm_gateway_overview, llm_log_capture_stats, llm_log_clear, llm_log_count, llm_log_curl,
+    llm_log_delete_capture, llm_log_delete_captures, llm_log_get, llm_log_id_for_request_id,
+    llm_log_list, llm_log_open_in_api_client, llm_log_page, llm_log_search_bodies,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -119,12 +118,12 @@ fn paging_and_count_respect_cursors_limits_and_filters() {
     let a = put(&fx, &entry("gateway", 200, NOW), None);
     let b = put(&fx, &entry("gateway", 429, NOW + 10), None);
     let c = put(&fx, &entry("probe", 503, NOW + 20), None);
-    let page = llm_log_list_impl(&fx.state, None, Some(2), None).unwrap();
+    let page = llm_log_list(&fx.state, None, Some(2), None).unwrap();
     assert_eq!(page.iter().map(|r| r.id).collect::<Vec<_>>(), [c, b]);
-    let next = llm_log_list_impl(&fx.state, None, Some(2), Some(b)).unwrap();
+    let next = llm_log_list(&fx.state, None, Some(2), Some(b)).unwrap();
     assert_eq!(next.iter().map(|r| r.id).collect::<Vec<_>>(), [a]);
     assert_eq!(
-        llm_log_count_impl(
+        llm_log_count(
             &fx.state,
             Some(LogFilter {
                 status_class: Some(StatusClass::ClientError),
@@ -135,7 +134,7 @@ fn paging_and_count_respect_cursors_limits_and_filters() {
         1
     );
     assert!(matches!(
-        llm_log_get_impl(&fx.state, 99_999),
+        llm_log_get(&fx.state, 99_999),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -148,16 +147,16 @@ fn detail_merges_reply_and_provides_redacted_curl_and_api_client_draft() {
         &entry("gateway", 200, NOW),
         Some(&capture(&request_body(), Some(&chat_response("pong")))),
     );
-    let detail = llm_log_get_impl(&fx.state, id).unwrap();
+    let detail = llm_log_get(&fx.state, id).unwrap();
     assert_eq!(detail.merged_reply.unwrap().text, "pong");
     assert!(detail.curl_gateway.available && detail.curl_upstream.available);
 
-    let gateway = llm_log_curl_impl(&fx.state, id, CurlKind::Gateway).unwrap();
+    let gateway = llm_log_curl(&fx.state, id, CurlKind::Gateway).unwrap();
     assert!(gateway.text.contains("$SPANBAY_TOKEN") && !gateway.text.contains("pd_cc_"));
-    let upstream = llm_log_curl_impl(&fx.state, id, CurlKind::Upstream).unwrap();
+    let upstream = llm_log_curl(&fx.state, id, CurlKind::Upstream).unwrap();
     assert!(upstream.text.contains("$PROVIDER_API_KEY") && !upstream.text.contains("sk-"));
 
-    let draft = llm_log_open_in_api_client_impl(&fx.state, id).unwrap();
+    let draft = llm_log_open_in_api_client(&fx.state, id).unwrap();
     assert_eq!(draft.protocol, Protocol::OpenaiChat);
     assert!(draft.title.contains("m"));
 }
@@ -201,27 +200,21 @@ async fn search_clear_and_capture_deletion_preserve_rollups_and_escape_wildcards
         &entry("gateway", 200, NOW + 1),
         Some(&capture(r#"{"q":"other"}"#, None)),
     );
+    assert_eq!(llm_log_search_bodies(&fx.state, "%").await.unwrap(), [a]);
     assert_eq!(
-        llm_log_search_bodies_impl(&fx.state, "%").await.unwrap(),
-        [a]
-    );
-    assert_eq!(
-        llm_log_capture_stats_impl(&fx.state).await.unwrap(),
+        llm_log_capture_stats(&fx.state).await.unwrap(),
         records::CaptureStats {
             count: 2,
             bytes: 2_000
         }
     );
-    assert_eq!(llm_log_delete_capture_impl(&fx.state, a).unwrap(), 1_000);
-    assert_eq!(
-        llm_log_delete_captures_impl(&fx.state).await.unwrap(),
-        1_000
-    );
+    assert_eq!(llm_log_delete_capture(&fx.state, a).unwrap(), 1_000);
+    assert_eq!(llm_log_delete_captures(&fx.state).await.unwrap(), 1_000);
 
-    let cleared = llm_log_clear_impl(&fx.state, None).await.unwrap();
+    let cleared = llm_log_clear(&fx.state, None).await.unwrap();
     assert_eq!(cleared.rows, 2);
     assert_eq!(
-        llm_gateway_overview_impl(&fx.state)
+        llm_gateway_overview(&fx.state)
             .unwrap()
             .today
             .unwrap()
@@ -246,15 +239,15 @@ fn filtered_log_page_and_request_id_lookup() {
     let id3 = put(&fx, &e3, None);
 
     assert_eq!(
-        llm_log_id_for_request_id_impl(&fx.state, "rq_aaaa0002").unwrap(),
+        llm_log_id_for_request_id(&fx.state, "rq_aaaa0002").unwrap(),
         Some(id2)
     );
     assert_eq!(
-        llm_log_id_for_request_id_impl(&fx.state, "rq_missing").unwrap(),
+        llm_log_id_for_request_id(&fx.state, "rq_missing").unwrap(),
         None
     );
 
-    let failed_p0 = llm_log_page_impl(
+    let failed_p0 = llm_log_page(
         &fx.state,
         Some(LogFilter {
             failed_only: true,
@@ -268,7 +261,7 @@ fn filtered_log_page_and_request_id_lookup() {
     assert_eq!(failed_p0.entries.len(), 1);
     assert_eq!(failed_p0.entries[0].id, id3);
 
-    let failed_p1 = llm_log_page_impl(
+    let failed_p1 = llm_log_page(
         &fx.state,
         Some(LogFilter {
             failed_only: true,

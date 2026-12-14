@@ -1,6 +1,6 @@
 //! Per-check timeouts derived from the `ai.providers.probe_timeout_s` setting.
 //!
-//! Single responsibility: turn the one setting into the budget of every check.
+//! Turn the one setting into the budget of every check.
 
 use std::time::Duration;
 

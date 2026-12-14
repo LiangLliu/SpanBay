@@ -1,6 +1,6 @@
 //! Request building from the model's arguments: drafts, saved requests by path, bodies.
 //!
-//! Single responsibility: turn the `{name, value}` rows, `body {type, content}` and `draft`
+//! Turn the `{name, value}` rows, `body {type, content}` and `draft`
 //! objects of `send_request` and `create_request` into domain [`Request`] values, find a saved
 //! request by its `Collection/Folder/Name` path, and enforce the 256 KB body limit. Nothing is
 //! sent or stored here.

@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 
 use spanbay_core::{
     AppLifecycleExt as _,
-    app::{AppState, StartOptions, start_chat_retention_job, workspace_seed_default_impl},
+    app::{AppState, StartOptions, start_chat_retention_job, workspace_seed_default},
     error::AppError,
     logging::{LogGuard, LogLevel, init_logging, install_panic_hook, log_line},
     platform::{DataDirs, default_database_path},
@@ -336,7 +336,7 @@ impl Drop for DesktopRuntime {
 fn seed_default_workspace(state: &AppState) {
     let language = crate::i18n::resolve_language(state.settings().general.language);
     let name = crate::i18n::tr(language).shell().workspace_default_name();
-    if let Err(error) = workspace_seed_default_impl(state, name) {
+    if let Err(error) = workspace_seed_default(state, name) {
         log_line(
             LogLevel::Warn,
             "startup",
@@ -449,7 +449,7 @@ mod tests {
         let runtime = DesktopRuntime::open_in_memory().expect("in-memory runtime opens");
         assert!(runtime.data_root().is_none());
         let workspaces =
-            spanbay_core::app::workspace_list_impl(runtime.state()).expect("list workspaces");
+            spanbay_core::app::workspace_list(runtime.state()).expect("list workspaces");
         assert!(workspaces.is_empty());
         runtime.shutdown_blocking();
     }
@@ -479,11 +479,11 @@ mod tests {
 
     #[test]
     fn a_file_database_always_opens_with_at_least_one_workspace() {
-        use spanbay_core::app::{workspace_delete_synced_impl, workspace_list_impl};
+        use spanbay_core::app::{workspace_delete_synced, workspace_list};
 
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("spanbay.sqlite3");
-        let list = |runtime: &DesktopRuntime| workspace_list_impl(runtime.state()).expect("list");
+        let list = |runtime: &DesktopRuntime| workspace_list(runtime.state()).expect("list");
 
         let runtime = DesktopRuntime::open_at(&path).expect("runtime opens");
         let seeded = list(&runtime);
@@ -500,7 +500,7 @@ mod tests {
         let runtime = DesktopRuntime::open_at(&path).expect("runtime reopens");
         let kept = list(&runtime);
         assert_eq!((kept.len(), &kept[0].id), (1, &seeded[0].id));
-        workspace_delete_synced_impl(runtime.state(), seeded[0].id.as_str().to_owned())
+        workspace_delete_synced(runtime.state(), seeded[0].id.as_str().to_owned())
             .expect("synced delete");
         runtime.shutdown_blocking();
         drop(runtime);

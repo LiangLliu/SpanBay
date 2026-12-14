@@ -1,6 +1,6 @@
 //! The stream of one in-process call: opening with failover, then relaying committed events.
 //!
-//! Single responsibility: turn a [`Run`] into a `Stream` of hub events. Failover happens only
+//! Turn a [`Run`] into a `Stream` of hub events. Failover happens only
 //! before the first content event (`UpstreamStream::prime`); after it a failure ends the stream
 //! with a typed [`ChatError`] (mid-stream loss, idle stall, empty answer or refusal) and the text
 //! already delivered stays with the consumer. Dropping the stream cancels the upstream request,

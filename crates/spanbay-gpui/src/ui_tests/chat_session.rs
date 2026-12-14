@@ -6,30 +6,11 @@ use super::support::{wait_for_ticking as wait_for, *};
 fn chat_session_switch_during_pending_submit_and_approve_plan_preserves_draft_and_chips(
     cx: &mut TestAppContext,
 ) {
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::AgentSessionInput;
-    use spanbay_desktop::state::ComposerChipMeta;
-
-    use crate::ui::{InlineToken, InputContent};
     use crate::views::chat::ChatView;
 
     let rt = open_runtime(cx);
-    let sess_a = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session A".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create sess_a");
-    let sess_b = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session B".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create sess_b");
+    let sess_a = seed_chat_session(&rt, Some("Session A"), None, None);
+    let sess_b = seed_chat_session(&rt, Some("Session B"), None, None);
     let (view, visual) = cx.add_window_view(ChatView::new);
 
     // Open Session A.
@@ -43,19 +24,7 @@ fn chat_session_switch_during_pending_submit_and_approve_plan_preserves_draft_an
             .is_some_and(|s| s.id == sess_a.id)
     }));
 
-    let make_chip_content = |suffix: &str| {
-        let meta = ComposerChipMeta::File {
-            path: "src/lib.rs".into(),
-            line_start: None,
-            line_end: None,
-            bytes: Some(42),
-        };
-        let tok =
-            InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
-        InputContent::new(format!("@src/lib.rs {suffix}"))
-            .with_token(0..11, tok)
-            .expect("valid chip")
-    };
+    let make_chip_content = |suffix: &str| file_chip_content("src/lib.rs", suffix);
 
     // 1. Submit on Session A (the composer sees a model the store does not have, so the core
     //    refuses the start), immediately switch to Session B before async dispatch completes.
@@ -186,20 +155,12 @@ fn chat_wait_for(
 
 #[gpui_kit::test]
 fn chat_new_chat_draft_and_attachments_survive_switching_chats(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::{AgentAttachment, AgentSessionInput, AttachmentKind};
+    use spanbay_desktop::core::model::agent::{AgentAttachment, AttachmentKind};
 
     use crate::views::chat::ChatView;
 
     let rt = open_runtime(cx);
-    let other = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Other".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
+    let other = seed_chat_session(&rt, Some("Other"), None, None);
     let (view, visual) = cx.add_window_view(ChatView::new);
     // The view opens the newest chat on load; start from the chat that has no session yet.
     assert!(chat_wait_for(visual, &|cx| {
@@ -261,44 +222,24 @@ fn chat_new_chat_draft_and_attachments_survive_switching_chats(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn chat_stop_while_the_new_chat_is_created_starts_no_run(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{
-        AgentPageRequest, agent_session_get_impl, llm_model_save_impl, llm_provider_save_impl,
-    };
-    use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol, ProviderEndpoint};
-    use spanbay_desktop::core::llm::{
-        providers::Provider,
-        records::{ModelSource, ProviderModel},
-    };
+    use spanbay_desktop::core::app::{AgentPageRequest, agent_session_get, llm_model_save};
+    use spanbay_desktop::core::llm::records::{ModelSource, ProviderModel};
+    use spanbay_desktop::core::llm::wire::AuthStyle;
 
     use crate::views::chat::ChatView;
 
-    cx.background_executor.allow_parking();
     // Creating a chat with a model needs the gateway, which needs the on-disk database.
     let temp = tempfile::tempdir().expect("temp data dir");
-    let rt = Arc::new(
-        DesktopRuntime::open_at(&temp.path().join("spanbay.sqlite3")).expect("disk runtime"),
-    );
-    let settings = settings_get_impl(rt.state());
+    let rt = open_disk_runtime(cx, &temp.path().join("spanbay.sqlite3"));
     // A usable model that is never reached: the chat can be created, a run would fail.
-    let provider = llm_provider_save_impl(
-        rt.state(),
-        Provider {
-            name: "Offline".to_owned(),
-            category: "local".to_owned(),
-            base_url: "http://127.0.0.1:9".to_owned(),
-            auth: AuthStyle::None,
-            endpoints: vec![ProviderEndpoint {
-                protocol: Protocol::OpenaiChat,
-                path_prefix: "/v1".to_owned(),
-                auth: None,
-                url_mode: Default::default(),
-                enabled: true,
-            }],
-            ..Provider::default()
-        },
-    )
-    .expect("seed provider");
-    llm_model_save_impl(
+    let provider = seed_openai_provider(
+        &rt,
+        "Offline",
+        "local",
+        "http://127.0.0.1:9",
+        AuthStyle::None,
+    );
+    llm_model_save(
         rt.state(),
         ProviderModel {
             provider_id: provider.id.clone(),
@@ -309,11 +250,6 @@ fn chat_stop_while_the_new_chat_is_created_starts_no_run(cx: &mut TestAppContext
         },
     )
     .expect("seed model");
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-    });
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(chat_wait_for(visual, &|cx| {
         view.read(cx).available_models.iter().any(|m| m.enabled)
@@ -338,8 +274,8 @@ fn chat_stop_while_the_new_chat_is_created_starts_no_run(cx: &mut TestAppContext
         "the created chat opens with the message back in the composer"
     );
     let sid = visual.update(|_, cx| view.read(cx).thread.session_id.clone());
-    let detail = agent_session_get_impl(rt.state(), &sid, AgentPageRequest::default())
-        .expect("created chat");
+    let detail =
+        agent_session_get(rt.state(), &sid, AgentPageRequest::default()).expect("created chat");
     assert!(detail.messages.is_empty(), "no turn was sent");
     assert!(rt.state().agent.runs.active_for_session(&sid).is_none());
 
@@ -348,16 +284,12 @@ fn chat_stop_while_the_new_chat_is_created_starts_no_run(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn chat_refused_edit_keeps_the_dialog_text_and_kept_attachments(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::AgentSessionInput;
-
     use crate::ui::Tone;
     use crate::views::chat::{ChatModal, ChatView, EditAttachment};
 
     let rt = open_runtime(cx);
     // No model: the core refuses the edit before touching the chat.
-    let sess = agent_session_create_impl(rt.state(), AgentSessionInput::default())
-        .expect("create session");
+    let sess = seed_chat_session(&rt, None, None, None);
     let (view, visual) = cx.add_window_view(ChatView::new);
     visual.update(|_, cx| view.update(cx, |v, cx| v.open_session(sess.id.clone(), cx)));
     assert!(chat_wait_for(visual, &|cx| view.read(cx).session.is_some()));
@@ -414,14 +346,13 @@ fn chat_refused_edit_keeps_the_dialog_text_and_kept_attachments(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn chat_auto_model_label_names_the_model_a_new_chat_uses(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::settings_update_impl;
+    use spanbay_desktop::core::app::settings_update;
     use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 
     use crate::views::chat::{ChatView, ModelOption};
 
-    cx.background_executor.allow_parking();
-    let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-    let settings = settings_update_impl(
+    let rt = open_runtime(cx);
+    settings_update(
         rt.state(),
         CoreSection::Ai,
         &serde_json::json!({ "agent": { "default_target": {
@@ -429,11 +360,6 @@ fn chat_auto_model_label_names_the_model_a_new_chat_uses(cx: &mut TestAppContext
         } } }),
     )
     .expect("set default target");
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-    });
     let (view, visual) = cx.add_window_view(ChatView::new);
     let idle = |cx: &gpui_kit::App| view.read(cx).catalog_and_board_idle();
     assert!(chat_wait_for(visual, &idle));

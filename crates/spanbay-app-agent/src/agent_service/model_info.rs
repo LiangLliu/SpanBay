@@ -1,6 +1,6 @@
 //! What a run needs to know about its model: context window, price, capabilities.
 //!
-//! Single responsibility: resolve a chat's [`AgentTarget`] to the provider model it will call (a
+//! Resolve a chat's [`AgentTarget`] to the provider model it will call (a
 //! model reference takes its first routable target) and read that model's facts
 //! from the store and the catalog: a value the provider model row holds beats the catalog row,
 //! which beats unknown. Anything unknown stays unknown: no price means no cost cap, no

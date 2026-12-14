@@ -22,13 +22,13 @@ fn col(id: &str) -> CollectionId {
 
 #[test]
 fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
-    use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
+    use crate::app::{ResponseBodyEncoding, response_save_to_path};
 
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     let (_tmp, path) = temp_path("response-save.bin");
     let bytes = [0, 0xff, 0x80, b'A'];
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    response_save_to_path_impl(
+    response_save_to_path(
         &state,
         CAP,
         encoded,
@@ -38,7 +38,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
     .expect("binary response should save");
     assert_eq!(fs::read(&path).unwrap(), bytes);
 
-    response_save_to_path_impl(
+    response_save_to_path(
         &state,
         CAP,
         "héllo".into(),
@@ -50,7 +50,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
 
     let oversized = vec![0xff; CAP + 1];
     assert!(
-        response_save_to_path_impl(
+        response_save_to_path(
             &state,
             CAP,
             base64::engine::general_purpose::STANDARD.encode(oversized),
@@ -60,7 +60,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
         .is_err()
     );
     assert!(
-        response_save_to_path_impl(
+        response_save_to_path(
             &state,
             CAP,
             "%%%".into(),
@@ -76,7 +76,7 @@ fn response_save_preserves_bytes_and_enforces_the_capture_limit() {
 fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     for id in ["ws_one", "ws_two"] {
-        crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
+        crate::app::workspace_create(&state, id.into(), id.into()).unwrap();
     }
     let original = Environment::new("env_import_collision", "ws_one", "Original").unwrap();
     state
@@ -103,8 +103,7 @@ fn imported_environment_ids_cannot_overwrite_existing_workspaces() {
 #[test]
 fn imported_folder_cycle_rolls_back_collection_and_folders() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_import_cycle".into(), "Workspace".into())
-        .unwrap();
+    crate::app::workspace_create(&state, "ws_import_cycle".into(), "Workspace".into()).unwrap();
     let workspace = spanbay_model::WorkspaceId::new("ws_import_cycle").unwrap();
     let collection = spanbay_model::Collection::new("col", "ws_import_cycle", "Import").unwrap();
     let root = spanbay_model::Folder::new("root", "col", "Root").unwrap();
@@ -143,13 +142,13 @@ fn imported_folder_cycle_rolls_back_collection_and_folders() {
 fn import_export_errors_carry_their_kind() {
     use spanbay_base::error::AppError;
 
-    use crate::app::{ResponseBodyEncoding, response_save_to_path_impl};
+    use crate::app::{ResponseBodyEncoding, response_save_to_path};
 
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_kinds".into(), "Kinds".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_kinds".into(), "Kinds".into()).unwrap();
 
     let payload = r#"{"info":{"name":"Same"},"item":[]}"#;
-    let missing = crate::app::postman_import_text_impl(
+    let missing = crate::app::postman_import_text(
         &state,
         "ws_nope".into(),
         payload.into(),
@@ -159,11 +158,11 @@ fn import_export_errors_carry_their_kind() {
     assert_eq!(missing.to_string(), "workspace ws_nope not found");
     assert!(matches!(missing, AppError::NotFound { .. }));
     let export =
-        crate::app::environment_export_impl(&state, "ws_kinds".into(), "env_nope".into(), false)
+        crate::app::environment_export(&state, "ws_kinds".into(), "env_nope".into(), false)
             .unwrap_err();
     assert_eq!(export.to_string(), "environment env_nope not found");
     assert!(matches!(export, AppError::NotFound { .. }));
-    let format = crate::app::collection_import_text_impl(
+    let format = crate::app::collection_import_text(
         &state,
         "ws_kinds".into(),
         "xml".into(),
@@ -173,7 +172,7 @@ fn import_export_errors_carry_their_kind() {
     .unwrap_err();
     assert_eq!(format.to_string(), "unsupported import format: xml");
     assert!(matches!(format, AppError::Unsupported { .. }));
-    let invalid = crate::app::environment_import_text_impl(
+    let invalid = crate::app::environment_import_text(
         &state,
         "ws_kinds".into(),
         "{".into(),
@@ -181,7 +180,7 @@ fn import_export_errors_carry_their_kind() {
     )
     .unwrap_err();
     assert!(matches!(invalid, AppError::Validation { .. }));
-    let encoding = response_save_to_path_impl(
+    let encoding = response_save_to_path(
         &state,
         CAP,
         "%%%".into(),
@@ -193,9 +192,9 @@ fn import_export_errors_carry_their_kind() {
 }
 
 #[test]
-fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
+fn postman_import_text_imports_collection_folder_request_and_variables() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_import".into(), "Import".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_import".into(), "Import".into()).unwrap();
     let payload = r#"{
             "info": {
                 "name": "Import API",
@@ -219,7 +218,7 @@ fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
             "variable": [{ "key": "baseUrl", "value": "https://example.test" }]
         }"#;
 
-    let result = crate::app::postman_import_text_impl(
+    let result = crate::app::postman_import_text(
         &state,
         "ws_import".into(),
         payload.into(),
@@ -257,10 +256,10 @@ fn postman_import_text_impl_imports_collection_folder_request_and_variables() {
 }
 
 #[test]
-fn environment_import_text_impl_reads_postman_values() {
+fn environment_import_text_reads_postman_values() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_env_import".into(), "Env".into()).unwrap();
-    let environment = crate::app::environment_import_text_impl(
+    crate::app::workspace_create(&state, "ws_env_import".into(), "Env".into()).unwrap();
+    let environment = crate::app::environment_import_text(
         &state,
         "ws_env_import".into(),
         r#"{
@@ -299,10 +298,10 @@ fn environment_import_text_impl_reads_postman_values() {
 }
 
 #[test]
-fn collection_import_text_impl_imports_curl() {
+fn collection_import_text_imports_curl() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_curl".into(), "cURL".into()).unwrap();
-    let result = crate::app::collection_import_text_impl(
+    crate::app::workspace_create(&state, "ws_curl".into(), "cURL".into()).unwrap();
+    let result = crate::app::collection_import_text(
             &state,
             "ws_curl".into(),
             "curl".into(),
@@ -336,11 +335,11 @@ fn collection_import_text_impl_imports_curl() {
 }
 
 #[test]
-fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_the_file() {
+fn postman_export_save_to_path_checks_the_path_before_exporting_and_writes_the_file() {
     let state = spanbay_app_state::AppState::open_in_memory().expect("state should open");
-    crate::app::workspace_create_impl(&state, "ws_export_save".into(), "Export".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_export_save".into(), "Export".into()).unwrap();
 
-    let canceled = crate::app::postman_export_save_to_path_impl(
+    let canceled = crate::app::postman_export_save_to_path(
         &state,
         "ws_export_save".into(),
         "col_unknown".into(),
@@ -362,7 +361,7 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
             "request": { "method": "GET", "header": [], "url": "https://example.test/ping" }
         }]
     }"#;
-    let imported = crate::app::postman_import_text_impl(
+    let imported = crate::app::postman_import_text(
         &state,
         "ws_export_save".into(),
         payload.into(),
@@ -371,7 +370,7 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
     .unwrap();
     let (_tmp, path) = temp_path("postman-export-save.json");
     assert!(crate::app::reveal_path_validate(&state, path.to_str().unwrap()).is_err());
-    let saved = crate::app::postman_export_save_to_path_impl(
+    let saved = crate::app::postman_export_save_to_path(
         &state,
         "ws_export_save".into(),
         imported.collection_id,
@@ -396,10 +395,10 @@ fn postman_export_save_to_path_impl_checks_the_path_before_exporting_and_writes_
 fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     for id in ["ws_owner", "ws_other"] {
-        crate::app::workspace_create_impl(&state, id.into(), id.into()).unwrap();
+        crate::app::workspace_create(&state, id.into(), id.into()).unwrap();
     }
     let payload = r#"{"info":{"name":"Mine"},"item":[{"name":"Ping","request":{"method":"GET","url":"https://example.test"}}]}"#;
-    let imported = crate::app::postman_import_text_impl(
+    let imported = crate::app::postman_import_text(
         &state,
         "ws_owner".into(),
         payload.into(),
@@ -412,7 +411,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
         .write(|tx| workspace::save_environment(tx, &environment))
         .unwrap();
 
-    let foreign_collection = crate::app::postman_export_impl(
+    let foreign_collection = crate::app::postman_export(
         &state,
         "ws_other".into(),
         imported.collection_id.clone(),
@@ -424,7 +423,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
         foreign_collection,
         spanbay_base::error::AppError::NotFound { .. }
     ));
-    let foreign_environment = crate::app::postman_export_impl(
+    let foreign_environment = crate::app::postman_export(
         &state,
         "ws_other".into(),
         imported.collection_id.clone(),
@@ -444,14 +443,14 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
         spanbay_base::error::AppError::NotFound { .. }
     ));
     let foreign_env_export =
-        crate::app::environment_export_impl(&state, "ws_other".into(), "env_owned".into(), false)
+        crate::app::environment_export(&state, "ws_other".into(), "env_owned".into(), false)
             .unwrap_err();
     assert!(matches!(
         foreign_env_export,
         spanbay_base::error::AppError::NotFound { .. }
     ));
     let (_tmp, path) = temp_path("postman-export-foreign.json");
-    let foreign_save = crate::app::postman_export_save_to_path_impl(
+    let foreign_save = crate::app::postman_export_save_to_path(
         &state,
         "ws_other".into(),
         imported.collection_id.clone(),
@@ -466,7 +465,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     ));
     assert!(!path.exists());
 
-    let owned = crate::app::postman_export_impl(
+    let owned = crate::app::postman_export(
         &state,
         "ws_owner".into(),
         imported.collection_id.clone(),
@@ -477,7 +476,7 @@ fn exports_of_another_workspaces_collection_or_environment_are_not_found() {
     .json;
     assert!(owned.contains("Mine"));
     assert!(
-        crate::app::environment_export_impl(&state, "ws_owner".into(), "env_owned".into(), false,)
+        crate::app::environment_export(&state, "ws_owner".into(), "env_owned".into(), false,)
             .unwrap()
             .contains("Owned")
     );
@@ -516,9 +515,9 @@ fn import_names(state: &spanbay_app_state::AppState, workspace: &str) -> Vec<Str
 #[test]
 fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_prev".into(), "Preview".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_prev".into(), "Preview".into()).unwrap();
     let preview = |format: &str, payload: &str| {
-        crate::app::import_preview_impl(&state, "ws_prev".into(), format.into(), payload.into())
+        crate::app::import_preview(&state, "ws_prev".into(), format.into(), payload.into())
     };
 
     let shop = preview("postman", SCRIPTED_POSTMAN).unwrap();
@@ -548,7 +547,7 @@ fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
     );
 
     // After the import the same payload reports the clash.
-    let imported = crate::app::postman_import_text_impl(
+    let imported = crate::app::postman_import_text(
         &state,
         "ws_prev".into(),
         SCRIPTED_POSTMAN.into(),
@@ -605,9 +604,9 @@ fn the_import_preview_counts_what_the_import_creates_and_writes_nothing() {
 fn a_collection_name_clash_follows_the_conflict_choice() {
     use crate::app::ImportConflict::{KeepBoth, Replace, Skip};
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_conf".into(), "Conflict".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_conf".into(), "Conflict".into()).unwrap();
     let import = |on_conflict| {
-        crate::app::postman_import_text_impl(
+        crate::app::postman_import_text(
             &state,
             "ws_conf".into(),
             SCRIPTED_POSTMAN.into(),
@@ -654,7 +653,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
         .db()
         .write(|tx| workspace::save_flow(tx, &flow))
         .unwrap();
-    let preview = crate::app::import_preview_impl(
+    let preview = crate::app::import_preview(
         &state,
         "ws_conf".into(),
         "postman".into(),
@@ -692,7 +691,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
 
     // Undo: both copies come back under their ids, the step works again.
     let token = replaced.undo_token.expect("a replace offers undo");
-    let report = crate::app::restore_deleted_impl(&state, "ws_conf".into(), token).unwrap();
+    let report = crate::app::restore_deleted(&state, "ws_conf".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let mut ids: Vec<String> = workspace::list_collections(&state.db().conn().unwrap(), "ws_conf")
         .unwrap()
@@ -710,7 +709,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
             .any(|s| s.request_id.trim() == called.as_str())
     }));
     // Replace with nothing to replace is a plain import.
-    let other = crate::app::collection_import_text_impl(
+    let other = crate::app::collection_import_text(
         &state,
         "ws_conf".into(),
         "curl".into(),
@@ -726,15 +725,10 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
 fn an_environment_name_clash_follows_the_conflict_choice() {
     use crate::app::ImportConflict::{KeepBoth, Replace, Skip};
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_envc".into(), "Env".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_envc".into(), "Env".into()).unwrap();
     let import = |payload: &str, on_conflict| {
-        crate::app::environment_import_text_impl(
-            &state,
-            "ws_envc".into(),
-            payload.into(),
-            on_conflict,
-        )
-        .unwrap()
+        crate::app::environment_import_text(&state, "ws_envc".into(), payload.into(), on_conflict)
+            .unwrap()
     };
     let original = r#"{"name":"Local","values":[
         {"key":"base","value":"https://one.test"},
@@ -795,10 +789,10 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
 
 #[test]
 fn request_curl_import_keeps_a_chrome_ansi_body_whole_and_writes_nothing() {
-    use crate::app::request_curl_import_impl;
+    use crate::app::request_curl_import;
 
     let text = "curl 'https://billing.example.dev/invoices?status=open' \\\n  -H 'content-type: application/json' \\\n  --data-raw $'{\"note\":\"it\\'s\\nok\",\"amount\":12900}'";
-    let draft = request_curl_import_impl("ws_1".into(), text.into()).unwrap();
+    let draft = request_curl_import("ws_1".into(), text.into()).unwrap();
     assert_eq!(draft.method, HttpMethod::Post);
     assert_eq!(draft.collection_id, None);
     assert_eq!(draft.folder_id, None);
@@ -809,7 +803,7 @@ fn request_curl_import_keeps_a_chrome_ansi_body_whole_and_writes_nothing() {
     };
     assert_eq!(content, "{\"note\":\"it's\nok\",\"amount\":12900}");
 
-    let error = request_curl_import_impl("ws_1".into(), "curl -H 'x: 1'".into()).unwrap_err();
+    let error = request_curl_import("ws_1".into(), "curl -H 'x: 1'".into()).unwrap_err();
     assert!(
         matches!(error, spanbay_base::error::AppError::Validation { .. }),
         "{error:?}"

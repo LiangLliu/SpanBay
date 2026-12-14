@@ -1,6 +1,6 @@
 //! Decision-API helpers (TypeSafe `/v1/systemone`, OpenAI `/v1/decisions`).
 //!
-//! Single responsibility: build a one-question probe body and summarise an answer. Pure
+//! Build a one-question probe body and summarise an answer. Pure
 //! functions; the HTTP calls live with the probe and the gateway.
 
 use serde_json::{Value, json};

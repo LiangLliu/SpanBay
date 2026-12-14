@@ -82,7 +82,7 @@ struct SyncMarker {
 
 /// Encapsulated SpanBay code editor & read-only code viewer surface.
 ///
-/// Use [`crate::ui::code_editor`] for the compact fill-parent shorthand, or build with
+/// Use [`fn@crate::ui::code_editor`] for the compact fill-parent shorthand, or build with
 /// `.framed(true)`, `.header(...)`, `.status_bar(true)`, `.readonly(true)`,
 /// `.config_override(...)`, and `.soft_wrap_override(...)`.
 #[derive(IntoElement)]

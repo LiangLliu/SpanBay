@@ -1,6 +1,6 @@
 //! The log writer: the one thread that turns finished requests into stored rows.
 //!
-//! Single responsibility: the log writer thread. The request path only enqueues a
+//! The log writer thread. The request path only enqueues a
 //! [`LogJob`] (bounded queue of 1,024; when it is full the newest job's row is dropped and
 //! counted in `log_dropped` while its usage still reaches the rollup; captured bytes waiting in it are bounded too, at 64 MiB: over that a job loses
 //! its capture, keeps its row and is counted in `captures_dropped`; nothing here ever blocks the

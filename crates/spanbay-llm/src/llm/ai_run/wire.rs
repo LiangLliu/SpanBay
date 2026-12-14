@@ -1,6 +1,6 @@
 //! What goes on the wire: the URL, the final header list and its masked view.
 //!
-//! Single responsibility: for a provider target the core fixes the URL (the provider's endpoint
+//! For a provider target the core fixes the URL (the provider's endpoint
 //! for the call's protocol, never translated) and the credential (the injected key, auth style
 //! and extra headers of the provider); the user's own headers follow, except where they would
 //! collide with an injected one. A custom target sends exactly what the user wrote. Nothing here

@@ -1,6 +1,6 @@
 //! Requests-pane use-cases: the workspace tree in one call, single reads, deletes with undo.
 //!
-//! Single responsibility: everything the collection tree needs that is not a plain save. A
+//! Everything the collection tree needs that is not a plain save. A
 //! delete lifts the removed subtree (a deleted collection's secret variable values included) into
 //! the in-memory `DeleteUndoStore` for up to 60 s, as for environments, and `restore_deleted`
 //! writes it back. Folder deletes cascade to subfolders but
@@ -194,7 +194,7 @@ pub(crate) fn delete_at(
     ))
 }
 
-pub(crate) fn delete_impl(
+pub(crate) fn delete_with_undo(
     state: &AppState,
     workspace_id: &str,
     kind: DeletedKind,
@@ -206,34 +206,34 @@ pub(crate) fn delete_impl(
 }
 
 /// Deletes a workspace's saved request. The removed request stays restorable
-/// ([`restore_deleted_impl`]) for 60 s. An unknown id, or one owned by another workspace, is
+/// ([`restore_deleted`]) for 60 s. An unknown id, or one owned by another workspace, is
 /// `NotFound`.
-pub fn request_delete_impl(
+pub fn request_delete(
     state: &AppState,
     workspace_id: String,
     id: String,
 ) -> Result<UndoToken, AppError> {
-    delete_impl(state, &workspace_id, DeletedKind::Request, &id)
+    delete_with_undo(state, &workspace_id, DeletedKind::Request, &id)
 }
 
 /// Deletes a workspace's folder with its subfolders; its requests stay and lose the folder.
-/// Restorable like [`request_delete_impl`], re-linking the requests.
-pub fn folder_delete_impl(
+/// Restorable like [`request_delete`], re-linking the requests.
+pub fn folder_delete(
     state: &AppState,
     workspace_id: String,
     id: String,
 ) -> Result<UndoToken, AppError> {
-    delete_impl(state, &workspace_id, DeletedKind::Folder, &id)
+    delete_with_undo(state, &workspace_id, DeletedKind::Folder, &id)
 }
 
 /// Deletes a workspace's collection with its folders and requests. Restorable like
-/// [`request_delete_impl`], with the collection's secret variable values.
-pub fn collection_delete_impl(
+/// [`request_delete`], with the collection's secret variable values.
+pub fn collection_delete(
     state: &AppState,
     workspace_id: String,
     id: String,
 ) -> Result<UndoToken, AppError> {
-    delete_impl(state, &workspace_id, DeletedKind::Collection, &id)
+    delete_with_undo(state, &workspace_id, DeletedKind::Collection, &id)
 }
 
 /// A stored collection with every folder (parents first) and request, secrets included.
@@ -354,7 +354,7 @@ pub fn delete_discarding(
 /// Brings back what a delete command's token names. An expired, unknown or foreign-workspace
 /// token is `NotFound`. What could not be brought back is in the report; the token stays usable
 /// until it expires when nothing at all was restored, and is spent otherwise.
-pub fn restore_deleted_impl(
+pub fn restore_deleted(
     state: &AppState,
     workspace_id: String,
     token: UndoToken,

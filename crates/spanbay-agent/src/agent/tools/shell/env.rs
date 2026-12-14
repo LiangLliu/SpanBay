@@ -1,6 +1,6 @@
 //! The environment a shell command starts with and its per-session temp directory.
 //!
-//! Single responsibility: build the child's environment from an empty one. A name enters only if
+//! Build the child's environment from an empty one. A name enters only if
 //! it is on the allow list, then the security floor removes anything that could carry a
 //! credential, then the forced values are set.
 //!

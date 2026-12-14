@@ -7,9 +7,7 @@ use spanbay_model::{Request, WorkspaceId};
 use spanbay_store::workspace;
 
 use crate::app::ImportConflict::{KeepBoth, Replace, Update};
-use crate::app::{
-    CopyItemInput, CopyItemKind, postman_import_text_impl, restore_deleted_impl, tree_copy_impl,
-};
+use crate::app::{CopyItemInput, CopyItemKind, postman_import_text, restore_deleted, tree_copy};
 
 const V1: &str = r#"{
   "info": {"name": "Shop"},
@@ -51,8 +49,8 @@ fn named(state: &AppState, name: &str) -> Request {
 
 fn setup() -> (AppState, String, Request) {
     let state = AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_re".into(), "Re".into()).unwrap();
-    let first = postman_import_text_impl(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
+    crate::app::workspace_create(&state, "ws_re".into(), "Re".into()).unwrap();
+    let first = postman_import_text(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
     // What the user adds after the first import.
     let mut list = named(&state, "List");
     list.assertions = vec![Assertion::StatusEquals { value: 200 }];
@@ -68,7 +66,7 @@ fn setup() -> (AppState, String, Request) {
 #[test]
 fn update_keeps_ids_and_what_the_user_added_and_undo_puts_it_back() {
     let (state, collection_id, list) = setup();
-    let result = postman_import_text_impl(&state, "ws_re".into(), V2.into(), Update).unwrap();
+    let result = postman_import_text(&state, "ws_re".into(), V2.into(), Update).unwrap();
     assert_eq!(result.collection_id, collection_id);
     assert_eq!((result.updated, result.request_count), (1, 2));
     assert!(
@@ -98,7 +96,7 @@ fn update_keeps_ids_and_what_the_user_added_and_undo_puts_it_back() {
     named(&state, "Create");
 
     let token = result.undo_token.expect("an update offers undo");
-    let report = restore_deleted_impl(&state, "ws_re".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws_re".into(), token).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let back = workspace::get_request(&state.db().conn().unwrap(), &ws(), &list.id)
         .unwrap()
@@ -111,7 +109,7 @@ fn update_keeps_ids_and_what_the_user_added_and_undo_puts_it_back() {
 #[test]
 fn undo_of_an_import_refuses_once_the_collection_changed_after_it() {
     let (state, _, list) = setup();
-    let result = postman_import_text_impl(&state, "ws_re".into(), V2.into(), Update).unwrap();
+    let result = postman_import_text(&state, "ws_re".into(), V2.into(), Update).unwrap();
     // The user edits the imported request before clicking Undo.
     let mut edited = named(&state, "List orders");
     edited.url = "https://shop.test/v2/orders".into();
@@ -121,7 +119,7 @@ fn undo_of_an_import_refuses_once_the_collection_changed_after_it() {
         .unwrap();
 
     let token = result.undo_token.unwrap();
-    let report = restore_deleted_impl(&state, "ws_re".into(), token).unwrap();
+    let report = restore_deleted(&state, "ws_re".into(), token).unwrap();
     assert!(report.restored.is_empty(), "{:?}", report.restored);
     assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
     // The edit stays and nothing the import added is deleted.
@@ -135,7 +133,7 @@ fn undo_of_an_import_refuses_once_the_collection_changed_after_it() {
 #[test]
 fn replace_makes_the_collection_the_file_but_keeps_paired_ids() {
     let (state, collection_id, list) = setup();
-    let result = postman_import_text_impl(&state, "ws_re".into(), V2.into(), Replace).unwrap();
+    let result = postman_import_text(&state, "ws_re".into(), V2.into(), Replace).unwrap();
     assert_eq!(result.collection_id, collection_id);
     let after = workspace::get_request(&state.db().conn().unwrap(), &ws(), &list.id)
         .unwrap()
@@ -148,7 +146,7 @@ fn replace_makes_the_collection_the_file_but_keeps_paired_ids() {
     assert!(!names.contains(&"Ping".to_owned()));
     assert!(result.warnings.iter().any(|w| w.contains("were removed")));
 
-    restore_deleted_impl(&state, "ws_re".into(), result.undo_token.unwrap()).unwrap();
+    restore_deleted(&state, "ws_re".into(), result.undo_token.unwrap()).unwrap();
     named(&state, "Ping");
     assert_eq!(named(&state, "List").assertions, list.assertions);
 }
@@ -159,7 +157,7 @@ fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_th
 
     use crate::app::tree_service::{hold_update, snapshot_collection};
     let (state, collection_id, _) = setup();
-    let second = postman_import_text_impl(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
+    let second = postman_import_text(&state, "ws_re".into(), V1.into(), KeepBoth).unwrap();
     let id = CollectionId::new(&collection_id).unwrap();
     let before = snapshot_collection(&state.db().conn().unwrap(), &ws(), &id)
         .unwrap()
@@ -187,7 +185,7 @@ fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_th
             .len(),
         1
     );
-    restore_deleted_impl(&state, "ws_re".into(), token).unwrap();
+    restore_deleted(&state, "ws_re".into(), token).unwrap();
     assert_eq!(
         workspace::list_collections(&state.db().conn().unwrap(), "ws_re")
             .unwrap()
@@ -200,14 +198,14 @@ fn a_replaced_collection_that_cannot_go_is_a_warning_and_the_undo_still_holds_th
 fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
     let state = AppState::open_in_memory().unwrap();
     for (id, name) in [("ws_a", "A"), ("ws_b", "B")] {
-        crate::app::workspace_create_impl(&state, id.into(), name.into()).unwrap();
+        crate::app::workspace_create(&state, id.into(), name.into()).unwrap();
     }
     let payload = r#"{"info":{"name":"Src"},
       "item":[{"name":"F","item":[{"name":"Sub","item":[{"name":"R","request":{"method":"GET","url":"https://x.test"}}]}]}],
       "variable":[{"key":"token","value":"tok-123","type":"secret"}]}"#;
-    let source = postman_import_text_impl(&state, "ws_a".into(), payload.into(), KeepBoth).unwrap();
+    let source = postman_import_text(&state, "ws_a".into(), payload.into(), KeepBoth).unwrap();
     let copy = |kind, id: &str, collection: Option<&str>, folder: Option<&str>| {
-        tree_copy_impl(
+        tree_copy(
             &state,
             CopyItemInput {
                 workspace_id: "ws_a".into(),
@@ -270,7 +268,7 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
     assert!(names.contains(&"F (copy)".to_owned()), "{names:?}");
     // A folder copy needs a target collection; an unknown target workspace is not found.
     assert!(copy(CopyItemKind::Folder, source_folder.id.as_str(), None, None).is_err());
-    let lost = tree_copy_impl(
+    let lost = tree_copy(
         &state,
         CopyItemInput {
             workspace_id: "ws_a".into(),
@@ -290,7 +288,7 @@ fn copies_reach_another_workspace_with_fresh_ids_and_secrets() {
 #[test]
 fn saved_examples_survive_an_editor_save_and_stay_out_of_history_snapshots() {
     let state = AppState::open_in_memory().unwrap();
-    crate::app::workspace_create_impl(&state, "ws_re".into(), "Re".into()).unwrap();
+    crate::app::workspace_create(&state, "ws_re".into(), "Re".into()).unwrap();
     let mut request = Request::new("req_ex", "ws_re", "Ex", "https://x.test").unwrap();
     request.examples = vec![RequestExample {
         name: "OK".into(),
@@ -309,7 +307,7 @@ fn saved_examples_survive_an_editor_save_and_stay_out_of_history_snapshots() {
         "network_options": {},
     }))
     .unwrap();
-    crate::app::request_save_impl(&state, input).unwrap();
+    crate::app::request_save(&state, input).unwrap();
     let stored = workspace::get_request(&state.db().conn().unwrap(), &ws(), &request.id)
         .unwrap()
         .unwrap();
@@ -339,14 +337,14 @@ fn saved_examples_survive_an_editor_save_and_stay_out_of_history_snapshots() {
         "network_options": {}, "examples": [],
     }))
     .unwrap();
-    crate::app::request_save_impl(&state, cleared.clone()).unwrap();
+    crate::app::request_save(&state, cleared.clone()).unwrap();
     let stored = workspace::get_request(&state.db().conn().unwrap(), &ws(), &request.id)
         .unwrap()
         .unwrap();
     assert!(stored.examples.is_empty());
     // The editor path checks the same limit the store does.
     cleared.examples = Some(vec![request.examples[0].clone(); 21]);
-    assert!(crate::app::request_save_impl(&state, cleared).is_err());
+    assert!(crate::app::request_save(&state, cleared).is_err());
 
     // Over the limit the store refuses.
     request.examples = vec![request.examples[0].clone(); 21];

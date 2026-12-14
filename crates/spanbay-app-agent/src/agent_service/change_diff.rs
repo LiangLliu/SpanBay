@@ -1,7 +1,7 @@
 //! The text of one journaled file change: what the Changes tab shows when a file row is
 //! expanded.
 //!
-//! Single responsibility: rebuild the before and after bytes of a [`FileChange`] and render them
+//! Rebuild the before and after bytes of a [`FileChange`] and render them
 //! as a unified diff. The before bytes are the journal's blob. The after bytes are not stored, so
 //! they are the blob a later change of the same file kept as its "before" (a file's changes chain),
 //! or, for its newest change, the file on disk while it still holds what the change produced.
@@ -18,12 +18,12 @@ use spanbay_base::error::AppError;
 use spanbay_model::agent::FileChange;
 use spanbay_store::agent;
 
-use super::attachments::agent_blob_read_impl;
+use super::attachments::agent_blob_read;
 
-/// Largest diff text returned, in bytes (the UI shows 120 lines and a "Show more").
+/// Largest diff text returned (the UI shows 120 lines and a "Show more").
 const MAX_DIFF_BYTES: usize = 512 * 1024;
 
-/// Largest file side that is diffed, in bytes (the file tools cannot write more).
+/// Largest file side that is diffed (the file tools cannot write more).
 const MAX_SIDE_BYTES: usize = 5 * 1024 * 1024;
 
 /// The change of one file as the Changes tab expands it.
@@ -58,7 +58,7 @@ fn after_bytes(
             other.path == row.path && other.folder == row.folder && other.before_sha256.is_some()
         });
     if let Some(sha256) = later.and_then(|other| other.before_sha256.as_deref()) {
-        return agent_blob_read_impl(state, sha256);
+        return agent_blob_read(state, sha256);
     }
     let canonical = canonical_workspace(workspace)?;
     let target = PathGuard::for_process(state.data_dirs().map(|dirs| dirs.root.as_path()))
@@ -100,7 +100,7 @@ fn render(
     after: &[u8],
 ) -> Result<ChangeDiff, AppError> {
     let before = before_sha256
-        .map(|sha256| agent_blob_read_impl(state, sha256))
+        .map(|sha256| agent_blob_read(state, sha256))
         .transpose()?;
     if before
         .as_ref()
@@ -134,7 +134,7 @@ fn render(
 /// [`AppError::NotFound`] for an unknown change or a missing blob, [`AppError::Validation`] for a
 /// chat without a folder, a path outside it or a side over 5 MiB, [`AppError::Conflict`] when the
 /// file was changed or removed since (and no later change recorded its content).
-pub fn agent_change_diff_impl(state: &AppState, change_id: &str) -> Result<ChangeDiff, AppError> {
+pub fn agent_change_diff(state: &AppState, change_id: &str) -> Result<ChangeDiff, AppError> {
     let row = agent::get_file_changes(&*state.db().conn()?, &[change_id.to_owned()])?
         .into_iter()
         .next()
@@ -149,13 +149,13 @@ pub fn agent_change_diff_impl(state: &AppState, change_id: &str) -> Result<Chang
 
 /// The net change of one file over several journaled changes (the edits of one turn): the file
 /// before the earliest of them against the file after the latest, so edits that undo each other
-/// show as no change. Blocking, like [`agent_change_diff_impl`].
+/// show as no change. Blocking, like [`agent_change_diff`].
 ///
 /// # Errors
-/// As [`agent_change_diff_impl`], plus [`AppError::Validation`] when the changes are not all of
+/// As [`agent_change_diff`], plus [`AppError::Validation`] when the changes are not all of
 /// one file of one chat, name a saved request (each of its edits has its own diff), or number
 /// none or more than 500.
-pub fn agent_change_net_diff_impl(
+pub fn agent_change_net_diff(
     state: &AppState,
     change_ids: &[String],
 ) -> Result<ChangeDiff, AppError> {
@@ -202,7 +202,7 @@ mod tests {
     use spanbay_model::agent::{AgentSessionInput, FileChangeKind, FileChangeStatus};
 
     use super::*;
-    use crate::agent_service::{agent_blob_put_impl, agent_session_create_impl};
+    use crate::agent_service::{agent_blob_put, agent_session_create};
 
     struct Fixture {
         state: AppState,
@@ -222,7 +222,7 @@ mod tests {
             state.on_start().unwrap();
             let root = top.join("ws");
             std::fs::create_dir_all(&root).unwrap();
-            let session = agent_session_create_impl(
+            let session = agent_session_create(
                 &state,
                 AgentSessionInput {
                     workspace_dir: Some(root.to_string_lossy().into_owned()),
@@ -259,7 +259,7 @@ mod tests {
                 } else {
                     FileChangeKind::Create
                 },
-                before_sha256: before.map(|bytes| agent_blob_put_impl(&self.state, bytes).unwrap()),
+                before_sha256: before.map(|bytes| agent_blob_put(&self.state, bytes).unwrap()),
                 after_sha256: Some(sha256_hex(after)),
                 added: 0,
                 removed: 0,
@@ -279,7 +279,7 @@ mod tests {
         let fx = Fixture::new();
         std::fs::write(fx.root.join("a.txt"), "one\nthree\n").unwrap();
         let edit = fx.change("e1", "a.txt", Some(b"one\ntwo\n"), b"one\nthree\n", 1);
-        let diff = agent_change_diff_impl(&fx.state, &edit).unwrap();
+        let diff = agent_change_diff(&fx.state, &edit).unwrap();
         assert!(!diff.binary);
         assert!(diff.unified_diff.starts_with("--- a/a.txt\n+++ b/a.txt\n"));
         assert!(
@@ -290,7 +290,7 @@ mod tests {
 
         std::fs::write(fx.root.join("new.txt"), "fresh\n").unwrap();
         let create = fx.change("c1", "new.txt", None, b"fresh\n", 2);
-        let diff = agent_change_diff_impl(&fx.state, &create).unwrap();
+        let diff = agent_change_diff(&fx.state, &create).unwrap();
         assert!(
             diff.unified_diff
                 .starts_with("--- /dev/null\n+++ b/new.txt\n")
@@ -304,7 +304,7 @@ mod tests {
         std::fs::write(fx.root.join("a.txt"), "v3\n").unwrap();
         let first = fx.change("e1", "a.txt", Some(b"v1\n"), b"v2\n", 1);
         fx.change("e2", "a.txt", Some(b"v2\n"), b"v3\n", 2);
-        let diff = agent_change_diff_impl(&fx.state, &first).unwrap();
+        let diff = agent_change_diff(&fx.state, &first).unwrap();
         assert!(
             diff.unified_diff.contains("-v1\n+v2\n"),
             "{}",
@@ -318,22 +318,22 @@ mod tests {
         let edit = fx.change("e1", "a.txt", Some(b"one\n"), b"two\n", 1);
         std::fs::write(fx.root.join("a.txt"), "someone else\n").unwrap();
         assert!(matches!(
-            agent_change_diff_impl(&fx.state, &edit),
+            agent_change_diff(&fx.state, &edit),
             Err(AppError::Conflict { .. })
         ));
         std::fs::remove_file(fx.root.join("a.txt")).unwrap();
         assert!(
-            agent_change_diff_impl(&fx.state, &edit).is_err(),
+            agent_change_diff(&fx.state, &edit).is_err(),
             "a removed file has no after"
         );
 
         std::fs::write(fx.root.join("b.bin"), [0_u8, 159, 146, 150]).unwrap();
         let binary = fx.change("b1", "b.bin", None, &[0_u8, 159, 146, 150], 2);
-        let diff = agent_change_diff_impl(&fx.state, &binary).unwrap();
+        let diff = agent_change_diff(&fx.state, &binary).unwrap();
         assert!(diff.binary && diff.unified_diff.is_empty());
 
         assert!(matches!(
-            agent_change_diff_impl(&fx.state, "nope"),
+            agent_change_diff(&fx.state, "nope"),
             Err(AppError::NotFound { .. })
         ));
     }
@@ -345,20 +345,20 @@ mod tests {
         let first = fx.change("e1", "a.txt", Some(b"v1\n"), b"v1\nadded\n", 1);
         let second = fx.change("e2", "a.txt", Some(b"v1\nadded\n"), b"v1\n", 2);
         // The second edit took back what the first added: no net change.
-        let net = agent_change_net_diff_impl(&fx.state, &[second.clone(), first.clone()]).unwrap();
+        let net = agent_change_net_diff(&fx.state, &[second.clone(), first.clone()]).unwrap();
         assert!(!net.unified_diff.contains("added"), "{}", net.unified_diff);
 
         let other = fx.change("o1", "b.txt", None, b"b\n", 3);
         assert!(matches!(
-            agent_change_net_diff_impl(&fx.state, &[first, other]),
+            agent_change_net_diff(&fx.state, &[first, other]),
             Err(AppError::Validation { .. })
         ));
         assert!(matches!(
-            agent_change_net_diff_impl(&fx.state, &[]),
+            agent_change_net_diff(&fx.state, &[]),
             Err(AppError::Validation { .. })
         ));
         assert!(matches!(
-            agent_change_net_diff_impl(&fx.state, &[second, "nope".to_owned()]),
+            agent_change_net_diff(&fx.state, &[second, "nope".to_owned()]),
             Err(AppError::NotFound { .. })
         ));
     }

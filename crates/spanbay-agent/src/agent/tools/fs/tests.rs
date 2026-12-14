@@ -13,8 +13,8 @@ use spanbay_model::settings::Settings;
 
 use super::*;
 use crate::agent::runtime::AgentRuntime;
-use crate::agent::test_dir::TempDir;
 use crate::agent::tools::TestParts;
+use spanbay_base::test_support::TempDir;
 
 /// A workspace, an in-memory state and a cancel token.
 struct Fixture {

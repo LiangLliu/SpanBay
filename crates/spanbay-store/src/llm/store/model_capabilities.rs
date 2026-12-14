@@ -70,9 +70,6 @@ pub fn set_model_capabilities_override(
 /// and sample count; a `UserOverride` bit is kept, an older result never replaces a newer one).
 /// Only "Apply results" calls it: probing alone writes evidence, never the matrix routing filters
 /// on. A model that is not stored has nothing to update. Returns whether a stored bit changed.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn record_measured(
     tx: &Tx<'_>,
     provider_id: &str,
@@ -98,9 +95,6 @@ pub fn record_measured(
 /// change lands only while the stored state still equals the one it expects (`previous` for an
 /// apply, `applied` for an undo), so a later edit, override or measurement survives. Returns the
 /// ids of the models written, once each.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn swap_capability_states(
     tx: &Tx<'_>,
     provider_id: &str,

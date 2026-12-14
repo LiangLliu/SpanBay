@@ -1,6 +1,6 @@
 //! Safe pure-Rust OS file opener confined to a session's bound workspace folder.
 //!
-//! Single responsibility: resolve a model- or UI-supplied path inside a canonicalized workspace
+//! Resolve a model- or UI-supplied path inside a canonicalized workspace
 //! directory (rejecting traversal and symlink escapes) and hand it to the OS default handler
 //! (`open` on macOS, `xdg-open` on Linux) without blocking the UI thread.
 

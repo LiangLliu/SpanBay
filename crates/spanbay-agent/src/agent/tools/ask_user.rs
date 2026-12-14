@@ -1,6 +1,6 @@
 //! `ask_user`: the model stops at a real fork and asks the user to pick one of a few options
 //!
-//! Single responsibility: the tool's spec, its arguments, the gate card built from them, the check
+//! The tool's spec, its arguments, the gate card built from them, the check
 //! of an answer against the card and the text the model reads back. Offered only to a chat's own
 //! agent; a sub-agent puts its question in its report. The run host opens a `Question` gate with
 //! [`question_card`] and waits ([`super::super::gate`]). The answer is information for the model
@@ -22,15 +22,15 @@ use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
 
 /// The tool's function name (a persisted identifier: never rename it).
 pub const ASK_USER: &str = "ask_user";
-/// Longest question, in characters.
+/// Longest question.
 const MAX_QUESTION_CHARS: usize = 500;
-/// Longest option label, in characters.
+/// Longest option label.
 const MAX_LABEL_CHARS: usize = 80;
-/// Longest option detail, in characters.
+/// Longest option detail.
 const MAX_DETAIL_CHARS: usize = 200;
 /// Fewest and most options the model may offer (the UI adds "Other").
 const OPTIONS: std::ops::RangeInclusive<usize> = 2..=4;
-/// Longest "Other" answer, in characters.
+/// Longest "Other" answer.
 const MAX_OTHER_CHARS: usize = 2_000;
 
 /// First line of every answer the model reads back.

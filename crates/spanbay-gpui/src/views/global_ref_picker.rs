@@ -7,7 +7,7 @@ use gpui_kit::{
     App, Context, Div, Entity, Hsla, ParentElement as _, SharedString, Styled as _, Task, Window,
     div, px,
 };
-use spanbay_desktop::core::app::{EnvironmentVariableDto, global_context_get_impl};
+use spanbay_desktop::core::app::{EnvironmentVariableDto, global_context_get};
 use spanbay_desktop::core::model::EnvColor;
 
 use crate::bridge::spawn_blocking_into;
@@ -190,7 +190,7 @@ where
             c._task = Some(spawn_blocking_into(
                 cx,
                 |state| {
-                    global_context_get_impl(state)
+                    global_context_get(state)
                         .map(|snap| snap.app_globals.variables)
                         .unwrap_or_default()
                 },

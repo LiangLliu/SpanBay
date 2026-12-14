@@ -1,7 +1,7 @@
 //! The model catalog and its pricing: the stored row, the pricing modes and every DTO used by
 //! the "Models & pricing" settings page.
 //!
-//! Single responsibility: data plus the validation of what a user can type (prices, currency,
+//! Data plus the validation of what a user can type (prices, currency,
 //! ids, token limits). Reads, writes and the models.dev sync live in `spanbay-llm`.
 
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,9 @@ pub const DEFAULT_CURRENCY: &str = "USD";
 pub const MAX_PRICE_PER_MTOK: f64 = 1_000_000.0;
 /// Largest accepted context window or output limit.
 pub const MAX_TOKEN_LIMIT: u64 = 1 << 40;
-/// Longest user-model family or model id, in characters.
+/// Longest user-model family or model id.
 pub const MAX_ID_CHARS: usize = 200;
-/// The automatic sync intervals the user may pick, in days.
+/// The automatic sync intervals the user may pick.
 pub const SYNC_INTERVAL_DAYS: [u16; 3] = [1, 7, 30];
 /// The interval before the user picks one.
 pub const DEFAULT_SYNC_INTERVAL_DAYS: u16 = 7;
@@ -146,7 +146,6 @@ pub enum PricingFilter {
 pub struct ModelRecord {
     /// The models.dev provider id (`openai`, `anthropic`, …) or the user's own family.
     pub family: String,
-    /// Display name of the family.
     pub family_name: String,
     /// The model id as providers name it.
     pub model_id: String,
@@ -190,8 +189,7 @@ pub struct ModelRecord {
     pub currency: String,
     /// Who owns the row.
     pub source: CatalogSource,
-    /// When the row was written: the sync time for synced rows, the save time for user rows
-    /// (Unix ms).
+    /// When the row was written: the sync time for synced rows, the save time for user rows.
     pub synced_at_ms: i64,
 }
 
@@ -236,7 +234,7 @@ pub struct ModelPricing {
     pub reasoning_per_mtok: Option<f64>,
     /// ISO 4217 code, three upper-case letters.
     pub currency: String,
-    /// When the row was saved, Unix ms.
+    /// When the row was saved.
     pub updated_at_ms: i64,
     /// Dynamic only: bill at this models.dev provider's catalog offer of the model instead of
     /// the official price; `None` follows the default.
@@ -404,7 +402,6 @@ pub struct UserModelInput {
     pub family: String,
     /// The model id as providers name it.
     pub model_id: String,
-    /// Display name.
     pub name: String,
     /// Chat or embedding.
     pub kind: CatalogKind,
@@ -495,12 +492,10 @@ pub struct ModelCatalogQuery {
     pub limit: Option<u32>,
 }
 
-/// One family with its model count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCatalogFamily {
     /// Family id.
     pub id: String,
-    /// Display name.
     pub name: String,
     /// Models listed under it.
     pub models: u32,
@@ -513,10 +508,8 @@ pub struct ModelCatalogFamily {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelCatalogRow {
     pub family: String,
-    /// Display name of the family.
     pub family_name: String,
     pub model_id: String,
-    /// Display name.
     pub name: String,
     /// Release date, `YYYY-MM` or `YYYY-MM-DD`; `None` when unknown (always for user rows).
     #[serde(default)]
@@ -528,7 +521,6 @@ pub struct ModelCatalogRow {
     /// Who released the model (`anthropic`, `openai`, …); the row's own family when unknown.
     #[serde(default)]
     pub publisher: String,
-    /// Display name of the publisher.
     #[serde(default)]
     pub publisher_name: String,
     /// Catalog rows (providers) that share `model_key`, this one included.
@@ -560,7 +552,7 @@ pub struct ModelCatalogRow {
     pub currency: String,
     /// Who owns the row.
     pub source: CatalogSource,
-    /// When the row was written, Unix ms.
+    /// When the row was written.
     pub synced_at_ms: i64,
     /// The global (every provider) pricing of this model id; dynamic when none is stored.
     pub pricing: ModelPricing,
@@ -573,7 +565,6 @@ pub struct ModelCatalogRow {
     /// The family whose offer gives the row's catalog prices.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis_family: Option<String>,
-    /// Display name of `basis_family`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis_family_name: Option<String>,
     /// Reference basis only: the display names of the offers the median was taken from.
@@ -620,7 +611,6 @@ pub struct PriceBasis {
     /// The catalog family whose offer gave the price, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
-    /// Display name of `family`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family_name: Option<String>,
     /// Reference only: the display names of the offers compared.
@@ -684,7 +674,7 @@ pub struct ProviderPricing {
     pub provider_id: String,
     /// The models.dev provider id (catalog family) whose offers price it.
     pub catalog_family: String,
-    /// When it was saved, Unix ms.
+    /// When it was saved.
     pub updated_at_ms: i64,
 }
 
@@ -813,7 +803,6 @@ impl ModelCatalogRow {
     }
 }
 
-/// One page of the catalog list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelCatalogPage {
     /// The rows of this page.
@@ -838,7 +827,7 @@ pub struct ModelCatalogSyncReport {
     pub unchanged: u32,
     /// Models the download contained.
     pub total_remote: u32,
-    /// When the sync finished, Unix ms.
+    /// When the sync finished.
     pub finished_at_ms: i64,
     /// How long the download and the write took.
     pub duration_ms: u64,
@@ -869,7 +858,7 @@ pub struct ModelCatalogStatus {
     pub last_report: Option<ModelCatalogSyncReport>,
     /// The setting `ai.providers.catalog_auto_refresh`.
     pub auto_sync: bool,
-    /// Days between automatic syncs: 1, 7 or 30.
+    /// Time between automatic syncs: 1, 7 or 30.
     pub auto_interval_days: u16,
     /// When the next automatic sync is due; `None` with auto-sync off.
     pub next_due_ms: Option<i64>,

@@ -1,6 +1,6 @@
 //! What a write, edit, delete or move changed, and how to take it back.
 //!
-//! Single responsibility: the data the run's file-change journal needs ([`FileChangeRecord`]:
+//! The data the run's file-change journal needs ([`FileChangeRecord`]:
 //! path, kind, the bytes before, the hash after (none when the change removed the file), line
 //! counts), the blocking entry point it calls ([`apply_write`]) and the undo of one recorded
 //! change ([`undo_file_change`]), which refuses when the file changed since unless forced. A

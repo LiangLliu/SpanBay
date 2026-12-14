@@ -136,9 +136,6 @@ pub fn save_probe_result(tx: &Tx<'_>, result: &ProbeResult) -> Result<(), Storag
 }
 
 /// Probe results of `key_id`, or all of them when `None`, newest first.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_probe_results(
     connection: &Connection,
     key_id: Option<&str>,
@@ -303,9 +300,6 @@ pub(crate) fn list_probe_history(
 
 /// Every result row of run `run_id`, in the order the cells finished (the compare view and the
 /// apply preview read the results of one run).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn probe_run_results(
     connection: &Connection,
     run_id: &str,

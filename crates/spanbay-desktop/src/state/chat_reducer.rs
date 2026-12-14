@@ -17,7 +17,7 @@ use spanbay_core::model::agent::{
 };
 use spanbay_core::model::hub::{HubCitation, HubImage, HubPart, HubUsage};
 
-/// Bytes of live output kept per tool call (the head is trimmed) to keep rendering O(1).
+/// Size of live output kept per tool call (the head is trimmed) to keep rendering O(1).
 const MAX_LIVE_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 /// Placeholder written into freshly saved `AgentRole::Tool` rows before each call settles.
 const PENDING_TOOL_RESULT_MARKER: &str = "[interrupted before tool finished]";
@@ -101,7 +101,7 @@ impl LiveApproval {
             .map_or(&DEFAULT_SCOPES[..], |c| &c.offered_scopes)
     }
 
-    /// When the call started waiting for approval, in Unix milliseconds.
+    /// When the call started waiting for approval.
     #[must_use]
     pub const fn requested_at_ms(&self) -> i64 {
         self.request.requested_at_ms
@@ -119,7 +119,7 @@ pub struct LiveFileChange {
     pub change_id: Option<String>,
 }
 
-/// Active cost/token pause waiting for `agent_run_continue_impl` (mirror of `LiveCostLimit`).
+/// Active cost/token pause waiting for `agent_run_continue` (mirror of `LiveCostLimit`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveCostPause {
     pub run_id: String,
@@ -540,7 +540,7 @@ impl ChatThreadState {
         self.last_seq_by_run.get(run_id).copied()
     }
 
-    /// `from_seq` for `agent_run_subscribe_impl` right after a snapshot: the live run's seq,
+    /// `from_seq` for `agent_run_subscribe` right after a snapshot: the live run's seq,
     /// else 0 (so an evicted replay announces a `Gap` instead of failing).
     #[must_use]
     pub fn subscribe_from(live: Option<&LiveRunSnapshot>) -> Option<u64> {

@@ -18,12 +18,12 @@ use super::super::test_support::{
     provider_template,
 };
 use super::*;
-use crate::{llm_provider_delete_impl, llm_provider_save_impl};
+use crate::{llm_provider_delete, llm_provider_save};
 
 const HOUR: i64 = 60 * 60 * 1000;
 
 async fn status_of(state: &AppState, provider_id: &str) -> ProviderStatusDto {
-    llm_provider_status_list_impl(state)
+    llm_provider_status_list(state)
         .await
         .expect("list")
         .into_iter()
@@ -82,7 +82,7 @@ async fn provider_status_tracks_keys_evidence_balance_circuits_and_never_leaks_s
 
     let mut local = provider_template("Ollama", "http://127.0.0.1:11434", None);
     local.auth = AuthStyle::None;
-    let local = llm_provider_save_impl(&state, local).expect("local");
+    let local = llm_provider_save(&state, local).expect("local");
     assert_eq!(
         codes(&status_of(&state, &local.id).await),
         [ReasonCode::NoModelAnswered]
@@ -121,7 +121,7 @@ async fn provider_status_tracks_keys_evidence_balance_circuits_and_never_leaks_s
         Some(exhausted(BalanceScope::Account)),
         Some(BalanceErrorKind::Auth),
     );
-    let list = llm_provider_status_list_impl(&state).await.expect("list");
+    let list = llm_provider_status_list(&state).await.expect("list");
     assert!(!serde_json::to_string(&list).unwrap().contains(SECRET));
 }
 
@@ -130,16 +130,16 @@ async fn status_recompute_emits_only_on_changes_and_deletion() {
     let state = open();
     let (provider, _) = deepseek(&state);
     let seen = events_of(&state);
-    llm_status_recompute_impl(&state, &provider.id)
+    llm_status_recompute(&state, &provider.id)
         .await
         .expect("first");
-    llm_status_recompute_impl(&state, &provider.id)
+    llm_status_recompute(&state, &provider.id)
         .await
         .expect("same");
     assert_eq!(seen.lock().unwrap().len(), 1);
 
-    llm_provider_delete_impl(&state, &provider.id).expect("delete");
-    llm_status_recompute_impl(&state, &provider.id)
+    llm_provider_delete(&state, &provider.id).expect("delete");
+    llm_status_recompute(&state, &provider.id)
         .await
         .expect("gone");
     assert_eq!(
@@ -192,7 +192,7 @@ async fn health_card_aggregates_24h_metrics_timings_and_open_circuits() {
         },
     );
 
-    let health = llm_provider_health_impl(&state, &provider.id)
+    let health = llm_provider_health(&state, &provider.id)
         .await
         .expect("health");
     assert!(health.enough_requests);

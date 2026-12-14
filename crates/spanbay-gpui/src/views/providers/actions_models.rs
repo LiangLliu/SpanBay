@@ -3,9 +3,8 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    llm_model_delete_impl, llm_model_save_impl, llm_models_drift_ack_impl,
-    llm_models_drift_apply_impl, llm_models_refresh_impl, llm_models_set_enabled_impl,
-    llm_models_undo_impl,
+    llm_model_delete, llm_model_save, llm_models_drift_ack, llm_models_drift_apply,
+    llm_models_refresh, llm_models_set_enabled, llm_models_undo,
 };
 use spanbay_desktop::core::llm::records::{ModelSource, ProviderModel};
 
@@ -25,7 +24,7 @@ impl ProvidersView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                llm_models_refresh_impl(&state, &pid, key_id.as_deref(), None).await
+                llm_models_refresh(&state, &pid, key_id.as_deref(), None).await
             },
             move |this, res, cx| {
                 this.refreshing_models = false;
@@ -53,7 +52,7 @@ impl ProvidersView {
     pub fn apply_model_drift(&mut self, pid: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_models_drift_apply_impl(state, &pid, None),
+            move |state| llm_models_drift_apply(state, &pid, None),
             move |this, res, cx| {
                 match res {
                     Ok(rep) => {
@@ -76,7 +75,7 @@ impl ProvidersView {
     pub fn ack_model_drift(&mut self, pid: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_models_drift_ack_impl(state, &pid),
+            move |state| llm_models_drift_ack(state, &pid),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -106,7 +105,7 @@ impl ProvidersView {
         let changes = vec![(mid.clone(), enabled)];
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_models_set_enabled_impl(state, &pid, &changes),
+            move |state| llm_models_set_enabled(state, &pid, &changes),
             move |this, res, cx| {
                 match res {
                     Ok(rep) => {
@@ -143,7 +142,7 @@ impl ProvidersView {
         self.selected_models.clear();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_models_set_enabled_impl(state, &pid, &changes),
+            move |state| llm_models_set_enabled(state, &pid, &changes),
             move |this, res, cx| {
                 match res {
                     Ok(rep) => {
@@ -168,7 +167,7 @@ impl ProvidersView {
         self.last_bulk_undo = None;
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_models_undo_impl(state, &op_id),
+            move |state| llm_models_undo(state, &op_id),
             move |this, res, cx| {
                 match res {
                     Ok(u) => {
@@ -210,7 +209,7 @@ impl ProvidersView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_save_impl(state, model),
+            move |state| llm_model_save(state, model),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -234,7 +233,7 @@ impl ProvidersView {
     pub fn delete_single_model(&mut self, pid: String, mid: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_delete_impl(state, &pid, &mid),
+            move |state| llm_model_delete(state, &pid, &mid),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {

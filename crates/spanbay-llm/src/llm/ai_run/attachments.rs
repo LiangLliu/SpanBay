@@ -1,6 +1,6 @@
 //! Attachment placeholders of a Raw JSON body, resolved at send time.
 //!
-//! Single responsibility: replace every `{{attachment:<sha256 or its first 12+ hex digits>}}` (an
+//! Replace every `{{attachment:<sha256 or its first 12+ hex digits>}}` (an
 //! optional size hint may follow the hash: `{{attachment:ab12cd34ef56 214 KB}}`) by the base64 of
 //! the blob in the content-addressed store `<attachments>/<sha256[0..2]>/<sha256>`. The bytes come
 //! from the app's [`AttachmentStore`] (the same CAS the chat attachments use), which owns the

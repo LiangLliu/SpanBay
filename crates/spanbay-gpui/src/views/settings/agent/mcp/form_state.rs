@@ -27,7 +27,7 @@ pub(super) const SAMPLE_SINGLE_JSON: &str = "{\n  \"my-mcp-server\": {\n    \"ty
 /// Default prefilled HTTP/SSE headers JSON snippet matching `mcp-redesign.js` (`New` page).
 pub(super) const DEFAULT_HEADERS_JSON: &str = "{\n  \"Authorization\": \"Bearer your-token\"\n}";
 impl McpSettingsView {
-    // ── Navigation ───────────────────────────────────────────────────────────
+    // Navigation
 
     pub fn go_list(&mut self, cx: &mut Context<Self>) {
         self.route = McpPageRoute::List;
@@ -251,7 +251,7 @@ impl McpSettingsView {
         }
     }
 
-    // ── Form controls ────────────────────────────────────────────────────────
+    // Form controls
 
     pub fn set_transport(
         &mut self,

@@ -14,7 +14,7 @@ use spanbay_model::events::EventSink;
 
 use crate::{
     ProbeCellDto, ProbeEvent, ProbeItem, ProbeRunInput, ProbeSummary, SaveProviderKeyInput,
-    llm_key_save_guarded_impl, llm_probe_run_impl, llm_provider_save_impl,
+    llm_key_save_guarded, llm_probe_run, llm_provider_save,
 };
 
 /// A fresh app state over a database file of its own, shared so a run can be spawned; the
@@ -99,9 +99,9 @@ pub(super) async fn upstream(
 pub(super) fn attach(state: &AppState, id: &str, fake: Fake, quirks: Quirks) -> Upstream {
     let mut saved = provider(id, &format!("http://{}", fake.addr));
     saved.quirks = quirks;
-    llm_provider_save_impl(state, saved).expect("provider");
+    llm_provider_save(state, saved).expect("provider");
     let secret = format!("sk-{id}-secret-0123456789");
-    let key = llm_key_save_guarded_impl(
+    let key = llm_key_save_guarded(
         state,
         SaveProviderKeyInput {
             id: format!("k-{id}"),
@@ -199,7 +199,7 @@ pub(super) async fn run(
     input: ProbeRunInput,
 ) -> Result<(ProbeSummary, Collect), AppError> {
     let events = Collect::default();
-    let summary = llm_probe_run_impl(state, input, None, &events).await?;
+    let summary = llm_probe_run(state, input, None, &events).await?;
     Ok((summary, events))
 }
 

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::Context;
 use spanbay_desktop::core::app::{
-    app_running_work_impl, llm_provider_status_list_impl, workspace_item_counts_impl,
+    app_running_work, llm_provider_status_list, workspace_item_counts,
 };
 use spanbay_desktop::core::llm::status::ProviderStatus;
 
@@ -18,7 +18,7 @@ impl AppShell {
     pub(crate) fn refresh_running_work(&mut self, cx: &mut Context<Self>) {
         self.prov_status_task = Some(spawn_async_into(
             cx,
-            |state| async move { llm_provider_status_list_impl(&state).await.ok() },
+            |state| async move { llm_provider_status_list(&state).await.ok() },
             |this, statuses, cx| {
                 this.prov_status_task = None;
                 if let Some(list) = statuses {
@@ -47,14 +47,14 @@ impl AppShell {
         self.running_work_task = Some(spawn_blocking_into(
             cx,
             move |state| {
-                let running_work = app_running_work_impl(state);
+                let running_work = app_running_work(state);
                 let gateway_port = running_work
                     .gateway_running
                     .then(|| state.llm().gateway.status(state.llm()).port);
                 let counts: HashMap<_, _> = ws_ids
                     .into_iter()
                     .map(|wid| {
-                        let n = workspace_item_counts_impl(state, &wid).unwrap_or((0, 0));
+                        let n = workspace_item_counts(state, &wid).unwrap_or((0, 0));
                         (wid, n)
                     })
                     .collect();

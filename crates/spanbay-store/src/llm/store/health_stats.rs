@@ -1,6 +1,6 @@
 //! The request-log figures of the Overview "Health" card.
 //!
-//! Single responsibility: four indexed reads over `llm_request_log` for one provider and the last
+//! Four indexed reads over `llm_request_log` for one provider and the last
 //! 24 hours (counts, streamed TTFTs, 429 buckets, the timings of the last successful requests).
 //! Medians and percentiles are the caller's: this file only reads.
 
@@ -81,9 +81,6 @@ fn rate_limited_by_hour(
 }
 
 /// The Health-card figures of `provider_id` over the 24 hours before `now_ms`.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn provider_log_stats(
     connection: &Connection,
     provider_id: &str,

@@ -1,7 +1,7 @@
 //! The `todo_write` tool: the model's flat task list for one chat (a complex task gets a run board
 //! instead, D-394).
 //!
-//! Single responsibility: validate a whole replacement list (unique ids, at most one item in
+//! Validate a whole replacement list (unique ids, at most one item in
 //! progress), store it on the session (`save_session_todos`) and publish it as `TodosUpdated` on
 //! the run's event stream.
 //! The tool has no side effect outside the session row, so it is `Internal` (never asks) and runs
@@ -23,11 +23,11 @@ use spanbay_store::agent;
 
 /// The tool's function name.
 pub const TODO_WRITE: &str = "todo_write";
-/// Most tasks one list holds.
+/// Most tasks a session's task list holds, whoever writes it (this tool or a session patch).
 pub const MAX_TODOS: usize = 50;
-/// Longest task text, in characters.
+/// Longest task text.
 pub const MAX_CONTENT_CHARS: usize = 500;
-/// Longest task id the model may name, in characters.
+/// Longest task id the model may name.
 const MAX_ID_CHARS: usize = 64;
 
 /// One task as the model writes it.
@@ -227,7 +227,7 @@ mod tests {
     use spanbay_model::agent::AgentSessionInput;
 
     use super::*;
-    use crate::agent_service::agent_session_create_impl;
+    use crate::agent_service::agent_session_create;
 
     fn item(content: &str, status: &str) -> Value {
         json!({"content": content, "status": status})
@@ -294,8 +294,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_call_replaces_the_session_list() {
         let state = AppState::open_in_memory().expect("state");
-        let session =
-            agent_session_create_impl(&state, AgentSessionInput::default()).expect("session");
+        let session = agent_session_create(&state, AgentSessionInput::default()).expect("session");
         let settings = state.settings();
         let cancel = CancelToken::new();
         let parts = TestParts::default();

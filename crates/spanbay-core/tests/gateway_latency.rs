@@ -39,8 +39,7 @@ use common::{
 };
 use serde_json::{Value, json};
 use spanbay_core::app::{
-    AppState, llm_gateway_start_impl, llm_gateway_status_impl, llm_log_list_impl,
-    settings_update_impl,
+    AppState, llm_gateway_start, llm_gateway_status, llm_log_list, settings_update,
 };
 use spanbay_core::model::settings::SettingsSection;
 
@@ -99,11 +98,11 @@ fn rig(upstream_port: u16) -> Rig {
     // `configure_gateway` picks a free port and releases it; another test of this process may
     // take it before the gateway binds, so a refused bind picks the next one.
     let mut attempts = 0;
-    while let Err(error) = llm_gateway_start_impl(&state) {
+    while let Err(error) = llm_gateway_start(&state) {
         attempts += 1;
         assert!(attempts < 10, "the gateway never started: {error:?}");
         port = common::free_port(state.settings().mock.first_port);
-        settings_update_impl(
+        settings_update(
             &state,
             SettingsSection::Ai,
             &json!({"gateway": {"port": port}}),
@@ -143,7 +142,7 @@ fn timed_post(port: u16, path: &str, headers: &[(&str, &str)], body: &Value) -> 
 }
 
 fn set_capture(state: &AppState, mode: &str) {
-    settings_update_impl(
+    settings_update(
         state,
         SettingsSection::Ai,
         &json!({"gateway": {"capture_mode": mode}}),
@@ -336,7 +335,7 @@ fn a_stalled_log_writer_never_delays_a_request() {
             "a request waited for the log: {took:?}"
         );
     }
-    let stored = llm_log_list_impl(&rig.state, None, Some(500), None)
+    let stored = llm_log_list(&rig.state, None, Some(500), None)
         .unwrap()
         .len();
     assert_eq!(
@@ -349,10 +348,10 @@ fn a_stalled_log_writer_never_delays_a_request() {
     locker.execute_batch("COMMIT").unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let stored = llm_log_list_impl(&rig.state, None, Some(500), None)
+        let stored = llm_log_list(&rig.state, None, Some(500), None)
             .unwrap()
             .len() as u64;
-        let dropped = llm_gateway_status_impl(&rig.state).log_dropped;
+        let dropped = llm_gateway_status(&rig.state).log_dropped;
         if stored + dropped > CALLS as u64 {
             assert_eq!(stored + dropped, 1 + CALLS as u64);
             break;

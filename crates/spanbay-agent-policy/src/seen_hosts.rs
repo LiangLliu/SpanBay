@@ -1,7 +1,7 @@
 //! The hosts a run has seen from a trusted source: the provenance the outbound checks
 //! (`fetch_url` and the remote `shell` commands) compare a target host with.
 //!
-//! Single responsibility: collect and match host names. Nothing here resolves or contacts a host.
+//! Collect and match host names. Nothing here resolves or contacts a host.
 
 use url::Url;
 

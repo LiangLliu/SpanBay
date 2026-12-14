@@ -1,7 +1,7 @@
 //! Execution topology & waterfall timeline assembly for top-level agent runs.
 //!
 //! Reconstructs deterministic serial waves and parallel fan-out batches (both concurrent `task`
-//! sub-agents and parallel-safe tool batches) by merging live [`ActiveRun`] memory snapshots with
+//! sub-agents and parallel-safe tool batches) by merging live [`spanbay_agent::agent::registry::ActiveRun`] memory snapshots with
 //! persisted `agent_runs` and `agent_tool_calls` rows — with zero SQLite schema changes.
 
 use std::collections::HashMap;
@@ -196,10 +196,7 @@ fn load_topology(state: &AppState, run_id: &str) -> Result<TopologySnapshot, App
 ///
 /// # Errors
 /// [`AppError::NotFound`] when `run_id` does not exist; [`AppError::Database`] on store error.
-pub fn agent_run_topology_impl(
-    state: &AppState,
-    run_id: &str,
-) -> Result<AgentRunTopology, AppError> {
+pub fn agent_run_topology(state: &AppState, run_id: &str) -> Result<AgentRunTopology, AppError> {
     let TopologySnapshot {
         snapshot_ms,
         parent_summary,
@@ -1093,7 +1090,7 @@ mod tests {
     use spanbay_store::write;
 
     use super::*;
-    use crate::agent_service::sessions::agent_session_create_impl;
+    use crate::agent_service::sessions::agent_session_create;
 
     fn make_run(
         run_id: &str,
@@ -1173,7 +1170,7 @@ mod tests {
     #[test]
     fn topology_groups_parallel_subagents_parallel_tools_and_serial_barriers() {
         let state = AppState::open_in_memory().unwrap();
-        let parent_sess = agent_session_create_impl(
+        let parent_sess = agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("Refactor auth".to_owned()),
@@ -1181,7 +1178,7 @@ mod tests {
             },
         )
         .unwrap();
-        let c1_sess = agent_session_create_impl(
+        let c1_sess = agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("Audit route guards".to_owned()),
@@ -1189,7 +1186,7 @@ mod tests {
             },
         )
         .unwrap();
-        let c2_sess = agent_session_create_impl(
+        let c2_sess = agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("Check OAuth callback".to_owned()),
@@ -1197,7 +1194,7 @@ mod tests {
             },
         )
         .unwrap();
-        let c3_sess = agent_session_create_impl(
+        let c3_sess = agent_session_create(
             &state,
             AgentSessionInput {
                 title: Some("Follow-up synthesis".to_owned()),
@@ -1406,7 +1403,7 @@ mod tests {
             .unwrap();
         }
 
-        let topo = agent_run_topology_impl(&state, "run_main").unwrap();
+        let topo = agent_run_topology(&state, "run_main").unwrap();
         assert_eq!(topo.subagent_counts.total, 3);
         assert_eq!(topo.subagent_counts.completed, 2);
         assert_eq!(topo.subagent_counts.failed, 1);

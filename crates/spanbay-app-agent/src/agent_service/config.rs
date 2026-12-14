@@ -104,7 +104,7 @@ pub(crate) fn server_needs_review(state: &AppState, server: &AgentMcpServer) -> 
 
 /// The tools of `server` whose definition is unpinned or no longer matches its pin, by
 /// server-side name. Only a trusted server has pins: any newly advertised or modified tool
-/// counts as drifted until the user explicitly reviews it ([`agent_mcp_tool_review_impl`]). An
+/// counts as drifted until the user explicitly reviews it ([`agent_mcp_tool_review`]). An
 /// untrusted server has none drifted (all of its tools already ask once every time). A store
 /// failure counts every tool as drifted, so nothing is believed that cannot be checked.
 pub(crate) fn drifted_tools(
@@ -218,7 +218,7 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
 
 /// The configured MCP servers with their live status and cached tool count. Credentials appear
 /// only as `{{secret:…}}` placeholders.
-pub fn agent_mcp_server_list_impl(state: &AppState) -> Result<Vec<AgentMcpServerView>, AppError> {
+pub fn agent_mcp_server_list(state: &AppState) -> Result<Vec<AgentMcpServerView>, AppError> {
     let servers = agent::list_agent_mcp_servers(&*state.db().conn()?)?;
     Ok(servers
         .into_iter()
@@ -250,7 +250,7 @@ fn view_of(state: &AppState, server: AgentMcpServer) -> AgentMcpServerView {
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown server; a storage failure.
-pub fn agent_mcp_tool_review_impl(
+pub fn agent_mcp_tool_review(
     state: &AppState,
     server_id: &str,
     tool_names: &[String],
@@ -321,7 +321,7 @@ fn start_confirmation(
 /// # Errors
 /// [`AppError::ConfirmationRequired`] without `confirmed` for such a server (nothing is saved);
 /// validation, conflict and storage errors.
-pub fn agent_mcp_server_save_impl(
+pub fn agent_mcp_server_save(
     state: &AppState,
     mut server: AgentMcpServer,
     confirmed: bool,
@@ -446,7 +446,7 @@ fn queue_mcp_connect(state: &AppState, server: &AgentMcpServer) {
 ///
 /// # Errors
 /// Validation, conflict, and storage errors.
-pub fn agent_mcp_server_save_from_sync_impl(
+pub fn agent_mcp_server_save_from_sync(
     state: &AppState,
     mut server: AgentMcpServer,
 ) -> Result<AgentMcpServer, AppError> {
@@ -517,7 +517,7 @@ fn stored_server_with_unique_name(
 /// Deletes an MCP server, its secrets, its connection, its tool pins, its tools' per-tool
 /// policies and its call timeout (`ai.agent.mcp_call_timeout_s`); returns how many policies went
 /// with it.
-pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result<usize, AppError> {
+pub fn agent_mcp_server_delete(state: &AppState, server_id: &str) -> Result<usize, AppError> {
     state.agent.mcp.forget(server_id);
     let not_found = || AppError::not_found(format!("MCP server {server_id} not found"));
     let (server, policies) = state.db().write(|tx| -> Result<_, AppError> {
@@ -542,7 +542,7 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
     {
         // The server is gone either way; a refused patch only leaves an unused entry behind.
         let patch = serde_json::json!({"agent": {"mcp_call_timeout_s": {server_id: null}}});
-        let _ = spanbay_app_state::settings_update_impl(
+        let _ = spanbay_app_state::settings_update(
             state,
             spanbay_model::settings::SettingsSection::Ai,
             &patch,
@@ -558,7 +558,7 @@ pub fn agent_mcp_server_delete_impl(state: &AppState, server_id: &str) -> Result
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id, [`AppError::Validation`] for a disabled server or one
 /// that needs review.
-pub async fn agent_mcp_server_restart_impl(
+pub async fn agent_mcp_server_restart(
     state: &AppState,
     server_id: &str,
 ) -> Result<McpServerStatusDto, AppError> {
@@ -605,10 +605,7 @@ pub async fn agent_mcp_server_restart_impl(
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id.
-pub fn agent_mcp_server_log_impl(
-    state: &AppState,
-    server_id: &str,
-) -> Result<Vec<String>, AppError> {
+pub fn agent_mcp_server_log(state: &AppState, server_id: &str) -> Result<Vec<String>, AppError> {
     let known = agent::list_agent_mcp_servers(&*state.db().conn()?)?
         .iter()
         .any(|server| server.id == server_id);
@@ -632,7 +629,7 @@ pub fn agent_mcp_last_seq(state: &AppState) -> u64 {
 /// # Errors
 /// [`AppError::Conflict`] when the hub has too many subscribers (or `from_seq` is `None` and the
 /// replay ring has evicted sequence 1).
-pub fn agent_mcp_subscribe_impl(
+pub fn agent_mcp_subscribe(
     state: &AppState,
     from_seq: Option<u64>,
     sink: Arc<dyn EventSink<Sequenced<McpStreamEvent>>>,
@@ -640,8 +637,8 @@ pub fn agent_mcp_subscribe_impl(
     state.agent.mcp.subscribe(from_seq, sink)
 }
 
-/// Ends an [`agent_mcp_subscribe_impl`] subscription; returns whether it existed.
-pub fn agent_mcp_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+/// Ends an [`agent_mcp_subscribe`] subscription; returns whether it existed.
+pub fn agent_mcp_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     state.agent.mcp.unsubscribe(subscription_id)
 }
 
@@ -665,7 +662,7 @@ async fn resolve_blocking(
 /// Connects to `server` (saved or not), lists its tools and reports what happened; a connection
 /// failure or a placeholder without a stored secret is a result with `ok: false`, not an error.
 /// Placeholders resolve from the secret store; nothing is persisted.
-pub async fn agent_mcp_server_test_impl(
+pub async fn agent_mcp_server_test(
     state: &AppState,
     server: AgentMcpServer,
 ) -> Result<AgentMcpTestResult, AppError> {
@@ -742,7 +739,7 @@ fn with_flags(state: &AppState, skills: Vec<SkillInfo>) -> Result<Vec<AgentSkill
 
 /// The skills the agent can see, with their enabled flag: the configured folders, the managed
 /// folder and, with a `workspace_dir`, that workspace's `.claude/skills` and `.agents/skills`.
-pub fn agent_skill_list_impl(
+pub fn agent_skill_list(
     state: &AppState,
     workspace_dir: Option<&str>,
 ) -> Result<Vec<AgentSkill>, AppError> {
@@ -764,7 +761,7 @@ pub fn agent_skill_refs_discover(
         .collect()
 }
 
-/// The enabled skills only (the same folders as [`agent_skill_list_impl`]).
+/// The enabled skills only (the same folders as [`agent_skill_list`]).
 pub(super) fn enabled_skills(
     state: &AppState,
     settings: &Settings,
@@ -778,7 +775,7 @@ pub(super) fn enabled_skills(
 }
 
 /// Copies a folder containing `SKILL.md` into the managed skill folder.
-pub fn agent_skill_import_impl(state: &AppState, source_dir: &str) -> Result<AgentSkill, AppError> {
+pub fn agent_skill_import(state: &AppState, source_dir: &str) -> Result<AgentSkill, AppError> {
     let managed =
         state.agent.managed_skills_dir.as_deref().ok_or_else(|| {
             AppError::unsupported("this SpanBay session has no managed skill folder")
@@ -799,7 +796,7 @@ pub fn agent_skill_import_impl(state: &AppState, source_dir: &str) -> Result<Age
 
 /// Switches a skill on or off. The flag is keyed by name; `workspace_dir` lets a skill that only
 /// the workspace provides be found.
-pub fn agent_skill_set_enabled_impl(
+pub fn agent_skill_set_enabled(
     state: &AppState,
     name: &str,
     enabled: bool,
@@ -819,7 +816,7 @@ pub fn agent_skill_set_enabled_impl(
 }
 
 /// Deletes an imported skill's folder; skills from configured folders are never touched.
-pub fn agent_skill_remove_impl(state: &AppState, name: &str) -> Result<(), AppError> {
+pub fn agent_skill_remove(state: &AppState, name: &str) -> Result<(), AppError> {
     let managed = state
         .agent
         .managed_skills_dir
@@ -851,7 +848,7 @@ pub fn agent_skill_remove_impl(state: &AppState, name: &str) -> Result<(), AppEr
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat; a storage failure.
-pub async fn agent_tool_list_impl(
+pub async fn agent_tool_list(
     state: &AppState,
     session_id: Option<&str>,
 ) -> Result<Vec<AgentToolInfo>, AppError> {

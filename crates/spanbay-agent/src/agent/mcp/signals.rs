@@ -1,6 +1,6 @@
 //! What an MCP server tells the client without being asked.
 //!
-//! Single responsibility: the notifications both transports hand over, kept where a request and
+//! The notifications both transports hand over, kept where a request and
 //! the manager can read them: `notifications/tools/list_changed` marks the cached tool list stale,
 //! and `notifications/progress` for a request that asked for progress (its `progressToken` is the
 //! request id) restarts that request's timeout. Progress for a token no request is waiting on is

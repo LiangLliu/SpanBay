@@ -96,7 +96,7 @@ impl From<&GlobalProfile> for GlobalProfileDto {
     }
 }
 
-/// Input of [`global_profile_save_impl`].
+/// Input of [`global_profile_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveGlobalProfileInput {
     /// Empty creates a fresh profile id (`prof_…`).
@@ -137,7 +137,7 @@ pub struct AppGlobalsDto {
     pub references: BTreeMap<String, GlobalKeyUsageDto>,
 }
 
-/// Input of [`app_globals_save_impl`].
+/// Input of [`app_globals_save`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveAppGlobalsInput {
     pub variables: Vec<EnvironmentVariableInput>,
@@ -382,7 +382,7 @@ fn sync_runtime_after_global_change(
 
 /// Returns the full app-global context snapshot (profiles, active profile, Global Vault + impact,
 /// effective proxy & CA bundle summary).
-pub fn global_context_get_impl(state: &AppState) -> Result<GlobalContextSnapshotDto, AppError> {
+pub fn global_context_get(state: &AppState) -> Result<GlobalContextSnapshotDto, AppError> {
     let store = state.db().conn()?;
     let profiles = workspace::list_global_profiles(&store)?;
     let active = profiles.iter().find(|p| p.is_active).cloned();
@@ -412,7 +412,7 @@ pub fn global_context_get_impl(state: &AppState) -> Result<GlobalContextSnapshot
 /// Creates or updates a global profile. If the profile is (or becomes) active and alters any
 /// provider's resolved host without `confirm_host_change`, refuses with
 /// [`ErrorCode::HostChangeNeedsConfirm`].
-pub fn global_profile_save_impl(
+pub fn global_profile_save(
     state: &AppState,
     input: SaveGlobalProfileInput,
 ) -> Result<GlobalProfileDto, AppError> {
@@ -530,7 +530,7 @@ pub fn global_profile_save_impl(
 
 /// Switches the active global profile (`None` deactivates all profiles, reverting to base Settings
 /// + Global Vault). Checks provider host-change confirmation before committing.
-pub fn global_profile_activate_impl(
+pub fn global_profile_activate(
     state: &AppState,
     profile_id: Option<String>,
     confirm_host_change: bool,
@@ -601,7 +601,7 @@ pub fn global_profile_activate_impl(
 }
 
 /// Deletes a global profile and all of its secrets.
-pub fn global_profile_delete_impl(
+pub fn global_profile_delete(
     state: &AppState,
     profile_id: String,
     confirm_host_change: bool,
@@ -664,7 +664,7 @@ pub fn global_profile_delete_impl(
 
 /// Replaces the app-global shared variables & secrets (Global Vault). Checks optimistic revision
 /// and provider host-change confirmation before committing.
-pub fn app_globals_save_impl(
+pub fn app_globals_save(
     state: &AppState,
     input: SaveAppGlobalsInput,
 ) -> Result<AppGlobalsDto, AppError> {
@@ -724,7 +724,7 @@ pub fn app_globals_save_impl(
 
 /// Copies a secret variable from Global Vault (`profile_id == None`) or a Global Profile directly
 /// to the system clipboard callback `write`, never returning plaintext in a DTO.
-pub fn app_global_secret_copy_impl(
+pub fn app_global_secret_copy(
     state: &AppState,
     profile_id: Option<&str>,
     variable_id: &str,
@@ -786,8 +786,7 @@ mod tests {
 
     use super::*;
     use crate::app::{
-        EnvironmentVariableInput, SaveEnvironmentInput, environment_save_impl,
-        workspace_create_impl,
+        EnvironmentVariableInput, SaveEnvironmentInput, environment_save, workspace_create,
     };
 
     fn var(key: &str, value: &str, is_secret: bool) -> EnvironmentVariableInput {
@@ -805,7 +804,7 @@ mod tests {
     #[test]
     fn global_profile_lifecycle_and_tls_invariant_for_llm() {
         let state = AppState::open_in_memory().unwrap();
-        let saved = global_profile_save_impl(
+        let saved = global_profile_save(
             &state,
             SaveGlobalProfileInput {
                 id: String::new(),
@@ -843,7 +842,7 @@ mod tests {
         assert!(llm_net.proxy_url.contains("127.0.0.1:8888"));
 
         // Deactivating restores system proxy default.
-        let active_after = global_profile_activate_impl(&state, None, false).unwrap();
+        let active_after = global_profile_activate(&state, None, false).unwrap();
         assert!(active_after.is_none());
         assert_eq!(state.effective_api_network().proxy_url, "");
     }
@@ -851,9 +850,9 @@ mod tests {
     #[test]
     fn global_vault_refs_secret_copy_and_provider_host_change_gate() {
         let state = AppState::open_in_memory().unwrap();
-        workspace_create_impl(&state, "ws1".into(), "Main".into()).unwrap();
+        workspace_create(&state, "ws1".into(), "Main".into()).unwrap();
 
-        let vault = app_globals_save_impl(
+        let vault = app_globals_save(
             &state,
             SaveAppGlobalsInput {
                 variables: vec![
@@ -874,7 +873,7 @@ mod tests {
         assert!(secret_dto.value.is_none());
         assert!(secret_dto.has_secret);
         let mut copied = String::new();
-        app_global_secret_copy_impl(&state, None, &secret_dto.id, |plain| {
+        app_global_secret_copy(&state, None, &secret_dto.id, |plain| {
             copied = plain.to_owned();
             Ok(())
         })
@@ -921,7 +920,7 @@ mod tests {
         }
 
         // Reference impact scan reports both provider and saved request.
-        let snap = global_context_get_impl(&state).unwrap();
+        let snap = global_context_get(&state).unwrap();
         let host_usage = snap.app_globals.references.get("RELAY_HOST").unwrap();
         assert_eq!(host_usage.providers.len(), 1);
         assert_eq!(host_usage.requests.len(), 1);
@@ -929,7 +928,7 @@ mod tests {
         assert_eq!(key_usage.providers.len(), 1);
 
         // Moving RELAY_HOST to a new host without confirmation must be rejected.
-        let blocked = app_globals_save_impl(
+        let blocked = app_globals_save(
             &state,
             SaveAppGlobalsInput {
                 variables: vec![
@@ -946,7 +945,7 @@ mod tests {
         );
 
         // Confirming moves the host and disables provider keys for safety.
-        app_globals_save_impl(
+        app_globals_save(
             &state,
             SaveAppGlobalsInput {
                 variables: vec![
@@ -965,9 +964,9 @@ mod tests {
     #[test]
     fn seven_layer_scopes_and_local_override_precedence() {
         let state = AppState::open_in_memory().unwrap();
-        workspace_create_impl(&state, "ws1".into(), "Main".into()).unwrap();
+        workspace_create(&state, "ws1".into(), "Main".into()).unwrap();
 
-        app_globals_save_impl(
+        app_globals_save(
             &state,
             SaveAppGlobalsInput {
                 variables: vec![
@@ -979,7 +978,7 @@ mod tests {
             },
         )
         .unwrap();
-        global_profile_save_impl(
+        global_profile_save(
             &state,
             SaveGlobalProfileInput {
                 id: "prof_office".into(),
@@ -998,7 +997,7 @@ mod tests {
             },
         )
         .unwrap();
-        environment_save_impl(
+        environment_save(
             &state,
             SaveEnvironmentInput {
                 id: "env_dev".into(),

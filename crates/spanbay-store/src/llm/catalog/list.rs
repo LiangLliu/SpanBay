@@ -408,9 +408,6 @@ fn family_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamily>>
 }
 
 /// Every catalog family with its row count, ordered by display name then id.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_catalog_families(conn: &Connection) -> Result<Vec<ModelCatalogFamily>, StorageError> {
     family_facets(conn).map_err(StorageError::from)
 }
@@ -437,9 +434,6 @@ fn publisher_facets(conn: &Connection) -> rusqlite::Result<Vec<ModelCatalogFamil
 /// call [`list_catalog_families`]. The default list holds the lab models, the user's own and
 /// every model in `in_use` (model key → how many of the user's providers serve it); a listed row
 /// carries its model's default catalog price (official, else reference).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_page(
     conn: &Connection,
     query: &ModelCatalogQuery,
@@ -450,9 +444,6 @@ pub fn list_page(
 
 /// [`list_page`] reusing preloaded offers and publisher facets when the caller already holds a
 /// cached price book, avoiding redundant catalog scans and offer queries.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub fn list_page_with(
     conn: &Connection,
     query: &ModelCatalogQuery,
@@ -540,9 +531,6 @@ pub fn list_page_with(
 
 /// The listed row of one model (its default catalog price stamped), `None` when the catalog has
 /// no row of `model_key`.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on any `SQLite` failure.
 pub(crate) fn model_row(
     conn: &Connection,
     model_key: &str,

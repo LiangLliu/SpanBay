@@ -2,8 +2,8 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    AppState, agent_mcp_server_list_impl, agent_mcp_server_save_impl, agent_tool_entries_impl,
-    ai_config_get_impl, settings_get_impl, settings_update_impl,
+    AppState, agent_mcp_server_list, agent_mcp_server_save, agent_tool_entries, ai_config_get,
+    settings_get, settings_update,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::agent::AgentMcpServer;
@@ -64,8 +64,8 @@ impl McpSettingsView {
         self.reload_servers_task = Some(spawn_blocking_into(
             cx,
             |state| {
-                let servers = agent_mcp_server_list_impl(state)?;
-                let timeouts = settings_get_impl(state).ai.agent.mcp_call_timeout_s;
+                let servers = agent_mcp_server_list(state)?;
+                let timeouts = settings_get(state).ai.agent.mcp_call_timeout_s;
                 Ok::<_, AppError>((servers, timeouts))
             },
             move |this, res, cx| {
@@ -96,8 +96,8 @@ impl McpSettingsView {
         self.reload_tools_task = Some(spawn_async_into(
             cx,
             |state| async move {
-                let cfg = ai_config_get_impl(&state).await?;
-                let tools = agent_tool_entries_impl(&state, None).await?;
+                let cfg = ai_config_get(&state).await?;
+                let tools = agent_tool_entries(&state, None).await?;
                 Ok::<_, AppError>((cfg.tool_policies, tools))
             },
             move |this, res, cx| {
@@ -131,7 +131,7 @@ impl McpSettingsView {
         ));
     }
 
-    // ── Save & Confirmation ──────────────────────────────────────────────────
+    // Save & Confirmation
 
     pub fn submit_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
@@ -229,7 +229,7 @@ impl McpSettingsView {
             cx,
             move |state| {
                 for (idx, entry) in work_entries.into_iter().enumerate().skip(start_index) {
-                    match agent_mcp_server_save_impl(state, entry.server.clone(), entry.confirmed) {
+                    match agent_mcp_server_save(state, entry.server.clone(), entry.confirmed) {
                         Ok(saved) => {
                             if (entry.clear_missing_timeout || entry.timeout_s.is_some())
                                 && let Err(err) =
@@ -361,7 +361,7 @@ impl McpSettingsView {
         let srv_retry = server.clone();
         self.run_blocking(
             cx,
-            move |state| agent_mcp_server_save_impl(state, server, confirmed),
+            move |state| agent_mcp_server_save(state, server, confirmed),
             move |this, res, cx| match res {
                 Ok(_) => this.reload(cx),
                 Err(AppError::ConfirmationRequired { .. }) => {
@@ -386,7 +386,7 @@ fn apply_timeout_override(
     server_id: &str,
     timeout_s: Option<u32>,
 ) -> Result<(), AppError> {
-    let current = settings_get_impl(state)
+    let current = settings_get(state)
         .ai
         .agent
         .mcp_call_timeout_s
@@ -395,9 +395,9 @@ fn apply_timeout_override(
     if current == timeout_s {
         return Ok(());
     }
-    // `settings_update_impl` uses RFC 7396 merge patch: send `null` to remove a key.
+    // `settings_update` uses RFC 7396 merge patch: send `null` to remove a key.
     let val = timeout_s.map_or(serde_json::Value::Null, serde_json::Value::from);
-    settings_update_impl(
+    settings_update(
         state,
         CoreSection::Ai,
         &serde_json::json!({ "agent": { "mcp_call_timeout_s": { server_id: val } } }),

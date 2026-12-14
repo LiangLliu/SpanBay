@@ -32,7 +32,7 @@ pub struct AiResultView<'a> {
     pub finish_reason: Option<&'a str>,
     /// In-stream error event message, if any.
     pub error: Option<&'a str>,
-    /// Milliseconds from Send to the first token.
+    /// Time from Send to the first token.
     pub ttft_ms: Option<u64>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,

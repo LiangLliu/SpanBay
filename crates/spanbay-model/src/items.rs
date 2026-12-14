@@ -49,9 +49,7 @@ fn default_crud_id_key() -> String {
     "id".to_owned()
 }
 
-// ---------------------------------------------------------------------------
 // Mocks
-// ---------------------------------------------------------------------------
 
 /// A mock server definition: listener settings, routes, callbacks and data buckets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,7 +193,7 @@ pub enum MockFault {
 pub struct MockStream {
     #[serde(default)]
     pub events: Vec<MockStreamEvent>,
-    /// Pause before every event after the first, in milliseconds.
+    /// Pause before every event after the first.
     #[serde(default)]
     pub interval_ms: u64,
     #[serde(default)]
@@ -497,9 +495,7 @@ string_enum!(MockRuleOperator {
     EmptyArray => "empty_array",
 });
 
-// ---------------------------------------------------------------------------
 // Flows
-// ---------------------------------------------------------------------------
 
 /// A named, ordered sequence of requests with extractions between steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -645,9 +641,9 @@ pub struct FlowBranch {
 
 /// Most extra attempts a step may configure.
 pub const FLOW_MAX_RETRIES: u8 = 5;
-/// Longest wait between two attempts of a step, in milliseconds.
+/// Longest wait between two attempts of a step.
 pub const FLOW_MAX_RETRY_WAIT_MS: u64 = 60_000;
-/// Longest per-attempt timeout a step may configure, in milliseconds.
+/// Longest per-attempt timeout a step may configure.
 pub const FLOW_MAX_TIMEOUT_MS: u64 = 600_000;
 
 /// One request in a flow, with its overrides and extractions.
@@ -694,13 +690,13 @@ pub struct FlowStep {
     /// Extra attempts after a failed first one, 0–5. Only used together with `retry_on`.
     #[serde(default)]
     pub retries: u8,
-    /// Wait between attempts in milliseconds, 0–60,000.
+    /// Wait between attempts, 0–60,000.
     #[serde(default)]
     pub retry_wait_ms: u64,
     /// The failures that trigger a retry; assertion, script and extraction failures never do.
     #[serde(default)]
     pub retry_on: Vec<FlowRetryOn>,
-    /// Timeout of each attempt in milliseconds (1–600,000); `None` keeps the request's own.
+    /// Timeout of each attempt (1–600,000); `None` keeps the request's own.
     #[serde(default)]
     pub timeout_ms: Option<u64>,
     /// Execution role (`Request`, `Condition` router, or `Join` fan-in barrier).
@@ -861,7 +857,7 @@ pub struct FlowRunResult {
     /// steps (`run_id`) all carry it.
     pub run_id: String,
     pub flow_id: String,
-    /// When the run started, in Unix milliseconds.
+    /// When the run started.
     pub started_at_ms: i64,
     pub passed: bool,
     pub cancelled: bool,
@@ -1051,7 +1047,7 @@ pub struct FlowAttemptResult {
     pub attempt: u32,
     /// HTTP status of this send; `None` when it got no answer.
     pub status_code: Option<u16>,
-    /// Milliseconds this send took (without the wait before the next one).
+    /// How long this send took (without the wait before the next one).
     pub elapsed_ms: u64,
     /// Why this send failed, when it did; the next send happened when the step retries that class.
     pub error: Option<String>,
@@ -1141,9 +1137,7 @@ pub struct ExecutedRequestSummary {
     pub body_preview: String,
 }
 
-// ---------------------------------------------------------------------------
 // Shared helpers
-// ---------------------------------------------------------------------------
 
 /// Resolves a saved JSON path (Flow extraction, Mock rule or template) in the one dialect the
 /// request assertions and the response filter use; see

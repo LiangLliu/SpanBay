@@ -70,9 +70,6 @@ pub(super) const MODEL_COLUMNS: &str = "provider_id, model_id, source, role, con
      listed_confirmed_at_ms";
 
 /// Models of `provider_id`, or of every provider when `None`, ordered by provider then model id.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_models(
     connection: &Connection,
     provider_id: Option<&str>,
@@ -96,9 +93,6 @@ pub fn list_models(
 }
 
 /// The model `model_id` of `provider_id`, with its fallback chain.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_model(
     connection: &Connection,
     provider_id: &str,
@@ -263,9 +257,6 @@ pub fn delete_model(tx: &Tx<'_>, provider_id: &str, model_id: &str) -> Result<()
 /// longer listed are removed, new ones are added enabled, existing ones keep their `enabled` flag
 /// and refresh their metadata. Entries of other sources are untouched (a manual entry is never
 /// overwritten by a live list).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
 pub(crate) fn merge_models(
     tx: &Tx<'_>,

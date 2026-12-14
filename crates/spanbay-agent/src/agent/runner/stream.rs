@@ -1,6 +1,6 @@
 //! One streamed model call: events to the UI, recovery points, stall detection, retries.
 //!
-//! Single responsibility: turn a [`ChatBackend`] stream into a [`TurnOutcome`] while publishing
+//! Turn a [`ChatBackend`] stream into a [`TurnOutcome`] while publishing
 //! deltas, saving the answer so far as a partial row every 2 s and at each tool-call boundary, and
 //! noticing a stream that stopped talking: once the first event arrived, 90 s without a byte ends
 //! the attempt (before it, only the wake rule applies; the client's first-byte timeout and failover

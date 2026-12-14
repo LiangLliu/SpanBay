@@ -1,6 +1,6 @@
 //! Keeps MCP credentials out of stored configuration.
 //!
-//! Single responsibility: move the environment values of stdio servers and the header values of
+//! Move the environment values of stdio servers and the header values of
 //! http servers between the stored form (`{{secret:mcp.<server id>.env.<KEY>}}` placeholders) and
 //! the connectable form (real values). The values live in the [`SecretStore`]; this module never
 //! logs or returns one except inside the resolved config handed to the transport.
@@ -318,62 +318,9 @@ pub fn transport_secret_hints(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    use spanbay_base::secrets::{SecretHint, mask_secret_hint};
+    use spanbay_base::test_support::{MemorySecretStore, UnreadableSecretStore};
 
     use super::*;
-
-    #[derive(Default)]
-    struct MapStore(Mutex<HashMap<String, String>>);
-
-    impl SecretStore for MapStore {
-        fn get(&self, secret_ref: &str) -> Result<Option<String>, AppError> {
-            Ok(self.0.lock().unwrap().get(secret_ref).cloned())
-        }
-        fn put(&self, secret_ref: &str, plaintext: &str) -> Result<SecretHint, AppError> {
-            self.0
-                .lock()
-                .unwrap()
-                .insert(secret_ref.to_owned(), plaintext.to_owned());
-            self.hint(secret_ref)
-        }
-        fn delete(&self, secret_ref: &str) -> Result<bool, AppError> {
-            Ok(self.0.lock().unwrap().remove(secret_ref).is_some())
-        }
-        fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError> {
-            let value = self.get(secret_ref)?;
-            Ok(SecretHint {
-                secret_ref: secret_ref.to_owned(),
-                has_secret: value.is_some(),
-                hint: value.as_deref().map(mask_secret_hint).unwrap_or_default(),
-                updated_at_ms: 0,
-            })
-        }
-        fn active_redaction_needles(&self) -> Vec<String> {
-            self.0
-                .lock()
-                .unwrap()
-                .values()
-                .filter(|v| v.chars().count() >= spanbay_base::secrets::MIN_REDACTION_CHARS)
-                .cloned()
-                .collect()
-        }
-        fn try_redaction_needles_at_least(
-            &self,
-            min_chars: usize,
-        ) -> Result<Vec<String>, AppError> {
-            Ok(self
-                .0
-                .lock()
-                .unwrap()
-                .values()
-                .filter(|v| v.chars().count() >= min_chars)
-                .cloned()
-                .collect())
-        }
-    }
 
     fn map(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
         entries
@@ -401,7 +348,7 @@ mod tests {
 
     #[test]
     fn externalize_resolve_validate_and_prune_server_secrets() {
-        let store = MapStore::default();
+        let store = MemorySecretStore::default();
         let mut config = stdio(&[("TOKEN", "tok-123456"), ("MODE", "fast"), ("EMPTY", "")]);
         externalize_transport(&store, "s1", &mut config).unwrap();
         assert_eq!(
@@ -460,7 +407,7 @@ mod tests {
             )
             .is_err()
         );
-        let before = store.0.lock().unwrap().clone();
+        let before = store.entries();
         assert!(
             externalize_transport(
                 &store,
@@ -469,7 +416,7 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(*store.0.lock().unwrap(), before);
+        assert_eq!(store.entries(), before);
 
         // Emptying value or pruning removed keys deletes secrets
         let mut slim = stdio(&[("TOKEN", "")]);
@@ -498,33 +445,7 @@ mod tests {
 
     #[test]
     fn mcp_secrets_propagates_try_active_redaction_needles_errors() {
-        struct FailingNeedlesStore;
-
-        impl SecretStore for FailingNeedlesStore {
-            fn get(&self, _: &str) -> Result<Option<String>, AppError> {
-                Ok(None)
-            }
-            fn put(&self, _: &str, _: &str) -> Result<SecretHint, AppError> {
-                Err(AppError::database("vault corrupted"))
-            }
-            fn delete(&self, _: &str) -> Result<bool, AppError> {
-                Ok(false)
-            }
-            fn hint(&self, _: &str) -> Result<SecretHint, AppError> {
-                Err(AppError::database("vault corrupted"))
-            }
-            fn active_redaction_needles(&self) -> Vec<String> {
-                Vec::new()
-            }
-            fn try_active_redaction_needles(&self) -> Result<Vec<String>, AppError> {
-                Err(AppError::database("vault corrupted"))
-            }
-            fn try_redaction_needles_at_least(&self, _: usize) -> Result<Vec<String>, AppError> {
-                Err(AppError::database("vault corrupted"))
-            }
-        }
-
-        let wrapped = McpSecrets::new(&FailingNeedlesStore, "s1");
+        let wrapped = McpSecrets::new(&UnreadableSecretStore, "s1");
         let error = wrapped
             .try_active_redaction_needles()
             .expect_err("inner try_active_redaction_needles error must propagate");
@@ -532,12 +453,12 @@ mod tests {
             .try_redaction_needles_at_least(4)
             .expect_err("inner try_redaction_needles_at_least error must propagate");
         assert!(
-            error_at_least.message().contains("vault corrupted"),
+            matches!(error_at_least, AppError::Database { .. }),
             "{error_at_least:?}"
         );
-        assert!(error.message().contains("vault corrupted"), "{error:?}");
+        assert!(matches!(error, AppError::Database { .. }), "{error:?}");
 
-        let ok_store = MapStore::default();
+        let ok_store = MemorySecretStore::default();
         ok_store.put("mcp.s1.short", "pin654").unwrap();
         ok_store.put("mcp.s1.token", "secret-val-12345").unwrap();
         let ok_wrapped = McpSecrets::new(&ok_store, "s1");

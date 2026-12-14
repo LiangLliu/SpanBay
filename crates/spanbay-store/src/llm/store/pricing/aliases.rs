@@ -8,9 +8,6 @@ use crate::{StorageError, Tx};
 use spanbay_model::model_catalog::{MAX_ID_CHARS, ModelAlias, UNLISTED_PREFIX};
 
 /// Every alias.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn list_aliases(connection: &Connection) -> Result<Vec<ModelAlias>, StorageError> {
     let mut statement = connection.prepare_cached(
         "SELECT provider_id, model_id, model_key, updated_at_ms FROM model_alias \
@@ -110,9 +107,6 @@ pub fn save_alias_clearing_pricing(
 
 /// Removes an alias (the id is unlisted again, or matches the catalog by itself); `true` when
 /// one existed.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on `SQLite` failure.
 pub fn delete_alias(tx: &Tx<'_>, provider_id: &str, model_id: &str) -> Result<bool, StorageError> {
     let deleted = tx.execute(
         "DELETE FROM model_alias WHERE provider_id = ?1 AND model_id = ?2",

@@ -1,7 +1,7 @@
 //! What each provider key's own model list returned (`llm_key_models`): relays such as sub2api and
 //! new-api bind a key to a group, and the group decides the models and protocols (D-258).
 //!
-//! Single responsibility: SQL over `llm_key_models` and the list stamps of `llm_keys`
+//! SQL over `llm_key_models` and the list stamps of `llm_keys`
 //! (`models_listed_at_ms`, `preferred_protocol`). Routing reads it through
 //! `spanbay_llm::llm::router::KeyScopes`.
 
@@ -23,9 +23,6 @@ pub struct KeyModel {
 }
 
 /// The listed models of every key of `provider_id` (every key of every provider when `None`).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_key_models(
     connection: &Connection,
     provider_id: Option<&str>,
@@ -99,9 +96,6 @@ pub fn replace_key_models(
 
 /// Forgets key `key_id`'s list (its secret was replaced: another secret may sit in another
 /// group), so it may call every model again until its list is read.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn forget_key_models(tx: &Tx<'_>, key_id: &str) -> Result<(), StorageError> {
     tx.execute(
         "DELETE FROM llm_key_models WHERE key_id = ?1",

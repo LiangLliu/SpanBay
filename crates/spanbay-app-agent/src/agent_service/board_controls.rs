@@ -1,9 +1,9 @@
 //! The run board's use cases for the UI (D-397): read a chat's board and the Runs module's cards,
 //! follow board changes, pause and resume a board, and stop, retry (with guidance, optionally
 //! after undoing its file changes) or skip one node. Steering a node is steering its run
-//! (`agent_run_steer_impl` with the node's run id from [`BoardView::node_runs`]).
+//! (`agent_run_steer` with the node's run id from [`BoardView::node_runs`]).
 //!
-//! Single responsibility: check what the user asked for against the board and hand the rest to
+//! Check what the user asked for against the board and hand the rest to
 //! the scheduler (`board_scheduler`).
 
 use std::collections::{HashMap, HashSet};
@@ -24,7 +24,7 @@ use super::board_scheduler::{
     detach_cancelled, emit, end_detached, ensure_chat_model_for, find_task, kick, live,
     unfinished_nodes,
 };
-use super::changes::agent_change_undo_impl;
+use super::changes::agent_change_undo;
 use super::host::blocking;
 
 /// A chat's board as the board modal shows it.
@@ -40,10 +40,7 @@ pub struct BoardView {
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be read.
-pub fn agent_board_get_impl(
-    state: &AppState,
-    session_id: &str,
-) -> Result<Option<BoardView>, AppError> {
+pub fn agent_board_get(state: &AppState, session_id: &str) -> Result<Option<BoardView>, AppError> {
     let connection = state.db().conn()?;
     let Some(board) = agent::load_board(&connection, session_id)? else {
         return Ok(None);
@@ -56,7 +53,7 @@ pub fn agent_board_get_impl(
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be read.
-pub fn agent_board_cards_impl(state: &AppState) -> Result<Vec<BoardSessionCard>, AppError> {
+pub fn agent_board_cards(state: &AppState) -> Result<Vec<BoardSessionCard>, AppError> {
     let concurrency = u32::from(state.settings().ai.agent.board_concurrency);
     Ok(agent::list_board_cards(&*state.db().conn()?, concurrency)?)
 }
@@ -66,7 +63,7 @@ pub fn agent_board_cards_impl(state: &AppState) -> Result<Vec<BoardSessionCard>,
 ///
 /// # Errors
 /// [`AppError::Conflict`] when the hub has too many subscribers.
-pub fn agent_board_subscribe_impl(
+pub fn agent_board_subscribe(
     state: &AppState,
     from_seq: Option<u64>,
     sink: Arc<dyn EventSink<Sequenced<BoardEvent>>>,
@@ -76,7 +73,7 @@ pub fn agent_board_subscribe_impl(
 }
 
 /// Ends a board subscription; `false` when it was not there.
-pub fn agent_board_unsubscribe_impl(state: &AppState, subscription_id: u64) -> bool {
+pub fn agent_board_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
     state.agent.board_hub.unsubscribe(subscription_id)
 }
 
@@ -85,7 +82,7 @@ pub fn agent_board_unsubscribe_impl(state: &AppState, subscription_id: u64) -> b
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be written.
-pub async fn agent_board_pause_impl(state: &AppState, session_id: &str) -> Result<bool, AppError> {
+pub async fn agent_board_pause(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let sid = session_id.to_owned();
     // Under the live lock like stop: a resume right after cannot run between the write and
     // the cancel and lose its fresh root.
@@ -121,7 +118,7 @@ pub async fn agent_board_pause_impl(state: &AppState, session_id: &str) -> Resul
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be written.
-pub async fn agent_board_stop_impl(state: &AppState, session_id: &str) -> Result<bool, AppError> {
+pub async fn agent_board_stop(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let sid = session_id.to_owned();
     // Lock order: live boards, then the store; the root is cancelled after the rows say
     // `cancelled`, so the stopping nodes do not put themselves back to pending.
@@ -164,7 +161,7 @@ pub async fn agent_board_stop_impl(state: &AppState, session_id: &str) -> Result
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be written.
-pub async fn agent_board_resume_impl(state: &AppState, session_id: &str) -> Result<bool, AppError> {
+pub async fn agent_board_resume(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let sid = session_id.to_owned();
     let (resumed, old) = blocking(state, move |state| {
         let board = agent::load_board(&*state.db().conn()?, &sid)?;
@@ -224,7 +221,7 @@ fn repend(
 
 /// Stops the run of node `task_id` alone; the node ends paused and the others go on. Returns
 /// whether the node was running.
-pub fn agent_board_node_stop_impl(state: &AppState, session_id: &str, task_id: &str) -> bool {
+pub fn agent_board_node_stop(state: &AppState, session_id: &str, task_id: &str) -> bool {
     let mut boards = live(state);
     let Some(live) = boards.get_mut(session_id) else {
         return false;
@@ -254,7 +251,7 @@ pub fn agent_board_node_stop_impl(state: &AppState, session_id: &str, task_id: &
 /// [`AppError::Conflict`] while the node, a node depending on it or a node of a later stage
 /// runs, [`AppError::Validation`] for a node that cannot run again yet (pending, running or
 /// blocked), [`AppError::NotFound`] for an unknown node, the undo's errors.
-pub async fn agent_board_node_retry_impl(
+pub async fn agent_board_node_retry(
     state: &AppState,
     session_id: &str,
     task_id: &str,
@@ -426,7 +423,7 @@ fn rework_set(
 /// # Errors
 /// [`AppError::Conflict`] while the node runs, [`AppError::Validation`] for a finished node,
 /// [`AppError::NotFound`] for an unknown node.
-pub async fn agent_board_node_skip_impl(
+pub async fn agent_board_node_skip(
     state: &AppState,
     session_id: &str,
     task_id: &str,
@@ -481,7 +478,7 @@ fn load(state: &AppState, session_id: &str) -> Result<Board, AppError> {
 ///
 /// # Errors
 /// [`AppError::Database`] when the store cannot be read.
-pub fn agent_board_node_changes_impl(
+pub fn agent_board_node_changes(
     state: &AppState,
     session_id: &str,
     task_id: &str,
@@ -504,19 +501,19 @@ pub fn agent_board_node_changes_impl(
 
 /// Undoes the pending file changes of node `task_id`'s runs. Blocking.
 fn undo_node_changes(state: &AppState, session_id: &str, task_id: &str) -> Result<(), AppError> {
-    let ids: Vec<String> = agent_board_node_changes_impl(state, session_id, task_id)?
+    let ids: Vec<String> = agent_board_node_changes(state, session_id, task_id)?
         .into_iter()
         .map(|change| change.id)
         .collect();
     if !ids.is_empty() {
-        agent_change_undo_impl(state, &ids, false)?;
+        agent_change_undo(state, &ids, false)?;
     }
     Ok(())
 }
 
 /// Tells the live views that chat `session_id`'s board changed.
 fn changed(state: &AppState, session_id: &str) {
-    if let Ok(Some(board)) = agent_board_get_impl(state, session_id) {
+    if let Ok(Some(board)) = agent_board_get(state, session_id) {
         emit(state, session_id, &board.board.id, BoardEventKind::Updated);
     }
 }

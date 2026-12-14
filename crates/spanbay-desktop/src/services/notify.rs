@@ -11,7 +11,7 @@ use std::time::Instant;
 use spanbay_core::{
     agent::attention::{AgentAttention, GateSignal, PendingApprovalSummary},
     app::{
-        AppState, agent_attention_subscribe_impl, agent_session_title_impl, set_window_focused,
+        AppState, agent_attention_subscribe, agent_session_title, set_window_focused,
         window_focused,
     },
     logging::{LogLevel, log_line},
@@ -253,7 +253,7 @@ impl NotifySink {
 
 fn deliver(state: &AppState, window: &Arc<dyn HostWindow>, alert: &Alert) {
     let language = crate::i18n::resolve_language(state.settings().general.language);
-    let chat = agent_session_title_impl(state, &alert.session_id)
+    let chat = agent_session_title(state, &alert.session_id)
         .filter(|title| !title.trim().is_empty())
         .unwrap_or_else(|| "SpanBay".to_owned());
     let (title, body) = format_text(&alert.kind, &chat, language);
@@ -303,7 +303,7 @@ pub fn start_notifications(
     runtime.spawn_async(async move {
         let (channel, mut events) =
             crate::streams::ChannelSink::<Sequenced<AgentAttention>>::unbounded_pair();
-        if let Err(error) = agent_attention_subscribe_impl(&state, None, Arc::new(channel)) {
+        if let Err(error) = agent_attention_subscribe(&state, None, Arc::new(channel)) {
             log_line(
                 LogLevel::Error,
                 "notify",

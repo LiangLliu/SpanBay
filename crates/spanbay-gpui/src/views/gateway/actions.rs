@@ -3,10 +3,10 @@
 use gpui_kit::{Context, Window};
 
 use spanbay_desktop::core::app::{
-    llm_gateway_client_create_impl, llm_gateway_client_delete_impl, llm_gateway_client_revoke_impl,
-    llm_gateway_client_rotate_impl, llm_gateway_client_set_policy_impl,
-    llm_gateway_client_update_impl, llm_gateway_reset_circuits_impl, llm_gateway_restart_impl,
-    llm_gateway_start_impl, llm_gateway_stop_impl, settings_update_impl,
+    llm_gateway_client_create, llm_gateway_client_delete, llm_gateway_client_revoke,
+    llm_gateway_client_rotate, llm_gateway_client_set_policy, llm_gateway_client_update,
+    llm_gateway_reset_circuits, llm_gateway_restart, llm_gateway_start, llm_gateway_stop,
+    settings_update,
 };
 use spanbay_desktop::core::llm::records::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
@@ -19,12 +19,12 @@ impl GatewayView {
         self.track_blocking(
             cx,
             move |state| match action {
-                "start" => llm_gateway_start_impl(state).map(|_| "Gateway started".to_owned()),
+                "start" => llm_gateway_start(state).map(|_| "Gateway started".to_owned()),
                 "stop" => {
-                    let _ = llm_gateway_stop_impl(state);
+                    let _ = llm_gateway_stop(state);
                     Ok("Gateway stopped".to_owned())
                 }
-                _ => llm_gateway_restart_impl(state).map(|_| "Gateway restarted".to_owned()),
+                _ => llm_gateway_restart(state).map(|_| "Gateway restarted".to_owned()),
             },
             |this, res, cx| {
                 match res {
@@ -48,9 +48,9 @@ impl GatewayView {
         self.track_blocking(
             cx,
             move |state| {
-                settings_update_impl(state, CoreSection::Ai, &patch)?;
+                settings_update(state, CoreSection::Ai, &patch)?;
                 if restart_if_running && running {
-                    let _ = llm_gateway_restart_impl(state);
+                    let _ = llm_gateway_restart(state);
                 }
                 Ok::<(), spanbay_desktop::core::error::AppError>(())
             },
@@ -67,7 +67,7 @@ impl GatewayView {
     }
 
     pub fn reset_all_circuits(&mut self, cx: &mut Context<Self>) {
-        self.track_blocking(cx, llm_gateway_reset_circuits_impl, move |this, (), cx| {
+        self.track_blocking(cx, llm_gateway_reset_circuits, move |this, (), cx| {
             this.status_msg = Some((
                 Tone::Success,
                 crate::ui::tr(cx)
@@ -107,7 +107,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_create_impl(state, input),
+            move |state| llm_gateway_client_create(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(created) => {
@@ -125,7 +125,7 @@ impl GatewayView {
     pub fn rotate_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_rotate_impl(state, &cid),
+            move |state| llm_gateway_client_rotate(state, &cid),
             move |this, res, cx| {
                 match res {
                     Ok(rotated) => {
@@ -142,7 +142,7 @@ impl GatewayView {
     pub fn revoke_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_revoke_impl(state, &cid),
+            move |state| llm_gateway_client_revoke(state, &cid),
             move |this, res, cx| {
                 match res {
                     Ok(c) => {
@@ -162,7 +162,7 @@ impl GatewayView {
     pub fn delete_gateway_client(&mut self, cid: String, cx: &mut Context<Self>) {
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_delete_impl(state, &cid),
+            move |state| llm_gateway_client_delete(state, &cid),
             move |this, res, cx| {
                 match res {
                     Ok(()) => {
@@ -220,7 +220,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_update_impl(state, &cid, input),
+            move |state| llm_gateway_client_update(state, &cid, input),
             move |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -259,7 +259,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_update_impl(state, &cid, input),
+            move |state| llm_gateway_client_update(state, &cid, input),
             move |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -290,7 +290,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_set_policy_impl(state, &cid, policy),
+            move |state| llm_gateway_client_set_policy(state, &cid, policy),
             move |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -355,7 +355,7 @@ impl GatewayView {
         };
         self.track_blocking(
             cx,
-            move |state| llm_gateway_client_set_policy_impl(state, &cid, policy),
+            move |state| llm_gateway_client_set_policy(state, &cid, policy),
             move |this, res, cx| {
                 match res {
                     Ok(_) => {

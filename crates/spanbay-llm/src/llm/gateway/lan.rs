@@ -1,6 +1,6 @@
 //! The machine's LAN identity: its IPv4 addresses with their interface names, and its host name.
 //!
-//! Single responsibility: tell the Host guard which names reach this machine, the status
+//! Tell the Host guard which names reach this machine, the status
 //! DTO which addresses to show, and the address watcher when they change, caching the
 //! answer for 10 seconds so a request never waits on a probe. [`LanNames::snapshot`] is the
 //! async, request-path entry; the lookup itself blocks (`getifaddrs` through `if-addrs`, the

@@ -1,6 +1,6 @@
 //! The cost estimate shown before a run and the rule for its confirmation dialog.
 //!
-//! Single responsibility: sum the token budget of the planned checks, price it with the
+//! Sum the token budget of the planned checks, price it with the
 //! caller's lookup (the effective price, [`crate::llm::usage::decide`]) and decide
 //! whether the user must confirm. Free checks add nothing; the context test has its own typed
 //! warning in `spanbay-llm` and is never estimated here.

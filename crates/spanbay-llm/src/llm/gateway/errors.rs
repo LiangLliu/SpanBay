@@ -1,6 +1,6 @@
 //! The gateway's own refusals and the error bodies clients see.
 //!
-//! Single responsibility: one place that knows, per refusal, the HTTP status, the client-visible
+//! One place that knows, per refusal, the HTTP status, the client-visible
 //! text and code in each dialect (OpenAI, Anthropic, Gemini; PRD 7.11 error table) and the
 //! reason recorded in the log row. A missing, unknown and revoked token answer with the same
 //! bytes, so a caller learns nothing about which tokens exist; only the log row differs.
@@ -83,7 +83,7 @@ pub(super) enum Refusal {
     Token(Reason),
     /// Too many failed token attempts from this peer.
     Throttled {
-        /// Seconds to wait.
+        /// How long to wait.
         retry_after_s: u64,
     },
     /// The client's allow-list does not include the requested model.
@@ -106,7 +106,7 @@ pub(super) enum Refusal {
     QuotaUnavailable,
     /// The client's requests-per-minute limit is reached.
     ClientRate {
-        /// Seconds until the oldest counted request leaves the minute.
+        /// Time until the oldest counted request leaves the minute.
         retry_after_s: u64,
     },
     /// The client's limit of requests in flight is reached.

@@ -1,7 +1,7 @@
 //! `{{...}}` response templating: a bounded Handlebars subset with Mockoon's and SpanBay's
 //! helpers.
 //!
-//! Single responsibility: parse a template into text, expressions and blocks (`{{#repeat}}`,
+//! Parse a template into text, expressions and blocks (`{{#repeat}}`,
 //! `{{#each}}`, `{{#if}}`, `{{#unless}}`, with `{{else}}`), then render it against one request.
 //! Sub-expressions in parentheses and `key=value` options are understood. Rendering is bounded:
 //! output stops at [`MAX_RENDER_BYTES`], blocks and sub-expressions nest at most
@@ -122,9 +122,7 @@ pub(super) fn unknown_helpers(template: &str) -> Vec<String> {
     unknown.into_iter().collect()
 }
 
-// ---------------------------------------------------------------------------
 // Parsing
-// ---------------------------------------------------------------------------
 
 /// A parsed piece of a template.
 enum Node<'t> {
@@ -377,9 +375,7 @@ fn is_scope_path(word: &str) -> bool {
     word == "this" || word == "." || word.starts_with("this.") || word.starts_with('@')
 }
 
-// ---------------------------------------------------------------------------
 // Rendering
-// ---------------------------------------------------------------------------
 
 /// A value an expression produced: request text or JSON (bucket contents, body paths, helper
 /// results). JSON prints like the `body` helper: a string as itself, anything else as JSON.
@@ -960,9 +956,7 @@ fn is_spanbay_token(token: &str) -> bool {
         || matches!(token, "request.method" | "request.path")
 }
 
-// ---------------------------------------------------------------------------
 // Unknown helper scan
-// ---------------------------------------------------------------------------
 
 /// `depth` counts the enclosing `each`/`repeat` blocks, where a bare name may read an item field.
 fn scan_nodes(nodes: &[Node<'_>], depth: usize, unknown: &mut BTreeSet<String>) {

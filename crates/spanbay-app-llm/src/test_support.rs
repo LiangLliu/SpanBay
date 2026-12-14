@@ -21,8 +21,8 @@ use spanbay_store::write;
 
 use super::AppState;
 use crate::{
-    ProviderFromPresetInput, SaveProviderKeyInput, llm_key_list_impl, llm_key_save_guarded_impl,
-    llm_model_save_impl, llm_provider_save_impl,
+    ProviderFromPresetInput, SaveProviderKeyInput, llm_key_list, llm_key_save_guarded,
+    llm_model_save, llm_provider_save,
 };
 impl Default for SaveProviderKeyInput {
     fn default() -> Self {
@@ -88,12 +88,12 @@ pub(super) fn add_provider(
     base_url: &str,
     preset: Option<&str>,
 ) -> Provider {
-    llm_provider_save_impl(state, provider_template(name, base_url, preset)).expect("provider")
+    llm_provider_save(state, provider_template(name, base_url, preset)).expect("provider")
 }
 
 /// An enabled manual model.
 pub(super) fn add_model(state: &AppState, provider_id: &str, model_id: &str, enabled: bool) {
-    llm_model_save_impl(
+    llm_model_save(
         state,
         ProviderModel {
             provider_id: provider_id.to_owned(),
@@ -146,7 +146,7 @@ pub(super) fn add_key(
     position: i64,
     enabled: bool,
 ) -> ProviderKey {
-    llm_key_save_guarded_impl(
+    llm_key_save_guarded(
         state,
         SaveProviderKeyInput {
             provider_id: provider_id.to_owned(),
@@ -185,7 +185,7 @@ pub(super) fn events_of(state: &AppState) -> Arc<Mutex<Vec<LlmEvent>>> {
 }
 
 pub(super) fn stored_keys(state: &AppState, provider_id: &str) -> Vec<ProviderKey> {
-    llm_key_list_impl(state, Some(provider_id)).expect("keys")
+    llm_key_list(state, Some(provider_id)).expect("keys")
 }
 
 pub(super) fn header(request: &SafeRequest, name: &str) -> Option<String> {

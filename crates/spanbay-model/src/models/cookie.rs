@@ -10,7 +10,7 @@ use crate::validation::{WorkspaceError, validate_id};
 
 use super::{CookieJarEntryId, RequestId, WorkspaceId};
 
-/// Largest name + value + domain + path (bytes) of a cookie a response may store (RFC 6265 §6.1
+/// Largest name + value + domain + path of a cookie a response may store (RFC 6265 §6.1
 /// asks for at least 4096); a larger one is reported and not kept.
 pub const COOKIE_MAX_BYTES: usize = 4096;
 

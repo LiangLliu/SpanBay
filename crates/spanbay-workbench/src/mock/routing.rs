@@ -241,7 +241,7 @@ fn select_response<'a>(
     }
 }
 
-/// Bytes of the request value a recorded rule selection keeps.
+/// Size of the request value a recorded rule selection keeps.
 const RECEIVED_LIMIT_BYTES: usize = 200;
 
 fn selection(kind: MockSelectionKind) -> MockSelection {

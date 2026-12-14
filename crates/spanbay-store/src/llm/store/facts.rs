@@ -1,6 +1,6 @@
 //! The stored evidence behind every provider status.
 //!
-//! Single responsibility: gather, with a few indexed reads, the SQLite-side inputs of
+//! Gather, with a few indexed reads, the SQLite-side inputs of
 //! [`spanbay_llm_domain::llm::status::provider_status`] for every provider. Circuit and health data live in
 //! memory and are merged by the use-case layer (`open_circuits`, `pairs`).
 
@@ -309,9 +309,6 @@ fn provider_inputs(
 ///
 /// `open_circuits` and `pairs` stay empty: the health book is in memory and the use-case layer
 /// merges it.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn provider_status_facts(
     connection: &Connection,
     now_ms: i64,

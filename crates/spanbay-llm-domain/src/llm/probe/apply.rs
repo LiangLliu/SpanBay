@@ -1,6 +1,6 @@
 //! "Apply results" and its undo as pure logic.
 //!
-//! Single responsibility: from the decisive check of every tested model (Chat, or Embeddings for
+//! From the decisive check of every tested model (Chat, or Embeddings for
 //! an embedding model) and the stored models, compute which models to enable, disable or create,
 //! which measured capability facts to record (the only way a probe result reaches the matrix
 //! routing filters on), what the preview dialog shows, and how an undo restores the previous
@@ -43,7 +43,6 @@ pub struct ApplyRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentModel {
     pub model_id: String,
-    /// Whether it is enabled.
     pub enabled: bool,
 }
 
@@ -364,7 +363,7 @@ pub struct Measured<'a> {
     pub key_id: &'a str,
     /// What the check measured.
     pub update: CapabilityUpdate,
-    /// When the check ran, Unix ms.
+    /// When the check ran.
     pub at_ms: i64,
     /// HTTP status of the check.
     pub http_status: Option<u16>,
@@ -491,7 +490,6 @@ pub struct Restore {
     pub enabled: bool,
 }
 
-/// What an undo does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndoPlan {
     /// Flags whose current value still equals the applied one: restored.

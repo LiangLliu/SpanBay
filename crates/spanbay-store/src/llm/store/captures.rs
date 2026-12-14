@@ -212,9 +212,6 @@ pub fn get_capture(
 const BYTES_TOTAL_SQL: &str = "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures";
 
 /// Bytes the stored captures occupy (the sum of `bytes_total`), for the capture size cap.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn capture_bytes_total(connection: &Connection) -> Result<u64, StorageError> {
     let total: i64 = connection
         .prepare_cached(BYTES_TOTAL_SQL)?
@@ -226,9 +223,6 @@ pub fn capture_bytes_total(connection: &Connection) -> Result<u64, StorageError>
 const STATS_SQL: &str = "SELECT COUNT(*), COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures";
 
 /// How many captures are stored and the bytes they occupy (what "Delete captures only" frees).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn capture_stats(connection: &Connection) -> Result<CaptureStats, StorageError> {
     let (count, bytes): (i64, i64) = connection
         .prepare_cached(STATS_SQL)?

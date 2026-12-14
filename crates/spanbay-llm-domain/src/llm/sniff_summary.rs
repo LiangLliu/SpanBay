@@ -16,7 +16,7 @@ pub struct RunnerUp {
 /// One request of the scan, redacted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceItem {
-    /// Row id, shared with the [`SniffEvent`]s of the request.
+    /// Row id, shared with the `SniffEvent`s of the request.
     pub id: u32,
     /// `identify`, `local`, `models`, `routes`, `balance`, `verify`.
     pub phase: String,
@@ -65,7 +65,7 @@ pub struct SniffSummary {
     /// done-hub semantics: the `quota` of `/api/status` is what is left.
     #[serde(default)]
     pub quota_is_remaining: bool,
-    /// When the scan finished, Unix ms.
+    /// When the scan finished.
     pub scanned_at_ms: i64,
 }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use spanbay_base::error::AppError;
 
 use super::*;
-use crate::test_dir::TempDir;
+use spanbay_base::test_support::TempDir;
 
 fn is_validation(result: &Result<PathBuf, AppError>) -> bool {
     matches!(result, Err(AppError::Validation { .. }))

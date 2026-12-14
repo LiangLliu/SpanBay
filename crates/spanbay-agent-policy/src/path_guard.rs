@@ -1,6 +1,6 @@
 //! Path confinement for the file tools.
 //!
-//! Single responsibility: turn the model's path string into an absolute path that is provably
+//! Turn the model's path string into an absolute path that is provably
 //! inside the session workspace and outside the places no agent may touch, and say which inside
 //! paths need an explicit approval even under `auto_all`.
 //!

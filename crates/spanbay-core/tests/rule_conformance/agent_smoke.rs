@@ -19,9 +19,8 @@ use spanbay_core::AppLifecycleExt as _;
 use spanbay_core::agent::approvals::ApprovalAnswer;
 use spanbay_core::agent::dto::{AgentRunInput, AgentSubscribeTarget};
 use spanbay_core::app::{
-    AppState, agent_approval_answer_impl, agent_mcp_server_save_impl, agent_run_start_impl,
-    agent_run_subscribe_impl, agent_run_unsubscribe_impl, agent_session_create_impl,
-    agent_session_get_impl, agent_tool_list_impl,
+    AppState, agent_approval_answer, agent_mcp_server_save, agent_run_start, agent_run_subscribe,
+    agent_run_unsubscribe, agent_session_create, agent_session_get, agent_tool_list,
 };
 use spanbay_core::llm::hub::{HubPart, text_of};
 use spanbay_core::model::settings::ToolApproval;
@@ -70,7 +69,7 @@ async fn run_session(
     input: AgentSessionInput,
     decision: ApprovalDecision,
 ) -> (String, Vec<AgentEvent>, Outcome) {
-    let session = agent_session_create_impl(
+    let session = agent_session_create(
         state,
         AgentSessionInput {
             target: Some(AgentTarget::Named { name: ALIAS.into() }),
@@ -79,7 +78,7 @@ async fn run_session(
     )
     .unwrap();
     let (sender, mut received) = unbounded_channel::<AgentEnvelope>();
-    let subscription = agent_run_subscribe_impl(
+    let subscription = agent_run_subscribe(
         state,
         &AgentSubscribeTarget::Session {
             session_id: session.id.clone(),
@@ -88,7 +87,7 @@ async fn run_session(
         Arc::new(move |envelope: AgentEnvelope| sender.send(envelope).is_ok()),
     )
     .unwrap();
-    agent_run_start_impl(
+    agent_run_start(
         state,
         AgentRunInput {
             session_id: session.id.clone(),
@@ -115,7 +114,7 @@ async fn run_session(
             run_id, call_id, ..
         } = &event
         {
-            let answered = agent_approval_answer_impl(
+            let answered = agent_approval_answer(
                 state,
                 run_id,
                 call_id,
@@ -148,12 +147,12 @@ async fn run_session(
             break outcome;
         }
     };
-    assert!(agent_run_unsubscribe_impl(state, subscription));
+    assert!(agent_run_unsubscribe(state, subscription));
     (session.id, events, outcome)
 }
 
 fn print_messages(state: &AppState, session_id: &str) -> Vec<(AgentRole, Vec<HubPart>)> {
-    let detail = agent_session_get_impl(state, session_id, Default::default()).unwrap();
+    let detail = agent_session_get(state, session_id, Default::default()).unwrap();
     println!("session title: {:?}", detail.session.title);
     detail
         .messages
@@ -183,7 +182,7 @@ async fn agent_runs_an_mcp_tool_after_approval_and_stores_the_whole_turn() {
     let state = Arc::new(AppState::open(root.join("spanbay.sqlite3")).unwrap());
     configure_llm(&state, upstream.port);
 
-    let mut server = agent_mcp_server_save_impl(
+    let mut server = agent_mcp_server_save(
         &state,
         AgentMcpServer {
             id: String::new(),
@@ -203,10 +202,10 @@ async fn agent_runs_an_mcp_tool_after_approval_and_stores_the_whole_turn() {
     )
     .unwrap();
     // Reading the tool list never starts a server: "Refresh tools" connects it.
-    spanbay_core::app::agent_mcp_server_restart_impl(&state, &server.id)
+    spanbay_core::app::agent_mcp_server_restart(&state, &server.id)
         .await
         .unwrap();
-    let tools = agent_tool_list_impl(&state, None).await.unwrap();
+    let tools = agent_tool_list(&state, None).await.unwrap();
     let echo = tools.iter().find(|tool| tool.name == ECHO_TOOL).unwrap();
     println!("tool: {echo:?}");
     assert!(echo.available);
@@ -307,12 +306,12 @@ async fn agent_runs_an_mcp_tool_after_approval_and_stores_the_whole_turn() {
 
     // --- 2. Trusted server: its read-only hint is believed, yet `ask` still asks.
     server.trusted = true;
-    let server = agent_mcp_server_save_impl(&state, server, true).unwrap();
+    let server = agent_mcp_server_save(&state, server, true).unwrap();
     // A saved change drops the connection; "Refresh tools" lists and caches them again.
-    spanbay_core::app::agent_mcp_server_restart_impl(&state, &server.id)
+    spanbay_core::app::agent_mcp_server_restart(&state, &server.id)
         .await
         .unwrap();
-    let tools = agent_tool_list_impl(&state, None).await.unwrap();
+    let tools = agent_tool_list(&state, None).await.unwrap();
     assert!(
         tools
             .iter()

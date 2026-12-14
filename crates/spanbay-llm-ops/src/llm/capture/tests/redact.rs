@@ -288,8 +288,6 @@ fn r3_key_names_inside_values_are_not_keys() {
 /// What one [`redact_text`] case expects of the count.
 #[derive(Debug, Clone, Copy)]
 enum Count {
-    /// Not checked.
-    Any,
     AtLeastOne,
     Exactly(u32),
 }
@@ -305,120 +303,58 @@ struct TextCase {
     count: Count,
 }
 
-/// `secret` between a context word and a tail must be removed and counted.
-fn embedded(context: &str, secret: &str) -> TextCase {
-    TextCase {
-        text: format!("{context} {secret} tail"),
-        needles: Vec::new(),
-        gone: vec![secret.to_owned()],
-        kept: Vec::new(),
-        output: None,
-        count: Count::AtLeastOne,
-    }
-}
-
 fn text_cases() -> Vec<TextCase> {
-    let mut cases = Vec::new();
-    // R4: sk- keys, including Anthropic and project ones.
-    for secret in [
-        SK_KEY,
-        "sk-ant-api03-abcdefghijklmnopqrstuvwx",
-        "sk-proj-abcdefghijklmnopqrstuvwxyz_01-23",
-    ] {
-        cases.push(embedded("key", secret));
-    }
-    // R4 does not flag ordinary words.
-    cases.push(TextCase {
-        text: "a risk-assessment-of-the-whole-project and sk-short".to_owned(),
-        needles: Vec::new(),
-        gone: Vec::new(),
-        kept: vec!["risk-assessment"],
-        output: None,
-        count: Count::Exactly(0),
-    });
-    // R5: gateway tokens.
-    for secret in [PD_TOKEN, "pdk_abcdefghijklmnop1234"] {
-        cases.push(embedded("token", secret));
-    }
-    // R6: provider and cloud keys.
-    for secret in [
-        "AIzaSyA-abcdefghijklmnopqrstuvwxyz01234".to_owned(),
-        format!("gsk_{}", "aB3".repeat(8)),
-        format!("xai-{}", "Zz9".repeat(8)),
-        format!("ghp_{}", "a1B2".repeat(9)),
-        format!("github_pat_{}", "a1B2_".repeat(11)),
-        "AKIAABCDEFGHIJKLMNOP".to_owned(),
-    ] {
-        cases.push(embedded("credential", &secret));
-    }
-    // R7: Bearer values and JWTs.
-    cases.push(embedded("header", "Bearer abcdefghijklmnop.qrstuv-wxyz=="));
-    cases.push(embedded(
-        "jwt",
-        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r",
-    ));
-    // R8: PEM private keys, whole or cut.
+    // Individual pattern shapes (R4-R10) are pinned in `spanbay_base::secrets::tests`; here we pin
+    // `redact_text`'s marker counting across pattern hits, multi-line PEM blocks and needles.
     let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nabcdefghijkl\n-----END RSA PRIVATE KEY-----";
-    cases.push(TextCase {
-        text: format!("before\n{pem}\nafter"),
-        needles: Vec::new(),
-        gone: vec!["MIIEow".to_owned()],
-        kept: vec!["before", "after"],
-        output: None,
-        count: Count::Exactly(1),
-    });
-    cases.push(TextCase {
-        text: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\nkqhkiG9w".to_owned(),
-        needles: Vec::new(),
-        gone: vec!["MIIEvQ".to_owned()],
-        kept: Vec::new(),
-        output: None,
-        count: Count::Any,
-    });
-    // R9: a needle in its URL-encoded form (next to a JSON-escaped one).
-    let needle = "relay key/with+chars 99".to_owned();
-    let encoded: String = url::form_urlencoded::byte_serialize(needle.as_bytes()).collect();
-    cases.push(TextCase {
-        text: format!("q={encoded} and {}", needle.replace('/', "\\/")),
-        needles: vec![needle],
-        gone: vec![encoded],
-        kept: Vec::new(),
-        output: None,
-        count: Count::Any,
-    });
-    // R9: one needle floor of eight, in raw, URL-encoded and JSON-escaped form.
     let needle = "ab\"cd+ef/g".to_owned();
     let encoded: String = url::form_urlencoded::byte_serialize(needle.as_bytes()).collect();
     let escaped = serde_json::to_string(&needle)
         .unwrap()
         .trim_matches('"')
         .to_owned();
-    cases.push(TextCase {
-        text: format!("raw {needle} enc {encoded} json {escaped}"),
-        needles: vec![needle.clone()],
-        gone: vec![needle, encoded, escaped],
-        kept: Vec::new(),
-        output: None,
-        count: Count::Any,
-    });
-    // A needle of 7 characters is below the floor of 8 and is kept.
-    cases.push(TextCase {
-        text: "an abcdefg word".to_owned(),
-        needles: vec!["abcdefg".to_owned()],
-        gone: Vec::new(),
-        kept: Vec::new(),
-        output: Some("an abcdefg word".to_owned()),
-        count: Count::Exactly(0),
-    });
-    cases.push(TextCase {
-        text: "an abcdefgh word".to_owned(),
-        needles: vec!["abcdefgh".to_owned()],
-        gone: Vec::new(),
-        kept: Vec::new(),
-        output: Some(format!("an {REDACTED} word")),
-        count: Count::Any,
-    });
-    cases
+    vec![
+        TextCase {
+            text: format!("key {SK_KEY} token {PD_TOKEN} tail"),
+            needles: Vec::new(),
+            gone: vec![SK_KEY.to_owned(), PD_TOKEN.to_owned()],
+            kept: vec!["tail"],
+            output: None,
+            count: Count::Exactly(2),
+        },
+        TextCase {
+            text: "a risk-assessment-of-the-whole-project and sk-short".to_owned(),
+            needles: Vec::new(),
+            gone: Vec::new(),
+            kept: vec!["risk-assessment"],
+            output: None,
+            count: Count::Exactly(0),
+        },
+        TextCase {
+            text: format!("before\n{pem}\nafter"),
+            needles: Vec::new(),
+            gone: vec!["MIIEow".to_owned()],
+            kept: vec!["before", "after"],
+            output: None,
+            count: Count::Exactly(1),
+        },
+        TextCase {
+            text: format!("raw {needle} enc {encoded} json {escaped}"),
+            needles: vec![needle.clone()],
+            gone: vec![needle, encoded, escaped],
+            kept: Vec::new(),
+            output: None,
+            count: Count::AtLeastOne,
+        },
+        TextCase {
+            text: "an abcdefg word".to_owned(),
+            needles: vec!["abcdefg".to_owned()],
+            gone: Vec::new(),
+            kept: Vec::new(),
+            output: Some("an abcdefg word".to_owned()),
+            count: Count::Exactly(0),
+        },
+    ]
 }
 
 #[test]
@@ -435,7 +371,6 @@ fn redact_text_removes_and_counts_each_pattern() {
             assert_eq!(&out, expected);
         }
         match case.count {
-            Count::Any => {}
             Count::AtLeastOne => assert!(count >= 1, "{}", case.text),
             Count::Exactly(n) => assert_eq!(count, n, "{}", case.text),
         }

@@ -1,6 +1,6 @@
 //! Suggests how a shell should display a response body by default.
 //!
-//! Single responsibility: the one implementation of "what is this body": the `Content-Type`
+//! The one implementation of "what is this body": the `Content-Type`
 //! first, then a content sniff (including real JSON validity), so no UI re-implements detection.
 
 use serde::{Deserialize, Serialize};
@@ -18,11 +18,9 @@ pub enum SuggestedView {
     Xml,
     /// Indented HTML (a shell may offer a sandboxed preview too).
     Html,
-    /// YAML text.
     Yaml,
     /// JavaScript source.
     Javascript,
-    /// Markdown text.
     Markdown,
     /// An image: show it from the body bytes.
     Image,

@@ -23,9 +23,7 @@ mod test_server;
 /// HTTP method of a safe request (the safe surface only needs these two).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SafeMethod {
-    /// `GET`.
     Get,
-    /// `POST`.
     Post,
 }
 

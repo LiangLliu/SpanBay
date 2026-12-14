@@ -32,8 +32,8 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::agent::mcp::AgentMcpServerView;
 use spanbay_desktop::core::app::{
-    CaBundleInfoDto, ProxyTestDto, StorageUsageDto, SyncFolderInfoDto, agent_mcp_server_list_impl,
-    settings_get_impl, settings_registry_get_impl, settings_subscribe_impl,
+    CaBundleInfoDto, ProxyTestDto, StorageUsageDto, SyncFolderInfoDto, agent_mcp_server_list,
+    settings_get, settings_registry_get, settings_subscribe,
 };
 use spanbay_desktop::core::model::settings::registry::SettingsRegistryDto;
 use spanbay_desktop::core::model::settings::{
@@ -139,8 +139,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let rt = runtime(cx);
-        let settings = settings_get_impl(rt.state());
-        let registry = settings_registry_get_impl();
+        let settings = settings_get(rt.state());
+        let registry = settings_registry_get();
         let search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(crate::ui::tr(cx).settings().nav_search_placeholder())
@@ -255,7 +255,7 @@ impl SettingsView {
         // Subscribe to core SettingsEvent stream so edits from Agent, Catalog, Command Palette,
         // or Sync Import keep every page and input synchronized.
         let resync = |this: &mut Self, cx: &mut Context<Self>| {
-            let latest = settings_get_impl(runtime(cx).state());
+            let latest = settings_get(runtime(cx).state());
             if latest != this.settings {
                 this.apply_updated_settings(latest, cx);
                 cx.notify();
@@ -265,7 +265,7 @@ impl SettingsView {
             cx,
             "settings page",
             8,
-            settings_subscribe_impl,
+            settings_subscribe,
             move |this, _: Vec<SettingsEvent>, cx| resync(this, cx),
             resync,
         );
@@ -342,10 +342,10 @@ impl SettingsView {
     pub fn reload_aux(&mut self, cx: &mut Context<Self>) {
         self.aux_reload_task = Some(spawn_blocking_into(
             cx,
-            |state| agent_mcp_server_list_impl(state).unwrap_or_default(),
+            |state| agent_mcp_server_list(state).unwrap_or_default(),
             |this, mcp, cx| {
                 this.aux_reload_task = None;
-                let latest = settings_get_impl(runtime(cx).state());
+                let latest = settings_get(runtime(cx).state());
                 if latest != this.settings {
                     this.apply_updated_settings(latest, cx);
                 }

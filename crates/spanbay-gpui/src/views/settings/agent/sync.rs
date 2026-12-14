@@ -3,9 +3,8 @@
 
 use spanbay_desktop::core::app::AgentToolEntry;
 use spanbay_desktop::core::app::{
-    AppState, agent_folder_trust_list_impl, agent_permission_rule_views_all_impl,
-    agent_roles_get_impl, agent_skill_entries_impl, agent_tool_entries_impl,
-    agent_workspace_info_impl, ai_config_get_impl, settings_get_impl,
+    AppState, agent_folder_trust_list, agent_permission_rule_views_all, agent_roles_get,
+    agent_skill_entries, agent_tool_entries, agent_workspace_info, ai_config_get, settings_get,
 };
 use spanbay_desktop::core::model::agent::tools::ToolClass;
 
@@ -110,8 +109,8 @@ impl AgentSettingsView {
         let async_task = spawn_async_into(
             cx,
             |state| async move {
-                let cfg = ai_config_get_impl(&state).await;
-                let tools = agent_tool_entries_impl(&state, None).await;
+                let cfg = ai_config_get(&state).await;
+                let tools = agent_tool_entries(&state, None).await;
                 (cfg, tools)
             },
             move |this, (cfg, tools), cx| {
@@ -147,17 +146,17 @@ impl AgentSettingsView {
         let block_task = spawn_blocking_into(
             cx,
             |state| {
-                let roles = agent_roles_get_impl(state)?;
-                let trusts = agent_folder_trust_list_impl(state)?;
+                let roles = agent_roles_get(state)?;
+                let trusts = agent_folder_trust_list(state)?;
                 let trusted_folders: Vec<TrustedFolderRow> = trusts
                     .into_iter()
                     .map(|trust| {
-                        let info = agent_workspace_info_impl(state, &trust.path).ok();
+                        let info = agent_workspace_info(state, &trust.path).ok();
                         TrustedFolderRow { trust, info }
                     })
                     .collect();
-                let rules = agent_permission_rule_views_all_impl(state)?;
-                let skills = agent_skill_entries_impl(state, None)?;
+                let rules = agent_permission_rule_views_all(state)?;
+                let skills = agent_skill_entries(state, None)?;
                 Ok::<_, spanbay_desktop::core::error::AppError>((
                     roles,
                     trusted_folders,
@@ -170,7 +169,7 @@ impl AgentSettingsView {
                     return;
                 }
                 this.loading_block = false;
-                let latest = settings_get_impl(runtime(cx).state());
+                let latest = settings_get(runtime(cx).state());
                 if this.settings != latest {
                     this.settings = latest;
                     this.pending_sync_inputs = true;

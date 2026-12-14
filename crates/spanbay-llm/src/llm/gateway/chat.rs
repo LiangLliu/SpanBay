@@ -1,6 +1,6 @@
 //! Forwarding a client chat request to the best upstream: plan, prepare, send, fail over, answer.
 //!
-//! Single responsibility: the request pipeline of the chat routes. The name is planned with the
+//! The request pipeline of the chat routes. The name is planned with the
 //! client's scope and the request's needs (`RoutingSnapshot::plan`); a [`Walk`] then names the key
 //! to try next under the failover rules while this module prepares and sends the attempt: a
 //! same-protocol target gets the client's JSON byte for byte except `model` and an output cap

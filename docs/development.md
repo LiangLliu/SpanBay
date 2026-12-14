@@ -71,6 +71,7 @@ SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接
 - UI 与核心同进程直调纯 Rust 类型，无跨语言 IPC 桥接。核心规则与线格式由 `crates/spanbay-core/tests/rule_conformance/` 的冻结 fixture 守卫。
 - 设置注册表的样本冻结。智能体一类的新设置键在 `spanbay-model` 的设置校验里登记为补丁可指名的字段，默认值不序列化，机制见 [`architecture.md`](architecture.md) §13。
 - 跨语言与行为夹具在仓库根的 `fixtures/`，覆盖 JSON 与标记格式化、JSONPath、代码片段、网关请求、LLM 目录与预设、核心一致性。它们固定宽容的读法，例如重复键、原始数字、畸形片段，换库之前先跑这些夹具。
+- `fixtures/snippet-cases.json` 与 `fixtures/factories-cases.json` 只写与基础模板不同的字段：前者每个用例的 `request` 合并到顶层 `base_request`，后者带 `"$base": "<模板名>"` 的对象合并到 `$templates` 里的同名模板，合并在测试加载时完成。
 - 运行限制以 [PRD](product/PRD.md) §6 的表为准，改数字前先读表后的维护规则。
 - 源码注释按 `docs/<文档>.md §N` 引用章节号，`cargo xtask docs` 会检查。重排章节时保留编号；要修正就只改注释，不改测试断言。
 
@@ -91,6 +92,9 @@ SQLite 只在 `spanbay-store`。连接一律经 `Db` 借出，文件库用连接
 | 颜色 token（`tokens/`） | `cargo xtask gen-tokens-css`、`check-tokens`、`cargo test -p spanbay-desktop` |
 | 启动、数据库、Mock、追踪、秘密、网关 | 发布构建后跑 §4 的冒烟，再走人工清单 |
 | 文档与 xtask | `cargo xtask docs`、`cargo test -p xtask --locked`（改限额另测 `spanbay-agent`） |
+| rustdoc 与源码注释 | 表下的 `cargo doc` 命令（CI 只在 Ubuntu 跑） |
+
+改 rustdoc 或注释后跑 `RUSTDOCFLAGS="-D warnings -A rustdoc::private_intra_doc_links" cargo doc --workspace --no-deps --locked --document-private-items`。
 
 workspace 三件套是 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings` 与 `cargo test --workspace --locked`。
 
@@ -107,7 +111,9 @@ CI 分两条管线（`ci.yml` 与 `release.yml`），共用 `.github/actions/` �
 
 - 新测试只写三类：安全不变量；持久化与线格式契约（DDL、DTO、导入导出、网关线格式）；纯业务逻辑的一条主流程加一条错误路径。转发和默认值回显不写测试，取舍见 [`decisions.md`](decisions.md) §25。
 - 单元测试放在被测模块里：内联的 `mod tests`，或模块目录下的 `<模块>/tests.rs`（`spanbay-store` 一律用后者）。crate 自己的集成测试放它的 `tests/`。跨 crate 集成测试集中在 `spanbay-core/tests/`，现有 `rule_conformance` 与 `gateway_latency` 两个目标，用 `cargo test -p spanbay-core --test <目标> --locked` 跑。
-- 共享夹具：`spanbay_store::test_support::{memory_db, memory_db_with_workspace}`、`spanbay_model::test_support::{assert_names_round_trip, assert_serde_names}`。GPUI 无头测试在 `crates/spanbay-gpui/src/ui_tests/`，`support.rs` 负责挂载与按截止时间轮询。测试临时目录统一用 `tempfile`。
+- 共享夹具：`spanbay_store::test_support::{memory_db, memory_db_with_workspace}`、`spanbay_model::test_support::{assert_names_round_trip, assert_serde_names}`。
+- `spanbay_base::test_support` 提供秘密存储替身 `MemorySecretStore`、`NeedlesUnavailable`、`UnreadableSecretStore`，以及规范化路径的临时目录 `TempDir`。测试临时目录统一用 `tempfile`。
+- GPUI 无头测试在 `crates/spanbay-gpui/src/ui_tests/`，`support.rs` 负责挂载与按截止时间轮询。
 - 不提高全局测试超时，机器忙时缩小范围或减少并发。不 `pkill`、`killall` 自己没启动的进程。测试自己限住文件描述符：Mock 的高并发连接测试串行化，网关测试限制同时存活的 harness 数。报 “Too many open files” 时不叠跑套件或构建，也不靠提高全局 `ulimit` 掩盖。
 - `deny.toml` 打开 `unmaintained = "all"`，已审查的传递依赖条目逐条写明原因。
 

@@ -6,11 +6,11 @@ use spanbay_desktop::core::agent::attachments::attachment_parts;
 use spanbay_desktop::core::agent::dto::ContextRef;
 use spanbay_desktop::core::agent::tools::ask_user::check_answer;
 use spanbay_desktop::core::app::{
-    AppState, PickedKind, agent_attachment_describe_path_impl, agent_attachment_put_bytes_impl,
-    agent_attachment_put_path_impl, agent_attachment_read_image_impl, agent_question_answer_impl,
-    agent_queue_add_impl, agent_queue_resume_impl, agent_queue_steer_impl, agent_run_steer_impl,
-    agent_session_bind_spanbay_impl, agent_session_create_impl, agent_session_list_impl,
-    agent_session_restore_impl, environment_list_impl, workspace_list_impl,
+    AppState, PickedKind, agent_attachment_describe_path, agent_attachment_put_bytes,
+    agent_attachment_put_path, agent_attachment_read_image, agent_question_answer, agent_queue_add,
+    agent_queue_resume, agent_queue_steer, agent_run_steer, agent_session_bind_spanbay,
+    agent_session_create, agent_session_list, agent_session_restore, environment_list,
+    workspace_list,
 };
 use spanbay_desktop::core::error::{AppError, ErrorCode};
 use spanbay_desktop::core::model::agent::board::BoardMode;
@@ -38,12 +38,12 @@ pub(super) fn resolve_active_binding(
     let Some(ws_id) = preferred_ws else {
         return (None, None);
     };
-    let workspaces = workspace_list_impl(state).unwrap_or_default();
+    let workspaces = workspace_list(state).unwrap_or_default();
     if !workspaces.iter().any(|w| w.id.as_str() == ws_id) {
         return (None, None);
     }
     let env_id = preferred_env.filter(|eid| {
-        environment_list_impl(state, ws_id.clone())
+        environment_list(state, ws_id.clone())
             .unwrap_or_default()
             .iter()
             .any(|e| e.id == *eid)
@@ -52,20 +52,20 @@ pub(super) fn resolve_active_binding(
 }
 
 /// Ingests one picked or dropped file path into the attachment store, reading image bytes
-/// through [`agent_attachment_read_image_impl`] + [`agent_attachment_put_bytes_impl`] and storing
-/// PDFs/text via [`agent_attachment_put_path_impl`].
+/// through [`agent_attachment_read_image`] + [`agent_attachment_put_bytes`] and storing
+/// PDFs/text via [`agent_attachment_put_path`].
 pub(super) fn ingest_attachment_path(
     state: &AppState,
     path: &std::path::Path,
 ) -> Result<AgentAttachment, spanbay_desktop::core::error::AppError> {
-    let desc = agent_attachment_describe_path_impl(path)?;
+    let desc = agent_attachment_describe_path(path)?;
     match desc.kind {
         PickedKind::Image => {
-            let bytes = agent_attachment_read_image_impl(state, std::path::Path::new(&desc.path))?;
-            agent_attachment_put_bytes_impl(state, &desc.name, "", &bytes, None)
+            let bytes = agent_attachment_read_image(state, std::path::Path::new(&desc.path))?;
+            agent_attachment_put_bytes(state, &desc.name, "", &bytes, None)
         }
         PickedKind::Pdf | PickedKind::Text | PickedKind::Folder | PickedKind::Unsupported => {
-            agent_attachment_put_path_impl(state, &desc.path, Some(desc.name))
+            agent_attachment_put_path(state, &desc.path, Some(desc.name))
         }
     }
 }
@@ -109,7 +109,7 @@ impl ChatView {
                 let target = explicit_target.or_else(|| resolve_fallback_target(state));
                 let (spanbay_workspace_id, spanbay_environment_id) =
                     resolve_active_binding(state, active_ws, active_env);
-                agent_session_create_impl(
+                agent_session_create(
                     state,
                     AgentSessionInput {
                         target,
@@ -158,7 +158,7 @@ impl ChatView {
                     deleted_only: true,
                     ..AgentSessionFilter::default()
                 };
-                agent_session_list_impl(state, Some(filter), Some(50), None)
+                agent_session_list(state, Some(filter), Some(50), None)
             },
             |this, res, cx| {
                 if let Ok(page) = res {
@@ -173,7 +173,7 @@ impl ChatView {
     pub fn restore_session(&mut self, session_id: String, cx: &mut Context<Self>) {
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_session_restore_impl(state, &session_id),
+            move |state| agent_session_restore(state, &session_id),
             |this, res, cx| {
                 match res {
                     Ok(restored) => {
@@ -251,7 +251,7 @@ impl ChatView {
         // Choices and the typed answer stay until the core takes the answer.
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_question_answer_impl(state, &run_id, &call_id, answer),
+            move |state| agent_question_answer(state, &run_id, &call_id, answer),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -296,7 +296,7 @@ impl ChatView {
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                agent_queue_add_impl(&state, &sid, parts, skills, &contexts, board_mode).await
+                agent_queue_add(&state, &sid, parts, skills, &contexts, board_mode).await
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -358,7 +358,7 @@ impl ChatView {
         let sid_check = self.thread.session_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_run_steer_impl(state, &run_id, &text, &att_ids, skills, &contexts),
+            move |state| agent_run_steer(state, &run_id, &text, &att_ids, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     if !matches!(res, Ok(true)) {
@@ -395,7 +395,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_queue_resume_impl(&state, &sid).await },
+            move |state| async move { agent_queue_resume(&state, &sid).await },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -421,7 +421,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { agent_queue_steer_impl(&state, &sid, &queue_id).await },
+            move |state| async move { agent_queue_steer(&state, &sid, &queue_id).await },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     return;
@@ -489,8 +489,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let updated = agent_session_bind_spanbay_impl(state, &sid, &workspace_id, env_id)?;
-                let envs = environment_list_impl(state, ws_for_envs).unwrap_or_default();
+                let updated = agent_session_bind_spanbay(state, &sid, &workspace_id, env_id)?;
+                let envs = environment_list(state, ws_for_envs).unwrap_or_default();
                 Ok::<_, spanbay_desktop::core::error::AppError>((updated, envs))
             },
             move |this, res, cx| {

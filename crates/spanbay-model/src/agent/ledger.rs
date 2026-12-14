@@ -40,7 +40,7 @@ pub struct LedgerEntry {
     pub pid: u32,
     /// The process group id (the leader's own id for every group the core starts).
     pub pgid: u32,
-    /// The leader's start time as [`process_start_time`] reads it.
+    /// The leader's start time as `spanbay_agent::agent::process_ledger::process_start_time` reads it.
     pub started: String,
     /// What the group was running.
     pub kind: LedgerKind,

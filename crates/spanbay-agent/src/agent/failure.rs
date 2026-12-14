@@ -1,6 +1,6 @@
 //! The structured failure classes of a run.
 //!
-//! Single responsibility: turn what the model call reported (the typed [`ChatError`] kind, the
+//! Turn what the model call reported (the typed [`ChatErrorKind`], the
 //! provider failure category, the error) into the one class the Chat UI words, so no screen
 //! matches on error text. The class rides on `AgentEvent::Error`, on the run summary
 //! and on the stored assistant message.

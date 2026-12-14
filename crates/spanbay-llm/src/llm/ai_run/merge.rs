@@ -1,6 +1,6 @@
 //! The reply of an answer: text, reasoning, tool calls, finish reason, usage, vectors.
 //!
-//! Single responsibility: fold the decoded events of a stream, or the JSON of a plain answer, into
+//! Fold the decoded events of a stream, or the JSON of a plain answer, into
 //! the plain values the result shows. It uses the same decoders as the log drawer, so the response
 //! tabs and the stored capture say the same.
 

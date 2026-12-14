@@ -48,7 +48,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
             .map(SharedString::from)
     };
 
-    // --------------------------------------------------- Retries & Timeouts
+    // Retries & Timeouts
     let retry_is_preset = RETRY_PRESETS.contains(&gw.max_retries);
     let show_retry_custom = view.routing_ui.retry_custom_open || !retry_is_preset;
     let retry_seg_idx = if show_retry_custom {
@@ -271,7 +271,7 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
                 )),
         );
 
-    // --------------------------------------------------- Circuit Breaker
+    // Circuit Breaker
     let cb_idx = cb_preset_index(
         gw.circuit_failure_threshold,
         gw.circuit_window_s,

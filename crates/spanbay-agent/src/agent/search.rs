@@ -1,6 +1,6 @@
 //! Pluggable web search for the agent's `web_search` tool.
 //!
-//! Single responsibility: turn a query into a short list of [`SearchHit`]s through the backend
+//! Turn a query into a short list of [`SearchHit`]s through the backend
 //! chosen in Settings (Brave Search, Tavily, a SearXNG instance, DuckDuckGo's keyless HTML
 //! fallback, or `Auto`: the first of Brave, Tavily, SearXNG that has its key or URL, else
 //! DuckDuckGo) and render them as a numbered, citable tool result for the model. A provider's
@@ -43,7 +43,6 @@ const DDG_USER_AGENT: &str = "Mozilla/5.0 (compatible; SpanBay)";
 pub struct SearchConfig {
     /// The selected backend; `Auto` picks the first usable one ([`SearchConfig::resolved`]).
     pub backend: SearchBackend,
-    /// Tavily API key.
     pub tavily_api_key: String,
     /// Brave Search API key.
     pub brave_api_key: String,

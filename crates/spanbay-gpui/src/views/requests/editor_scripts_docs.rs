@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::app::script_compat_list_impl;
+use spanbay_desktop::core::app::script_compat_list;
 
 use crate::ui::{
     ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_ghost, btn_icon, btn_secondary,
@@ -37,7 +37,7 @@ impl RequestsView {
                     let text = editor.read(cx).text().clone();
                     let task = crate::bridge::spawn_blocking_into(
                         cx,
-                        move |_| script_compat_list_impl(&text.to_string()),
+                        move |_| script_compat_list(&text.to_string()),
                         move |view, issues, cx| {
                             if view.script_compat_generation[index] == generation {
                                 view.script_compat_cache[index] = Some(issues);

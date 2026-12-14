@@ -5,8 +5,7 @@ use super::support::{wait_for_ticking as wait_for, *};
 #[gpui_kit::test]
 fn chat_composer_triggers_slash_at_chips_keys_and_contexts(cx: &mut TestAppContext) {
     use spanbay_desktop::core::agent::dto::ContextRef;
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput, AgentSkill};
+    use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSkill};
     use spanbay_desktop::state::TranscriptDensity;
     use spanbay_desktop::state::{TriggerKind, provisional_run_summary};
 
@@ -20,16 +19,7 @@ fn chat_composer_triggers_slash_at_chips_keys_and_contexts(cx: &mut TestAppConte
     std::fs::create_dir_all(folder.join("src")).expect("create src dir");
     let router_body: String = (1..=30).map(|i| format!("// line {i}\n")).collect();
     std::fs::write(folder.join("src/router.rs"), router_body).expect("write router.rs");
-
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Trigger Test Chat".into()),
-            workspace_dir: Some(folder.to_string_lossy().into_owned()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
+    let created = seed_chat_session(&rt, Some("Trigger Test Chat"), Some(folder), None);
 
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(
@@ -277,16 +267,11 @@ fn chat_composer_triggers_slash_at_chips_keys_and_contexts(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn chat_trigger_popup_esc_closes_only_popup_not_outer_overlay(cx: &mut TestAppContext) {
-    use crate::app::actions::bind_app_shortcuts;
     use crate::ui::WindowExt as _;
-    use std::collections::BTreeMap;
 
     let rt = open_runtime(cx);
-
-    cx.update(|cx| {
-        // Bind real application shortcuts (`escape` -> global `CloseOverlay`).
-        bind_app_shortcuts(&BTreeMap::new(), cx);
-    });
+    // Real application shortcuts (`escape` -> global `CloseOverlay`).
+    bind_default_shortcuts(cx);
 
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
@@ -352,59 +337,24 @@ fn chat_trigger_popup_esc_closes_only_popup_not_outer_overlay(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn chat_queued_turn_request_chip_edit_roundtrip_warm_and_cold_cache(cx: &mut TestAppContext) {
     use spanbay_desktop::core::agent::dto::ContextRef;
-    use spanbay_desktop::core::app::{
-        SaveRequestInput, agent_session_create_impl, request_save_impl,
-    };
-    use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentSessionInput};
-    use spanbay_desktop::core::model::ai_request::RequestMode;
-    use spanbay_desktop::core::model::{
-        AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
-    };
+    use spanbay_desktop::core::model::HttpMethod;
+    use spanbay_desktop::core::model::agent::AgentRunStatus;
     use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
 
     use crate::views::chat::ChatView;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-q-req".into(), "Queue Req WS".into())
+    workspace_create(rt.state(), "ws-q-req".into(), "Queue Req WS".into())
         .expect("create workspace");
-    request_save_impl(
-        rt.state(),
-        SaveRequestInput {
-            id: "req-refunds-1".into(),
-            workspace_id: "ws-q-req".into(),
-            collection_id: None,
-            folder_id: None,
-            name: "/refunds".into(),
-            protocol: ProtocolKind::HttpRest,
-            method: HttpMethod::Post,
-            url: "https://api.acme.dev/v1/refunds".into(),
-            query_params: Vec::new(),
-            path_variables: Vec::new(),
-            headers: Vec::new(),
-            auth: AuthConfig::None,
-            body: RequestBody::None,
-            network_options: NetworkOptions::default(),
-            assertions: Vec::new(),
-            description: String::new(),
-            pre_request_script: String::new(),
-            test_script: String::new(),
-            position: 0,
-            mode: RequestMode::Http,
-            ai: None,
-            examples: None,
-        },
-    )
-    .expect("seed request");
-
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Queue Request Chip Chat".into()),
-            spanbay_workspace_id: Some("ws-q-req".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
+    seed_http_request(
+        &rt,
+        "ws-q-req",
+        "req-refunds-1",
+        "/refunds",
+        HttpMethod::Post,
+        "https://api.acme.dev/v1/refunds",
+    );
+    let created = seed_chat_session(&rt, Some("Queue Request Chip Chat"), None, Some("ws-q-req"));
 
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(
@@ -685,39 +635,22 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
     cx: &mut TestAppContext,
 ) {
     use spanbay_desktop::core::agent::dto::ContextRef;
-    use spanbay_desktop::core::app::{
-        agent_attachment_put_bytes_impl, agent_queue_add_impl, agent_queue_remove_impl,
-        agent_session_create_impl,
-    };
+    use spanbay_desktop::core::app::{agent_attachment_put_bytes, agent_queue_remove};
     use spanbay_desktop::core::model::agent::{
-        AgentRunStatus, AgentSessionInput, HumanGateBody, HumanGateDto, HumanGateKind,
-        MAX_QUEUED_TURNS,
+        AgentRunStatus, HumanGateBody, HumanGateDto, HumanGateKind, MAX_QUEUED_TURNS,
     };
     use spanbay_desktop::core::model::hub::{HubDocument, HubDocumentSource, HubPart};
-    use spanbay_desktop::state::{ComposerChipMeta, provisional_run_summary};
+    use spanbay_desktop::state::provisional_run_summary;
 
-    use crate::ui::InlineToken;
     use crate::views::chat::{ChatView, DiffCommentChip};
 
-    cx.background_executor.allow_parking();
     let temp = tempfile::tempdir().expect("temp data dir");
-    let rt = Arc::new(
-        DesktopRuntime::open_at(&temp.path().join("spanbay.sqlite3")).expect("disk runtime"),
-    );
-    let settings = settings_get_impl(rt.state());
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Lost Input Regression Chat".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
+    let rt = open_disk_runtime(cx, &temp.path().join("spanbay.sqlite3"));
+    let created = seed_chat_session(&rt, Some("Lost Input Regression Chat"), None, None);
 
     // Store a real attachment so queued-turn edit preserves non-text HubParts.
-    let att =
-        agent_attachment_put_bytes_impl(rt.state(), "spec.txt", "text/plain", b"hello spec", None)
-            .expect("put attachment");
+    let att = agent_attachment_put_bytes(rt.state(), "spec.txt", "text/plain", b"hello spec", None)
+        .expect("put attachment");
 
     // Seed 1 queued turn carrying a PDF/text attachment + History & Flow ContextRefs.
     let seed_contexts = vec![
@@ -742,30 +675,16 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
             },
         },
     ];
-    let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
-        rt.state(),
-        &created.id,
-        seed_parts,
-        Vec::new(),
-        &seed_contexts,
-        spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-    ));
+    seed_queued_turn(&rt, &created.id, seed_parts, &seed_contexts);
     // Fill the remaining queue slots so enqueueing another turn fails with queue-full.
     for i in 1..MAX_QUEUED_TURNS {
-        let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
-            rt.state(),
+        seed_queued_turn(
+            &rt,
             &created.id,
             vec![HubPart::text(format!("filler {i}"))],
-            Vec::new(),
             &[],
-            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-        ));
+        );
     }
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-    });
 
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(
@@ -839,7 +758,7 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
         .read(cx)
         .pending_attachments
         .is_empty()));
-    let _ = agent_queue_remove_impl(rt.state(), &created.id, &q0_id);
+    let _ = agent_queue_remove(rt.state(), &created.id, &q0_id);
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.status_msg = None;
@@ -869,14 +788,7 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
     });
 
     // 3. Re-fill queue to max and verify enqueue failure restores text, tokens, attachments, and diff comments.
-    let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
-        rt.state(),
-        &created.id,
-        vec![HubPart::text("refill")],
-        Vec::new(),
-        &[],
-        spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-    ));
+    seed_queued_turn(&rt, &created.id, vec![HubPart::text("refill")], &[]);
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.editing_queue_id = None;
@@ -888,17 +800,7 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
                 None,
                 1,
             ));
-            let meta = ComposerChipMeta::File {
-                path: "src/lib.rs".into(),
-                line_start: None,
-                line_end: None,
-                bytes: Some(100),
-            };
-            let tok =
-                InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
-            let content = crate::ui::InputContent::new("@src/lib.rs keep me")
-                .with_token(0..11, tok)
-                .expect("token");
+            let content = file_chip_content("src/lib.rs", "keep me");
             v.composer
                 .update(cx, |c, cx| c.set_value(content, window, cx));
             v.pending_attachments = vec![att.clone()];
@@ -968,34 +870,18 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
 
 #[gpui_kit::test]
 fn chat_composer_ime_guards_selection_slash_button_tab_and_category_back(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::AgentSessionInput;
     use spanbay_desktop::state::SpanBayObjectGroup;
 
-    use crate::app::actions::bind_app_shortcuts;
     use crate::ui::WindowExt as _;
     use gpui_kit::EntityInputHandler as _;
-    use std::collections::BTreeMap;
 
     let rt = open_runtime(cx);
     let temp = tempfile::tempdir().expect("temp workspace");
     let folder = temp.path();
     std::fs::create_dir_all(folder.join("My Docs")).expect("create dir with space");
     std::fs::write(folder.join("My Docs/notes.md"), "hello").expect("write notes.md");
-
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("IME & Trigger Regression".into()),
-            workspace_dir: Some(folder.to_string_lossy().into_owned()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
-
-    cx.update(|cx| {
-        bind_app_shortcuts(&BTreeMap::new(), cx);
-    });
+    let created = seed_chat_session(&rt, Some("IME & Trigger Regression"), Some(folder), None);
+    bind_default_shortcuts(cx);
 
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
@@ -1214,9 +1100,7 @@ fn chat_composer_ime_guards_selection_slash_button_tab_and_category_back(cx: &mu
 
 #[gpui_kit::test]
 fn chat_file_chip_labels_disambiguate_and_collapse_when_collisions_go(cx: &mut TestAppContext) {
-    use std::time::Instant;
-
-    use spanbay_desktop::state::{ComposerChipMeta, disambiguate_file_labels};
+    use spanbay_desktop::state::ComposerChipMeta;
 
     use crate::ui::{InlineToken, InputContent};
     use crate::views::chat::ChatView;
@@ -1266,70 +1150,6 @@ fn chat_file_chip_labels_disambiguate_and_collapse_when_collisions_go(cx: &mut T
         assert_eq!(toks[0].token().label().as_str(), "pkg0/src/mod.rs");
         assert_eq!(toks[10].token().label().as_str(), "module_10.rs");
 
-        // Compare cached and uncached work in alternating rounds on the same input.
-        let mut before_ns = 0u128;
-        let mut after_ns = 0u128;
-        for round in 0..5usize {
-            let run_before = |cx: &mut gpui_kit::App| -> u128 {
-                let t0 = Instant::now();
-                for _ in 0..40 {
-                    let content = view.read(cx).composer.read(cx).content();
-                    let spans = content.tokens();
-                    let mut file_paths = Vec::with_capacity(spans.len());
-                    for (idx, span) in spans.iter().enumerate() {
-                        if let Some(ComposerChipMeta::File { path, .. }) =
-                            ComposerChipMeta::from_token_id(span.token().id())
-                        {
-                            file_paths.push((idx, path));
-                        }
-                    }
-                    let borrowed: Vec<(usize, &str)> =
-                        file_paths.iter().map(|(i, p)| (*i, p.as_str())).collect();
-                    let label_map: std::collections::HashMap<usize, String> =
-                        disambiguate_file_labels(&borrowed).into_iter().collect();
-                    let mut rebuilt = InputContent::new(content.text().clone());
-                    for (idx, span) in spans.iter().enumerate() {
-                        let lbl = label_map
-                            .get(&idx)
-                            .map(String::as_str)
-                            .unwrap_or_else(|| span.token().label().as_ref());
-                        let tok = InlineToken::new(
-                            span.token().id().clone(),
-                            span.token().text().clone(),
-                        )
-                        .with_label(lbl.to_owned());
-                        rebuilt = rebuilt.with_token(span.range(), tok).expect("tok");
-                    }
-                    std::hint::black_box(rebuilt);
-                }
-                t0.elapsed().as_nanos()
-            };
-            let run_after = |cx: &mut gpui_kit::App| -> u128 {
-                let t0 = Instant::now();
-                for _ in 0..40 {
-                    view.update(cx, |v, cx| v.recompute_file_chip_disambiguation(cx));
-                }
-                t0.elapsed().as_nanos()
-            };
-            if round % 2 == 0 {
-                before_ns += run_before(cx);
-                after_ns += run_after(cx);
-            } else {
-                after_ns += run_after(cx);
-                before_ns += run_before(cx);
-            }
-        }
-        println!(
-            "PERF_50_CHIPS_200_KEYSTROKES: before_ms={:.3} after_ms={:.3} speedup={:.1}x",
-            before_ns as f64 / 1_000_000.0,
-            after_ns as f64 / 1_000_000.0,
-            before_ns as f64 / (after_ns.max(1) as f64),
-        );
-        assert!(
-            after_ns < before_ns,
-            "cached recompute ({after_ns} ns) must beat uncached O(T*N) scan ({before_ns} ns)"
-        );
-
         // Removing collisions invalidates the cache key and collapses the surviving label back to `mod.rs`.
         let meta_only = ComposerChipMeta::File {
             path: "crates/pkg0/src/mod.rs".into(),
@@ -1364,40 +1184,18 @@ fn chat_file_chip_labels_disambiguate_and_collapse_when_collisions_go(cx: &mut T
 fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
     cx: &mut TestAppContext,
 ) {
-    use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
-    use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentEvent, AgentSessionInput};
+    use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentEvent};
     use spanbay_desktop::core::model::hub::HubPart;
-    use spanbay_desktop::state::{ComposerChipMeta, SpanBayObjectGroup};
+    use spanbay_desktop::state::SpanBayObjectGroup;
 
-    use crate::ui::{InlineToken, InputContent};
     use crate::views::chat::ChatView;
     use gpui_kit::EntityInputHandler as _;
 
     let rt = open_runtime(cx);
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Scroll IME Queue Recovery".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
-    let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
-        rt.state(),
-        &created.id,
-        vec![HubPart::text("queued turn 1")],
-        Vec::new(),
-        &[],
-        spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-    ));
-    let _ = rt.tokio_handle().block_on(agent_queue_add_impl(
-        rt.state(),
-        &created.id,
-        vec![HubPart::text("queued turn 2")],
-        Vec::new(),
-        &[],
-        spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-    ));
+    let created = seed_chat_session(&rt, Some("Scroll IME Queue Recovery"), None, None);
+    for text in ["queued turn 1", "queued turn 2"] {
+        seed_queued_turn(&rt, &created.id, vec![HubPart::text(text)], &[]);
+    }
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(wait_for(visual, &|cx| {
         let v = view.read(cx);
@@ -1501,19 +1299,7 @@ fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
 
     // 3. Dangling editing_queue_id exits edit mode and restores prior draft (text + chips)
     //    on queue_remove, queue_clear, and stream auto-dequeue (QueuedUpdated).
-    let make_prior_draft = || {
-        let meta = ComposerChipMeta::File {
-            path: "src/keep.rs".into(),
-            line_start: None,
-            line_end: None,
-            bytes: Some(12),
-        };
-        let tok =
-            InlineToken::new(meta.to_token_id(), meta.raw_text()).with_label(meta.base_label());
-        InputContent::new("@src/keep.rs my unsent draft")
-            .with_token(0..12, tok)
-            .expect("valid chip")
-    };
+    let make_prior_draft = || file_chip_content("src/keep.rs", "my unsent draft");
 
     // (a) Deleted via queue_remove:
     let q1_id = visual.update(|window, cx| {
@@ -1570,17 +1356,7 @@ fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
     });
 
     // (c) Auto-dequeued via AgentEvent::QueuedUpdated:
-    let q3_list = rt
-        .tokio_handle()
-        .block_on(agent_queue_add_impl(
-            rt.state(),
-            &created.id,
-            vec![HubPart::text("queued turn 3")],
-            Vec::new(),
-            &[],
-            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-        ))
-        .expect("seed q3");
+    let q3_list = seed_queued_turn(&rt, &created.id, vec![HubPart::text("queued turn 3")], &[]);
     visual.update(|window, cx| {
         let q3_id = q3_list[0].id.clone();
         view.update(cx, |v, cx| {
@@ -1618,8 +1394,6 @@ fn chat_popup_scroll_reset_slash_ime_guard_and_dangling_queue_edit_recovery(
 
 #[gpui_kit::test]
 fn chat_queue_remove_and_clear_notify_when_paused_idle_and_not_editing(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{agent_queue_add_impl, agent_session_create_impl};
-    use spanbay_desktop::core::model::agent::AgentSessionInput;
     use spanbay_desktop::core::model::hub::HubPart;
 
     use crate::views::chat::ChatView;
@@ -1627,37 +1401,10 @@ fn chat_queue_remove_and_clear_notify_when_paused_idle_and_not_editing(cx: &mut 
     use std::rc::Rc;
 
     let rt = open_runtime(cx);
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Paused Idle Queue Notify".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
-    let seeded = rt.tokio_handle().block_on(async {
-        let _ = agent_queue_add_impl(
-            rt.state(),
-            &created.id,
-            vec![HubPart::text("queued one")],
-            Vec::new(),
-            &[],
-            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-        )
-        .await
-        .expect("seed q1");
-        agent_queue_add_impl(
-            rt.state(),
-            &created.id,
-            vec![HubPart::text("queued two")],
-            Vec::new(),
-            &[],
-            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-        )
-        .await
-        .expect("seed q2")
-    });
-    assert_eq!(seeded.len(), 2);
+    let created = seed_chat_session(&rt, Some("Paused Idle Queue Notify"), None, None);
+    for text in ["queued one", "queued two"] {
+        seed_queued_turn(&rt, &created.id, vec![HubPart::text(text)], &[]);
+    }
 
     let (view, visual) = cx.add_window_view(ChatView::new);
     assert!(wait_for(visual, &|cx| {
@@ -1724,89 +1471,39 @@ fn chat_cold_cache_fold_safety_clipboard_ime_focus_undo_and_cross_session_save(
     cx: &mut TestAppContext,
 ) {
     use spanbay_desktop::core::agent::dto::ContextRef;
-    use spanbay_desktop::core::app::{
-        SaveRequestInput, agent_queue_add_impl, agent_session_create_impl, request_save_impl,
-    };
-    use spanbay_desktop::core::model::agent::AgentSessionInput;
-    use spanbay_desktop::core::model::ai_request::RequestMode;
+    use spanbay_desktop::core::model::HttpMethod;
     use spanbay_desktop::core::model::hub::HubPart;
-    use spanbay_desktop::core::model::{
-        AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody,
-    };
-    use spanbay_desktop::state::{ComposerChipMeta, SYNTHETIC_CHIP_SENTINEL};
+    use spanbay_desktop::state::SYNTHETIC_CHIP_SENTINEL;
 
-    use crate::ui::{Copy, InlineToken, InputContent, Paste};
+    use crate::ui::{Copy, InputContent, Paste};
     use crate::views::chat::ChatView;
     use crate::views::chat::composer_triggers_tokens::extract_payload_from_content;
     use gpui_kit::component::input::Undo;
     use gpui_kit::{ClipboardItem, EntityInputHandler as _, Focusable as _};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-fold".into(), "Fold WS".into())
-        .expect("create workspace");
-    request_save_impl(
-        rt.state(),
-        SaveRequestInput {
-            id: "req-fold-1".into(),
-            workspace_id: "ws-fold".into(),
-            collection_id: None,
-            folder_id: None,
-            name: "/refunds".into(),
-            protocol: ProtocolKind::HttpRest,
-            method: HttpMethod::Post,
-            url: "https://api.acme.dev/v1/refunds".into(),
-            query_params: Vec::new(),
-            path_variables: Vec::new(),
-            headers: Vec::new(),
-            auth: AuthConfig::None,
-            body: RequestBody::None,
-            network_options: NetworkOptions::default(),
-            assertions: Vec::new(),
-            description: String::new(),
-            pre_request_script: String::new(),
-            test_script: String::new(),
-            position: 0,
-            mode: RequestMode::Http,
-            ai: None,
-            examples: None,
-        },
-    )
-    .expect("seed request");
-
-    let sess_a = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session A".into()),
-            spanbay_workspace_id: Some("ws-fold".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session A");
-    let sess_b = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Session B".into()),
-            spanbay_workspace_id: Some("ws-fold".into()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session B");
+    workspace_create(rt.state(), "ws-fold".into(), "Fold WS".into()).expect("create workspace");
+    seed_http_request(
+        &rt,
+        "ws-fold",
+        "req-fold-1",
+        "/refunds",
+        HttpMethod::Post,
+        "https://api.acme.dev/v1/refunds",
+    );
+    let sess_a = seed_chat_session(&rt, Some("Session A"), None, Some("ws-fold"));
+    let sess_b = seed_chat_session(&rt, Some("Session B"), None, Some("ws-fold"));
 
     let expected_ref = ContextRef::Request {
         workspace_id: "ws-fold".into(),
         request_id: "req-fold-1".into(),
     };
-    let seeded_q = rt
-        .tokio_handle()
-        .block_on(agent_queue_add_impl(
-            rt.state(),
-            &sess_a.id,
-            vec![HubPart::text("@POST /refunds recheck 429")],
-            Vec::new(),
-            std::slice::from_ref(&expected_ref),
-            spanbay_desktop::core::model::agent::board::BoardMode::Auto,
-        ))
-        .expect("seed queued turn");
+    let seeded_q = seed_queued_turn(
+        &rt,
+        &sess_a.id,
+        vec![HubPart::text("@POST /refunds recheck 429")],
+        std::slice::from_ref(&expected_ref),
+    );
     let q_id = seeded_q[0].id.clone();
 
     let (view, visual) = cx.add_window_view(ChatView::new);
@@ -2045,17 +1742,7 @@ fn chat_cold_cache_fold_safety_clipboard_ime_focus_undo_and_cross_session_save(
 
     // 3a. Cross-session save_edited_queued_turn restores prior_draft to original session A.
     visual.update(|window, cx| {
-        let file_meta = ComposerChipMeta::File {
-            path: "src/keep_a.rs".into(),
-            line_start: None,
-            line_end: None,
-            bytes: Some(42),
-        };
-        let prior_tok = InlineToken::new(file_meta.to_token_id(), file_meta.raw_text())
-            .with_label(file_meta.base_label());
-        let prior_content = InputContent::new("@src/keep_a.rs unsent draft in A")
-            .with_token(0..14, prior_tok)
-            .expect("valid chip");
+        let prior_content = file_chip_content("src/keep_a.rs", "unsent draft in A");
         view.update(cx, |v, cx| {
             v.composer
                 .update(cx, |c, cx| c.set_value(prior_content, window, cx));

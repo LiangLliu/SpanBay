@@ -14,6 +14,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use spanbay_base::error::NetworkCause;
+use spanbay_base::secrets::SecretStore;
+use spanbay_base::test_support::MemorySecretStore;
 use spanbay_model::Request;
 use spanbay_model::models::{TlsCertificate, TlsCertificateId, TlsCertificateKind};
 use std::io::{Read, Write};
@@ -229,46 +231,27 @@ async fn mtls_presents_only_the_client_certificate_matching_the_host() {
     assert!(next(&outcomes).is_ok());
 }
 
-/// The secret store of one certificate: every lookup answers its passphrase.
-struct OnePassphrase(&'static str);
-
-impl spanbay_base::secrets::SecretStore for OnePassphrase {
-    fn get(&self, _: &str) -> Result<Option<String>, spanbay_base::error::AppError> {
-        Ok(Some(self.0.to_owned()))
-    }
-    fn put(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> Result<spanbay_base::secrets::SecretHint, spanbay_base::error::AppError> {
-        Err(spanbay_base::error::AppError::internal("read-only"))
-    }
-    fn delete(&self, _: &str) -> Result<bool, spanbay_base::error::AppError> {
-        Ok(false)
-    }
-    fn hint(
-        &self,
-        _: &str,
-    ) -> Result<spanbay_base::secrets::SecretHint, spanbay_base::error::AppError> {
-        Err(spanbay_base::error::AppError::internal("read-only"))
-    }
-    fn active_redaction_needles(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
 async fn send_with_passphrase(
     request: &Request,
     certificates: Vec<TlsCertificate>,
     passphrase: Option<&'static str>,
 ) -> Result<ExecutionResult, ExecutionError> {
+    let store = MemorySecretStore::default();
+    if let Some(passphrase) = passphrase {
+        for reference in certificates
+            .iter()
+            .filter_map(|certificate| certificate.passphrase_ref.as_deref())
+        {
+            store.put(reference, passphrase).unwrap();
+        }
+    }
     let mut options = ExecutorOptions {
         certificates,
         ..ExecutorOptions::default()
     };
-    if let Some(passphrase) = passphrase {
+    if passphrase.is_some() {
         options.auxiliary.tls.passphrases =
-            crate::executor::CertificatePassphrases::new(Arc::new(OnePassphrase(passphrase)));
+            crate::executor::CertificatePassphrases::new(Arc::new(store));
     }
     execute_request(request, None, options).await
 }

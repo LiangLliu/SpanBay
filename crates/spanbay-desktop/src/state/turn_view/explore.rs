@@ -1,5 +1,5 @@
 //! Consecutive file-edit coalescing, `ExploreGroup` merging, path deduplication, and `└ Read a, b`
-//! sub-row coalescing for [`AssistantTurnView`] (`docs/design.md`).
+//! sub-row coalescing for [`super::AssistantTurnView`] (`docs/design.md`).
 
 use std::collections::HashSet;
 

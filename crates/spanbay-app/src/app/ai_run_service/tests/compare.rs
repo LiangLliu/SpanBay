@@ -19,8 +19,8 @@ use spanbay_store::workspace;
 use super::super::compare::{idle_row, row_of, tag_best};
 use super::support::{Fx, WS, body_for, pong, upstream};
 use crate::app::{
-    AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput, ai_compare_estimate_impl,
-    ai_compare_run_impl, ai_request_cancel_impl, history_get_impl,
+    AiCompareEvent, AiCompareResultDto, AiCompareRow, AiCompareRunInput, ai_compare_estimate,
+    ai_compare_run, ai_request_cancel, history_get,
 };
 
 fn entry(provider: &str, model: &str) -> CompareModel {
@@ -48,7 +48,7 @@ async fn compare(
     input: AiCompareRunInput,
     token: Option<&str>,
 ) -> Result<AiCompareResultDto, AppError> {
-    ai_compare_run_impl(&fx.state, input, token.map(str::to_owned), &NoEvents).await
+    ai_compare_run(&fx.state, input, token.map(str::to_owned), &NoEvents).await
 }
 
 /// A fake that answers Chat Completions `pong`, after `delay`, and notes when each call came.
@@ -164,7 +164,7 @@ async fn every_row_has_its_own_log_row_and_history_entry_sharing_the_run_id() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), 3);
-    let page = crate::app::history_cookies_service::history_page_impl(
+    let page = crate::app::history_cookies_service::history_page(
         &fx.state,
         WS.to_owned(),
         spanbay_model::HistoryFilter::default(),
@@ -174,8 +174,7 @@ async fn every_row_has_its_own_log_row_and_history_entry_sharing_the_run_id() {
     .unwrap();
     assert_eq!(page.entries.len(), 3);
     for entry in &page.entries {
-        let full =
-            history_get_impl(&fx.state, WS.to_owned(), entry.id.as_str().to_owned()).unwrap();
+        let full = history_get(&fx.state, WS.to_owned(), entry.id.as_str().to_owned()).unwrap();
         assert_eq!(full.run_id.as_deref(), Some(result.run_id.as_str()));
         assert_eq!(full.protocol, "openai_chat");
         let snapshot = full.request_snapshot.unwrap();
@@ -298,7 +297,7 @@ async fn stop_all_ends_every_call_within_a_second_and_marks_them_stopped() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let pressed = Instant::now();
-            assert!(ai_request_cancel_impl(&state, "cmp".to_owned()));
+            assert!(ai_request_cancel(&state, "cmp".to_owned()));
             pressed
         })
     };
@@ -346,7 +345,7 @@ async fn one_row_can_be_stopped_alone() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let pressed = Instant::now();
-            assert!(ai_request_cancel_impl(&state, "cmp#1".to_owned()));
+            assert!(ai_request_cancel(&state, "cmp#1".to_owned()));
             pressed
         })
     };
@@ -372,7 +371,7 @@ async fn events_announce_the_run_each_row_and_the_end() {
             true
         }
     };
-    let result = ai_compare_run_impl(
+    let result = ai_compare_run(
         &fx.state,
         input(vec![entry(&pa, "m-one"), entry(&pa, "m-two")], 1),
         None,
@@ -431,7 +430,7 @@ async fn streaming_rows_send_coalesced_frames_between_their_start_and_their_end(
     };
     let models = vec![entry(&pa, "m-1"), entry(&pa, "m-2"), entry(&pa, "m-3")];
     let started = Instant::now();
-    let result = ai_compare_run_impl(&fx.state, input(models, 3), None, &sink)
+    let result = ai_compare_run(&fx.state, input(models, 3), None, &sink)
         .await
         .unwrap();
     let elapsed = started.elapsed();
@@ -594,7 +593,7 @@ async fn the_estimate_is_the_input_estimate_plus_max_tokens_at_the_output_price(
     let pa = fx.chat_provider("Alpha", 9);
     base_request(&fx, &pa);
     fx.save_price(override_price(&pa, "priced"));
-    let estimate = ai_compare_estimate_impl(
+    let estimate = ai_compare_estimate(
         &fx.state,
         &input(vec![entry(&pa, "priced"), entry(&pa, "unpriced")], 3),
     )
@@ -612,8 +611,7 @@ async fn the_estimate_is_the_input_estimate_plus_max_tokens_at_the_output_price(
         "m",
         r#"{"model":"m","messages":[]}"#,
     );
-    let estimate =
-        ai_compare_estimate_impl(&fx.state, &input(vec![entry(&pa, "priced")], 3)).unwrap();
+    let estimate = ai_compare_estimate(&fx.state, &input(vec![entry(&pa, "priced")], 3)).unwrap();
     assert_eq!(estimate.max_tokens, None);
     assert!(estimate.at_most.is_empty());
 }
@@ -664,7 +662,7 @@ async fn closing_the_sink_stops_the_run_and_skips_remaining_model_calls() {
         }
     };
     let started = Instant::now();
-    let result = ai_compare_run_impl(&fx.state, input(models, 1), None, &sink)
+    let result = ai_compare_run(&fx.state, input(models, 1), None, &sink)
         .await
         .unwrap();
     assert!(
@@ -703,7 +701,7 @@ async fn closing_the_sink_stops_the_run_and_skips_remaining_model_calls() {
         entry(&pb, "m-3"),
     ];
     let sink2 = |event: AiCompareEvent| !matches!(event, AiCompareEvent::RowDone { index: 0, .. });
-    let result2 = ai_compare_run_impl(&fx2.state, input(models2, 1), None, &sink2)
+    let result2 = ai_compare_run(&fx2.state, input(models2, 1), None, &sink2)
         .await
         .unwrap();
     assert_eq!(plain.count(), 1);

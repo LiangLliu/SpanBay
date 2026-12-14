@@ -1,6 +1,6 @@
 //! "Run on N models": one request on up to 12 models, its estimate and its export
 //!
-//! Single responsibility: send the same body to each model with only `model` replaced (the
+//! Send the same body to each model with only `model` replaced (the
 //! Gemini model travels in the URL the core derives), at most `concurrency` calls at a time
 //! (default 3, 1 to 6), stop all of them or one within a second, and give every row its own log
 //! row (`source = api`, the run id shared) and history entry. A model whose provider lacks the
@@ -60,13 +60,10 @@ pub struct AiCompareRow {
     pub reply_line: String,
     /// Time to first token.
     pub ttft_ms: Option<u64>,
-    /// Total time.
     pub total_ms: Option<u64>,
     /// Output tokens per second (at least 300 tokens).
     pub tokens_per_second: Option<f64>,
-    /// Input tokens.
     pub input_tokens: Option<u64>,
-    /// Output tokens.
     pub output_tokens: Option<u64>,
     /// Tokens are estimates (shown with `~`).
     pub tokens_estimated: bool,
@@ -99,7 +96,6 @@ pub struct AiCompareResultDto {
 pub enum AiCompareEvent {
     /// The run begins; row `i` can be stopped with the cancel token `<token>#<i>`.
     Started {
-        /// Id of the run.
         run_id: String,
         /// Number of rows.
         total: usize,
@@ -108,7 +104,6 @@ pub enum AiCompareEvent {
     RowStarted {
         /// Row position.
         index: usize,
-        /// Provider id.
         provider_id: String,
         /// Model name.
         model: String,
@@ -126,14 +121,10 @@ pub enum AiCompareEvent {
     RowDone {
         /// Row position.
         index: usize,
-        /// The row.
         row: Box<AiCompareRow>,
     },
     /// The run ended; the last event.
-    Done {
-        /// The result.
-        result: Box<AiCompareResultDto>,
-    },
+    Done { result: Box<AiCompareResultDto> },
 }
 
 fn checked(input: &AiCompareRunInput) -> Result<(), AppError> {
@@ -482,7 +473,7 @@ impl Shared<'_> {
 /// [`AppError::Validation`] for no model, more than 12, a concurrency outside 1 to 6 or a request
 /// that cannot be sent, [`AppError::ConfirmationRequired`] for a guarded environment without
 /// confirmation (nothing is sent).
-pub async fn ai_compare_run_impl(
+pub async fn ai_compare_run(
     state: &AppState,
     input: AiCompareRunInput,
     cancel_token: Option<String>,
@@ -589,8 +580,8 @@ fn max_tokens_of(body: &str) -> Option<u64> {
 /// The cost bound of running the request on `input.models` (nothing is sent).
 ///
 /// # Errors
-/// As [`ai_compare_run_impl`] for an unusable request or model list.
-pub fn ai_compare_estimate_impl(
+/// As [`ai_compare_run`] for an unusable request or model list.
+pub fn ai_compare_estimate(
     state: &AppState,
     input: &AiCompareRunInput,
 ) -> Result<AiCompareEstimateDto, AppError> {

@@ -1,7 +1,7 @@
 //! Text from outside the app (web pages, search hits, MCP results, response bodies, sub-agent
 //! reports) on its way into a model prompt.
 //!
-//! Single responsibility: make hidden characters visible and mark where external data starts and
+//! Make hidden characters visible and mark where external data starts and
 //! ends. [`sanitize_untrusted`] removes control characters and writes format characters
 //! (bidirectional controls, zero-width, tag characters) as `⟦U+XXXX⟧`, so an instruction hidden
 //! from a reader is not hidden from the model either. [`envelope_tags`] makes the

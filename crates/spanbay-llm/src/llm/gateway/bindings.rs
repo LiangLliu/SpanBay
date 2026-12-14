@@ -2,7 +2,7 @@
 //! Anthropic batch or file, a stored OpenAI chat completion or response), and the follow-up calls
 //! that must reach that same key, only for the client that made it.
 //!
-//! Single responsibility: a bounded in-memory map per protocol (in `Shared`, forgotten on
+//! A bounded in-memory map per protocol (in `Shared`, forgotten on
 //! restart), and the one way every protocol forwards a call on a bound resource: the pinned
 //! target, the client's query without its `key=` gateway token, the upstream answer relayed as it
 //! comes (status, content type, length), the same protocol-shaped errors for an unknown id (404),

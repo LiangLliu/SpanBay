@@ -1,6 +1,6 @@
 //! Secret storage, masking and redaction.
 //!
-//! Single responsibility: keep every credential (provider keys, the gateway token, search keys,
+//! Keep every credential (provider keys, the gateway token, search keys,
 //! MCP environment values) out of DTOs, settings rows and logs. Values live in the `secrets`
 //! table of the `0600` database behind the [`SecretStore`] trait; everything else refers to them
 //! by [`SecretRef`] and shows only a [`SecretHint`]. [`redact_secrets`] scrubs known values and
@@ -75,7 +75,7 @@ pub struct SecretHint {
     pub has_secret: bool,
     /// Masked form; empty when nothing is stored.
     pub hint: String,
-    /// When the value last changed, in Unix milliseconds (0 when nothing is stored).
+    /// When the value last changed (0 when nothing is stored).
     pub updated_at_ms: i64,
 }
 

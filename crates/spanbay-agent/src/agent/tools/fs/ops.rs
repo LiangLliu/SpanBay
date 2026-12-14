@@ -1,7 +1,7 @@
 //! The single-file operations of the file tools: `read_file`, `write_file`, `edit_file` and
 //! `list_dir` (`delete_file` and `move_file` are in `manage`).
 //!
-//! Single responsibility: the blocking file work behind those four tools, on paths that
+//! The blocking file work behind those four tools, on paths that
 //! [`super::Env`] already confined. Everything here is synchronous; the tool wrapper runs it in
 //! `spawn_blocking`.
 
@@ -26,7 +26,7 @@ use super::{
 };
 use crate::agent::tools::{ToolOutput, fs_safe};
 
-/// Longest line `read_file` shows, in characters.
+/// Longest line `read_file` shows.
 const MAX_LINE_CHARS: usize = 2000;
 
 /// Most bytes of one line `read_file` reads; the rest of a longer line is skipped unread.

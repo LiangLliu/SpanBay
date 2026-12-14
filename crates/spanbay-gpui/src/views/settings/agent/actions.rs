@@ -2,9 +2,7 @@
 //! `AgentSettingsView`.
 
 use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
-use spanbay_desktop::core::app::{
-    AppState, settings_get_impl, settings_reset_section_impl, settings_update_impl,
-};
+use spanbay_desktop::core::app::{AppState, settings_get, settings_reset_section, settings_update};
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::agent::AgentModelRole;
 use spanbay_desktop::core::model::settings::{Settings, SettingsSection as CoreSection};
@@ -67,11 +65,11 @@ impl AgentSettingsView {
         self.enqueue_ai_update(
             cx,
             move |state| {
-                let current = settings_get_impl(state);
+                let current = settings_get(state);
                 let Some(patch) = build_patch(&current)? else {
                     return Ok(current);
                 };
-                settings_update_impl(state, CoreSection::Ai, &patch)
+                settings_update(state, CoreSection::Ai, &patch)
             },
             move |this, res, is_latest, cx| match res {
                 Ok(next) => {
@@ -140,7 +138,7 @@ impl AgentSettingsView {
         let win_handle = window.window_handle();
         self.enqueue_ai_update(
             cx,
-            move |state| settings_reset_section_impl(state, CoreSection::Ai, Some(key_vec)),
+            move |state| settings_reset_section(state, CoreSection::Ai, Some(key_vec)),
             move |this, res, is_latest, cx| match res {
                 Ok(next) => {
                     this.settings = next;
@@ -541,7 +539,7 @@ impl AgentSettingsView {
         let patch = serde_json::json!({ "agent": { "global_instructions": text } });
         self.enqueue_ai_update(
             cx,
-            move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+            move |state| settings_update(state, CoreSection::Ai, &patch),
             move |this, res, _is_latest, cx| match res {
                 Ok(next) => {
                     this.field_errors.remove("global_instructions");

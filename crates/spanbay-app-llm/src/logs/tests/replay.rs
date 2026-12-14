@@ -22,7 +22,7 @@ use spanbay_model::events::EventSink;
 use spanbay_store::write;
 
 use crate::uc_support::Fx;
-use crate::{llm_log_replay_cancel_impl, llm_log_replay_impl};
+use crate::{llm_log_replay, llm_log_replay_cancel};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -144,7 +144,7 @@ async fn chat_upstream() -> Fake {
 async fn a_pruned_row_is_not_found() {
     let fx = Fx::new();
     let (sink, _rx) = channel();
-    let result = llm_log_replay_impl(&fx.state, 999, ReplayMode::Replay, false, sink);
+    let result = llm_log_replay(&fx.state, 999, ReplayMode::Replay, false, sink);
     assert!(
         matches!(result, Err(AppError::NotFound { .. })),
         "{result:?}"
@@ -159,7 +159,7 @@ async fn redacted_values_need_a_confirm() {
         .to_string();
     let id = put(&fx, &entry(false), Some(&capture(body(&text))));
     let (sink, _rx) = channel();
-    let reason = refused(llm_log_replay_impl(
+    let reason = refused(llm_log_replay(
         &fx.state,
         id,
         ReplayMode::Replay,
@@ -174,7 +174,7 @@ async fn a_body_that_is_not_json_is_refused_before_anything_starts() {
     let fx = Fx::new();
     let id = put(&fx, &entry(false), Some(&capture(body("{not json"))));
     let (sink, _rx) = channel();
-    let reason = refused(llm_log_replay_impl(
+    let reason = refused(llm_log_replay(
         &fx.state,
         id,
         ReplayMode::Replay,
@@ -193,7 +193,7 @@ async fn a_replay_on_the_served_target_needs_a_served_target() {
         Some(&capture(body(&request_body(false)))),
     );
     let (sink, _rx) = channel();
-    let reason = refused(llm_log_replay_impl(
+    let reason = refused(llm_log_replay(
         &fx.state,
         id,
         ReplayMode::ReplayOnServedTarget,
@@ -214,8 +214,7 @@ async fn a_replay_runs_with_the_gateway_stopped_and_links_its_row() {
         Some(&capture(body(&request_body(false)))),
     );
     let (sink, rx) = channel();
-    let started =
-        llm_log_replay_impl(&fx.state, original, ReplayMode::Replay, false, sink).unwrap();
+    let started = llm_log_replay(&fx.state, original, ReplayMode::Replay, false, sink).unwrap();
     assert!(started.replay_id.starts_with("rp_"));
     assert_eq!(started.new_log_id, None);
     let (text, new_id) = until_done(&rx);
@@ -237,7 +236,7 @@ async fn a_replay_runs_with_the_gateway_stopped_and_links_its_row() {
     assert_eq!(row.client_name.as_deref(), Some("SpanBay replay"));
     assert_eq!(row.source, "gateway");
     assert!(
-        !llm_log_replay_cancel_impl(&fx.state, &started.replay_id),
+        !llm_log_replay_cancel(&fx.state, &started.replay_id),
         "it already ended"
     );
     let _ = LogFilter::default();
@@ -256,7 +255,7 @@ async fn a_replay_on_the_served_target_calls_the_provider_that_served_the_origin
     text = text.replace("relay/m", "renamed-alias");
     let original = put(&fx, &served, Some(&capture(body(&text))));
     let (sink, rx) = channel();
-    llm_log_replay_impl(
+    llm_log_replay(
         &fx.state,
         original,
         ReplayMode::ReplayOnServedTarget,
@@ -280,13 +279,12 @@ async fn stop_cancels_a_running_replay_within_a_second() {
     fx.wire("smart", &upstream, &["m"]);
     let original = put(&fx, &entry(true), Some(&capture(body(&request_body(true)))));
     let (sink, rx) = channel();
-    let started =
-        llm_log_replay_impl(&fx.state, original, ReplayMode::Replay, false, sink).unwrap();
+    let started = llm_log_replay(&fx.state, original, ReplayMode::Replay, false, sink).unwrap();
     // wait for the first frame, then press Stop
     let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(matches!(first, ReplayEvent::Frames { .. }), "{first:?}");
     let pressed = Instant::now();
-    assert!(llm_log_replay_cancel_impl(&fx.state, &started.replay_id));
+    assert!(llm_log_replay_cancel(&fx.state, &started.replay_id));
     let (_, new_id) = until_done(&rx);
     assert!(
         pressed.elapsed() < Duration::from_secs(1),
@@ -303,5 +301,5 @@ async fn stop_cancels_a_running_replay_within_a_second() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelling_an_unknown_replay_is_false() {
     let fx = Fx::new();
-    assert!(!llm_log_replay_cancel_impl(&fx.state, "rp_nope"));
+    assert!(!llm_log_replay_cancel(&fx.state, "rp_nope"));
 }

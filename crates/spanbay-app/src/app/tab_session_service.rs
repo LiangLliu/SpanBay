@@ -27,7 +27,7 @@ use spanbay_model::{Request, WorkspaceId};
 use spanbay_store::workspace::{self, MAX_TAB_SESSION_BYTES};
 
 use super::request_model_service::draft_normalize;
-use super::workspace_service::{load_tab_session_impl, save_tab_session_impl};
+use super::workspace_service::{load_tab_session, save_tab_session};
 
 /// The format version [`tab_session_serialize`] writes and [`tab_session_parse`] reads.
 pub const TAB_SESSION_VERSION: u32 = 1;
@@ -50,15 +50,11 @@ pub struct TabSession {
 pub enum EditorTab {
     /// Query parameters.
     Params,
-    /// Headers.
     Headers,
     /// Authorization.
     Auth,
-    /// Body.
     Body,
-    /// Assertions.
     Assertions,
-    /// Scripts.
     Scripts,
     /// Network options.
     Network,
@@ -298,7 +294,7 @@ pub fn tab_session_load(
     workspace_id: &str,
 ) -> Result<Option<RestoredSession>, AppError> {
     let Some(text) =
-        load_tab_session_impl(state, workspace_id.to_owned())?.filter(|text| !text.is_empty())
+        load_tab_session(state, workspace_id.to_owned())?.filter(|text| !text.is_empty())
     else {
         return Ok(None);
     };
@@ -312,7 +308,7 @@ pub fn tab_session_save(
     workspace_id: &str,
     session: &TabSession,
 ) -> Result<(), AppError> {
-    save_tab_session_impl(
+    save_tab_session(
         state,
         workspace_id.to_owned(),
         tab_session_serialize(session)?,

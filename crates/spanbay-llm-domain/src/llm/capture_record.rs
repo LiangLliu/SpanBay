@@ -38,7 +38,7 @@ pub struct CapturedBody {
 pub struct CapturedFrame {
     /// 1-based position in the stream.
     pub index: u32,
-    /// Milliseconds since the first frame in log captures; for the frames of an API
+    /// Time since the first frame in log captures; for the frames of an API
     /// mode run (`AiResultDto.frames`, `AiRunEvent::Frames`, compare rows) milliseconds since
     /// the request was sent, so the first frame carries the time to first byte.
     pub t_ms: u64,
@@ -156,7 +156,7 @@ pub struct TimingJson {
     pub attempts: Vec<AttemptTiming>,
 }
 
-/// How far the timing arithmetic may be off, in milliseconds (clock reads and rounding).
+/// How far the timing arithmetic may be off (clock reads and rounding).
 #[cfg(any(test, feature = "test-support"))]
 const TIMING_TOLERANCE_MS: u64 = 1;
 
@@ -183,7 +183,7 @@ impl TimingJson {
 }
 
 /// A stored capture: every column of `llm_debug_captures`, and what `llm_log_get` returns.
-/// Everything in it has been through [`super::redact_exchange`].
+/// Everything in it has been through `spanbay_llm_ops::llm::capture::redact::redact_exchange`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CapturedExchange {
     /// The log row this capture belongs to.

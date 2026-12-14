@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
-use spanbay_app_state::{AppState, settings_update_impl};
+use spanbay_app_state::{AppState, settings_update};
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::ai_run::{AiResultDto, AiRunEvent};
 use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, canned_json, canned_sse};
@@ -23,7 +23,7 @@ use spanbay_model::settings::SettingsSection;
 use spanbay_model::{HttpMethod, Request, RequestBody};
 use spanbay_store::{workspace, write};
 
-use crate::app::{AiRequestRunInput, ai_request_run_impl, workspace_create_impl};
+use crate::app::{AiRequestRunInput, ai_request_run, workspace_create};
 
 /// The provider key every fixture provider uses.
 pub(super) const KEY: &str = "sk-ai-run-secret-0123456789abcdef";
@@ -46,7 +46,7 @@ impl Fx {
         let root = dir.path().to_path_buf();
         let state = AppState::open(root.join("spanbay.sqlite3")).unwrap();
         state.on_start().unwrap();
-        workspace_create_impl(&state, WS.into(), "AI".into()).unwrap();
+        workspace_create(&state, WS.into(), "AI".into()).unwrap();
         Self {
             state,
             root,
@@ -219,7 +219,7 @@ impl Fx {
     ) -> Run {
         let events = Events::default();
         let sink = events.sink();
-        let result = ai_request_run_impl(
+        let result = ai_request_run(
             &self.state,
             AiRequestRunInput {
                 workspace_id: WS.to_owned(),
@@ -247,7 +247,7 @@ impl Fx {
 
     /// Sets the gateway capture policy (`off`, `errors_only`, `all`).
     pub(super) fn capture_mode(&self, mode: &str) {
-        settings_update_impl(
+        settings_update(
             &self.state,
             SettingsSection::Ai,
             &json!({"gateway": {"capture_mode": mode}}),

@@ -1,6 +1,6 @@
 //! Config sync use-cases: export, import preview, import and status.
 //!
-//! Single responsibility: gather local data in one read snapshot, then do the file work and the
+//! Gather local data in one read snapshot, then do the file work and the
 //! diffing with no connection held. The file format and merge rules live in `crate::sync`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -211,7 +211,7 @@ fn apply_outcome<T>(status: &mut StoredStatus, outcome: &Result<T, AppError>, no
 /// (`skipped_newer`) and only stale files this machine wrote earlier are removed; secrets are
 /// included only when `settings.sync.include_secrets` is on. "Export now" is the user keeping
 /// the local copy on purpose and runs without the auto-exporter's pending-change checks.
-pub fn sync_export_impl(
+pub fn sync_export(
     state: &AppState,
     directory: Option<String>,
 ) -> Result<SyncExportResult, AppError> {
@@ -354,10 +354,7 @@ fn diff(
 }
 
 /// Shows what importing `directory` would do, without changing anything.
-pub fn sync_preview_impl(
-    state: &AppState,
-    directory: Option<String>,
-) -> Result<SyncPreview, AppError> {
+pub fn sync_preview(state: &AppState, directory: Option<String>) -> Result<SyncPreview, AppError> {
     let Diff {
         directory,
         items,
@@ -411,7 +408,7 @@ pub fn sync_preview_impl(
 /// the entities now in the folder. An entity another machine deleted stays "seen" (auto-export
 /// keeps stopping) until the removal is applied, or the user keeps the local copy (a `Local`
 /// override, or Export now).
-pub fn sync_import_impl(
+pub fn sync_import(
     state: &AppState,
     directory: Option<String>,
     options: &SyncImportOptions,
@@ -509,7 +506,7 @@ pub fn sync_import_impl(
 /// known cloud-sync folder (the dialog of "Include secrets in exports" names the location and asks
 /// for a typed phrase), and whether "Remove secrets from this folder" has anything to do.
 /// `directory` defaults to the configured sync folder.
-pub fn sync_folder_risk_impl(
+pub fn sync_folder_risk(
     state: &AppState,
     directory: Option<String>,
 ) -> Result<sync::SyncFolderRisk, AppError> {
@@ -530,7 +527,7 @@ pub struct SyncRemoveSecretsResult {
 ///
 /// # Errors
 /// [`AppError::Io`] when a file cannot be rewritten.
-pub fn sync_remove_secrets_impl(
+pub fn sync_remove_secrets(
     state: &AppState,
     directory: Option<String>,
 ) -> Result<SyncRemoveSecretsResult, AppError> {
@@ -555,7 +552,7 @@ pub fn sync_remove_secrets_impl(
 /// ledger keeps it (so it survives a restart); this session's in-memory record when the ledger
 /// has none.
 #[must_use]
-pub fn sync_status_impl(state: &AppState) -> SyncStatus {
+pub fn sync_status(state: &AppState) -> SyncStatus {
     let settings = state.settings();
     let stored = (!settings.sync.directory.trim().is_empty())
         .then(|| {
@@ -626,14 +623,11 @@ pub struct SyncFolderInfoDto {
 ///
 /// # Errors
 /// [`AppError::Validation`] for a blank path.
-pub fn inspect_sync_folder_impl(
-    state: &AppState,
-    path: &str,
-) -> Result<SyncFolderInfoDto, AppError> {
+pub fn inspect_sync_folder(state: &AppState, path: &str) -> Result<SyncFolderInfoDto, AppError> {
     if path.trim().is_empty() {
         return Err(AppError::validation("the sync folder path is empty"));
     }
-    let risk = sync_folder_risk_impl(state, Some(path.to_owned()))?;
+    let risk = sync_folder_risk(state, Some(path.to_owned()))?;
     let kind = match (&risk.cloud_service, risk.in_git) {
         (Some(_), _) => SyncFolderKind::Cloud,
         (None, true) => SyncFolderKind::Git,
@@ -653,8 +647,8 @@ pub fn inspect_sync_folder_impl(
 ///
 /// # Errors
 /// [`AppError::Validation`] without a sync folder, [`AppError::Io`] when a file cannot be written.
-pub fn remove_secrets_from_folder_impl(state: &AppState) -> Result<u32, AppError> {
-    sync_remove_secrets_impl(state, None).map(|result| result.files_rewritten)
+pub fn remove_secrets_from_folder(state: &AppState) -> Result<u32, AppError> {
+    sync_remove_secrets(state, None).map(|result| result.files_rewritten)
 }
 
 #[cfg(test)]
@@ -674,7 +668,7 @@ mod folder_tests {
         }
         fs::create_dir_all(dir.path().join("repo/.git")).expect("git dir");
         let inspect = |path: &Path| {
-            inspect_sync_folder_impl(&state, &path.display().to_string()).expect("inspection")
+            inspect_sync_folder(&state, &path.display().to_string()).expect("inspection")
         };
 
         assert_eq!(
@@ -693,7 +687,7 @@ mod folder_tests {
         assert_eq!(cloud.cloud_name.as_deref(), Some("Dropbox"));
         assert!(!inspect(&plain.join("not-yet")).exists);
         assert!(matches!(
-            inspect_sync_folder_impl(&state, "  "),
+            inspect_sync_folder(&state, "  "),
             Err(AppError::Validation { .. })
         ));
     }
@@ -704,7 +698,7 @@ mod folder_tests {
         let state = AppState::open(dir.path().join("spanbay.db")).expect("state opens");
         state.on_start().expect("start");
         assert!(matches!(
-            remove_secrets_from_folder_impl(&state),
+            remove_secrets_from_folder(&state),
             Err(AppError::Validation { .. })
         ));
     }
@@ -716,7 +710,7 @@ mod folder_tests {
         let dir = root.path().join("sync");
         let state = AppState::open(&db).expect("state opens");
         state.on_start().expect("start");
-        spanbay_app::app::workspace_create_impl(&state, "ws1".into(), "One".into()).expect("ws");
+        spanbay_app::app::workspace_create(&state, "ws1".into(), "One".into()).expect("ws");
         let save = |id: &str, name: &str, url: &str, position: i64| {
             let mut request = spanbay_model::Request::new(id, "ws1", name, url).expect("request");
             request.position = position;
@@ -733,7 +727,7 @@ mod folder_tests {
                 i,
             );
         }
-        spanbay_app_state::settings_update_impl(
+        spanbay_app_state::settings_update(
             &state,
             spanbay_model::settings::SettingsSection::Sync,
             &serde_json::json!({

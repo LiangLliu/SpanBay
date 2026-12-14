@@ -1,6 +1,6 @@
 //! Best-effort analysis of a shell command line for the permission rules.
 //!
-//! Single responsibility: split a command into its simple commands (separated by `;`, `&&`, `||`,
+//! Split a command into its simple commands (separated by `;`, `&&`, `||`,
 //! `|`, `&`, newlines, subshells and command substitutions), tokenise each into argv with the
 //! shell's quoting, look through the wrappers in [`WRAPPERS`] (`env`, `timeout 5`, `nice -n 5`,
 //! `xargs`, …, with their options and operands), `FOO=bar` assignments and `sh -c '…'`, and match

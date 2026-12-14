@@ -80,9 +80,6 @@ pub(super) fn delete_key_secrets(tx: &Tx<'_>, key_id: &str) -> Result<(), Storag
 
 /// Every key with its secrets loaded, in order: the routing snapshot and config sync need the
 /// plaintext, nothing that is serialized does.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_resolved_keys(connection: &Connection) -> Result<Vec<ResolvedKey>, StorageError> {
     let mut scopes = None;
     list_resolved_keys_with_scopes(connection, &mut scopes)
@@ -138,9 +135,6 @@ pub fn list_resolved_keys_with_scopes(
 }
 
 /// The key with `id`, with its secrets loaded.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_resolved_key(
     connection: &Connection,
     id: &str,

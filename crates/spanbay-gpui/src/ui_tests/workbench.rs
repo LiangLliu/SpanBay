@@ -8,8 +8,7 @@ fn mock_workbench_full_lifecycle(cx: &mut TestAppContext) {
     use crate::views::mock::{MockHandoff, MockView};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-mock-ui".into(), "Mock WS".into())
-        .expect("create workspace");
+    workspace_create(rt.state(), "ws-mock-ui".into(), "Mock WS".into()).expect("create workspace");
 
     let (view, visual) =
         cx.add_window_view(|window, cx| MockView::new(Some("ws-mock-ui".into()), window, cx));
@@ -17,7 +16,7 @@ fn mock_workbench_full_lifecycle(cx: &mut TestAppContext) {
 
     // 1. Open CreateServer modal, verify first_port + strict port/name validation + draw +
     //    PressEnter guard + double-submit idempotency, then submit valid name + port.
-    let _ = spanbay_desktop::core::app::settings_update_impl(
+    let _ = spanbay_desktop::core::app::settings_update(
         rt.state(),
         spanbay_desktop::core::model::settings::SettingsSection::Mock,
         &serde_json::json!({ "first_port": 4120 }),
@@ -198,8 +197,7 @@ fn flows_workbench_full_lifecycle(cx: &mut TestAppContext) {
     use crate::views::flows::state::{FlowModal, FlowStepTab};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-flow-ui".into(), "Flow WS".into())
-        .expect("create workspace");
+    workspace_create(rt.state(), "ws-flow-ui".into(), "Flow WS".into()).expect("create workspace");
 
     let (view, visual) =
         cx.add_window_view(|window, cx| FlowsView::new(Some("ws-flow-ui".into()), window, cx));
@@ -310,15 +308,14 @@ fn flows_workbench_full_lifecycle(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn history_workbench_filters_undo_and_handoff(cx: &mut TestAppContext) {
     use spanbay_desktop::core::agent::dto::ContextRef;
-    use spanbay_desktop::core::app::history_restore_many_impl;
+    use spanbay_desktop::core::app::history_restore_many;
     use spanbay_desktop::core::model::{ExecutionHistoryEntry, HistorySource, Request};
 
     use crate::views::history::state::HistoryDetailTab;
     use crate::views::history::{HistoryHandoff, HistoryView};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-hist-ui".into(), "Hist WS".into())
-        .expect("create workspace");
+    workspace_create(rt.state(), "ws-hist-ui".into(), "Hist WS".into()).expect("create workspace");
 
     let seed_req = Request::new(
         "req_hist_seed",
@@ -341,7 +338,7 @@ fn history_workbench_filters_undo_and_handoff(cx: &mut TestAppContext) {
         "1700000000000",
     )
     .expect("build history entry");
-    history_restore_many_impl(rt.state(), vec![entry]).expect("seed history row");
+    history_restore_many(rt.state(), vec![entry]).expect("seed history row");
 
     let (view, visual) =
         cx.add_window_view(|window, cx| HistoryView::new(Some("ws-hist-ui".into()), window, cx));
@@ -418,13 +415,10 @@ fn history_workbench_filters_undo_and_handoff(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn environments_globals_cookies_certs_lifecycle(cx: &mut TestAppContext) {
     use crate::views::environments::EnvironmentsView;
-    use crate::views::environments::state::{
-        EditableVarRow, EnvDetailTab, EnvModal, EnvResourceTab,
-    };
+    use crate::views::environments::state::{EnvDetailTab, EnvModal, EnvResourceTab};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-env-ui".into(), "Env WS".into())
-        .expect("create workspace");
+    workspace_create(rt.state(), "ws-env-ui".into(), "Env WS".into()).expect("create workspace");
 
     let (view, visual) = cx
         .add_window_view(|window, cx| EnvironmentsView::new(Some("ws-env-ui".into()), window, cx));
@@ -440,28 +434,10 @@ fn environments_globals_cookies_certs_lifecycle(cx: &mut TestAppContext) {
     );
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.env_draft_vars.push(EditableVarRow {
-                id: None,
-                key: "baseUrl".into(),
-                value: Some("https://api.example.com".into()),
-                local_value: None,
-                is_secret: false,
-                has_secret: false,
-                secret_hint: None,
-                enabled: true,
-                note: "primary".into(),
-            });
-            v.env_draft_vars.push(EditableVarRow {
-                id: None,
-                key: "apiSecret".into(),
-                value: Some("super-secret-value-9999".into()),
-                local_value: None,
-                is_secret: true,
-                has_secret: true,
-                secret_hint: None,
-                enabled: true,
-                note: String::new(),
-            });
+            v.env_draft_vars
+                .push(var_row("baseUrl", "https://api.example.com", false));
+            v.env_draft_vars
+                .push(var_row("apiSecret", "super-secret-value-9999", true));
             v.env_draft_confirm = true;
             v.env_draft_hosts.push("api.example.com".into());
             v.save_env(cx);
@@ -507,17 +483,7 @@ fn environments_globals_cookies_certs_lifecycle(cx: &mut TestAppContext) {
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.resource_tab = EnvResourceTab::Globals;
-            v.globals_draft.push(EditableVarRow {
-                id: None,
-                key: "org".into(),
-                value: Some("spanbay".into()),
-                local_value: None,
-                is_secret: false,
-                has_secret: false,
-                secret_hint: None,
-                enabled: true,
-                note: String::new(),
-            });
+            v.globals_draft.push(var_row("org", "spanbay", false));
             v.save_globals(cx);
         });
         window.refresh();
@@ -578,10 +544,10 @@ fn environments_globals_cookies_certs_lifecycle(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn usage_workbench_presets_dims_and_calls_filter(cx: &mut TestAppContext) {
+    use crate::views::usage::UsageView;
     use crate::views::usage::state::{
         BreakdownDim, CallsQuickFilter, ChartMetric, RangePreset, UsageModal, UsageViewTab,
     };
-    use crate::views::usage::{UsageHandoff, UsageView};
 
     let rt = open_runtime(cx);
 
@@ -667,7 +633,7 @@ fn usage_workbench_presets_dims_and_calls_filter(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
 
-    // 2. Switch to Calls tab, cycle quick filters & live search, open/dismiss ClearLogs modal, emit handoff.
+    // 2. Switch to Calls tab, cycle quick filters & live search, open/dismiss ClearLogs modal.
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.active_tab = UsageViewTab::Calls;
@@ -684,15 +650,6 @@ fn usage_workbench_presets_dims_and_calls_filter(cx: &mut TestAppContext) {
         window.refresh();
         assert!(view.update(cx, |v, cx| v.dismiss_modal_if_open(cx)));
         assert!(view.read(cx).active_modal.is_none());
-
-        view.update(cx, |v, cx| {
-            v.pending_handoff.set(Some(UsageHandoff::OpenGatewayAccess));
-            cx.notify();
-        });
-        assert!(matches!(
-            view.read(cx).take_pending_handoff(),
-            Some(UsageHandoff::OpenGatewayAccess)
-        ));
     });
 
     rt.shutdown_blocking();
@@ -708,7 +665,7 @@ fn flow_graph_step_click_and_drag_discrimination(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton, point, px};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(rt.state(), "ws-flow-drag".into(), "Flow Drag WS".into())
+    workspace_create(rt.state(), "ws-flow-drag".into(), "Flow Drag WS".into())
         .expect("create workspace");
 
     let (view, visual) = cx.add_window_view(|window, cx| FlowsView::new(None, window, cx));

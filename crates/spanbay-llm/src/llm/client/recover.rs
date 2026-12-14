@@ -1,6 +1,6 @@
 //! Recovery from a provider that refuses replayed reasoning or prompt-cache markers.
 //!
-//! Single responsibility: spot the HTTP 400 an Anthropic or Gemini upstream answers when old
+//! Spot the HTTP 400 an Anthropic or Gemini upstream answers when old
 //! thinking blocks of the history no longer verify (another system prompt, key or model, a session
 //! resumed a day later), and build the one retry without them. Without it every later turn of
 //! the session fails the same way. Preventing the refusal is the agent context's job. A relay

@@ -1,7 +1,7 @@
 //! Runtime state of multi-key rotation: per-key cooldowns, last error, last use, and the
 //! round-robin cursor of each provider.
 //!
-//! Single responsibility: remember, for this session only, what each provider key's calls said
+//! Remember, for this session only, what each provider key's calls said
 //! about the *key* and about the key's rate limit per model (the circuit of the key+model pair is
 //! [`crate::llm::health::HealthBook`]), so routing can rest a rate-limited or rejected key and
 //! start each request on the key the provider's [`KeyStrategy`] picks. When the provider's
@@ -42,7 +42,7 @@ const MAX_RATE_LIMIT_REST: Duration = Duration::from_secs(10 * 60);
 const REJECTED_REST: Duration = Duration::from_secs(30 * 60);
 /// A failure this long after the previous one starts a new streak.
 const STREAK_RESET: Duration = Duration::from_secs(10 * 60);
-/// Longest error line kept, in characters.
+/// Longest error line kept.
 const MAX_ERROR_CHARS: usize = 200;
 
 /// What the UI shows about a key's calls this session.
@@ -158,7 +158,7 @@ impl KeyBook {
         }
     }
 
-    /// The current wall clock in Unix ms; tests shift it with [`KeyBook::advance`].
+    /// The current wall clock in Unix ms; tests shift it with `KeyBook::advance`.
     fn now_ms(&self) -> i64 {
         #[cfg(test)]
         let now = self.fixed_now_ms.unwrap_or_else(now_ms);

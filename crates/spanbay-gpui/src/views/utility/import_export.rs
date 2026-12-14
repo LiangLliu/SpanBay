@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Styled as _, Task, Window, div, px,
 };
 use spanbay_desktop::core::app::{
-    CollectionDto, EnvironmentDto, ImportConflict, ImportPreviewDto, UndoToken,
-    collection_list_impl, environment_list_impl,
+    CollectionDto, EnvironmentDto, ImportConflict, ImportPreviewDto, UndoToken, collection_list,
+    environment_list,
 };
 use spanbay_desktop::core::model::Request;
 
@@ -189,8 +189,8 @@ impl ImportExportModal {
         let task = spawn_blocking_into(
             cx,
             move |state| {
-                let cols = collection_list_impl(state, ws_id.clone()).unwrap_or_default();
-                let envs = environment_list_impl(state, ws_id).unwrap_or_default();
+                let cols = collection_list(state, ws_id.clone()).unwrap_or_default();
+                let envs = environment_list(state, ws_id).unwrap_or_default();
                 (cols, envs)
             },
             |this, (cols, envs), cx| {

@@ -1,7 +1,7 @@
 //! Running a bench plan: one run at a time (later ones wait their turn), stored cell by cell,
 //! announced as it goes.
 //!
-//! Single responsibility: wire the engine's orchestrator (`llm::probe::run`) to the app: the
+//! Wire the engine's orchestrator (`llm::probe::run`) to the app: the
 //! single-active-run slot, the cost refusal, the run row and its stored plan, the store-backed
 //! [`ProbePersist`], the mapping of engine events to [`ProbeEvent`], the end-of-run bookkeeping
 //! and the `LlmEvent`s that tell the UI the models changed. A probe never touches the circuit
@@ -157,7 +157,7 @@ impl EventSink<ProbeRunEvent> for Forward<'_> {
 /// [`AppError::ConfirmationRequired`] carrying the estimate when the cost dialog is due,
 /// [`AppError::Validation`] for a bad input (item count, concurrency, mixed modes, nothing to
 /// run), [`AppError::NotFound`] for a key, provider or run that cannot be used.
-pub async fn llm_probe_run_impl(
+pub async fn llm_probe_run(
     state: &AppState,
     input: ProbeRunInput,
     cancel_token: Option<String>,

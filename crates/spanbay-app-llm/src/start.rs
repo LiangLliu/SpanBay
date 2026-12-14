@@ -1,6 +1,6 @@
 //! The start routine: everything the AI layer does once the window is shown.
 //!
-//! Single responsibility: one testable entry point, [`llm_start_routine_impl`], that the shell
+//! One testable entry point, [`llm_start_routine`], that the shell
 //! calls after the first paint. It pins the local time zone offset, seeds the model catalog,
 //! applies the log retention once, marks interrupted probe runs, starts the gateway when
 //! `gateway.enabled_on_start` is set, starts the balance scheduler and schedules the model
@@ -24,9 +24,9 @@ use spanbay_model::model_catalog::MODELS_DEV_URL;
 use spanbay_store::write;
 
 use super::model_catalog::{AUTO_SYNC_FIRST_DELAY, AUTO_SYNC_RECHECK, spawn_auto_sync};
-use super::{llm_probe_recover_impl, start_balance_scheduler};
+use super::{llm_probe_recover, start_balance_scheduler};
 
-/// How the shell (or a test) drives [`llm_start_routine_impl`].
+/// How the shell (or a test) drives [`llm_start_routine`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartOptions {
     /// Start the gateway this long after the routine was called instead of now (test hook: the
@@ -46,17 +46,14 @@ pub enum GatewayStart {
     /// The gateway is running.
     Started,
     /// The gateway did not start; the error is kept in its status too. The shell toasts
-    /// "Gateway did not start: <reason>. Open Providers." once.
+    /// "Gateway did not start: `<reason>`. Open Providers." once.
     Failed {
         /// Why (code, message, port).
         error: GatewayError,
     },
     /// The start was postponed by [`StartOptions::gateway_start_delay`]; its outcome arrives as
     /// a gateway status event.
-    Scheduled {
-        /// The delay in milliseconds.
-        delay_ms: u64,
-    },
+    Scheduled { delay_ms: u64 },
 }
 
 /// What the routine did.
@@ -98,7 +95,7 @@ async fn autostart(state: &AppState) -> GatewayStart {
         return GatewayStart::Off;
     }
     let state = state.clone();
-    match tokio::task::spawn_blocking(move || super::llm_gateway_autostart_impl(&state)).await {
+    match tokio::task::spawn_blocking(move || super::llm_gateway_autostart(&state)).await {
         Ok(None) => GatewayStart::Started,
         Ok(Some(error)) => GatewayStart::Failed { error },
         Err(error) => GatewayStart::Failed {
@@ -113,7 +110,7 @@ async fn autostart(state: &AppState) -> GatewayStart {
 
 /// Runs the start routine (see the module docs). Never fails: problems are in
 /// [`StartReport::warnings`].
-pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> StartReport {
+pub async fn llm_start_routine(state: &AppState, options: StartOptions) -> StartReport {
     let mut report = StartReport {
         gateway: GatewayStart::Off,
         catalog_ready: false,
@@ -169,7 +166,7 @@ pub async fn llm_start_routine_impl(state: &AppState, options: StartOptions) -> 
     }
 
     let probes = state.clone();
-    match tokio::task::spawn_blocking(move || llm_probe_recover_impl(&probes)).await {
+    match tokio::task::spawn_blocking(move || llm_probe_recover(&probes)).await {
         Ok(Ok(runs)) => report.recovered_probe_runs = runs.len(),
         Ok(Err(error)) => warn(&mut report, "interrupted probe runs", &error),
         Err(error) => warn(

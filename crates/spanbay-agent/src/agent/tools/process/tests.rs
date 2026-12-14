@@ -6,7 +6,7 @@ use std::time::Instant;
 use tokio::process::Command;
 
 use super::*;
-use crate::agent::test_dir::TempDir;
+use spanbay_base::test_support::TempDir;
 
 /// A spawn function for `sh -c script` in its own process group with piped output.
 fn sh(script: &str) -> impl FnOnce() -> io::Result<Child> + use<> {
@@ -300,8 +300,9 @@ async fn the_output_ring_keeps_the_newest_256_kib_and_reports_what_it_dropped() 
 #[tokio::test]
 async fn a_character_split_across_reads_is_held_back_until_whole() {
     let registry = ProcessRegistry::new();
-    // 'é' is C3 A9: the child prints the first byte, then waits for the test's gate file (no
-    // timing guess) before it prints the second.
+    // 'é' is C3 A9: the child prints `A` and the first byte together, then waits for the test's
+    // gate file before it prints the second. Waiting for the `A` (no timing guess) proves the
+    // reader has seen the lone first byte and held it back.
     let temp = TempDir::new("split-gate");
     let gate = temp.path().join("gate");
     let started = registry
@@ -310,20 +311,19 @@ async fn a_character_split_across_reads_is_held_back_until_whole() {
             "split",
             None,
             sh(&format!(
-                "printf '\\303'; while [ ! -e '{}' ]; do sleep 0.02; done; printf '\\251\\n'; sleep 30",
+                "printf 'A\\303'; while [ ! -e '{}' ]; do sleep 0.02; done; printf '\\251\\n'; sleep 30",
                 gate.display()
             )),
         )
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let first = registry
-        .output(Some("s"), &started.id, 0, NOW)
+        .output(Some("s"), &started.id, 0, Duration::from_secs(60))
         .await
         .unwrap();
-    assert_eq!((first.text.as_str(), first.next_offset), ("", 0));
+    assert_eq!((first.text.as_str(), first.next_offset), ("A", 1));
     std::fs::write(&gate, "").unwrap();
     let second = registry
-        .output(Some("s"), &started.id, 0, Duration::from_secs(60))
+        .output(Some("s"), &started.id, 1, Duration::from_secs(60))
         .await
         .unwrap();
     assert_eq!(second.text, "é\n");

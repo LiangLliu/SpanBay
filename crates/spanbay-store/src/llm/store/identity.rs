@@ -23,9 +23,6 @@ pub struct FormerName {
 }
 
 /// The unexpired former names, oldest expiry first.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_former_names(
     connection: &Connection,
     now_ms: i64,
@@ -46,9 +43,6 @@ pub fn list_former_names(
 
 /// The id of the provider other than `id` whose name, id or unexpired former name equals `name`
 /// (trimmed, case-insensitive): any would make a model reference ambiguous.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(crate) fn provider_name_holder(
     connection: &Connection,
     id: &str,
@@ -72,9 +66,6 @@ pub(crate) fn provider_name_holder(
 
 /// `base`, or `base 2`, `base 3`, … : the first that no provider other than `id` holds (see
 /// [`provider_name_holder`]); for names the app picked itself, not ones the user typed.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn unique_provider_name(
     connection: &Connection,
     id: &str,
@@ -136,9 +127,6 @@ pub(super) fn rename_recorded(
 }
 
 /// The ids of deleted providers, lower case: a new provider never takes one.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn tombstone_ids(connection: &Connection) -> Result<Vec<String>, StorageError> {
     let mut statement =
         connection.prepare_cached("SELECT lower(id) FROM llm_provider_tombstones")?;
@@ -211,9 +199,6 @@ fn purge_allowlists(
 /// `model` is `None`) by string: user prices, catalogue links, gateway rule
 /// entries and client allow-list entries. Rows that hang off the provider by foreign key go with
 /// it.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn purge_references(
     tx: &Tx<'_>,
     provider_id: &str,

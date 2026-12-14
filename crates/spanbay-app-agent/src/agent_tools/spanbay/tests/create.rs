@@ -471,7 +471,7 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
     let id = value["request_id"].as_str().unwrap().to_owned();
     assert!(value.get("undo").is_none(), "the write was journaled");
 
-    let rows = crate::agent_changes_list_impl(&world.state, super::support::SESSION).unwrap();
+    let rows = crate::agent_changes_list(&world.state, super::support::SESSION).unwrap();
     assert_eq!(rows.len(), 1);
     assert!(
         rows[0]
@@ -479,13 +479,13 @@ async fn a_created_request_is_in_the_change_journal_and_undo_removes_it_with_its
             .ends_with("Billing API/Invoices/Refunds/POST /refunds")
     );
     assert_eq!(rows[0].kind, spanbay_model::agent::FileChangeKind::Create);
-    let diff = crate::agent_change_diff_impl(&world.state, &rows[0].id).unwrap();
+    let diff = crate::agent_change_diff(&world.state, &rows[0].id).unwrap();
     assert!(
         diff.unified_diff
             .contains("+  \"url\": \"{{base_url}}/refunds\"")
     );
 
-    let undone = crate::agent_change_undo_impl(&world.state, &[rows[0].id.clone()], false).unwrap();
+    let undone = crate::agent_change_undo(&world.state, &[rows[0].id.clone()], false).unwrap();
     assert_eq!(
         undone[0].status,
         spanbay_model::agent::FileChangeStatus::Undone
@@ -520,12 +520,12 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
     let update = || json!({"request_id": id, "url": "{{base_url}}/refunds/v2"});
     json_of(&call(&CreateRequestTool::new(), &world, update()).await);
     let latest = |world: &World| {
-        crate::agent_changes_list_impl(&world.state, super::support::SESSION).unwrap()[0].clone()
+        crate::agent_changes_list(&world.state, super::support::SESSION).unwrap()[0].clone()
     };
     let row = latest(&world);
     assert_eq!(row.kind, spanbay_model::agent::FileChangeKind::Edit);
 
-    crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
+    crate::agent_change_undo(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     let restored = stored(&world, &id);
     assert_eq!(restored.url, "{{base_url}}/refunds");
     assert!(
@@ -545,7 +545,7 @@ async fn undoing_an_update_restores_the_request_and_refuses_when_it_changed_sinc
         .write(|tx| workspace::save_request(tx, &edited))
         .unwrap();
     let touched =
-        crate::agent_change_undo_impl(&world.state, std::slice::from_ref(&row.id), false).unwrap();
+        crate::agent_change_undo(&world.state, std::slice::from_ref(&row.id), false).unwrap();
     assert_eq!(
         touched[0].status,
         spanbay_model::agent::FileChangeStatus::Conflict
@@ -579,7 +579,7 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
     assert_eq!(count_requests(), requests_before);
     assert_eq!(folder_count(&world), folders_before);
     assert!(
-        crate::agent_changes_list_impl(&world.state, super::support::SESSION)
+        crate::agent_changes_list(&world.state, super::support::SESSION)
             .unwrap()
             .is_empty()
     );
@@ -661,7 +661,7 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
     );
     assert_eq!(folder_count(&world), folders_before);
     assert!(
-        crate::agent_changes_list_impl(&world.state, super::support::SESSION)
+        crate::agent_changes_list(&world.state, super::support::SESSION)
             .unwrap()
             .is_empty()
     );

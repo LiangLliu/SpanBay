@@ -1,7 +1,7 @@
 //! The run limits table (PRD §6 "Run limits (normative)"): the one place
 //! the numbers that bound a run are written in code.
 //!
-//! Single responsibility: constants. The registry, the process registry, the queue and the
+//! Constants. The registry, the process registry, the queue and the
 //! Settings defaults all equal these.
 
 use std::time::Duration;
@@ -18,7 +18,7 @@ pub const MAX_BOARD_NODES: u8 = 3;
 pub const BOARD_STAGES: usize = 10;
 /// Nodes one run board may have, all stages together.
 pub const BOARD_NODES: usize = 50;
-/// Approval wait of a run with no attached UI, in seconds (Settings range 60 to 3,600).
+/// Approval wait of a run with no attached UI (Settings range 60 to 3,600).
 pub const APPROVAL_TIMEOUT_S: u32 = 600;
 /// A model stream that sent no byte for this long after its first event has stalled; before the
 /// first event the client's first-byte timeout and failover decide.
@@ -46,11 +46,11 @@ pub const PROCESSES_TOTAL: usize = 8;
 pub const PROCESS_LIFETIME: Duration = Duration::from_secs(8 * 60 * 60);
 /// Messages a chat's queue holds (the store enforces it).
 pub const QUEUE_MESSAGES: usize = 5;
-/// Bytes of one tool call's full output kept on disk.
+/// Size of one tool call's full output kept on disk.
 pub const TOOL_OUTPUT_FILE_BYTES: u64 = 8 * 1024 * 1024;
-/// Bytes of full tool output kept per chat; its oldest files go first.
+/// Size of full tool output kept per chat; its oldest files go first.
 pub const TOOL_OUTPUT_CHAT_BYTES: u64 = 64 * 1024 * 1024;
-/// Bytes of full tool output kept app-wide; the least recently used chat goes first.
+/// Size of full tool output kept app-wide; the least recently used chat goes first.
 pub const TOOL_OUTPUT_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Context window, in tokens, assumed for a model whose window is unknown: pruning and
 /// compaction judge by it.
@@ -59,7 +59,7 @@ pub const UNKNOWN_WINDOW_TOKENS: u64 = 128_000;
 pub const SENDS_PER_RUN: u32 = 20;
 /// `fetch_url` calls one run may make.
 pub const FETCHES_PER_RUN: u32 = 40;
-/// Bytes of a saved request's body `get_request` shows; the rest stays behind a `read_output`
+/// Size of a saved request's body `get_request` shows; the rest stays behind a `read_output`
 /// handle.
 pub const GET_REQUEST_BODY_BYTES: usize = 8 * 1024;
 // Kept literal for `cargo xtask check-docs`; the store's cap must stay equal.

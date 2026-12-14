@@ -23,7 +23,7 @@ pub fn window_focused(state: &AppState) -> bool {
 
 /// The title of a live chat, for a system notification; `None` when it is unknown or deleted.
 #[must_use]
-pub fn agent_session_title_impl(state: &AppState, session_id: &str) -> Option<String> {
+pub fn agent_session_title(state: &AppState, session_id: &str) -> Option<String> {
     let conn = match state.db().conn() {
         Ok(conn) => conn,
         Err(error) => {

@@ -1,8 +1,8 @@
 //! Bulk and per-row enable and disable with Undo.
 //!
-//! Single responsibility: change the `enabled` flag of a set of models and log the previous
+//! Change the `enabled` flag of a set of models and log the previous
 //! values in `llm_probe_apply_log` (run id `bulk:<id>`), so the Undo of a bulk switch and the Undo
-//! of "Apply results" are one mechanism with one retention (the newest [`super::MAX_APPLY_LOG`]).
+//! of "Apply results" are one mechanism with one retention (the newest [`super::probe_runs::MAX_APPLY_LOG`]).
 //! An undo restores a flag or a capability state only where it still equals the value the
 //! operation wrote.
 
@@ -34,9 +34,6 @@ pub struct EnabledChange {
 /// Sets the `enabled` flag of several models in one transaction (apply and undo of a probe run).
 /// A model that has no row, or whose flag does not satisfy `only_if_current`, is skipped. Returns
 /// the ids that changed.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn set_models_enabled(
     tx: &Tx<'_>,
     provider_id: &str,
@@ -64,9 +61,6 @@ pub fn set_models_enabled(
 
 /// Every stored model that is switched off, as `(provider_id, model_id)`: the routing snapshot
 /// refuses these. A model with no row at all still routes.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
 pub(crate) fn disabled_models(
     connection: &rusqlite::Connection,
@@ -80,7 +74,7 @@ pub(crate) fn disabled_models(
 
 /// Sets `enabled` on `changes` (`(model_id, enabled)`; one entry for the row switch) of a provider
 /// and logs what changed. A model with no row, or that already has the value, is skipped; a
-/// repeated id counts once (the first wins). The newest [`super::MAX_APPLY_LOG`] operations of
+/// repeated id counts once (the first wins). The newest [`super::probe_runs::MAX_APPLY_LOG`] operations of
 /// this log and of probe applies are kept.
 ///
 /// # Errors
@@ -149,7 +143,7 @@ pub fn set_models_enabled_bulk(
 ///
 /// # Errors
 /// [`StorageError::NotFound`] when the operation is not in the log (never logged, already undone, or
-/// older than the newest [`super::MAX_APPLY_LOG`]).
+/// older than the newest [`super::probe_runs::MAX_APPLY_LOG`]).
 pub fn undo_bulk(tx: &Tx<'_>, op_id: &str) -> Result<UndoReport, StorageError> {
     let record = get_probe_apply(tx, op_id)?
         .ok_or_else(|| StorageError::not_found(format!("operation {op_id} not found")))?;

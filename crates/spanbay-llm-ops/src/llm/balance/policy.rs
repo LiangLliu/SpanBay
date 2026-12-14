@@ -34,7 +34,7 @@ pub enum ThrottleVerdict {
     Throttled {
         /// When the key was last called, Unix milliseconds.
         last_ms: i64,
-        /// Milliseconds until the next call is allowed.
+        /// Time until the next call is allowed.
         retry_after_ms: i64,
     },
 }

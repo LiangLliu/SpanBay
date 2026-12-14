@@ -231,9 +231,7 @@ impl EnvironmentVariable {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Call-chain debugging
-// ---------------------------------------------------------------------------
 
 /// Where a `{{variable}}` token in an executed request took its value from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,7 +371,7 @@ pub struct PhaseTiming {
     /// the connection was reused (`request_ms` minus the measured setup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
-    /// Milliseconds from sending to the first answer content of a streamed AI call (TTFT);
+    /// Time from sending to the first answer content of a streamed AI call (TTFT);
     /// absent for an HTTP request and for a stream that sent no content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_token_ms: Option<u64>,

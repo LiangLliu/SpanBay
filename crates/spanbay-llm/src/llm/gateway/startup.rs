@@ -1,6 +1,6 @@
 //! The notice of a gateway start: what an upgrade made stricter for this configuration.
 //!
-//! Single responsibility: name, on the status that announces a start, the stored settings that
+//! Name, on the status that announces a start, the stored settings that
 //! still say "no token" next to extra allowed hosts (the gateway requires tokens anyway)
 //! and the restricted clients whose gateway rules lead to fallbacks they may not use (those
 //! fallbacks are skipped). Nothing here changes routing or access.

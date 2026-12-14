@@ -1,7 +1,7 @@
 //! The secrets of a provider: extra request headers, custom balance-query headers and the proxy
 //! password.
 //!
-//! Single responsibility: keep header *values* out of `llm_providers` (they go to the secret
+//! Keep header *values* out of `llm_providers` (they go to the secret
 //! store; the row keeps names and `{{secret:...}}` placeholders), resolve them again for sending,
 //! and delete them with the provider. A value never appears in an error, a log line or a DTO.
 
@@ -43,9 +43,6 @@ pub(super) fn proxy_secret(provider_id: &str) -> SecretRef {
 
 /// Moves the password in `proxy_url` into the secret store under the provider's proxy ref and
 /// returns the masked URL (keeping any stored password when the URL is already masked).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub(super) fn split_proxy_password(
     tx: &Tx<'_>,
     provider_id: &str,

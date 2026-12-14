@@ -4,7 +4,7 @@
 
 use gpui_kit::Context;
 
-use spanbay_desktop::core::app::{ProbeEvent, llm_probe_estimate_impl, llm_probe_run_impl};
+use spanbay_desktop::core::app::{ProbeEvent, llm_probe_estimate, llm_probe_run};
 use spanbay_desktop::streams::ChannelSink;
 
 use super::bench::{BenchView, test_key_name};
@@ -24,7 +24,7 @@ impl BenchView {
         };
         self.estimate_task = Some(spawn_async_into(
             cx,
-            move |state| async move { llm_probe_estimate_impl(&state, input).await },
+            move |state| async move { llm_probe_estimate(&state, input).await },
             move |this, result, cx| {
                 if this.estimate_generation != generation {
                     return;
@@ -110,7 +110,7 @@ impl BenchView {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_async(
             cx,
-            move |state| async move { llm_probe_run_impl(&state, input, Some(tok), &sink).await },
+            move |state| async move { llm_probe_run(&state, input, Some(tok), &sink).await },
             move |this, res, cx| {
                 this.running = false;
                 this.cancel_token = None;
@@ -151,7 +151,7 @@ mod bench_confirm_tests {
     use std::sync::Arc;
 
     use gpui_kit::{AppContext as _, TestAppContext};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
 
@@ -166,7 +166,7 @@ mod bench_confirm_tests {
     ) {
         cx.background_executor.allow_parking();
         let rt = Arc::new(DesktopRuntime::open_in_memory().unwrap());
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

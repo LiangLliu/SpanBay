@@ -97,7 +97,6 @@ pub struct RequestLogEntry {
     pub translated: bool,
     #[serde(default)]
     pub reasoning_tokens: Option<u64>,
-    /// Cache-write tokens.
     #[serde(default)]
     pub cache_write_tokens: Option<u64>,
     /// The token counts are the characters/4 estimate.

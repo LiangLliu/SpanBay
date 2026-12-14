@@ -1,6 +1,6 @@
 //! Rate limits of the gateway's failed-authentication path.
 //!
-//! Single responsibility: [`AuthThrottle`] remembers, per key, the failed attempts of the last
+//! [`AuthThrottle`] remembers, per key, the failed attempts of the last
 //! minute. The caller picks the key: on loopback (peer address, hash of the presented token), in
 //! LAN mode the peer address; only a request that presents a token no active client owns is
 //! counted, so a client with a valid token is never locked out by a stale one on the same peer.

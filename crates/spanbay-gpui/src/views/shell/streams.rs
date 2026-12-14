@@ -5,8 +5,8 @@ use gpui_kit::{Context, Task};
 use spanbay_desktop::core::agent::attention::AgentAttention;
 use spanbay_desktop::core::agent::dto::BoardEvent;
 use spanbay_desktop::core::app::{
-    agent_attention_subscribe_impl, agent_board_subscribe_impl, llm_subscribe_impl,
-    settings_get_impl, settings_subscribe_impl,
+    agent_attention_subscribe, agent_board_subscribe, llm_subscribe, settings_get,
+    settings_subscribe,
 };
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
@@ -26,7 +26,7 @@ impl AppShell {
                 cx,
                 "agent attention",
                 16,
-                |state, sink| agent_attention_subscribe_impl(state, None, sink),
+                |state, sink| agent_attention_subscribe(state, None, sink),
                 |this, batch: Vec<Sequenced<AgentAttention>>, cx| {
                     if let Some(last) = batch.into_iter().last() {
                         this.state.attention = last.event;
@@ -44,7 +44,7 @@ impl AppShell {
                 cx,
                 "run board",
                 32,
-                |state, sink| agent_board_subscribe_impl(state, None, sink),
+                |state, sink| agent_board_subscribe(state, None, sink),
                 |this, batch: Vec<Sequenced<BoardEvent>>, cx| {
                     // One reload per batch: a burst of node updates costs one read per view.
                     let events: Vec<BoardEvent> = batch.into_iter().map(|e| e.event).collect();
@@ -62,7 +62,7 @@ impl AppShell {
                 cx,
                 "llm",
                 16,
-                |state, sink| llm_subscribe_impl(state, sink, None),
+                |state, sink| llm_subscribe(state, sink, None),
                 |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                     let any = |f: fn(&LlmEvent) -> bool| batch.iter().any(|seq| f(&seq.event));
                     let relevant = any(|e| {
@@ -105,7 +105,7 @@ impl AppShell {
                 cx,
                 "settings",
                 8,
-                settings_subscribe_impl,
+                settings_subscribe,
                 |this, _: Vec<SettingsEvent>, cx| this.on_settings_changed(cx),
                 |this, cx| this.on_settings_changed(cx),
             ),
@@ -120,7 +120,7 @@ impl AppShell {
     }
 
     fn on_settings_changed(&mut self, cx: &mut Context<Self>) {
-        let next = settings_get_impl(runtime(cx).state());
+        let next = settings_get(runtime(cx).state());
         let prev_sidebar = self.state.settings.appearance.sidebar;
         let prev_shortcuts = self.state.settings.shortcuts.overrides.clone();
         let prev_lang = resolve_language(self.state.settings.general.language);

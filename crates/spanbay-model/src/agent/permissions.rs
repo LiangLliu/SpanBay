@@ -52,13 +52,13 @@ pub struct PermissionRule {
     /// The tool's exact name (or a glob with `*` for a legacy row).
     pub tool_pattern: String,
     /// What the rule matches in the call's argument subject: an argv prefix for `shell`
-    /// (`cargo test *`, see [`derive_command_rule`]), a folder glob for file writes, a host for
+    /// (`cargo test *`, see `spanbay_agent_policy::permissions::derive_command_rule`), a folder glob for file writes, a host for
     /// `fetch_url`, `METHOD host` for `send_request`, the provider for `run_probe`; `None` only for
     /// a trusted-server MCP tool in one chat.
     pub arg_pattern: Option<String>,
     /// What the rule does.
     pub action: PermissionAction,
-    /// When the rule was created, Unix milliseconds.
+    /// When the rule was created.
     pub created_at_ms: i64,
 }
 

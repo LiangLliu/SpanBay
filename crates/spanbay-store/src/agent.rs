@@ -4,9 +4,6 @@
 //!
 //! One submodule per table family; this file holds the helpers they share. Reads take a
 //! `Connection`, writes a [`crate::Tx`].
-//!
-//! Tests: a module's own suite lives in `<module>/tests.rs`, suites spanning several modules in
-//! `tests/`, shared fixtures in a `#[cfg(test)]` `test_support.rs`.
 
 mod attachments;
 mod binding;

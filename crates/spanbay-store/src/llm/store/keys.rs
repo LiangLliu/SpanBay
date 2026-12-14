@@ -20,7 +20,7 @@ use super::{flag, json_text};
 use crate::secrets;
 use crate::{StorageError, Tx};
 
-/// Longest key group name, in characters (the same limit as provider and key names).
+/// Longest key group name (the same limit as provider and key names).
 pub(crate) const MAX_GROUP_NAME_CHARS: usize = spanbay_llm_domain::llm::providers::MAX_NAME_CHARS;
 
 /// Columns of a key plus the management token's presence and hint (one join, no per-key query);
@@ -95,9 +95,6 @@ pub(super) fn key_from_row(row: &Row<'_>) -> rusqlite::Result<ProviderKey> {
 }
 
 /// Keys of `provider_id`, or of every provider when `None`, in order (masked hints only).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_keys(
     connection: &Connection,
     provider_id: Option<&str>,
@@ -111,9 +108,6 @@ pub fn list_keys(
 }
 
 /// The key with `id` (masked hints only).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn get_key(connection: &Connection, id: &str) -> Result<Option<ProviderKey>, StorageError> {
     let mut statement =
         connection.prepare_cached(&format!("{KEY_SELECT_COLUMNS} {KEY_FROM} WHERE k.id = ?1"))?;
@@ -426,9 +420,6 @@ fn next_key_position(connection: &Connection, provider_id: &str) -> Result<i64, 
 }
 
 /// `base`, or `base 2`, `base 3`, … when a key of `provider_id` already has that name.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn unique_key_name(
     connection: &Connection,
     provider_id: &str,
@@ -479,9 +470,6 @@ pub fn set_key_balance(
 /// per key, `idx_llm_request_log_key`); else the local midnight (under `tz_offset_minutes`) of the
 /// key's newest day in the daily rollup, which outlives the log's retention. Keys that were
 /// never used are absent.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn key_last_used(
     connection: &Connection,
     tz_offset_minutes: i16,

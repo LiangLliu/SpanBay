@@ -43,7 +43,6 @@ pub enum KeyStrategy {
 pub struct Provider {
     /// Stable id.
     pub id: String,
-    /// Display name.
     pub name: String,
     /// The preset this was created from.
     #[serde(default)]
@@ -281,7 +280,7 @@ pub struct SaveProviderOptions {
     pub keep_former_name: bool,
 }
 
-/// Days an old provider name keeps routing after a rename (a constant, not a setting).
+/// How long an old provider name keeps routing after a rename (a constant, not a setting).
 pub const FORMER_NAME_DAYS: i64 = 30;
 
 /// `scheme://host[:port]` of `url` (lower case, default port dropped); text that is not an

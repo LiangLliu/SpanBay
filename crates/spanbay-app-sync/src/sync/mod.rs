@@ -1,6 +1,6 @@
 //! Config sync: export the user's configuration to a folder of stable JSON files and import it back.
 //!
-//! Single responsibility: the file format, secret handling, diffing and merge rules of config sync.
+//! The file format, secret handling, diffing and merge rules of config sync.
 //! The use-cases that tie it to the store and the settings live in `crate::sync_service`.
 //!
 //! Layout of the sync directory (every file pretty JSON, 2-space indent, trailing newline):
@@ -42,7 +42,7 @@ pub const FORMAT_NAME: &str = "spanbay.config-sync";
 /// Format version written to and read from `manifest.json`.
 pub const FORMAT_VERSION: u32 = 1;
 
-/// Largest file import reads, in bytes.
+/// Largest file import reads.
 pub(crate) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
 /// What a sync file holds. The declaration order is the order import applies kinds in: a
@@ -61,13 +61,11 @@ pub enum SyncKind {
     Collection,
     /// Requests of a workspace that are filed in no collection.
     LooseRequests,
-    /// An environment.
     Environment,
     /// A workspace's global variables.
     Globals,
     /// A mock server.
     Mock,
-    /// A flow.
     Flow,
     /// An LLM provider with its keys and models.
     LlmProvider,
@@ -116,7 +114,6 @@ pub struct SyncDiffEntry {
     pub kind: SyncKind,
     /// Stable identity: the entity id (the server name for MCP servers, the section for settings).
     pub key: String,
-    /// Display name.
     pub name: String,
     /// How it differs.
     pub change: SyncChange,
@@ -205,7 +202,6 @@ pub struct SyncOverride {
     pub choice: SyncChoice,
 }
 
-/// Options of an import.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncImportOptions {

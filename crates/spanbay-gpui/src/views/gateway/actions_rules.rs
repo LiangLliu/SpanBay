@@ -2,7 +2,7 @@
 
 use gpui_kit::Context;
 use spanbay_desktop::core::app::{
-    llm_model_fallback_candidates_impl, llm_model_fallbacks_set_impl, llm_route_preview_impl,
+    llm_model_fallback_candidates, llm_model_fallbacks_set, llm_route_preview,
 };
 use spanbay_desktop::core::llm::records::ModelRef;
 
@@ -21,7 +21,7 @@ impl GatewayView {
         let mid = primary.model.clone();
         self.track_blocking(
             cx,
-            move |state| llm_model_fallback_candidates_impl(state, &pid, &mid).unwrap_or_default(),
+            move |state| llm_model_fallback_candidates(state, &pid, &mid).unwrap_or_default(),
             move |this, candidates, cx| {
                 this.rule_editor = Some(RuleEditorState {
                     primary,
@@ -42,7 +42,7 @@ impl GatewayView {
         let chain = ed.chain;
         self.track_blocking(
             cx,
-            move |state| llm_model_fallbacks_set_impl(state, &pid, &mid, chain),
+            move |state| llm_model_fallbacks_set(state, &pid, &mid, chain),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
@@ -91,12 +91,7 @@ impl GatewayView {
         self.track_blocking(
             cx,
             move |state| {
-                llm_model_fallbacks_set_impl(
-                    state,
-                    &primary.provider_id,
-                    &primary.model,
-                    Vec::new(),
-                )
+                llm_model_fallbacks_set(state, &primary.provider_id, &primary.model, Vec::new())
             },
             move |this, res, cx| {
                 match res {
@@ -125,7 +120,7 @@ impl GatewayView {
     ) {
         self.track_blocking(
             cx,
-            move |state| llm_route_preview_impl(state, &requested, client_id.as_deref()),
+            move |state| llm_route_preview(state, &requested, client_id.as_deref()),
             |this, res, cx| {
                 match res {
                     Ok(prev) => this.route_preview = Some(prev),

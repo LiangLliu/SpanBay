@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use spanbay_core::agent::dto::ContextRef;
 use spanbay_core::app::{
-    AppState, agent_session_list_impl, environment_list_impl, flow_list_impl, history_page_impl,
-    mock_server_list_impl, mock_server_status_list_impl, request_list_impl,
+    AppState, agent_session_list, environment_list, flow_list, history_page, mock_server_list,
+    mock_server_status_list, request_list,
 };
 use spanbay_core::logging::{LogLevel, log_line};
 use spanbay_core::model::HttpMethod;
@@ -226,7 +226,7 @@ fn load_history_items(
             filter.query = q.to_owned();
         }
         let page_limit = (max_items - hist_list.len()).min(200) as u32;
-        let Ok(page) = history_page_impl(
+        let Ok(page) = history_page(
             state,
             wid.to_owned(),
             filter,
@@ -237,7 +237,7 @@ fn load_history_items(
             log_line(
                 LogLevel::Warn,
                 "triggers",
-                &format!("history_page_impl({wid}) failed: {}", err.message()),
+                &format!("history_page({wid}) failed: {}", err.message()),
             )
         }) else {
             break;
@@ -294,7 +294,7 @@ fn load_workspace_objects(
     let ch = Tr::new(lang).chat();
 
     if groups.contains(&SpanBayObjectGroup::Requests) {
-        match request_list_impl(state, wid.to_owned()) {
+        match request_list(state, wid.to_owned()) {
             Ok(reqs) => {
                 let list = reqs
                     .into_iter()
@@ -328,7 +328,7 @@ fn load_workspace_objects(
             Err(err) => log_line(
                 LogLevel::Warn,
                 "triggers",
-                &format!("request_list_impl({wid}) failed: {}", err.message()),
+                &format!("request_list({wid}) failed: {}", err.message()),
             ),
         }
     }
@@ -341,7 +341,7 @@ fn load_workspace_objects(
     }
 
     if groups.contains(&SpanBayObjectGroup::Environments) {
-        match environment_list_impl(state, wid.to_owned()) {
+        match environment_list(state, wid.to_owned()) {
             Ok(envs) => {
                 let list = envs
                     .into_iter()
@@ -368,13 +368,13 @@ fn load_workspace_objects(
             Err(err) => log_line(
                 LogLevel::Warn,
                 "triggers",
-                &format!("environment_list_impl({wid}) failed: {}", err.message()),
+                &format!("environment_list({wid}) failed: {}", err.message()),
             ),
         }
     }
 
     if groups.contains(&SpanBayObjectGroup::Flows) {
-        match flow_list_impl(state, wid.to_owned()) {
+        match flow_list(state, wid.to_owned()) {
             Ok(flows) => {
                 let list = flows
                     .into_iter()
@@ -396,23 +396,20 @@ fn load_workspace_objects(
             Err(err) => log_line(
                 LogLevel::Warn,
                 "triggers",
-                &format!("flow_list_impl({wid}) failed: {}", err.message()),
+                &format!("flow_list({wid}) failed: {}", err.message()),
             ),
         }
     }
 
     if groups.contains(&SpanBayObjectGroup::MockServers) {
-        match mock_server_list_impl(state, wid.to_owned()) {
+        match mock_server_list(state, wid.to_owned()) {
             Ok(mocks) => {
-                let statuses = mock_server_status_list_impl(state, wid.to_owned())
+                let statuses = mock_server_status_list(state, wid.to_owned())
                     .inspect_err(|err| {
                         log_line(
                             LogLevel::Warn,
                             "triggers",
-                            &format!(
-                                "mock_server_status_list_impl({wid}) failed: {}",
-                                err.message()
-                            ),
+                            &format!("mock_server_status_list({wid}) failed: {}", err.message()),
                         );
                     })
                     .unwrap_or_default();
@@ -445,7 +442,7 @@ fn load_workspace_objects(
             Err(err) => log_line(
                 LogLevel::Warn,
                 "triggers",
-                &format!("mock_server_list_impl({wid}) failed: {}", err.message()),
+                &format!("mock_server_list({wid}) failed: {}", err.message()),
             ),
         }
     }
@@ -471,12 +468,12 @@ fn load_chat_sessions(
             ..AgentSessionFilter::default()
         });
         let page_limit = (max_items - chat_list.len()).min(200) as u32;
-        let Ok(page) = agent_session_list_impl(state, filter, Some(page_limit), chat_cursor.take())
+        let Ok(page) = agent_session_list(state, filter, Some(page_limit), chat_cursor.take())
             .inspect_err(|err| {
                 log_line(
                     LogLevel::Warn,
                     "triggers",
-                    &format!("agent_session_list_impl failed: {}", err.message()),
+                    &format!("agent_session_list failed: {}", err.message()),
                 );
             })
         else {
@@ -602,7 +599,7 @@ pub fn resolve_context_ref_metas(
 
 #[cfg(test)]
 mod tests {
-    use spanbay_core::app::{SaveRequestInput, request_save_impl, workspace_create_impl};
+    use spanbay_core::app::{SaveRequestInput, request_save, workspace_create};
     use spanbay_core::model::ai_request::RequestMode;
     use spanbay_core::model::{AuthConfig, HttpMethod, NetworkOptions, ProtocolKind, RequestBody};
 
@@ -611,10 +608,9 @@ mod tests {
     #[test]
     fn load_spanbay_objects_snapshot_loads_beyond_old_truncation_caps() {
         let rt = crate::runtime::DesktopRuntime::open_in_memory().expect("in-memory runtime");
-        workspace_create_impl(rt.state(), "ws-many".into(), "Many WS".into())
-            .expect("create workspace");
+        workspace_create(rt.state(), "ws-many".into(), "Many WS".into()).expect("create workspace");
         for i in 0..75usize {
-            request_save_impl(
+            request_save(
                 rt.state(),
                 SaveRequestInput {
                     id: format!("req-{i:03}"),
@@ -661,19 +657,18 @@ mod tests {
     #[test]
     fn load_snapshot_sanitizes_control_chars_and_resolve_includes_archived_chats() {
         use spanbay_core::app::{
-            SaveEnvironmentInput, agent_session_create_impl, agent_session_update_impl,
-            environment_save_impl, flow_save_impl, mock_server_save_impl,
+            SaveEnvironmentInput, agent_session_create, agent_session_update, environment_save,
+            flow_save, mock_server_save,
         };
         use spanbay_core::model::agent::{AgentSessionInput, AgentSessionPatch};
         use spanbay_core::model::{ExecutionHistoryEntry, Flow, MockServer, Request, WorkspaceId};
 
         let rt = crate::runtime::DesktopRuntime::open_in_memory().expect("in-memory runtime");
-        workspace_create_impl(rt.state(), "ws-ctrl".into(), "Ctrl WS".into())
-            .expect("create workspace");
-        workspace_create_impl(rt.state(), "ws-other".into(), "Other WS".into())
+        workspace_create(rt.state(), "ws-ctrl".into(), "Ctrl WS".into()).expect("create workspace");
+        workspace_create(rt.state(), "ws-other".into(), "Other WS".into())
             .expect("create second workspace");
 
-        request_save_impl(
+        request_save(
             rt.state(),
             SaveRequestInput {
                 id: "req-ctrl".into(),
@@ -736,7 +731,7 @@ mod tests {
             })
             .expect("save history");
 
-        environment_save_impl(
+        environment_save(
             rt.state(),
             SaveEnvironmentInput {
                 id: "env-ctrl".into(),
@@ -762,7 +757,7 @@ mod tests {
             updated_at_ms: 1,
             options: Default::default(),
         };
-        flow_save_impl(rt.state(), flow).expect("seed flow");
+        flow_save(rt.state(), flow).expect("seed flow");
 
         let mock = MockServer {
             id: "mock-ctrl".into(),
@@ -784,9 +779,9 @@ mod tests {
             updated_at_ms: 1,
             environment_id: None,
         };
-        mock_server_save_impl(rt.state(), mock).expect("seed mock");
+        mock_server_save(rt.state(), mock).expect("seed mock");
 
-        let live_chat = agent_session_create_impl(
+        let live_chat = agent_session_create(
             rt.state(),
             AgentSessionInput {
                 title: Some("Active\nChat\tTitle".into()),
@@ -795,7 +790,7 @@ mod tests {
         )
         .expect("seed active chat");
 
-        let archived_chat = agent_session_create_impl(
+        let archived_chat = agent_session_create(
             rt.state(),
             AgentSessionInput {
                 title: Some("Archived\nChat".into()),
@@ -803,7 +798,7 @@ mod tests {
             },
         )
         .expect("seed archived chat");
-        agent_session_update_impl(
+        agent_session_update(
             rt.state(),
             &archived_chat.id,
             AgentSessionPatch {
@@ -879,17 +874,17 @@ mod tests {
 
     #[test]
     fn truncated_history_and_chat_snapshots_remain_searchable_via_server_search() {
-        use spanbay_core::app::agent_session_create_impl;
+        use spanbay_core::app::agent_session_create;
         use spanbay_core::model::agent::AgentSessionInput;
         use spanbay_core::model::{ExecutionHistoryEntry, Request};
 
         use super::super::composer_triggers_at::{RankAtInput, rank_at_groups};
 
         let rt = crate::runtime::DesktopRuntime::open_in_memory().expect("in-memory runtime");
-        workspace_create_impl(rt.state(), "ws-trunc".into(), "Trunc WS".into())
+        workspace_create(rt.state(), "ws-trunc".into(), "Trunc WS".into())
             .expect("create workspace");
 
-        request_save_impl(
+        request_save(
             rt.state(),
             SaveRequestInput {
                 id: "req-h".into(),
@@ -976,7 +971,7 @@ mod tests {
             }
             conn.execute_batch("COMMIT").expect("commit");
         }
-        let _ = agent_session_create_impl(
+        let _ = agent_session_create(
             rt.state(),
             AgentSessionInput {
                 title: Some("Newest Chat".into()),

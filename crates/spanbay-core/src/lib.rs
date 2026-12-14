@@ -4,7 +4,7 @@
 //!
 //! * [`lifecycle`] — the post-paint startup phase and shutdown, which span the use-case crates
 //!   ([`AppLifecycleExt`]); the composition root itself is `spanbay_app_state::AppState`;
-//! * [`app`] — the use-case entry points the desktop host and UI shell call (`*_impl`), merged from
+//! * [`app`] — the use-case entry points the desktop host and UI shell call, merged from
 //!   `spanbay-app-state`, `spanbay-app`, `spanbay-app-llm`, `spanbay-app-agent` and
 //!   `spanbay-app-sync`;
 //! * every other path re-exports one module of another crate ([`model`] is the whole shared
@@ -31,9 +31,8 @@ pub mod app {
     pub use spanbay_app_llm::*;
     pub use spanbay_app_state::*;
     pub use spanbay_app_sync::{
-        SyncFolderInfoDto, SyncFolderKind, inspect_sync_folder_impl,
-        remove_secrets_from_folder_impl, sync_export_impl, sync_import_impl, sync_preview_impl,
-        sync_status_impl,
+        SyncFolderInfoDto, SyncFolderKind, inspect_sync_folder, remove_secrets_from_folder,
+        sync_export, sync_import, sync_preview, sync_status,
     };
 }
 

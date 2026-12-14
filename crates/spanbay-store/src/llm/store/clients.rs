@@ -143,9 +143,6 @@ pub fn create_client(
 }
 
 /// Seeds a client row with a caller-supplied plaintext token (used by test harnesses).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seed_client_token(
     tx: &Tx<'_>,
@@ -163,9 +160,6 @@ pub fn seed_client_token(
 }
 
 /// Every client, oldest first (insertion order breaks a tie within one millisecond).
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn list_clients(connection: &Connection) -> Result<Vec<GatewayClient>, StorageError> {
     let mut statement = connection.prepare_cached(&format!(
         "SELECT {CLIENT_COLUMNS} FROM llm_gateway_clients ORDER BY created_at_ms, rowid"
@@ -357,9 +351,6 @@ pub fn delete_client(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
 }
 
 /// Every client with its token hash, for the gateway's authentication cache.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn client_hashes_snapshot(
     connection: &Connection,
 ) -> Result<Vec<ClientHashEntry>, StorageError> {
@@ -376,9 +367,6 @@ pub fn client_hashes_snapshot(
 }
 
 /// [`super::match_token`] over the stored clients.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 #[cfg(test)]
 pub(crate) fn find_client_by_token(
     connection: &Connection,
@@ -392,9 +380,6 @@ pub(crate) fn find_client_by_token(
 
 /// Records that `id` authenticated a request at `now_ms`, at most once per
 /// [`TOUCH_INTERVAL_MS`] per client; returns whether the row was written.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn touch_client(tx: &Tx<'_>, id: &str, now_ms: i64) -> Result<bool, StorageError> {
     let written = tx.execute(
         "UPDATE llm_gateway_clients SET last_used_at_ms = ?2 \

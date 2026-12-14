@@ -9,7 +9,7 @@ use spanbay_model::{MockServer, WorkspaceId};
 use spanbay_store::workspace;
 
 use super::*;
-use crate::app::{flow_save_impl, mock_server_save_impl, workspace_create_impl};
+use crate::app::{flow_save, mock_server_save, workspace_create};
 
 fn mock_server(workspace_id: &str, port: u16) -> MockServer {
     MockServer {
@@ -63,7 +63,7 @@ fn mock_server(workspace_id: &str, port: u16) -> MockServer {
 
 fn state_with_workspace() -> AppState {
     let state = AppState::open_in_memory().expect("state opens");
-    workspace_create_impl(&state, "ws_1".into(), "Workspace".into()).expect("workspace");
+    workspace_create(&state, "ws_1".into(), "Workspace".into()).expect("workspace");
     state
 }
 
@@ -101,10 +101,10 @@ fn mock_server_issues_cover_every_rule_and_match_the_save_error() {
             "routes[0].responses[0].latency_ms",
         ]
     );
-    let error = mock_server_save_impl(&state, server.clone()).unwrap_err();
+    let error = mock_server_save(&state, server.clone()).unwrap_err();
     assert_eq!(error.message(), issues[0].message);
     server.id = "m1".into();
-    let error = mock_server_save_impl(&state, server).unwrap_err();
+    let error = mock_server_save(&state, server).unwrap_err();
     assert_eq!(error.message(), "mock server name cannot be blank");
 }
 
@@ -140,7 +140,7 @@ fn unsupported_regex_rules_are_rejected_on_save_and_start_but_other_operators_ar
         issues[0].message,
         "mock route /users, response \"Not found\", rule 4: regular expression not supported: negative look-ahead (?!…) — use a simpler pattern"
     );
-    let error = mock_server_save_impl(&state, server.clone()).unwrap_err();
+    let error = mock_server_save(&state, server.clone()).unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }), "{error:?}");
     assert_eq!(error.message(), issues[0].message);
 
@@ -149,13 +149,13 @@ fn unsupported_regex_rules_are_rejected_on_save_and_start_but_other_operators_ar
         .db()
         .write(|tx| workspace::save_mock_server(tx, &server))
         .expect("stored");
-    let error = crate::app::mock_server_start_impl(&state, "ws_1".into(), server.id.to_string())
-        .unwrap_err();
+    let error =
+        crate::app::mock_server_start(&state, "ws_1".into(), server.id.to_string()).unwrap_err();
     assert_eq!(error.message(), issues[0].message);
 
     server.routes[0].responses[0].rules[3].value = "^admin".into();
     assert!(mock_server_issues(&server).is_empty());
-    mock_server_save_impl(&state, server).expect("a valid regex saves");
+    mock_server_save(&state, server).expect("a valid regex saves");
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn unsupported_body_regex_extractions_are_rejected_on_flow_save() {
         issues[0].message,
         "flow step \"Login\", extraction 2 (b): regular expression not supported: look-behind (?<=…) — use a simpler pattern"
     );
-    let error = flow_save_impl(&state, flow.clone()).unwrap_err();
+    let error = flow_save(&state, flow.clone()).unwrap_err();
     assert!(matches!(error, AppError::Validation { .. }), "{error:?}");
     assert_eq!(error.message(), issues[0].message);
 
@@ -225,7 +225,7 @@ fn malformed_step_conditions_are_rejected_on_flow_save_naming_the_step_and_field
         issues[0].message,
         "flow step \"Check\" condition: use '==' to compare"
     );
-    let error = flow_save_impl(&state, flow.clone()).unwrap_err();
+    let error = flow_save(&state, flow.clone()).unwrap_err();
     assert_eq!(error.message(), issues[0].message);
     match &error {
         AppError::Validation { keys, .. } => assert_eq!(
@@ -236,7 +236,7 @@ fn malformed_step_conditions_are_rejected_on_flow_save_naming_the_step_and_field
     }
 
     flow.steps[1].condition_expression = "{{count}} == 10".into();
-    assert!(flow_save_impl(&state, flow).is_ok());
+    assert!(flow_save(&state, flow).is_ok());
 }
 
 #[test]
@@ -276,6 +276,6 @@ fn flow_issues_cover_every_rule_and_match_the_save_error() {
             ),
         ]
     );
-    let error = flow_save_impl(&state, flow).unwrap_err();
+    let error = flow_save(&state, flow).unwrap_err();
     assert_eq!(error.message(), "flow name cannot be blank");
 }

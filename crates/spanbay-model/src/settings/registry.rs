@@ -1,6 +1,6 @@
 //! The settings registry: the one table of ranges, allowed values and flags the Settings UI reads.
 //!
-//! Single responsibility: describe every settings field for validation on the UI side
+//! Describe every settings field for validation on the UI side
 //! (`settings_registry_get`). Defaults are not written down here: they are read from
 //! [`Settings::default`], so they cannot drift. The ranges mirror the validators in `sections`;
 //! the tests probe each validator at both bounds and fail when the two disagree, and when a
@@ -19,7 +19,7 @@ use super::{Settings, SettingsSection};
 /// Version of the registry's shape; bumped when a property changes meaning.
 pub const REGISTRY_VERSION: u32 = 1;
 
-/// Longest secret value `settings_secret_set` accepts, in bytes (a drift test pins it).
+/// Longest secret value `settings_secret_set` accepts (a drift test pins it).
 const SECRET_MAX_BYTES: i64 = 4096;
 
 pub const KIB: i64 = 1024;

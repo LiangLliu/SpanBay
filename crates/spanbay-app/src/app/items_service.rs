@@ -1,6 +1,6 @@
 //! TLS certificate use-cases.
 //!
-//! Single responsibility: CRUD for the workspace's TLS client certificates. Mock servers and flows
+//! CRUD for the workspace's TLS client certificates. Mock servers and flows
 //! have their own services ([`super::mock_service`], [`super::flow_service`]). A key passphrase
 //! lives in the secret store (`tls.<workspace>.<certificate>.passphrase`); the UI only sees
 //! whether one is set and can replace or clear it.
@@ -22,7 +22,6 @@ fn enabled_by_default() -> bool {
 /// A TLS certificate as the UI reads and saves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TlsCertificateDto {
-    /// Certificate id.
     pub id: TlsCertificateId,
     /// Owning workspace.
     pub workspace_id: WorkspaceId,
@@ -73,7 +72,7 @@ fn passphrase_secret_ref(workspace_id: &WorkspaceId, certificate_id: &TlsCertifi
 }
 
 /// Lists the TLS certificates of a workspace.
-pub fn certificate_list_impl(
+pub fn certificate_list(
     state: &AppState,
     workspace_id: String,
 ) -> Result<Vec<TlsCertificateDto>, AppError> {
@@ -86,7 +85,7 @@ pub fn certificate_list_impl(
 
 /// Validates and persists a TLS certificate in an existing workspace, applying the write-only
 /// passphrase (see [`TlsCertificateDto::passphrase`]).
-pub fn certificate_save_impl(
+pub fn certificate_save(
     state: &AppState,
     certificate: TlsCertificateDto,
 ) -> Result<TlsCertificateDto, AppError> {
@@ -151,7 +150,7 @@ pub fn certificate_save_impl(
 }
 
 /// Deletes a TLS certificate, failing with not-found if it is absent from the workspace.
-pub fn certificate_delete_impl(
+pub fn certificate_delete(
     state: &AppState,
     workspace_id: String,
     certificate_id: String,

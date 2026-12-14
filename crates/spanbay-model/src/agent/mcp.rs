@@ -10,11 +10,11 @@ use spanbay_base::secrets::SecretRef;
 use super::AgentMcpServer;
 use crate::variables::contains_global_ref;
 
-/// Minimum allowed per-server MCP tool-call timeout, in seconds.
+/// Minimum allowed per-server MCP tool-call timeout.
 pub const MCP_CALL_TIMEOUT_MIN_S: u32 = 5;
-/// Maximum allowed per-server MCP tool-call timeout, in seconds.
+/// Maximum allowed per-server MCP tool-call timeout.
 pub const MCP_CALL_TIMEOUT_MAX_S: u32 = 3_600;
-/// Default per-server MCP tool-call timeout when not overridden, in seconds.
+/// Default per-server MCP tool-call timeout when not overridden.
 pub const MCP_CALL_TIMEOUT_DEFAULT_S: u32 = 120;
 /// How to reach an MCP server.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,11 +28,11 @@ pub enum McpTransportConfig {
         #[serde(default)]
         args: Vec<String>,
         /// Variables added to the minimal base environment. Stored configs hold `{{secret:…}}`
-        /// placeholders here; [`resolve_transport`] swaps in the values.
+        /// placeholders here; `spanbay_agent::agent::mcp::credentials::resolve_transport` swaps in the values.
         #[serde(default)]
         env: BTreeMap<String, String>,
         /// Names of parent-process variables passed through besides the base set
-        /// ([`BASE_ENV`]); the user's explicit choice, so no name is refused.
+        /// (`spanbay_agent::agent::mcp::stdio::BASE_ENV`); the user's explicit choice, so no name is refused.
         #[serde(default)]
         env_allow: Vec<String>,
         /// Working directory (an absolute path). Default: the session's workspace, else
@@ -61,7 +61,7 @@ pub enum McpTransportConfig {
 }
 
 impl std::fmt::Debug for McpTransportConfig {
-    /// Names only: after [`resolve_transport`] the environment and header values (and arguments)
+    /// Names only: after `resolve_transport` the environment and header values (and arguments)
     /// hold the secrets themselves, and a URL may carry a token, so none of them is printed.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -105,7 +105,7 @@ impl std::fmt::Debug for McpTransportConfig {
     }
 }
 
-/// Validates a per-server MCP tool-call timeout in seconds (`5..=3600`).
+/// Validates a per-server MCP tool-call timeout (`5..=3600`).
 ///
 /// # Errors
 /// [`AppError::Validation`] when `seconds` is outside [`MCP_CALL_TIMEOUT_MIN_S`]..=[`MCP_CALL_TIMEOUT_MAX_S`].
@@ -165,7 +165,7 @@ pub fn mask_secret_last4(hint: &str) -> String {
 pub struct ParsedMcpServer {
     /// Parsed server record (`id` matches `existing` when updating, else empty).
     pub server: AgentMcpServer,
-    /// Optional per-server call timeout override in seconds (`5..=3600`).
+    /// Optional per-server call timeout override (`5..=3600`).
     pub timeout_s: Option<u32>,
 }
 

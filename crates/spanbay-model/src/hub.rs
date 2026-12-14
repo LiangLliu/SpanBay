@@ -1,6 +1,6 @@
 //! The hub format: one protocol-neutral model of a chat exchange.
 //!
-//! Single responsibility: define the types every protocol adapter converts to and from. The shape
+//! Define the types every protocol adapter converts to and from. The shape
 //! follows OpenAI Chat Completions semantics, widened where Anthropic, Gemini or the Responses API
 //! carry more (reasoning blocks with signatures, tool results with error flags, cache usage).
 //! Conversion goes `inbound protocol -> hub -> outbound protocol`, so adding a protocol costs one
@@ -454,10 +454,8 @@ pub struct HubRequest {
     /// Sampling seed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
-    /// Presence penalty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub presence_penalty: Option<f64>,
-    /// Frequency penalty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frequency_penalty: Option<f64>,
     /// Whether the caller wants a stream.
@@ -802,10 +800,7 @@ pub enum HubEvent {
         usage: HubUsage,
     },
     /// Generation stopped.
-    Finish {
-        /// Why.
-        reason: HubFinish,
-    },
+    Finish { reason: HubFinish },
     /// The provider reported a failure inside the stream.
     Error {
         /// Human-readable message.

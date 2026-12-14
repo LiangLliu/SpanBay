@@ -6,9 +6,8 @@ use gpui_kit::{Context, Task, WeakEntity};
 
 use spanbay_desktop::core::app::{
     GatewayOverviewDto, GatewayRule, LogDetailDto, ProviderModelView, ProviderView,
-    llm_gateway_client_list_impl, llm_gateway_overview_impl, llm_gateway_rules_impl,
-    llm_model_list_view_impl, llm_provider_list_view_impl, llm_subscribe_impl, settings_get_impl,
-    storage_usage_impl,
+    llm_gateway_client_list, llm_gateway_overview, llm_gateway_rules, llm_model_list_view,
+    llm_provider_list_view, llm_subscribe, settings_get, storage_usage,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::llm::events::LlmEvent;
@@ -114,7 +113,7 @@ impl GatewayView {
             cx,
             "gateway llm",
             16,
-            |state, sink| llm_subscribe_impl(state, sink, None),
+            |state, sink| llm_subscribe(state, sink, None),
             |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
                 let mut need_full_reload = false;
                 let mut incoming_gw_logs = 0u64;
@@ -181,7 +180,7 @@ impl GatewayView {
                 return;
             };
             let overview = rt
-                .run_state(|state| llm_gateway_overview_impl(state).ok())
+                .run_state(|state| llm_gateway_overview(state).ok())
                 .await
                 .ok()
                 .flatten();
@@ -208,16 +207,13 @@ impl GatewayView {
             move |state| {
                 let mut error = None;
                 GatewaySnapshot {
-                    providers: keep_first_error(llm_provider_list_view_impl(state), &mut error),
-                    models: keep_first_error(llm_model_list_view_impl(state, None), &mut error),
-                    overview: llm_gateway_overview_impl(state).ok(),
-                    gw_settings: settings_get_impl(state).ai.gateway,
-                    gateway_clients: keep_first_error(
-                        llm_gateway_client_list_impl(state),
-                        &mut error,
-                    ),
-                    gateway_rules: keep_first_error(llm_gateway_rules_impl(state), &mut error),
-                    captured_bodies: storage_usage_impl(state)
+                    providers: keep_first_error(llm_provider_list_view(state), &mut error),
+                    models: keep_first_error(llm_model_list_view(state, None), &mut error),
+                    overview: llm_gateway_overview(state).ok(),
+                    gw_settings: settings_get(state).ai.gateway,
+                    gateway_clients: keep_first_error(llm_gateway_client_list(state), &mut error),
+                    gateway_rules: keep_first_error(llm_gateway_rules(state), &mut error),
+                    captured_bodies: storage_usage(state)
                         .ok()
                         .map(|u| (u.captured_bodies_count, u.captured_bodies_bytes))
                         .unwrap_or((0, 0)),

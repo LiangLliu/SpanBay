@@ -2,9 +2,8 @@
 
 use gpui_kit::Context;
 use spanbay_desktop::core::app::{
-    llm_model_catalog_user_delete_impl, llm_model_catalog_user_save_impl,
-    llm_model_catalog_user_save_with_pricing_impl, llm_model_pricing_delete_impl,
-    llm_model_pricing_save_impl,
+    llm_model_catalog_user_delete, llm_model_catalog_user_save,
+    llm_model_catalog_user_save_with_pricing, llm_model_pricing_delete, llm_model_pricing_save,
 };
 use spanbay_desktop::core::model::model_catalog::{ModelCatalogRow, PricingMode, UserModelInput};
 use spanbay_desktop::state::models_settings::{
@@ -43,7 +42,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_pricing_save_impl(state, pricing),
+            move |state| llm_model_pricing_save(state, pricing),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -92,7 +91,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_catalog_user_save_with_pricing_impl(state, input, fixed_pricing),
+            move |state| llm_model_catalog_user_save_with_pricing(state, input, fixed_pricing),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -125,7 +124,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_pricing_delete_impl(state, "", &row.model_id),
+            move |state| llm_model_pricing_delete(state, "", &row.model_id),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -230,7 +229,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_catalog_user_save_impl(state, input),
+            move |state| llm_model_catalog_user_save(state, input),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -272,7 +271,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_catalog_user_save_with_pricing_impl(state, input, pricing),
+            move |state| llm_model_catalog_user_save_with_pricing(state, input, pricing),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {
@@ -315,7 +314,7 @@ impl CatalogSettingsView {
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_model_catalog_user_delete_impl(state, &row.family, &row.model_id),
+            move |state| llm_model_catalog_user_delete(state, &row.family, &row.model_id),
             move |this, res, cx| {
                 this.saving_detail = false;
                 match res {

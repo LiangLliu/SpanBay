@@ -1,6 +1,6 @@
 //! The production guard: "Confirm before send" enforced in the core.
 //!
-//! Single responsibility: decide whether a send, a collection run or a flow run may start against
+//! Decide whether a send, a collection run or a flow run may start against
 //! an environment, given the caller's `confirmed` flag. The UI asks the user first and passes
 //! `confirmed: true`; every other caller (the agent's `send_request`, a CLI, a script) gets
 //! [`AppError::ConfirmationRequired`] instead of a request on the wire, so the guard cannot be

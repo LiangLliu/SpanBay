@@ -1,6 +1,6 @@
 //! Proxy URLs whose password lives in the secret store.
 //!
-//! Single responsibility: split a proxy URL into the part that may be stored, shown and exported
+//! Split a proxy URL into the part that may be stored, shown and exported
 //! (`http://user:****@host:port`) and its password, and put the two back together. Settings and
 //! saved requests keep only the masked form on disk and in every DTO; the real URL exists in
 //! memory (for the HTTP clients) and the password in the `secrets` table under the references

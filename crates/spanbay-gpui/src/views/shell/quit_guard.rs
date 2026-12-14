@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{Context, Window};
-use spanbay_desktop::core::app::{RunningWork, app_running_work_impl};
+use spanbay_desktop::core::app::{RunningWork, app_running_work};
 use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::state::ToastKind;
 
@@ -214,7 +214,7 @@ impl AppShell {
     pub fn collect_quit_state(&mut self, cx: &mut Context<Self>) -> QuitConfirmState {
         let rt = runtime(cx);
         let st = rt.state();
-        let running_work = app_running_work_impl(st);
+        let running_work = app_running_work(st);
         let gateway_port = running_work
             .gateway_running
             .then(|| st.llm().gateway.status(st.llm()).port);

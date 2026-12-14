@@ -1,6 +1,6 @@
 //! In-memory state of the LLM use cases that must outlive a single call.
 //!
-//! Single responsibility: hold what the sniffer, the balance refresh and the test bench keep
+//! Hold what the sniffer, the balance refresh and the test bench keep
 //! between commands — the last sniff reports, the auth styles that worked, the balance throttle
 //! and the one probe run that may be active — so the use-case functions stay stateless and the
 //! state is created and dropped with the [`LlmRuntime`](super::runtime::LlmRuntime).

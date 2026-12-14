@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui_kit::{Context, ListAlignment, ListState, SharedString, px};
 use spanbay_desktop::core::app::{
-    agent_change_diff_impl, agent_change_net_diff_impl, agent_change_revert_hunk_impl,
-    agent_change_undo_impl, agent_changes_list_impl,
+    agent_change_diff, agent_change_net_diff, agent_change_revert_hunk, agent_change_undo,
+    agent_changes_list,
 };
 use spanbay_desktop::core::model::agent::{FileChange, FileChangeKind, FileChangeStatus};
 use spanbay_desktop::state::TranscriptDensity;
@@ -241,8 +241,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                agent_change_revert_hunk_impl(state, &change_id, hunk_index)?;
-                agent_changes_list_impl(state, &sid)
+                agent_change_revert_hunk(state, &change_id, hunk_index)?;
+                agent_changes_list(state, &sid)
             },
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
@@ -284,8 +284,8 @@ impl ChatView {
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
-                let touched = agent_change_undo_impl(state, &change_ids, force)?;
-                let list = agent_changes_list_impl(state, &sid)?;
+                let touched = agent_change_undo(state, &change_ids, force)?;
+                let list = agent_changes_list(state, &sid)?;
                 Ok::<_, spanbay_desktop::core::error::AppError>((touched, list))
             },
             move |this, res, cx| {
@@ -325,7 +325,7 @@ impl ChatView {
         let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_changes_list_impl(state, &sid),
+            move |state| agent_changes_list(state, &sid),
             move |this, res, cx| {
                 if this.thread.session_id == sid_check
                     && let Ok(list) = res
@@ -512,10 +512,10 @@ impl ChatView {
             cx,
             move |state| {
                 let dto = if use_net {
-                    agent_change_net_diff_impl(state, &ids_for_net)
-                        .or_else(|_| agent_change_diff_impl(state, &single_id))
+                    agent_change_net_diff(state, &ids_for_net)
+                        .or_else(|_| agent_change_diff(state, &single_id))
                 } else {
-                    agent_change_diff_impl(state, &single_id)
+                    agent_change_diff(state, &single_id)
                 }?;
                 let rows = if dto.binary {
                     Vec::new()

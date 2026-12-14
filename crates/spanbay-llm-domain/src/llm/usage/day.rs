@@ -18,7 +18,7 @@ pub const MAX_TZ_OFFSET_MINUTES: i16 = 14 * 60;
 /// Most days one daily query spans: the longest usage retention (3,650 days) plus the two
 /// boundary days the pruning keeps, so "All" never cuts retained days.
 pub(crate) const MAX_RANGE_DAYS: usize = 3_652;
-/// Days between the first and the last day of a capped range.
+/// Time between the first and the last day of a capped range.
 const MAX_RANGE_SPAN_DAYS: i64 = MAX_RANGE_DAYS as i64 - 1;
 /// Most buckets one minute-rollup query may ask for (`UsageQuery::bucket_minutes`).
 pub const MAX_BUCKETS: usize = 3_000;

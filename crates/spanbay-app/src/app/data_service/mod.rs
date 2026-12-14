@@ -1,7 +1,7 @@
 //! Settings › Data and sync: storage sizes, chat retention, clearing attachments and captured
 //! bodies, compacting the database and the in-app backup.
 //!
-//! Single responsibility: connect the size and age queries of the store to the files under the
+//! Connect the size and age queries of the store to the files under the
 //! data folder. No connection is held across file IO; deleting an attachment blob takes the
 //! same `blobs_lock` as storing one, so a clear never removes the blob of a file being attached.
 //!
@@ -64,7 +64,7 @@ pub struct ChatRetentionPreviewDto {
 }
 
 /// What a clear removed, or with `dry_run` would remove. Named apart from the gateway
-/// log's `ClearReportDto`, which counts log rows.
+/// log's `ClearReport`, which counts log rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataClearReportDto {
     /// Attachments or captures removed.
@@ -75,18 +75,18 @@ pub struct DataClearReportDto {
     pub chats: u64,
 }
 
-/// What [`data_backup_impl`] wrote.
+/// What [`data_backup`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataBackupDto {
     /// The copy of the database.
     pub path: String,
     /// The copy of the plaintext secrets vault next to it (owner-only); `None` without a vault.
     pub secrets_path: Option<String>,
-    /// Bytes of both copies.
+    /// Size of both copies.
     pub bytes: u64,
 }
 
-/// What [`data_compact_impl`] changed.
+/// What [`data_compact`] changed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataCompactDto {
     /// The database file and its write-ahead log before.
@@ -95,7 +95,7 @@ pub struct DataCompactDto {
     pub after_bytes: u64,
 }
 
-/// What [`clear_attachments_impl`] removes.
+/// What [`clear_attachments`] removes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClearAttachmentsOptions {
@@ -143,7 +143,7 @@ fn database_file_bytes(db: &Path) -> u64 {
 /// [`AppError::Unsupported`] for an in-memory state, [`AppError::Validation`] when `destination`
 /// is inside the data folder, [`AppError::Io`] or [`AppError::Database`] when the copy fails
 /// (nothing half written is left).
-pub fn data_backup_impl(state: &AppState, destination: &Path) -> Result<DataBackupDto, AppError> {
+pub fn data_backup(state: &AppState, destination: &Path) -> Result<DataBackupDto, AppError> {
     let dirs = state
         .data_dirs()
         .ok_or_else(|| AppError::unsupported("a backup needs the on-disk database"))?;
@@ -179,7 +179,7 @@ pub fn data_backup_impl(state: &AppState, destination: &Path) -> Result<DataBack
 /// # Errors
 /// [`AppError::Unsupported`] for an in-memory state, [`AppError::Database`] when SQLite cannot
 /// compact (for example while another connection holds a long write).
-pub fn data_compact_impl(state: &AppState) -> Result<DataCompactDto, AppError> {
+pub fn data_compact(state: &AppState) -> Result<DataCompactDto, AppError> {
     let dirs = state
         .data_dirs()
         .ok_or_else(|| AppError::unsupported("compaction needs the on-disk database"))?;
@@ -196,7 +196,7 @@ pub fn data_compact_impl(state: &AppState) -> Result<DataCompactDto, AppError> {
 ///
 /// # Errors
 /// [`AppError::Database`] when the counts cannot be read.
-pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError> {
+pub fn storage_usage(state: &AppState) -> Result<StorageUsageDto, AppError> {
     let (chats, captures, attachments_count, page_bytes, free) = {
         let store = state.db().conn()?;
         (
@@ -231,7 +231,7 @@ pub fn storage_usage_impl(state: &AppState) -> Result<StorageUsageDto, AppError>
 ///
 /// # Errors
 /// [`AppError::Validation`] for more than 3650 days, [`AppError::Database`] on a read failure.
-pub fn chat_retention_preview_impl(
+pub fn chat_retention_preview(
     state: &AppState,
     days: u32,
 ) -> Result<ChatRetentionPreviewDto, AppError> {
@@ -246,11 +246,7 @@ pub fn chat_retention_preview_impl(
 ///
 /// # Errors
 /// [`AppError::Database`] on a read or write failure.
-pub fn chat_retention_apply_impl(
-    state: &AppState,
-    days: u32,
-    now_ms: i64,
-) -> Result<u64, AppError> {
+pub fn chat_retention_apply(state: &AppState, days: u32, now_ms: i64) -> Result<u64, AppError> {
     retention::chat_retention_apply(state.db(), &state.agent, days, now_ms)
 }
 
@@ -262,9 +258,9 @@ fn configured_retention_days(state: &AppState) -> u32 {
 /// Runs the chat retention once with the configured age (the launch and daily job).
 ///
 /// # Errors
-/// As [`chat_retention_apply_impl`].
-pub fn chat_retention_run_impl(state: &AppState) -> Result<u64, AppError> {
-    chat_retention_apply_impl(state, configured_retention_days(state), time::now_ms())
+/// As [`chat_retention_apply`].
+pub fn chat_retention_run(state: &AppState) -> Result<u64, AppError> {
+    chat_retention_apply(state, configured_retention_days(state), time::now_ms())
 }
 
 /// Starts the chat-retention job: one run now, then one every 24 hours, until the state is
@@ -280,7 +276,7 @@ pub fn start_chat_retention_job(state: &AppState) -> Result<(), AppError> {
     runtime.spawn(async move {
         while let Some(state) = weak.upgrade() {
             // The closure owns the only strong handle, so it is gone before the sleep.
-            let _ = tokio::task::spawn_blocking(move || chat_retention_run_impl(&state)).await;
+            let _ = tokio::task::spawn_blocking(move || chat_retention_run(&state)).await;
             tokio::time::sleep(RETENTION_INTERVAL).await;
         }
     });
@@ -295,7 +291,7 @@ pub fn start_chat_retention_job(state: &AppState) -> Result<(), AppError> {
 /// # Errors
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Validation`] for an age over
 /// 3650 days, [`AppError::Io`] when a blob cannot be deleted.
-pub fn clear_attachments_impl(
+pub fn clear_attachments(
     state: &AppState,
     options: ClearAttachmentsOptions,
 ) -> Result<DataClearReportDto, AppError> {
@@ -325,7 +321,7 @@ pub fn clear_attachments_impl(
 ///
 /// # Errors
 /// [`AppError::Database`] on a read or write failure.
-pub async fn clear_captured_bodies_impl(state: &AppState) -> Result<DataClearReportDto, AppError> {
+pub async fn data_clear_captured_bodies(state: &AppState) -> Result<DataClearReportDto, AppError> {
     let (removed, freed_bytes) = state.db_blocking(clear_captured_bodies).await?;
     Ok(DataClearReportDto {
         removed,

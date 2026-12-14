@@ -141,7 +141,7 @@ pub struct ProviderModel {
     /// When the model was first seen, Unix ms (drives the "New" chip).
     #[serde(default)]
     pub first_seen_ms: Option<i64>,
-    /// When "Mark as seen" cleared the "New" flag, Unix ms.
+    /// When "Mark as seen" cleared the "New" flag.
     #[serde(default)]
     pub new_cleared_at_ms: Option<i64>,
     /// Models tried, in order, when this one fails (written only by `set_model_fallbacks`).

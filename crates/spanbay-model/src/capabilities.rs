@@ -1,6 +1,6 @@
 //! What a model can do, and how sure we are: catalogue, declared, measured, or user override.
 //!
-//! Single responsibility: the [`ModelCapabilities`] value stored in
+//! The [`ModelCapabilities`] value stored in
 //! `llm_provider_models.capabilities_json`, the precedence rule between its sources, and the
 //! derivations that fill it (catalogue entry, provider-declared fields, an applied probe outcome).
 //! A probe result alone never lands here: it stays evidence per key in
@@ -42,7 +42,7 @@ pub struct CapabilityState {
     pub supported: bool,
     /// Who says so.
     pub source: CapabilitySource,
-    /// When a probe last wrote this bit, Unix milliseconds.
+    /// When a probe last wrote this bit.
     #[serde(default)]
     pub measured_at_ms: Option<i64>,
     /// Probe samples behind a `not_observed` bit (accumulates over runs).
@@ -142,7 +142,6 @@ pub struct ModelCapabilities {
     /// Streaming responses.
     #[serde(default)]
     pub streaming: CapabilityState,
-    /// Prompt caching.
     #[serde(default)]
     pub prompt_caching: CapabilityState,
     /// Provider-native web search.
@@ -154,7 +153,6 @@ pub struct ModelCapabilities {
 }
 
 impl ModelCapabilities {
-    /// The state of one capability.
     #[must_use]
     pub const fn get(&self, capability: Capability) -> CapabilityState {
         match capability {

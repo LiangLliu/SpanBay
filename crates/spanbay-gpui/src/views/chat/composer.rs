@@ -7,7 +7,7 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, px,
 };
 use spanbay_desktop::core::agent::attachments::attachment_parts;
-use spanbay_desktop::core::app::agent_queue_update_impl;
+use spanbay_desktop::core::app::agent_queue_update;
 
 use crate::ui::{
     Disableable as _, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
@@ -97,7 +97,7 @@ impl ChatView {
         let qid_for_cb = qid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| agent_queue_update_impl(state, &sid, &qid, parts, skills, &contexts),
+            move |state| agent_queue_update(state, &sid, &qid, parts, skills, &contexts),
             move |this, res, cx| {
                 if this.thread.session_id != sid_check {
                     match res {

@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use spanbay_app_state::settings_update_impl;
+use spanbay_app_state::settings_update;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::records::{ClientInput, ClientLimits, ClientPolicyInput};
 use spanbay_model::settings::SettingsSection;
@@ -10,10 +10,10 @@ use spanbay_store::write;
 
 use crate::uc_support::{Fx, chat, post, upstream_saying, watch_rows, watch_status};
 use crate::{
-    llm_client_first_request_impl, llm_gateway_client_create_for_setup_impl,
-    llm_gateway_client_create_impl, llm_gateway_client_delete_impl, llm_gateway_client_list_impl,
-    llm_gateway_client_revoke_impl, llm_gateway_client_rotate_impl,
-    llm_gateway_client_set_policy_impl, llm_gateway_client_update_impl, llm_gateway_status_impl,
+    llm_client_first_request, llm_gateway_client_create, llm_gateway_client_create_for_setup,
+    llm_gateway_client_delete, llm_gateway_client_list, llm_gateway_client_revoke,
+    llm_gateway_client_rotate, llm_gateway_client_set_policy, llm_gateway_client_update,
+    llm_gateway_status,
 };
 
 fn all(name: &str) -> ClientInput {
@@ -37,7 +37,7 @@ fn only(name: &str, aliases: &[&str]) -> ClientInput {
 #[test]
 fn create_returns_the_token_once_and_nothing_else_does() {
     let fx = Fx::new();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Claude Code")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Claude Code")).unwrap();
     assert!(created.token.starts_with("pd_cc_"), "{}", created.token);
     assert_eq!(created.token.len(), "pd_cc_".len() + 32);
     assert_eq!(created.client.token_prefix, "pd_cc_");
@@ -45,7 +45,7 @@ fn create_returns_the_token_once_and_nothing_else_does() {
         created.client.token_last4,
         created.token[created.token.len() - 4..]
     );
-    let listed = llm_gateway_client_list_impl(&fx.state).unwrap();
+    let listed = llm_gateway_client_list(&fx.state).unwrap();
     assert_eq!(listed, vec![created.client.clone()]);
     let json = serde_json::to_string(&listed).unwrap();
     assert!(!json.contains(&created.token), "{json}");
@@ -55,25 +55,25 @@ fn create_returns_the_token_once_and_nothing_else_does() {
 #[test]
 fn bad_names_duplicates_and_empty_allow_lists_are_refused() {
     let fx = Fx::new();
-    llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
+    llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
     for input in [
         all("codex"),
         all("  "),
         only("Zed", &[]),
         all(&"n".repeat(41)),
     ] {
-        let error = llm_gateway_client_create_impl(&fx.state, input).unwrap_err();
+        let error = llm_gateway_client_create(&fx.state, input).unwrap_err();
         assert!(matches!(error, AppError::Validation { .. }), "{error:?}");
     }
-    assert_eq!(llm_gateway_client_list_impl(&fx.state).unwrap().len(), 1);
+    assert_eq!(llm_gateway_client_list(&fx.state).unwrap().len(), 1);
 }
 
 #[test]
 fn clients_list_oldest_first_with_their_allow_lists() {
     let fx = Fx::new();
-    llm_gateway_client_create_impl(&fx.state, all("First")).unwrap();
-    llm_gateway_client_create_impl(&fx.state, only("Second", &["fast"])).unwrap();
-    let listed = llm_gateway_client_list_impl(&fx.state).unwrap();
+    llm_gateway_client_create(&fx.state, all("First")).unwrap();
+    llm_gateway_client_create(&fx.state, only("Second", &["fast"])).unwrap();
+    let listed = llm_gateway_client_list(&fx.state).unwrap();
     assert_eq!(
         listed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
         ["First", "Second"]
@@ -88,7 +88,7 @@ async fn a_revoked_token_is_401_at_the_real_gateway_at_once() {
     let upstream = upstream_saying("pong").await;
     fx.wire("smart", &upstream, &["m"]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
     let ok = post(
         port,
         "/v1/chat/completions",
@@ -97,7 +97,7 @@ async fn a_revoked_token_is_401_at_the_real_gateway_at_once() {
     )
     .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
-    llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
+    llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
     let refused = post(
         port,
         "/v1/chat/completions",
@@ -115,8 +115,8 @@ async fn rotating_makes_the_old_token_401_and_the_new_one_work() {
     let upstream = upstream_saying("pong").await;
     fx.wire("smart", &upstream, &["m"]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
-    let rotated = llm_gateway_client_rotate_impl(&fx.state, &created.client.id).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
+    let rotated = llm_gateway_client_rotate(&fx.state, &created.client.id).unwrap();
     assert_ne!(rotated.token, created.token);
     assert_eq!(rotated.client.id, created.client.id);
     assert_ne!(rotated.client.token_last4, created.client.token_last4);
@@ -136,25 +136,25 @@ async fn rotating_makes_the_old_token_401_and_the_new_one_work() {
     )
     .await;
     assert_eq!(new.status, 200, "{}", new.body);
-    let json = serde_json::to_string(&llm_gateway_client_list_impl(&fx.state).unwrap()).unwrap();
+    let json = serde_json::to_string(&llm_gateway_client_list(&fx.state).unwrap()).unwrap();
     assert!(!json.contains(&rotated.token));
 }
 
 #[test]
 fn a_revoked_client_cannot_be_rotated_and_unknown_ids_are_not_found() {
     let fx = Fx::new();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
-    llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
+    llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
     assert!(matches!(
-        llm_gateway_client_rotate_impl(&fx.state, &created.client.id),
+        llm_gateway_client_rotate(&fx.state, &created.client.id),
         Err(AppError::Validation { .. })
     ));
     assert!(matches!(
-        llm_gateway_client_rotate_impl(&fx.state, "cl_missing"),
+        llm_gateway_client_rotate(&fx.state, "cl_missing"),
         Err(AppError::NotFound { .. })
     ));
     assert!(matches!(
-        llm_gateway_client_revoke_impl(&fx.state, "cl_missing"),
+        llm_gateway_client_revoke(&fx.state, "cl_missing"),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -162,18 +162,18 @@ fn a_revoked_client_cannot_be_rotated_and_unknown_ids_are_not_found() {
 #[test]
 fn only_a_revoked_client_can_be_deleted_and_its_record_goes() {
     let fx = Fx::new();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
     assert!(matches!(
-        llm_gateway_client_delete_impl(&fx.state, &created.client.id),
+        llm_gateway_client_delete(&fx.state, &created.client.id),
         Err(AppError::Validation { .. })
     ));
-    let revoked = llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
+    let revoked = llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
     assert!(revoked.revoked_at_ms.is_some());
     // Revoking again keeps the first time.
-    let again = llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
+    let again = llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
     assert_eq!(again.revoked_at_ms, revoked.revoked_at_ms);
-    llm_gateway_client_delete_impl(&fx.state, &created.client.id).unwrap();
-    assert!(llm_gateway_client_list_impl(&fx.state).unwrap().is_empty());
+    llm_gateway_client_delete(&fx.state, &created.client.id).unwrap();
+    assert!(llm_gateway_client_list(&fx.state).unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -183,7 +183,7 @@ async fn an_updated_allow_list_applies_to_the_next_request() {
     let wired = fx.wire("fast", &upstream, &["m", "big"]);
     fx.alias("deep", &[(&wired.provider_id, Some(&wired.key_id), "big")]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, only("Zed", &["relay/m"])).unwrap();
+    let created = llm_gateway_client_create(&fx.state, only("Zed", &["relay/m"])).unwrap();
     let denied = post(
         port,
         "/v1/chat/completions",
@@ -192,7 +192,7 @@ async fn an_updated_allow_list_applies_to_the_next_request() {
     )
     .await;
     assert_eq!(denied.status, 403, "{}", denied.body);
-    let updated = llm_gateway_client_update_impl(
+    let updated = llm_gateway_client_update(
         &fx.state,
         &created.client.id,
         only("Zed", &["relay/m", "relay/big"]),
@@ -213,14 +213,14 @@ async fn an_updated_allow_list_applies_to_the_next_request() {
 #[test]
 fn updating_to_a_taken_name_or_an_unknown_client_fails() {
     let fx = Fx::new();
-    llm_gateway_client_create_impl(&fx.state, all("One")).unwrap();
-    let two = llm_gateway_client_create_impl(&fx.state, all("Two")).unwrap();
+    llm_gateway_client_create(&fx.state, all("One")).unwrap();
+    let two = llm_gateway_client_create(&fx.state, all("Two")).unwrap();
     assert!(matches!(
-        llm_gateway_client_update_impl(&fx.state, &two.client.id, all("one")),
+        llm_gateway_client_update(&fx.state, &two.client.id, all("one")),
         Err(AppError::Validation { .. })
     ));
     assert!(matches!(
-        llm_gateway_client_update_impl(&fx.state, "cl_missing", all("Three")),
+        llm_gateway_client_update(&fx.state, "cl_missing", all("Three")),
         Err(AppError::NotFound { .. })
     ));
 }
@@ -232,7 +232,7 @@ fn every_change_publishes_status_counts_and_clients_changed() {
     let fx = Fx::new();
     let seen = watch_status(&fx);
     let (sender, receiver) = std::sync::mpsc::channel();
-    crate::llm_subscribe_impl(
+    crate::llm_subscribe(
         &fx.state,
         std::sync::Arc::new(move |event: Sequenced<LlmEvent>| {
             if event.event == LlmEvent::ClientsChanged {
@@ -243,21 +243,21 @@ fn every_change_publishes_status_counts_and_clients_changed() {
         None,
     )
     .unwrap();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
-    llm_gateway_client_update_impl(&fx.state, &created.client.id, all("Codex 2")).unwrap();
-    llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
-    llm_gateway_client_delete_impl(&fx.state, &created.client.id).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
+    llm_gateway_client_update(&fx.state, &created.client.id, all("Codex 2")).unwrap();
+    llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
+    llm_gateway_client_delete(&fx.state, &created.client.id).unwrap();
     let counts: Vec<u32> = seen.try_iter().map(|s| s.clients).collect();
     assert_eq!(counts, [1, 1, 0, 0]);
-    assert_eq!(llm_gateway_status_impl(&fx.state).clients, 0);
+    assert_eq!(llm_gateway_status(&fx.state).clients, 0);
     assert_eq!(receiver.try_iter().count(), 4);
 }
 
 #[test]
 fn revoking_the_last_client_turns_the_local_network_off_and_stores_it() {
     let fx = Fx::new();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
-    settings_update_impl(
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
+    settings_update(
         &fx.state,
         SettingsSection::Ai,
         &json!({"gateway": {"serve_lan": true}}),
@@ -265,7 +265,7 @@ fn revoking_the_last_client_turns_the_local_network_off_and_stores_it() {
     .unwrap();
     assert!(fx.state.settings().ai.gateway.serve_lan);
     let seen = watch_status(&fx);
-    llm_gateway_client_revoke_impl(&fx.state, &created.client.id).unwrap();
+    llm_gateway_client_revoke(&fx.state, &created.client.id).unwrap();
     assert!(!fx.state.settings().ai.gateway.serve_lan, "stored as off");
     assert!(!fx.state.llm().settings().ai.gateway.serve_lan);
     let notices: Vec<Option<String>> = seen.try_iter().map(|s| s.notice).collect();
@@ -283,9 +283,9 @@ async fn the_first_request_of_a_new_client_is_reported_with_its_log_row() {
     let upstream = upstream_saying("pong").await;
     fx.wire("smart", &upstream, &["m"]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Codex")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Codex")).unwrap();
     assert_eq!(
-        llm_client_first_request_impl(&fx.state, &created.client.id).unwrap(),
+        llm_client_first_request(&fx.state, &created.client.id).unwrap(),
         None
     );
     let rows = watch_rows(&fx);
@@ -298,14 +298,14 @@ async fn the_first_request_of_a_new_client_is_reported_with_its_log_row() {
     .await;
     assert_eq!(ok.status, 200, "{}", ok.body);
     let stored = rows.rows(1);
-    let first = llm_client_first_request_impl(&fx.state, &created.client.id)
+    let first = llm_client_first_request(&fx.state, &created.client.id)
         .unwrap()
         .expect("seen");
     assert_eq!(Some(first.request_id), stored[0].request_id);
     assert_eq!(first.log_id, Some(stored[0].id));
     // The same request writes `last_used`, off the request path (`auth::touch` does not wait).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while llm_gateway_client_list_impl(&fx.state).unwrap()[0]
+    while llm_gateway_client_list(&fx.state).unwrap()[0]
         .last_used_ms
         .is_none()
     {
@@ -321,7 +321,7 @@ async fn the_first_request_of_a_new_client_is_reported_with_its_log_row() {
 async fn a_client_that_was_never_armed_is_not_watched() {
     let fx = Fx::new();
     assert_eq!(
-        llm_client_first_request_impl(&fx.state, "cl_unknown").unwrap(),
+        llm_client_first_request(&fx.state, "cl_unknown").unwrap(),
         None
     );
 }
@@ -330,22 +330,22 @@ async fn a_client_that_was_never_armed_is_not_watched() {
 fn the_setup_token_is_numbered_past_taken_names_and_keeps_the_default_model() {
     let fx = Fx::new();
     let wired = fx.wire_without_upstream();
-    let first = llm_gateway_client_create_for_setup_impl(&fx.state, "Claude Code", Some("Relay/m"))
-        .unwrap();
+    let first =
+        llm_gateway_client_create_for_setup(&fx.state, "Claude Code", Some("Relay/m")).unwrap();
     assert_eq!(first.client.name, "Claude Code");
     assert!(first.client.allow_all);
     assert_eq!(
         first.client.default_model.as_deref(),
         Some(format!("{}/m", wired.provider_id).as_str())
     );
-    let second = llm_gateway_client_create_for_setup_impl(&fx.state, "claude code", None).unwrap();
+    let second = llm_gateway_client_create_for_setup(&fx.state, "claude code", None).unwrap();
     assert_eq!(second.client.name, "claude code 2");
     assert_eq!(second.client.default_model, None);
     assert!(
-        llm_gateway_client_create_for_setup_impl(&fx.state, "Codex", Some("Nope/x")).is_err(),
+        llm_gateway_client_create_for_setup(&fx.state, "Codex", Some("Nope/x")).is_err(),
         "an unknown model creates nothing"
     );
-    assert_eq!(llm_gateway_client_list_impl(&fx.state).unwrap().len(), 2);
+    assert_eq!(llm_gateway_client_list(&fx.state).unwrap().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -354,7 +354,7 @@ async fn client_limits_refuse_over_the_minute_and_after_expiry() {
     let upstream = upstream_saying("pong").await;
     fx.provider("Relay", upstream.port, &["m1"]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Zed")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Zed")).unwrap();
     let limited = ClientPolicyInput {
         limits: ClientLimits {
             rpm: Some(1),
@@ -362,7 +362,7 @@ async fn client_limits_refuse_over_the_minute_and_after_expiry() {
         },
         unknown_model_to_default: None,
     };
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, limited).unwrap();
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, limited).unwrap();
     let token = Some(created.token.as_str());
     let first = post(port, "/v1/chat/completions", token, &chat("Relay/m1")).await;
     assert_eq!(first.status, 200, "{}", first.body);
@@ -380,7 +380,7 @@ async fn client_limits_refuse_over_the_minute_and_after_expiry() {
         },
         unknown_model_to_default: None,
     };
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, expired).unwrap();
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, expired).unwrap();
     let late = post(port, "/v1/chat/completions", token, &chat("Relay/m1")).await;
     assert_eq!(late.status, 401, "{}", late.body);
     // An expired token is dead on the routes that spend nothing too.
@@ -397,7 +397,7 @@ async fn client_limits_refuse_over_the_minute_and_after_expiry() {
         .unwrap();
     assert_eq!(listed.status().as_u16(), 401);
     // Clearing the limits lets the client through again.
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, ClientPolicyInput::default())
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, ClientPolicyInput::default())
         .unwrap();
     let again = post(port, "/v1/chat/completions", token, &chat("Relay/m1")).await;
     assert_eq!(again.status, 200, "{}", again.body);
@@ -425,7 +425,7 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
     let fx = Fx::new();
     fx.provider("Relay", upstream.port, &["m1"]);
     let port = fx.start();
-    let created = llm_gateway_client_create_impl(&fx.state, all("Zed")).unwrap();
+    let created = llm_gateway_client_create(&fx.state, all("Zed")).unwrap();
     let token = Some(created.token.as_str());
     let one_at_a_time = ClientPolicyInput {
         limits: ClientLimits {
@@ -434,7 +434,7 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
         },
         unknown_model_to_default: None,
     };
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, one_at_a_time).unwrap();
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, one_at_a_time).unwrap();
     let mut streamed = chat("Relay/m1");
     streamed["stream"] = json!(true);
     let open = reqwest::Client::builder()
@@ -517,11 +517,11 @@ async fn a_place_in_flight_lasts_until_the_body_ends_and_a_spent_budget_is_402()
         unknown_model_to_default: None,
     };
     // Another client's spend and spend in another currency do not count: 5000 of 6000 used.
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, budget(6_000)).unwrap();
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, budget(6_000)).unwrap();
     let under = post(port, "/v1/chat/completions", token, &chat("Relay/m1")).await;
     assert_eq!(under.status, 200, "{}", under.body);
     // At the limit the client is refused (the reading of a moment ago is reused).
-    llm_gateway_client_set_policy_impl(&fx.state, &created.client.id, budget(5_000)).unwrap();
+    llm_gateway_client_set_policy(&fx.state, &created.client.id, budget(5_000)).unwrap();
     let over = post(port, "/v1/chat/completions", token, &chat("Relay/m1")).await;
     assert_eq!(over.status, 402, "{}", over.body);
     assert!(

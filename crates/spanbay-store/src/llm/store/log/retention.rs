@@ -56,9 +56,6 @@ pub struct PruneReport {
 /// Applies the retention limits in the caller's transaction and reports what went. It counts
 /// the captures before and after (two full-table counts), so only a caller that shows the
 /// report uses it; the log writer's periodic pass runs [`prune_log_unreported`].
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn prune_log(
     tx: &Tx<'_>,
     limits: &PruneLimits,
@@ -75,9 +72,6 @@ pub fn prune_log(
 }
 
 /// [`prune_log`] without the report or its capture counts.
-///
-/// # Errors
-/// [`StorageError::Sqlite`] on SQLite failure.
 pub fn prune_log_unreported(
     tx: &Tx<'_>,
     limits: &PruneLimits,

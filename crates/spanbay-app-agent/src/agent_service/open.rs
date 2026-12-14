@@ -89,7 +89,7 @@ fn stage_inline_image_for_open(
 /// # Errors
 /// [`AppError::NotFound`] for an unknown id or missing blob, [`AppError::Unsupported`] without a
 /// data directory, [`AppError::Io`] when staging or launching fails.
-pub fn agent_attachment_open_impl(state: &AppState, id: &str) -> Result<(), AppError> {
+pub fn agent_attachment_open(state: &AppState, id: &str) -> Result<(), AppError> {
     let target = stage_attachment_for_open(state, id)?;
     launch_confirmed(&target)
 }
@@ -103,11 +103,7 @@ pub fn agent_attachment_open_impl(state: &AppState, id: &str) -> Result<(), AppE
 /// [`AppError::Validation`] when `bytes` is not a valid image or exceeds `ai.agent.max_image_mb`,
 /// [`AppError::Unsupported`] without a data directory, [`AppError::Io`] when staging or launching
 /// fails.
-pub fn agent_image_open_impl(
-    state: &AppState,
-    bytes: &[u8],
-    media_type: &str,
-) -> Result<(), AppError> {
+pub fn agent_image_open(state: &AppState, bytes: &[u8], media_type: &str) -> Result<(), AppError> {
     let target = stage_inline_image_for_open(state, bytes, media_type)?;
     launch_confirmed(&target)
 }

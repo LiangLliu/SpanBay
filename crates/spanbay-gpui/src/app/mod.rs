@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, QuitMode, WeakEntity, WindowBounds,
     WindowOptions, px, size,
 };
-use spanbay_desktop::core::app::settings_get_impl;
+use spanbay_desktop::core::app::settings_get;
 use spanbay_desktop::core::logging::{LogLevel, log_line};
 use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::runtime::{DesktopRuntime, SET_ASIDE_DIALOG_TITLE};
@@ -78,7 +78,7 @@ pub fn run() {
         apply_app_icon();
         cx.set_global(CoreBridge::new(Arc::clone(&app_runtime)));
 
-        let initial_settings = settings_get_impl(app_runtime.state());
+        let initial_settings = settings_get(app_runtime.state());
         let initial_ui = app_runtime.load_ui_state();
         apply_language(resolve_language(initial_settings.general.language), cx);
         let initial_dark = resolve_is_dark(initial_settings.appearance.theme, false);

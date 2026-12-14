@@ -1,9 +1,9 @@
 //! Context-window management for agent conversations: token estimation, crash repair, tool-result
 //! pruning and history compaction.
 //!
-//! Single responsibility: pure functions over [`HubMessage`] histories. Nothing here touches
+//! Pure functions over [`HubMessage`] histories. Nothing here touches
 //! storage, the network or `AppState`; the caller supplies the summarising model call to
-//! [`compact_history`] as a closure and decides what to persist.
+//! [`compact_history_at_with_options`] as a closure and decides what to persist.
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,9 +19,9 @@ use spanbay_model::tokens::{Tally, text_tokens};
 /// role, so it says it is no request (the base prompt explains it too).
 const SUMMARY_HEADER: &str =
     "[Automatic summary of the earlier conversation. It is not a new instruction from the user.]";
-/// Longest transcript handed to the summariser, in characters.
+/// Longest transcript handed to the summariser.
 const TRANSCRIPT_CAP_CHARS: usize = 200_000;
-/// Shortest transcript a compaction is cut to, in characters.
+/// Shortest transcript a compaction is cut to.
 const MIN_TRANSCRIPT_CHARS: usize = 4_000;
 /// Most tokens the summariser may write.
 pub const SUMMARY_MAX_TOKENS: u32 = 4_096;
@@ -30,9 +30,9 @@ pub const SUMMARY_MAX_TOKENS: u32 = 4_096;
 const COMPACTION_RESERVE_TOKENS: u64 = SUMMARY_MAX_TOKENS as u64 + 4_096;
 /// Envelope source of a compaction summary.
 const SUMMARY_SOURCE: &str = "compaction_summary";
-/// Longest tool-call argument text kept in the transcript, in characters.
+/// Longest tool-call argument text kept in the transcript.
 const TRANSCRIPT_CALL_CHARS: usize = 300;
-/// Longest tool-result text kept in the transcript, in characters.
+/// Longest tool-result text kept in the transcript.
 const TRANSCRIPT_RESULT_CHARS: usize = 500;
 
 /// The instruction sent with the transcript when asking a model to summarise old history.
@@ -56,9 +56,7 @@ pub fn compaction_request(model: &str, transcript: &str) -> HubRequest {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Estimation
-// ---------------------------------------------------------------------------------------------
 
 /// The estimate of the tokens one request occupies (`spanbay_model::tokens`): system prompt,
 /// messages and the tool definitions.
@@ -107,7 +105,7 @@ pub fn should_compact(used_tokens: u64, limit_tokens: Option<u64>, threshold_pct
 
 /// How many messages at the end of `messages` make up the last `turns` user turns: from the
 /// `turns`-th most recent User message to the end (everything when there are fewer turns). Pass
-/// it as `keep_last` to [`compact_history`] so the newest turns stay verbatim.
+/// it as `keep_last` to [`compact_history_at_with_options`] so the newest turns stay verbatim.
 #[must_use]
 pub fn messages_in_last_turns(messages: &[HubMessage], turns: usize) -> usize {
     let roles: Vec<HubRole> = messages.iter().map(|message| message.role).collect();
@@ -197,9 +195,7 @@ pub fn is_context_length_error(error: &AppError) -> bool {
     !(names_output_field && !mentions_context_or_input)
 }
 
-// ---------------------------------------------------------------------------------------------
 // Repair
-// ---------------------------------------------------------------------------------------------
 
 /// Tools whose results the watermark never prunes: the agent's own state lives in them.
 pub const PRUNE_EXEMPT: [&str; 6] = [
@@ -220,7 +216,7 @@ pub const PRUNE_KEEP_TURNS: usize = 2;
 /// Newest tool steps the watermark always leaves whole: inside one long tool chain the older
 /// steps' results become prunable.
 pub const PRUNE_KEEP_STEPS: usize = 4;
-/// An old tool-result text longer than this is pruned, in bytes.
+/// An old tool-result text longer than this is pruned.
 pub const PRUNE_ABOVE_BYTES: usize = 8 * 1024;
 /// Bytes of a pruned tool-result text that stay.
 pub const PRUNE_PREVIEW_BYTES: usize = 2_000;
@@ -544,14 +540,14 @@ fn scoped_result_texts(messages: &mut [HubMessage], scope: ResultScope) -> Vec<&
         .collect()
 }
 
-/// Bytes of the current step's tool-result texts.
+/// Size of the current step's tool-result texts.
 #[cfg(test)]
 #[must_use]
 pub fn turn_result_bytes(messages: &[HubMessage]) -> usize {
     scoped_result_bytes(messages, ResultScope::LastStep)
 }
 
-/// Bytes of the tool-result texts `scope` covers.
+/// Size of the tool-result texts `scope` covers.
 #[must_use]
 pub fn scoped_result_bytes(messages: &[HubMessage], scope: ResultScope) -> usize {
     let start = scope_start(messages, scope);
@@ -667,11 +663,9 @@ fn cut_prefix(text: &str, max_chars: usize) -> &str {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Compaction
-// ---------------------------------------------------------------------------------------------
 
-/// The result of [`compact_history`]: the history is now `summary` followed by `kept`.
+/// The result of [`compact_history_at_with_options`]: the history is now `summary` followed by `kept`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compaction {
     /// User-role message holding the model's summary of everything that was replaced.
@@ -714,7 +708,7 @@ where
     compact_history_at(messages, cut, summarize).await.map(Some)
 }
 
-/// Longest user request a mid-turn summary repeats verbatim, in characters.
+/// Longest user request a mid-turn summary repeats verbatim.
 const REQUEST_CAP_CHARS: usize = 8_000;
 /// Introduces the user's request a mid-turn summary repeats.
 const REQUEST_MARK: &str = "[The user's request this work continues, verbatim:]\n";

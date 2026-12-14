@@ -1,6 +1,6 @@
 //! What fills a chat's context window, per category.
 //!
-//! Single responsibility: [`agent_context_breakdown_impl`] builds the system prompt and tool list
+//! [`agent_context_breakdown`] builds the system prompt and tool list
 //! the next run would send, reads the chat's model history and measures each category with the
 //! same estimator the run loop uses ([`estimate_context_tokens`]), so the rows add up to the
 //! figure the loop compares with the window.
@@ -33,7 +33,6 @@ pub struct ContextBreakdown {
     pub tool_definitions: u64,
     /// User and assistant text, reasoning, tool calls and compaction summaries.
     pub messages: u64,
-    /// Tool results.
     pub tool_results: u64,
     /// Images, documents and audio.
     pub attachments: u64,
@@ -71,7 +70,7 @@ fn tokens(parts: Vec<HubPart>) -> u64 {
 /// # Errors
 /// [`AppError::NotFound`] for an unknown chat, [`AppError::Database`] when the history cannot be
 /// read.
-pub async fn agent_context_breakdown_impl(
+pub async fn agent_context_breakdown(
     state: &AppState,
     session_id: &str,
 ) -> Result<ContextBreakdown, AppError> {

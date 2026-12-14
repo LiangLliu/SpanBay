@@ -11,7 +11,7 @@ use crate::agent::runs::ACTIVE_RUN_STATUSES;
 use crate::agent::search::{MIN_FTS_CHARS, chats_containing};
 use crate::sql::escape_like;
 
-/// Preview length of a session summary, in characters.
+/// Preview length of a session summary.
 const PREVIEW_CHARS: usize = 160;
 /// Rows per page when the caller names no limit.
 const DEFAULT_PAGE: u32 = 50;

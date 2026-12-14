@@ -1,6 +1,6 @@
 //! The tree-walking tools: `glob_files` and `grep_files`.
 //!
-//! Single responsibility: walk the workspace without ever leaving it (symlinks are not followed,
+//! Walk the workspace without ever leaving it (symlinks are not followed,
 //! protected locations and bulky build directories are skipped), compile globs and
 //! collect matches under hard caps. Synchronous; the tool wrapper runs it in `spawn_blocking`.
 

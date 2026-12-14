@@ -4,7 +4,7 @@
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::model::settings::{SearchBackend, SettingsSection as CoreSection};
 use spanbay_desktop::core::{
-    app::{ai_search_test_impl, settings_secret_set_impl, settings_update_impl},
+    app::{ai_search_test, settings_secret_set, settings_update},
     model::settings::policy::SettingsSecret,
 };
 
@@ -51,7 +51,7 @@ impl AgentSettingsView {
         let expected = val.clone();
         self.run_blocking(
             cx,
-            move |state| settings_secret_set_impl(state, secret, &val),
+            move |state| settings_secret_set(state, secret, &val),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.field_errors.remove(err_key);
@@ -97,7 +97,7 @@ impl AgentSettingsView {
             let patch = serde_json::json!({ "search": { "searxng_base_url": draft_url } });
             self.enqueue_ai_update(
                 cx,
-                move |state| settings_update_impl(state, CoreSection::Ai, &patch),
+                move |state| settings_update(state, CoreSection::Ai, &patch),
                 move |this, res, _is_latest, cx| match res {
                     Ok(next) => {
                         this.field_errors.remove("searxng_base_url");
@@ -124,7 +124,7 @@ impl AgentSettingsView {
         let backend: SearchBackend = self.settings.ai.search.backend;
         self.run_async(
             cx,
-            move |state| async move { ai_search_test_impl(&state, backend).await },
+            move |state| async move { ai_search_test(&state, backend).await },
             |this, res, cx| {
                 this.search_testing = false;
                 match res {

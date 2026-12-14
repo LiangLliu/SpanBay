@@ -1,6 +1,6 @@
 //! Translates between hyper's request/response types and the mock server's plain structs.
 //!
-//! Single responsibility: HTTP framing is hyper's job; this file only applies the mock's limits
+//! HTTP framing is hyper's job; this file only applies the mock's limits
 //! (1 MiB bodies), flattens a request into a [`ParsedRequest`] (the body kept byte for byte, plus
 //! a lossy text view for templates, rules and logs) and turns a reply into a response with
 //! sanitized headers.

@@ -32,7 +32,7 @@ pub struct BackupFiles {
     /// The copy of the vault next to it (`<database>.secrets`, plaintext, owner-only); `None` for a
     /// store without a vault.
     pub secrets: Option<PathBuf>,
-    /// Bytes of both copies together.
+    /// Size of both copies together.
     pub bytes: u64,
 }
 
@@ -250,7 +250,7 @@ fn vacuum_and_checkpoint(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Bytes of the main database's free pages: what a compaction would give back to the disk.
+/// Size of the main database's free pages: what a compaction would give back to the disk.
 ///
 /// # Errors
 /// [`StorageError::Sqlite`] when the pragmas cannot be read.

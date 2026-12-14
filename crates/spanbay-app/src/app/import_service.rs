@@ -1,10 +1,10 @@
 //! Import preview and name-clash handling for collection and environment imports.
 //!
-//! Single responsibility: parse an import payload without writing anything ([`import_preview_impl`])
+//! Parse an import payload without writing anything ([`import_preview`])
 //! and apply an [`ImportConflict`] choice when a collection or environment of the same name
 //! already exists. Collections and environments are matched by name, ignoring case and
 //! surrounding spaces; mock servers (Mockoon) and HAR/cURL imports of an unnamed source never
-//! clash. "Update" and "Replace" rewrite the stored collection in place (`import_merge`), so
+//! clash. "Update" and "Replace" rewrite the stored collection in place (`plan_merge`), so
 //! paired requests keep their ids.
 
 use serde::{Deserialize, Serialize};
@@ -87,7 +87,7 @@ pub struct ScriptCompatIssue {
 
 /// The APIs one script uses that the sandbox lacks, in order of first use.
 #[must_use]
-pub fn script_compat_list_impl(source: &str) -> Vec<ScriptCompatIssue> {
+pub fn script_compat_list(source: &str) -> Vec<ScriptCompatIssue> {
     spanbay_executor::scripts::script_compat_issues(source)
         .into_iter()
         .map(|issue| ScriptCompatIssue {
@@ -599,7 +599,7 @@ fn count(length: usize) -> u32 {
 
 /// What importing `payload` as `format` would create, without writing anything: counts, scripts,
 /// secret-typed variables, authorization kinds, the parser's warnings and the name clash.
-pub fn import_preview_impl(
+pub fn import_preview(
     state: &AppState,
     workspace_id: String,
     format: String,
@@ -722,7 +722,7 @@ pub fn import_preview_impl(
 /// One pasted cURL command as an unsaved request: the cURL importer's request with no
 /// collection or folder; nothing is written. A command without a URL is a validation error, so the
 /// URL box keeps the pasted text.
-pub fn request_curl_import_impl(workspace_id: String, text: String) -> Result<Request, AppError> {
+pub fn request_curl_import(workspace_id: String, text: String) -> Result<Request, AppError> {
     let workspace_id = WorkspaceId::new(&workspace_id)?;
     let imported = spanbay_workbench::importers::import_curl(&text, workspace_id.as_str())
         .map_err(|error| AppError::validation(error.to_string()))?;

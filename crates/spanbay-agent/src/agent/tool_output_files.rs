@@ -1,6 +1,6 @@
 //! Where the full output of tool calls is kept and how it goes away.
 //!
-//! Single responsibility: the layout `<data dir>/tool-output/<session id>/<call id>` of the spill
+//! The layout `<data dir>/tool-output/<session id>/<call id>` of the spill
 //! files, the three retention caps, and their removal (with the chat, on purge, or by eviction).
 //! The files live in the app's data folder, outside every Folder;
 //! the runner writes them (already redacted) when a result is cut, `read_output` and the UI read
@@ -60,7 +60,6 @@ impl SpillCaps {
 pub struct Purged {
     /// Files removed.
     pub files: u64,
-    /// Their bytes.
     pub bytes: u64,
 }
 
@@ -488,7 +487,12 @@ mod tests {
         write_spill(&root, "new", "c2", "0123456789", caps, &busy).unwrap();
         assert!(!root.join("a").exists());
         assert!(root.join("busy").exists() && root.join("b").exists());
-        assert!(write_spill(&root, "../x", "c1", "x", caps, none).is_err());
+        assert_eq!(
+            write_spill(&root, "../x", "c1", "x", caps, none)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

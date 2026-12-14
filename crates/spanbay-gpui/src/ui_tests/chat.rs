@@ -150,7 +150,7 @@ fn chat_without_a_usable_model_keeps_the_draft_and_shows_the_hint(cx: &mut TestA
         );
     });
     assert!(
-        spanbay_desktop::core::app::agent_session_list_impl(rt.state(), None, None, None)
+        spanbay_desktop::core::app::agent_session_list(rt.state(), None, None, None)
             .expect("list chats")
             .sessions
             .is_empty()
@@ -164,9 +164,9 @@ fn chat_without_a_usable_model_keeps_the_draft_and_shows_the_hint(cx: &mut TestA
 fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext) {
     use spanbay_desktop::core::model::agent::permissions::OperatorHit;
     use spanbay_desktop::core::model::agent::{
-        AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoItem,
-        AgentTodoStatus, ApprovalCard, ApprovalScope, LiveApprovalRequest, RiskLevel, RiskTag,
-        SessionSearchHit, ToolApprovalPreview, ToolClass,
+        AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentTodoItem, AgentTodoStatus,
+        ApprovalCard, ApprovalScope, LiveApprovalRequest, RiskLevel, RiskTag, SessionSearchHit,
+        ToolApprovalPreview, ToolClass,
     };
     use spanbay_desktop::core::model::hub::{HubPart, HubUsage};
     use spanbay_desktop::state::LiveApproval;
@@ -174,9 +174,7 @@ fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext)
     use crate::views::chat::ChatView;
 
     let rt = open_runtime(cx);
-    cx.update(|cx| {
-        crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
-    });
+    bind_default_shortcuts(cx);
     let (view, visual) = cx.add_window_view(ChatView::new);
     visual.run_until_parked();
 
@@ -257,23 +255,14 @@ fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext)
     visual.update(|_, cx| {
         view.update(cx, |v, cx| {
             v.thread.session_id = "s-b2".to_owned();
-            v.thread.messages = vec![AgentMessage {
-                id: "m-u1".to_owned(),
-                session_id: "s-b2".to_owned(),
-                run_id: Some("r-cancel".to_owned()),
-                seq: 1,
-                role: AgentRole::User,
-                parts: vec![HubPart::text("clean the build folder")],
-                attachments: Vec::new(),
-                model: None,
-                usage: None,
-                partial: false,
-                cost_micro_usd: 0,
-                cost_currency: None,
-                meta: Default::default(),
-                error: None,
-                created_at_ms: 1_000,
-            }];
+            v.thread.messages = vec![chat_msg(
+                "m-u1",
+                "s-b2",
+                Some("r-cancel"),
+                1,
+                AgentRole::User,
+                vec![HubPart::text("clean the build folder")],
+            )];
             v.thread.active_run = Some(run.clone());
             v.thread.pending_approvals = vec![LiveApproval::new(
                 "r-live".to_owned(),
@@ -338,20 +327,17 @@ fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContext) {
     use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-    use spanbay_desktop::core::app::agent_session_create_impl;
     use spanbay_desktop::core::model::agent::approvals::RuleContext;
     use spanbay_desktop::core::model::agent::{
-        AgentSessionInput, ApprovalCard, ApprovalDecision, ApprovalScope, HumanGateBody,
-        HumanGateDto, HumanGateKind, LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
+        ApprovalCard, ApprovalDecision, ApprovalScope, HumanGateBody, HumanGateDto, HumanGateKind,
+        LiveApprovalRequest, QuestionOption, RiskLevel, ToolClass,
     };
     use spanbay_desktop::state::LiveApproval;
 
     use crate::views::chat::{ChatModal, ChatView, ImageViewerSource};
     use gpui_kit::Focusable as _;
     let rt = open_runtime(cx);
-    cx.update(|cx| {
-        crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
-    });
+    bind_default_shortcuts(cx);
     let (view, visual) = cx.add_window_view(ChatView::new);
     visual.run_until_parked();
 
@@ -429,10 +415,9 @@ fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContex
         });
     });
 
-    // Register a live approval ticket in the core so `agent_approval_answer_impl` returns
+    // Register a live approval ticket in the core so `agent_approval_answer` returns
     // `Ok(true)` (P1-10: `last_approval_notice` is only recorded on an accepted answer).
-    let scope_session =
-        agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+    let scope_session = seed_chat_session(&rt, None, None, None);
     let _scope_ticket = rt
         .state()
         .agent
@@ -672,94 +657,58 @@ fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContex
     // 5. Search scroll (3a): a hit pointing at a Tool message maps to the nearest preceding
     //    rendered message, and a missing target id still clears `pending_scroll_message_id`.
     visual.update(|window, cx| {
-        use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole};
+        use spanbay_desktop::core::model::agent::AgentRole;
         use spanbay_desktop::core::model::hub::HubPart;
         view.update(cx, |v, cx| {
             v.thread.open_gates.clear();
             v.thread.messages = vec![
-                AgentMessage {
-                    id: "m-u-hit".to_owned(),
-                    session_id: "s-hit".to_owned(),
-                    run_id: None,
-                    seq: 1,
-                    role: AgentRole::User,
-                    parts: vec![HubPart::text("check logs")],
-                    attachments: Vec::new(),
-                    model: None,
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: 1,
-                },
-                AgentMessage {
-                    id: "m-a-hit".to_owned(),
-                    session_id: "s-hit".to_owned(),
-                    run_id: None,
-                    seq: 2,
-                    role: AgentRole::Assistant,
-                    parts: vec![HubPart::ToolCall {
+                chat_msg(
+                    "m-u-hit",
+                    "s-hit",
+                    None,
+                    1,
+                    AgentRole::User,
+                    vec![HubPart::text("check logs")],
+                ),
+                chat_msg(
+                    "m-a-hit",
+                    "s-hit",
+                    None,
+                    2,
+                    AgentRole::Assistant,
+                    vec![HubPart::ToolCall {
                         id: "call-1".to_owned(),
                         name: "grep".to_owned(),
                         arguments: r#"{"pattern":"429"}"#.to_owned(),
                         signature: None,
                         origin: None,
                     }],
-                    attachments: Vec::new(),
-                    model: None,
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: 2,
-                },
-                AgentMessage {
-                    id: "m-tool-hit".to_owned(),
-                    session_id: "s-hit".to_owned(),
-                    run_id: None,
-                    seq: 3,
-                    role: AgentRole::Tool,
-                    parts: vec![HubPart::ToolResult {
+                ),
+                chat_msg(
+                    "m-tool-hit",
+                    "s-hit",
+                    None,
+                    3,
+                    AgentRole::Tool,
+                    vec![HubPart::ToolResult {
                         call_id: "call-1".to_owned(),
                         name: Some("grep".to_owned()),
                         content: vec![HubPart::text("retry-after: 2")],
                         is_error: false,
                     }],
-                    attachments: Vec::new(),
-                    model: None,
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: 3,
-                },
+                ),
             ];
             // Pad with enough later turns so `m-tool-hit` sits above the viewport bottom
             // and jumping to it genuinely pauses tail-following.
             for seq in 4..=30 {
-                v.thread.messages.push(AgentMessage {
-                    id: format!("m-pad-{seq}"),
-                    session_id: "s-hit".to_owned(),
-                    run_id: None,
+                v.thread.messages.push(chat_msg(
+                    &format!("m-pad-{seq}"),
+                    "s-hit",
+                    None,
                     seq,
-                    role: AgentRole::User,
-                    parts: vec![HubPart::text(format!("follow-up message {seq}"))],
-                    attachments: Vec::new(),
-                    model: None,
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: seq,
-                });
+                    AgentRole::User,
+                    vec![HubPart::text(format!("follow-up message {seq}"))],
+                ));
             }
             v.turn_inputs_version += 1;
             v.list_state.set_follow_mode(gpui_kit::FollowMode::Tail);
@@ -787,48 +736,14 @@ fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn chat_workspace_and_folder_binding_lifecycle(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{
-        SaveEnvironmentInput, environment_save_impl, workspace_create_impl,
-    };
-
     use crate::views::chat::ChatView;
 
     let rt = open_runtime(cx);
 
-    let ws_a = workspace_create_impl(rt.state(), "ws_alpha".into(), "test".into()).expect("ws_a");
-    let env_a = environment_save_impl(
-        rt.state(),
-        SaveEnvironmentInput {
-            id: "env_dev".into(),
-            workspace_id: ws_a.id.as_str().to_owned(),
-            name: "Dev".into(),
-            color: None,
-            proxy_url: None,
-            variables: Vec::new(),
-            confirm_before_send: Some(false),
-            confirm_safe_methods: Some(false),
-            declared_hosts: Some(Vec::new()),
-            base_revision: None,
-        },
-    )
-    .expect("env_a");
-    let ws_b = workspace_create_impl(rt.state(), "ws_beta".into(), "Ops".into()).expect("ws_b");
-    let env_b = environment_save_impl(
-        rt.state(),
-        SaveEnvironmentInput {
-            id: "env_prod".into(),
-            workspace_id: ws_b.id.as_str().to_owned(),
-            name: "Prod".into(),
-            color: None,
-            proxy_url: None,
-            variables: Vec::new(),
-            confirm_before_send: Some(false),
-            confirm_safe_methods: Some(false),
-            declared_hosts: Some(Vec::new()),
-            base_revision: None,
-        },
-    )
-    .expect("env_b");
+    let ws_a = workspace_create(rt.state(), "ws_alpha".into(), "test".into()).expect("ws_a");
+    let env_a = seed_environment(&rt, "env_dev", ws_a.id.as_str(), "Dev", None);
+    let ws_b = workspace_create(rt.state(), "ws_beta".into(), "Ops".into()).expect("ws_b");
+    let env_b = seed_environment(&rt, "env_prod", ws_b.id.as_str(), "Prod", None);
 
     let folder = tempfile::tempdir().expect("temp project dir");
     let canonical_folder = std::fs::canonicalize(folder.path())
@@ -944,19 +859,13 @@ fn chat_workspace_and_folder_binding_lifecycle(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_kit::TestAppContext) {
     use spanbay_desktop::core::agent::untrusted::envelope_tags;
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::{AgentMessage, AgentRole, AgentSessionInput};
+    use spanbay_desktop::core::model::agent::AgentRole;
     use spanbay_desktop::core::model::hub::HubPart;
     use spanbay_desktop::state::format_tool_trace;
 
     use crate::views::chat::ChatView;
 
-    // `ChatView::new` starts `reload_sessions` on the real `spanbay-core` Tokio runtime, whose
-    // completion wakes a GPUI foreground future from a Tokio thread: opt into the parking
-    // mode every other real-runtime test here uses, or the scheduler flags that wake.
-    cx.background_executor.allow_parking();
-    let rt = Arc::new(DesktopRuntime::open_in_memory().expect("in-memory runtime"));
-    let settings = rt.state().settings();
+    let rt = open_runtime(cx);
     let temp = tempfile::tempdir().expect("temp workspace folder");
     let folder = temp.path();
     std::fs::write(folder.join("Cargo.toml"), "[package]\nname = \"demo\"\n")
@@ -969,24 +878,10 @@ fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_ki
     }
     let enveloped_output = format!("{open_tag}\n{numbered}{close_tag}");
 
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-    });
-
     let (view, visual) = cx.add_window_view(ChatView::new);
     visual.run_until_parked();
 
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Trace test".to_owned()),
-            workspace_dir: Some(folder.to_string_lossy().into_owned()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
+    let created = seed_chat_session(&rt, Some("Trace test"), Some(folder), None);
     let sid = created.id.clone();
 
     visual.update(|_, cx| {
@@ -994,13 +889,13 @@ fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_ki
             chat.thread.session_id = sid.clone();
             chat.session = Some(created.clone());
             chat.thread.messages = vec![
-                AgentMessage {
-                    id: "m-assistant-1".to_owned(),
-                    session_id: sid.clone(),
-                    run_id: Some("r-trace-1".to_owned()),
-                    seq: 1,
-                    role: AgentRole::Assistant,
-                    parts: vec![
+                chat_msg(
+                    "m-assistant-1",
+                    &sid,
+                    Some("r-trace-1"),
+                    1,
+                    AgentRole::Assistant,
+                    vec![
                         HubPart::ToolCall {
                             id: "call_read_1".to_owned(),
                             name: "read_file".to_owned(),
@@ -1016,23 +911,14 @@ fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_ki
                             origin: None,
                         },
                     ],
-                    attachments: Vec::new(),
-                    model: Some("test-model".to_owned()),
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: 1,
-                },
-                AgentMessage {
-                    id: "m-tool-1".to_owned(),
-                    session_id: sid.clone(),
-                    run_id: Some("r-trace-1".to_owned()),
-                    seq: 2,
-                    role: AgentRole::Tool,
-                    parts: vec![
+                ),
+                chat_msg(
+                    "m-tool-1",
+                    &sid,
+                    Some("r-trace-1"),
+                    2,
+                    AgentRole::Tool,
+                    vec![
                         HubPart::ToolResult {
                             call_id: "call_read_1".to_owned(),
                             name: Some("read_file".to_owned()),
@@ -1046,16 +932,7 @@ fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_ki
                             is_error: false,
                         },
                     ],
-                    attachments: Vec::new(),
-                    model: None,
-                    usage: None,
-                    partial: false,
-                    cost_micro_usd: 0,
-                    cost_currency: None,
-                    meta: Default::default(),
-                    error: None,
-                    created_at_ms: 2,
-                },
+                ),
             ];
             chat.turn_inputs_version += 1;
             cx.notify();
@@ -1126,10 +1003,9 @@ fn chat_tool_trace_enveloped_read_file_and_inline_preview_modal(cx: &mut gpui_ki
 
 #[gpui_kit::test]
 fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut TestAppContext) {
-    use spanbay_desktop::core::app::{agent_blob_put_impl, agent_session_create_impl};
+    use spanbay_desktop::core::app::agent_blob_put;
     use spanbay_desktop::core::model::agent::{
-        AgentRunStatus, AgentSessionInput, FileChange, FileChangeKind, FileChangeStatus,
-        QueuedContent,
+        AgentRunStatus, FileChange, FileChangeKind, FileChangeStatus, QueuedContent,
     };
     use spanbay_desktop::core::model::hub::HubPart;
     use spanbay_desktop::state::TranscriptDensity;
@@ -1137,7 +1013,6 @@ fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut T
 
     use crate::views::chat::ChatView;
 
-    cx.background_executor.allow_parking();
     let temp = tempfile::tempdir().expect("temp review folder");
     let folder = temp.path();
     let ws_dir = folder.join("ws");
@@ -1148,22 +1023,15 @@ fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut T
     let before = "line1\nold_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nold_bot\nline12\n";
     let after = "line1\nnew_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nnew_bot\nline12\n";
     std::fs::write(canonical_ws.join("router.rs"), after).expect("write router.rs");
-    let rt = Arc::new(
-        DesktopRuntime::open_at(&data_dir.join("spanbay.sqlite3")).expect("on-disk runtime"),
+    let rt = open_disk_runtime(cx, &data_dir.join("spanbay.sqlite3"));
+    let created = seed_chat_session(
+        &rt,
+        Some("Review & Shell Test"),
+        Some(canonical_ws.as_path()),
+        None,
     );
-    let settings = settings_get_impl(rt.state());
-    let created = agent_session_create_impl(
-        rt.state(),
-        AgentSessionInput {
-            title: Some("Review & Shell Test".into()),
-            workspace_dir: Some(canonical_ws.to_string_lossy().into_owned()),
-            ..AgentSessionInput::default()
-        },
-    )
-    .expect("create session");
-    let before_sha = agent_blob_put_impl(rt.state(), before.as_bytes()).expect("store before blob");
-    let after_sha =
-        agent_blob_put_impl(rt.state(), after.as_bytes()).expect("compute after sha256");
+    let before_sha = agent_blob_put(rt.state(), before.as_bytes()).expect("store before blob");
+    let after_sha = agent_blob_put(rt.state(), after.as_bytes()).expect("compute after sha256");
     let fc = FileChange {
         id: "fc-rv-1".into(),
         session_id: created.id.clone(),
@@ -1201,16 +1069,10 @@ fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut T
         .expect("add queued turn")
         .expect("queue not full");
 
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-        apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
-    });
-
     let (view, visual) = cx.add_window_view(ChatView::new);
     visual.run_until_parked();
 
-    let listed = spanbay_desktop::core::app::agent_session_list_impl(rt.state(), None, None, None)
+    let listed = spanbay_desktop::core::app::agent_session_list(rt.state(), None, None, None)
         .expect("list sessions");
     let summary = listed
         .sessions
@@ -1354,25 +1216,19 @@ fn chat_review_panel_hunk_revert_running_composer_and_density_cycling(cx: &mut T
 fn chat_turn_fold_explore_merge_failure_auto_expand_and_deny_with_feedback(
     cx: &mut TestAppContext,
 ) {
-    use spanbay_desktop::core::agent::attention::PendingApprovalSummary;
-    use spanbay_desktop::core::app::agent_session_create_impl;
-    use spanbay_desktop::core::model::agent::approvals::RuleContext;
     use spanbay_desktop::core::model::agent::{
-        AgentMessage, AgentRole, AgentSessionInput, ApprovalDecision, ApprovalScope,
-        LiveApprovalRequest, RiskLevel, ToolCallStatus, ToolClass,
+        AgentMessage, AgentRole, ApprovalDecision, ApprovalScope, ToolCallStatus,
     };
     use spanbay_desktop::core::model::hub::HubPart;
     use spanbay_desktop::state::TranscriptDensity as Density;
-    use spanbay_desktop::state::{LiveApproval, LiveToolMeta, ThreadTurnEntry, TurnActivityItem};
+    use spanbay_desktop::state::{LiveToolMeta, ThreadTurnEntry, TurnActivityItem};
 
     use crate::views::chat::ChatView;
     use crate::views::chat::thread::is_turn_collapsed;
     use crate::views::chat::trace::is_tool_call_expanded;
 
     let rt = open_runtime(cx);
-    cx.update(|cx| {
-        crate::app::actions::bind_app_shortcuts(&std::collections::BTreeMap::new(), cx);
-    });
+    bind_default_shortcuts(cx);
 
     let (view, visual) = cx.add_window_view(ChatView::new);
     expect_soon(visual, |visual| {
@@ -1381,8 +1237,7 @@ fn chat_turn_fold_explore_merge_failure_auto_expand_and_deny_with_feedback(
             chat.catalog_and_board_idle() && chat.pending_task_count() == 0
         })
     });
-    let session =
-        agent_session_create_impl(rt.state(), AgentSessionInput::default()).expect("session");
+    let session = seed_chat_session(&rt, None, None, None);
     let sid = session.id.clone();
 
     let mk_msg = |id: &str, seq: i64, role: AgentRole, parts: Vec<HubPart>| AgentMessage {
@@ -1597,54 +1452,18 @@ fn chat_turn_fold_explore_merge_failure_auto_expand_and_deny_with_feedback(
 
     // 4. Deny with feedback: Tab on focused approval card opens deny_reason_input, typing
     //    feedback and submitting records ApprovalDecision::Deny with the feedback message.
-    let _ticket = rt
-        .state()
-        .agent
-        .approvals
-        .register(
-            PendingApprovalSummary {
-                run_id: "r-deny-fb".to_owned(),
-                session_id: sid.clone(),
-                call_id: "call-deny-fb".to_owned(),
-                tool: "shell".to_owned(),
-                reason: "mode".to_owned(),
-                preview: None,
-                requested_ms: 1_000,
-                risk: "medium".to_owned(),
-                summary: "Run cargo test".to_owned(),
-                full_text: None,
-                card: None,
-            },
-            RuleContext {
-                session_id: sid.clone(),
-                workspace_dir: None,
-                tool: "shell".to_owned(),
-                pattern: Some("cargo test *".to_owned()),
-                offered: vec![ApprovalScope::Once, ApprovalScope::Session],
-            },
-        )
-        .expect("register approval ticket");
+    let (_ticket, card) = register_shell_approval(
+        &rt,
+        &sid,
+        "r-deny-fb",
+        "call-deny-fb",
+        Some("cargo test *"),
+        vec![ApprovalScope::Once, ApprovalScope::Session],
+    );
 
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.thread.pending_approvals = vec![LiveApproval::new(
-                "r-deny-fb".to_owned(),
-                "call-deny-fb".to_owned(),
-                "shell".to_owned(),
-                LiveApprovalRequest {
-                    arguments: r#"{"command":"cargo test"}"#.to_owned(),
-                    class: ToolClass::Exec,
-                    read_only: false,
-                    destructive: false,
-                    reason: "mode".to_owned(),
-                    preview: None,
-                    risk: RiskLevel::Medium,
-                    summary: "Run cargo test".to_owned(),
-                    full_text: None,
-                    card: None,
-                    requested_at_ms: 1_000,
-                },
-            )];
+            v.thread.pending_approvals = vec![card];
             window.focus(&v.approval_focus, cx);
             cx.notify();
         });

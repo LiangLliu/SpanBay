@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui_kit::{AppContext as _, Context, Entity, IntoElement, Render, Subscription, Task, Window};
 use spanbay_desktop::core::app::{
     ProbeApplyPreviewDto, ProbeCellDto, ProbeEstimateDto, ProbeExportFilter, ProbeExportFormat,
-    ProbeItem, ProbeRunInput, ProbeSummary, llm_key_list_impl, llm_model_list_impl,
-    llm_probe_apply_impl, llm_probe_apply_preview_impl, llm_probe_apply_undo_impl,
-    llm_probe_export_impl, llm_probe_results_impl, llm_provider_list_impl, settings_get_impl,
+    ProbeItem, ProbeRunInput, ProbeSummary, llm_key_list, llm_model_list, llm_probe_apply,
+    llm_probe_apply_preview, llm_probe_apply_undo, llm_probe_export, llm_probe_results,
+    llm_provider_list, settings_get,
 };
 use spanbay_desktop::core::llm::probe::plan::{CheckSelection, CheckSet};
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
@@ -82,7 +82,7 @@ impl BenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prov_cfg = settings_get_impl(runtime(cx).state()).ai.providers;
+        let prov_cfg = settings_get(runtime(cx).state()).ai.providers;
         let init_conc = prov_cfg.probe_concurrency.clamp(1, 2);
         let probe_timeout_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -171,10 +171,10 @@ impl BenchView {
         let task = spawn_blocking_into(
             cx,
             |state| {
-                let providers = llm_provider_list_impl(state).unwrap_or_default();
-                let keys = llm_key_list_impl(state, None).unwrap_or_default();
-                let models = llm_model_list_impl(state, None).unwrap_or_default();
-                let results = llm_probe_results_impl(state, None).unwrap_or_default();
+                let providers = llm_provider_list(state).unwrap_or_default();
+                let keys = llm_key_list(state, None).unwrap_or_default();
+                let models = llm_model_list(state, None).unwrap_or_default();
+                let results = llm_probe_results(state, None).unwrap_or_default();
                 (providers, keys, models, results)
             },
             |this, (providers, keys, models, results), cx| {
@@ -314,7 +314,7 @@ impl BenchView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_probe_apply_preview_impl(state, &rid),
+            move |state| llm_probe_apply_preview(state, &rid),
             |this, res, cx| {
                 match res {
                     Ok(preview) => this.pending_apply_preview = Some(preview),
@@ -334,7 +334,7 @@ impl BenchView {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_probe_apply_impl(state, &rid, &sel),
+            move |state| llm_probe_apply(state, &rid, &sel),
             move |this, res, cx| {
                 match res {
                     Ok(rep) => {
@@ -369,7 +369,7 @@ impl BenchView {
         };
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_probe_export_impl(state, &rid, &ProbeExportFilter::default(), format),
+            move |state| llm_probe_export(state, &rid, &ProbeExportFilter::default(), format),
             move |this, res, cx| match res {
                 Ok(file) => {
                     let spec = SaveFileSpec {
@@ -423,7 +423,7 @@ impl BenchView {
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
             cx,
-            move |state| llm_probe_apply_undo_impl(state, &aid),
+            move |state| llm_probe_apply_undo(state, &aid),
             move |this, res, cx| {
                 match res {
                     Ok(u) => {

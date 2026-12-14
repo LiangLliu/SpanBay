@@ -22,11 +22,11 @@ use spanbay_store::test_support::DEFAULT_BUSY_TIMEOUT;
 use spanbay_store::{DbConn, read, workspace, write};
 
 use super::support::{draft_request_input, env_input, row};
-use crate::app::history_cookies_service::history_page_impl;
+use crate::app::history_cookies_service::history_page;
 use crate::app::import_export_service::save_imported_environment;
 use crate::app::{
-    CopyItemInput, CopyItemKind, SaveFolderInput, environment_list_impl, environment_save_impl,
-    folder_save_checked_impl, request_save_checked_impl, tree_copy_impl, workspace_create_impl,
+    CopyItemInput, CopyItemKind, SaveFolderInput, environment_list, environment_save,
+    folder_save_checked, request_save_checked, tree_copy, workspace_create,
 };
 
 /// A file-backed state in its own temp directory; `state` closes before the folder goes.
@@ -39,7 +39,7 @@ impl FileState {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::open(dir.path().join("spanbay.sqlite3")).unwrap();
-        workspace_create_impl(&state, "ws".into(), "Workspace".into()).unwrap();
+        workspace_create(&state, "ws".into(), "Workspace".into()).unwrap();
         Self { state, _dir: dir }
     }
 }
@@ -164,7 +164,7 @@ fn concurrent_imports_of_one_environment_never_share_an_id_or_a_name() {
         .map(|env| env.as_ref().unwrap().id.clone())
         .collect();
     assert_eq!(ids.len(), 2);
-    let listed = environment_list_impl(&fx.state, "ws".into()).unwrap();
+    let listed = environment_list(&fx.state, "ws".into()).unwrap();
     let names: HashSet<_> = listed.iter().map(|env| env.name.to_lowercase()).collect();
     assert_eq!((listed.len(), names.len()), (2, 2));
 }
@@ -172,7 +172,7 @@ fn concurrent_imports_of_one_environment_never_share_an_id_or_a_name() {
 #[test]
 fn two_environment_saves_from_one_revision_never_lose_an_update() {
     let fx = FileState::new();
-    let page = environment_save_impl(
+    let page = environment_save(
         &fx.state,
         env_input("env_a", "ws", "A", vec![row("host", Some("v0"), false)]),
     )
@@ -181,7 +181,7 @@ fn two_environment_saves_from_one_revision_never_lose_an_update() {
         move |state: AppState| {
             let mut input = env_input("env_a", "ws", "A", vec![row("host", Some(value), false)]);
             input.base_revision = Some(base);
-            environment_save_impl(&state, input)
+            environment_save(&state, input)
         }
     };
     let results = race_behind_lock(
@@ -193,9 +193,7 @@ fn two_environment_saves_from_one_revision_never_lose_an_update() {
         rollback,
     );
     let saved = one_saved_one_stale(results);
-    let stored = environment_list_impl(&fx.state, "ws".into())
-        .unwrap()
-        .remove(0);
+    let stored = environment_list(&fx.state, "ws".into()).unwrap().remove(0);
     assert_eq!(stored.revision, saved.revision);
 }
 
@@ -226,14 +224,12 @@ fn save_collection(state: &AppState, id: &str) {
 fn two_folder_saves_from_one_revision_never_lose_an_update() {
     let fx = FileState::new();
     save_collection(&fx.state, "col_a");
-    let base = folder_save_checked_impl(&fx.state, folder_input("v0"), None)
+    let base = folder_save_checked(&fx.state, folder_input("v0"), None)
         .unwrap()
         .revision
         .unwrap();
     let save = |description: &'static str, base: String| {
-        move |state: AppState| {
-            folder_save_checked_impl(&state, folder_input(description), Some(&base))
-        }
+        move |state: AppState| folder_save_checked(&state, folder_input(description), Some(&base))
     };
     let results = race_behind_lock(
         &fx.state,
@@ -249,7 +245,7 @@ fn two_folder_saves_from_one_revision_never_lose_an_update() {
 #[test]
 fn two_request_saves_from_one_revision_never_lose_an_update() {
     let fx = FileState::new();
-    let base = request_save_checked_impl(
+    let base = request_save_checked(
         &fx.state,
         draft_request_input("req_a", "ws", "https://a.example/v0".into()),
         None,
@@ -259,7 +255,7 @@ fn two_request_saves_from_one_revision_never_lose_an_update() {
     .unwrap();
     let save = |url: &'static str, base: String| {
         move |state: AppState| {
-            request_save_checked_impl(
+            request_save_checked(
                 &state,
                 draft_request_input("req_a", "ws", url.into()),
                 Some(&base),
@@ -293,7 +289,7 @@ fn a_folder_copy_never_resurrects_a_folder_deleted_meanwhile() {
         })
         .unwrap();
     let copy = |state: AppState| {
-        tree_copy_impl(
+        tree_copy(
             &state,
             CopyItemInput {
                 workspace_id: "ws".into(),
@@ -353,7 +349,7 @@ fn a_ui_write_waits_for_a_log_batch_and_both_land() {
         // The batch holds the write lock: a UI save started now has to wait for it.
         let state = fx.state.clone();
         let ui = thread::spawn(move || {
-            environment_save_impl(
+            environment_save(
                 &state,
                 env_input("env_ui", "ws", "UI", vec![row("k", Some("v"), false)]),
             )
@@ -380,10 +376,7 @@ fn a_ui_write_waits_for_a_log_batch_and_both_land() {
         .query_row("SELECT count(*) FROM llm_request_log", [], |r| r.get(0))
         .unwrap();
     assert_eq!(logged, 2);
-    assert_eq!(
-        environment_list_impl(&fx.state, "ws".into()).unwrap().len(),
-        1
-    );
+    assert_eq!(environment_list(&fx.state, "ws".into()).unwrap().len(), 1);
 }
 
 #[test]
@@ -403,7 +396,7 @@ fn a_history_search_neither_waits_for_nor_blocks_a_writer() {
             [],
         )
         .unwrap();
-    let page = history_page_impl(&fx.state, "ws".into(), filter.clone(), None, None).unwrap();
+    let page = history_page(&fx.state, "ws".into(), filter.clone(), None, None).unwrap();
     assert!(page.entries.is_empty());
     writer.execute_batch("ROLLBACK").unwrap();
     drop(writer);
@@ -413,7 +406,7 @@ fn a_history_search_neither_waits_for_nor_blocks_a_writer() {
     let reader = fx.state.db().conn().unwrap();
     read(&reader, |snapshot| -> Result<(), AppError> {
         let before = workspace::list_workspaces(snapshot)?.len();
-        workspace_create_impl(&fx.state, "ws_new".into(), "New".into())?;
+        workspace_create(&fx.state, "ws_new".into(), "New".into())?;
         assert_eq!(workspace::list_workspaces(snapshot)?.len(), before);
         Ok(())
     })

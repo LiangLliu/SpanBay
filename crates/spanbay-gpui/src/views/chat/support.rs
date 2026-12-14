@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{Context, Focusable as _, Window};
-use spanbay_desktop::core::app::{AppState, llm_model_list_impl, llm_provider_list_impl};
+use spanbay_desktop::core::app::{AppState, llm_model_list, llm_provider_list};
 use spanbay_desktop::core::model::agent::{AgentSessionPatch, AgentTarget, ReasoningEffort};
 use spanbay_desktop::core::model::settings::ToolApproval;
 use spanbay_desktop::services::clipboard;
@@ -18,8 +18,8 @@ use super::{ChatHandoff, ChatView, ModelOption, ProviderChatMeta};
 pub(super) fn load_model_options(
     state: &AppState,
 ) -> (Vec<ModelOption>, HashMap<String, ProviderChatMeta>) {
-    let providers = llm_provider_list_impl(state).unwrap_or_default();
-    let models = llm_model_list_impl(state, None).unwrap_or_default();
+    let providers = llm_provider_list(state).unwrap_or_default();
+    let models = llm_model_list(state, None).unwrap_or_default();
     let mut meta = HashMap::with_capacity(providers.len());
     let mut provider_enabled = HashMap::with_capacity(providers.len());
     for p in &providers {

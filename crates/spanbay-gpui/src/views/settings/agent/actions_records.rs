@@ -3,8 +3,8 @@
 
 use gpui_kit::{Context, PathPromptOptions, SharedString, Window};
 use spanbay_desktop::core::app::{
-    agent_folder_trust_revoke_impl, agent_folder_trust_set_impl, agent_permission_rule_delete_impl,
-    agent_tool_policy_set_impl,
+    agent_folder_trust_revoke, agent_folder_trust_set, agent_permission_rule_delete,
+    agent_tool_policy_set,
 };
 use spanbay_desktop::core::model::agent::permissions::PermissionAction;
 
@@ -12,7 +12,7 @@ use crate::ui::Tone;
 
 use super::AgentSettingsView;
 impl AgentSettingsView {
-    // ── Trusted Folders (Memory) ─────────────────────────────────────────────
+    // Trusted Folders (Memory)
 
     pub(super) fn pick_and_trust_folder(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
@@ -44,7 +44,7 @@ impl AgentSettingsView {
         let display = path.clone();
         self.run_blocking(
             cx,
-            move |state| agent_folder_trust_set_impl(state, &path, true),
+            move |state| agent_folder_trust_set(state, &path, true),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.flash = Some((
@@ -67,7 +67,7 @@ impl AgentSettingsView {
         let display = path.clone();
         self.run_blocking(
             cx,
-            move |state| agent_folder_trust_revoke_impl(state, &path),
+            move |state| agent_folder_trust_revoke(state, &path),
             move |this, res, cx| match res {
                 Ok(_) => {
                     this.flash = Some((
@@ -86,7 +86,7 @@ impl AgentSettingsView {
         );
     }
 
-    // ── Tool Policies ────────────────────────────────────────────────────────
+    // Tool Policies
 
     pub(super) fn set_tool_policy(
         &mut self,
@@ -96,7 +96,7 @@ impl AgentSettingsView {
     ) {
         self.run_blocking(
             cx,
-            move |state| agent_tool_policy_set_impl(state, &tool_key, action),
+            move |state| agent_tool_policy_set(state, &tool_key, action),
             |this, res, cx| match res {
                 Ok(_) => this.reload_all(cx),
                 Err(err) => {
@@ -107,12 +107,12 @@ impl AgentSettingsView {
         );
     }
 
-    // ── Permissions, Safety Rules & Shell Env ────────────────────────────────
+    // Permissions, Safety Rules & Shell Env
 
     pub(super) fn delete_permission_rule(&mut self, rule_id: String, cx: &mut Context<Self>) {
         self.run_blocking(
             cx,
-            move |state| agent_permission_rule_delete_impl(state, &rule_id),
+            move |state| agent_permission_rule_delete(state, &rule_id),
             |this, res, cx| match res {
                 Ok(_) => {
                     this.perm_rule_confirm_delete_id = None;

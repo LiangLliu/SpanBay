@@ -418,7 +418,6 @@ fn render_ai_merged(
         ),
     );
 
-    // Tool Calls
     if !ai.tool_calls.is_empty() {
         let mut tc_col = v_col().gap(px(6.0)).child(section_heading(
             crate::ui::tr(cx)
@@ -458,7 +457,6 @@ fn render_ai_merged(
         col = col.child(tc_col);
     }
 
-    // Embedding Vectors
     if !ai.vectors.is_empty() {
         let mut vcol = v_col().gap(px(4.0)).child(section_heading(
             crate::ui::tr(cx).exchange().resp_ai_embedding_vectors(),

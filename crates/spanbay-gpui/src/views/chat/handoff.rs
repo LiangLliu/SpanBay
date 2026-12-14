@@ -1,6 +1,6 @@
 //! "Ask agent" hand-off into the composer.
 //!
-//! Single responsibility: hold the handed-over object as a removable context chip and build the
+//! Hold the handed-over object as a removable context chip and build the
 //! [`ContextRef`] other modules hand over. The object is sent as a message context with
 //! `ContextUse::AskAgent`, so the core redacts it, reveals hidden characters and fences it as
 //! external data; it never becomes message text (and so never counts as a host the user named).

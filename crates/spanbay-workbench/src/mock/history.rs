@@ -1,6 +1,6 @@
 //! Mock hits as history rows: row construction and the background writer.
 //!
-//! Single responsibility: turn every request a running mock served into an
+//! Turn every request a running mock served into an
 //! [`ExecutionHistoryEntry`] (`source = Mock`) and hand it to [`MockHistoryWriter`]. The writer
 //! never blocks the mock's reply: rows go through a bounded channel
 //! with `try_send` (a full queue drops the row and counts it) to ONE dedicated thread, which

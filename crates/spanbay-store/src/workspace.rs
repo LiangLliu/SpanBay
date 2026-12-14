@@ -1,9 +1,6 @@
 //! Workspace data as free functions: reads take a [`Connection`](rusqlite::Connection), writes a
 //! [`crate::Tx`] and never open a transaction themselves, so a caller composes several writes
 //! into one unit with [`crate::write`].
-//!
-//! Tests: a module's own suite lives in `<module>/tests.rs`, suites spanning several modules in
-//! `tests/`, shared fixtures in a `#[cfg(test)]` `test_support.rs`.
 
 mod cookies;
 mod data_usage;

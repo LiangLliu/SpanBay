@@ -23,10 +23,7 @@ pub enum SniffWarning {
     /// The address is plain http on a public host.
     PlainHttpPublic,
     /// A probe answered 3xx; it was not followed (the target host only, no query).
-    RedirectIgnored {
-        /// Host of the `Location`.
-        location_host: Option<String>,
-    },
+    RedirectIgnored { location_host: Option<String> },
     /// A body was cut at the cap.
     BodyTruncated,
     /// A model list had more than 5 pages.
@@ -107,7 +104,6 @@ pub struct SniffedEndpoint {
     pub auth: AuthStyle,
     /// Whether the route exists (`route` is `Exists` or `Works`).
     pub supported: bool,
-    /// The verdict.
     pub route: RouteVerdict,
     /// HTTP status of the probe.
     pub http_status: Option<u16>,
@@ -132,7 +128,6 @@ pub struct SniffedEndpoint {
     pub rate_limited: bool,
 }
 
-/// One listed model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SniffedModel {
     /// The id as the provider spells it.
@@ -237,10 +232,7 @@ pub enum BalanceFinding {
         error: String,
     },
     /// Not attempted: `no_key`, `budget`, `stopped`, or `not_run` when the step never ran.
-    NotAttempted {
-        /// Why.
-        reason: String,
-    },
+    NotAttempted { reason: String },
 }
 
 /// A request or conclusion left out.

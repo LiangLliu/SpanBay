@@ -492,7 +492,7 @@ mod ui_tests {
     use std::time::Duration;
 
     use gpui_kit::{TestAppContext, VisualTestContext};
-    use spanbay_desktop::core::app::settings_get_impl;
+    use spanbay_desktop::core::app::settings_get;
     use spanbay_desktop::core::model::{Collection, Folder, Request, RequestBody, Workspace};
     use spanbay_desktop::runtime::DesktopRuntime;
     use spanbay_desktop::theme::PaletteId;
@@ -552,7 +552,7 @@ mod ui_tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
@@ -704,7 +704,7 @@ mod ui_tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
@@ -776,7 +776,7 @@ mod ui_tests {
             })
             .unwrap();
         }
-        let settings = settings_get_impl(rt.state());
+        let settings = settings_get(rt.state());
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));

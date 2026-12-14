@@ -1,6 +1,6 @@
 //! The `create_request` tool: save a request in a collection, or update one, without sending it.
 //!
-//! Single responsibility: validate like the UI (name, URL, placement, body size), refuse secret
+//! Validate like the UI (name, URL, placement, body size), refuse secret
 //! literals (use `{{name}}`), create missing folders, save through the workspace store and stamp
 //! the request as agent-touched, so it declares no host for secrets until the user sends it from
 //! the UI. The folders, the request, its marker and its row in the change journal are written in
@@ -40,8 +40,7 @@ pub const CREATE_REQUEST: &str = "create_request";
 
 /// Shortest known secret value refused as a literal; shorter ones are common words.
 const MIN_LITERAL_SECRET: usize = 8;
-/// Cap of one result.
-const RESULT_CAP: usize = 4 * 1024;
+const CREATE_REQUEST_RESULT_CAP_BYTES: usize = 4 * 1024;
 /// Longest body shown in the approval diff.
 const DIFF_BODY_CHARS: usize = 2_000;
 /// The refusal of a secret literal.
@@ -799,7 +798,10 @@ fn apply(
     if journaled.is_none() {
         value["undo"] = json!("not recorded: this change cannot be undone from the Changes tab");
     }
-    Ok((json_output(&value, &plan.secrets, RESULT_CAP), event))
+    Ok((
+        json_output(&value, &plan.secrets, CREATE_REQUEST_RESULT_CAP_BYTES),
+        event,
+    ))
 }
 
 impl AgentTool for CreateRequestTool {

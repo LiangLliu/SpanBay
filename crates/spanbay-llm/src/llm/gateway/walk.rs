@@ -1,6 +1,6 @@
 //! The failover driver of one gateway call.
 //!
-//! Single responsibility: walk the plan of a call with the shared failover rules
+//! Walk the plan of a call with the shared failover rules
 //! (`llm::failover`): skip targets that cannot carry the request, wait out the one `Retry-After`,
 //! ask the circuit for each key, record every attempt in the call's [`Journal`] and in the health
 //! book, and say when the walk is over and how. The attempt itself (JSON or stream) is the
@@ -248,7 +248,7 @@ impl Walk {
         self.last.take()
     }
 
-    /// Seconds until the first key of the plan stops resting for its model, when every one
+    /// Time until the first key of the plan stops resting for its model, when every one
     /// rests: the `Retry-After` of an exhausted walk that ended on rate limits.
     pub(super) fn soonest_rest_s(&self, context: &Context) -> Option<u64> {
         let now = spanbay_base::time::now_ms();

@@ -15,8 +15,8 @@ use super::support::{
 };
 use crate::app::secret_hosts::{HostSource, ensure_secret_hosts_declared};
 use crate::app::{
-    ExecutionMeta, Persistence, SaveEnvironmentInput, environment_save_impl,
-    execute_request_pipeline, execution_context,
+    ExecutionMeta, Persistence, SaveEnvironmentInput, environment_save, execute_request_pipeline,
+    execution_context,
 };
 
 const OK_RESPONSE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
@@ -310,7 +310,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
 
     let mut server = crate::app::factory_service::mock_server_new(&state, "ws1").unwrap();
     server.id = "mock_a".into();
-    let server = crate::app::mock_server_save_impl(&state, server).unwrap();
+    let server = crate::app::mock_server_save(&state, server).unwrap();
     let port = server.port;
     assert!(host_check(&state, &format!("http://127.0.0.1:{port}/x"), &none).is_ok());
     assert!(host_check(&state, &format!("http://localhost:{port}/x"), &none).is_ok());
@@ -326,7 +326,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     let gateway = state.settings().ai.gateway.port;
     assert!(host_check(&state, &format!("http://127.0.0.1:{gateway}/v1"), &none).is_ok());
 
-    let saved = environment_save_impl(
+    let saved = environment_save(
         &state,
         SaveEnvironmentInput {
             declared_hosts: Some(vec!["Partner.Example".into(), "partner.example".into()]),
@@ -348,7 +348,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     assert_eq!(kept.declared_hosts, vec!["partner.example".to_owned()]);
 
     let listed =
-        crate::app::environment_declared_hosts_impl(&state, "ws1".into(), "env_a".into()).unwrap();
+        crate::app::environment_declared_hosts(&state, "ws1".into(), "env_a".into()).unwrap();
     let source_of = |host: &str| {
         listed
             .iter()
@@ -368,7 +368,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
     assert_eq!(source_of("evil.example"), None);
 
     let save_hosts = |hosts: Vec<String>| {
-        environment_save_impl(
+        environment_save(
             &state,
             SaveEnvironmentInput {
                 declared_hosts: Some(hosts),
@@ -421,7 +421,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
         .write(|tx| workspace::mark_request_agent_touched(tx, "ws1", "touched", 1))
         .unwrap();
     let declared_list = |state: &AppState| {
-        crate::app::environment_declared_hosts_impl(state, "ws1".into(), "env_a".into())
+        crate::app::environment_declared_hosts(state, "ws1".into(), "env_a".into())
             .unwrap()
             .into_iter()
             .map(|entry| entry.host)
@@ -437,7 +437,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
         .await,
         Err(AppError::Validation { .. })
     ));
-    crate::app::request_execute_impl(
+    crate::app::request_execute(
         &state,
         crate::app::ExecuteRequestInput {
             workspace_id: "ws1".into(),
@@ -458,7 +458,7 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
         .write(|tx| workspace::save_request(tx, &with_token))
         .unwrap();
     let send_touched = |confirmed: Option<bool>| {
-        crate::app::request_execute_impl(
+        crate::app::request_execute(
             &state,
             crate::app::ExecuteRequestInput {
                 workspace_id: "ws1".into(),
@@ -513,7 +513,7 @@ async fn a_run_refuses_an_agent_changed_request_that_sends_its_inherited_credent
         .unwrap();
     }
     let run = |confirmed: Option<bool>| {
-        crate::app::run_collection_impl(
+        crate::app::run_collection(
             &state,
             crate::app::RunCollectionInput {
                 workspace_id: "ws1".into(),

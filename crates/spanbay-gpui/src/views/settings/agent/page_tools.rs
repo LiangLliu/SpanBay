@@ -199,7 +199,7 @@ pub(super) fn render_tools(
         );
     }
 
-    // ── Section 2: Web search (`ai.search.*`) ────────────────────────────────
+    // Section 2: Web search (`ai.search.*`)
     let sec_search = render_search_section(view, lang, cx);
 
     v_col()

@@ -5,19 +5,6 @@
 //! No I/O, no `tokio`, no `reqwest`, no `rusqlite`: everything here is data plus the
 //! functions that transform it. That is what lets the store, the executor, the LLM layer
 //! and the app all name the same types without depending on each other.
-//!
-//! Dependency direction: this crate depends only on [`spanbay_base`] and
-//! [`spanbay_response`]. Everything above it may depend on it.
-//!
-//! | module | what it is |
-//! |---|---|
-//! | [`models`], [`items`], [`variables`], [`validation`], [`hierarchy`], [`ai_request`], [`history_filter`], [`prod_guard`], [`url_sync`], [`factories`] | the SpanBay domain: requests, collections, environments, variables, factories and pure rules |
-//! | [`credentials`] | where a request carries a credential: the one position rule set of every outlet, plus proxy secret-key naming |
-//! | [`agent_target`], [`runner_item`], [`assertion`], [`script_result`] | what a run reports |
-//! | [`events`] | the push-event sink and its event payloads |
-//! | [`settings`] | the settings sections, their hub, their registry and their limits |
-//! | [`wire`], [`hub`], [`capabilities`], [`model_catalog`], [`phase`], [`tokens`] | the LLM layer's wire types, the model catalog and its pricing, and the model-chat representation |
-//! | [`stored_setting`] | the one row shape the settings hub reads |
 
 pub mod agent;
 pub mod agent_target;

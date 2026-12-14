@@ -54,7 +54,7 @@ pub struct GatewayDiag {
     /// How many extra Host names are allowed (a count, never the names).
     pub allowed_hosts: u32,
     pub capture_policy: CaptureMode,
-    /// Seconds since the gateway started.
+    /// Time since the gateway started.
     pub uptime_s: Option<u64>,
     /// Requests in flight.
     pub in_flight: u32,
@@ -73,7 +73,6 @@ pub struct GatewayDiag {
 pub struct ProviderDiag {
     /// Provider id.
     pub id: String,
-    /// Display name.
     pub name: String,
     /// Protocols the provider speaks.
     pub protocols: Vec<String>,
@@ -156,7 +155,6 @@ pub struct RowDiag {
     pub status: u16,
     /// `success`, `failure`, `canceled`.
     pub outcome: String,
-    /// Streamed.
     pub stream: bool,
     /// Protocols differ.
     pub translated: bool,

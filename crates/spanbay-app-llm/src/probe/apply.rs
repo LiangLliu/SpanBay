@@ -1,6 +1,6 @@
 //! "Apply results" of the bench, its preview and its undo.
 //!
-//! Single responsibility: read the unapplied evidence of the provider (the newest stored result
+//! Read the unapplied evidence of the provider (the newest stored result
 //! of every cell the bench shows, stored after the provider's last logged apply, from whichever
 //! run produced it: the bench grid and Apply read the same cells), take the decisive check of
 //! every tested model, plan with `llm::probe::apply`, and write the `enabled` flags, the measured capability facts
@@ -235,7 +235,7 @@ fn load(connection: &Connection, run_id: &str) -> Result<Loaded, AppError> {
 /// # Errors
 /// [`AppError::NotFound`] for a run or provider that does not exist, [`AppError::Validation`]
 /// for a run over several providers.
-pub fn llm_probe_apply_preview_impl(
+pub fn llm_probe_apply_preview(
     state: &AppState,
     run_id: &str,
 ) -> Result<ProbeApplyPreviewDto, AppError> {
@@ -261,12 +261,12 @@ pub fn llm_probe_apply_preview_impl(
 /// Applies the rows the user left checked: enables and disables stored models, records the
 /// checked capability facts, creates passing ghost models as `live` and enabled (with the
 /// capabilities the run measured), and logs the previous flags and states for
-/// [`llm_probe_apply_undo_impl`]. A key that failed at host level, or a selection that matches
+/// [`llm_probe_apply_undo`]. A key that failed at host level, or a selection that matches
 /// nothing, changes nothing and logs nothing (`apply_id` is `None`).
 ///
 /// # Errors
-/// As [`llm_probe_apply_preview_impl`], [`AppError::Database`] on failure (nothing is written).
-pub fn llm_probe_apply_impl(
+/// As [`llm_probe_apply_preview`], [`AppError::Database`] on failure (nothing is written).
+pub fn llm_probe_apply(
     state: &AppState,
     run_id: &str,
     selection: &ApplySelection,
@@ -350,7 +350,7 @@ pub fn llm_probe_apply_impl(
 /// # Errors
 /// [`AppError::NotFound`] when the operation is not in the log (already undone, or older than
 /// the newest 5).
-pub fn llm_probe_apply_undo_impl(state: &AppState, apply_id: &str) -> Result<UndoReport, AppError> {
+pub fn llm_probe_apply_undo(state: &AppState, apply_id: &str) -> Result<UndoReport, AppError> {
     let (provider_id, report) = {
         let connection = &*state.db().conn()?;
         let record = store::get_probe_apply(connection, apply_id)?

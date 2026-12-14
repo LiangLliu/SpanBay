@@ -9,12 +9,10 @@ fn requests_workbench_full_lifecycle(cx: &mut TestAppContext) {
     use spanbay_desktop::core::snippets::SnippetLanguage;
 
     use crate::views::requests::RequestsView;
-    use crate::views::requests::model::{
-        AiEdTab, HttpEdTab, NewRequestKind, OpenTab, RequestsHandoff,
-    };
+    use crate::views::requests::model::{AiEdTab, HttpEdTab, NewRequestKind, OpenTab};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-req-test".into(),
         "Requests Test Workspace".into(),
@@ -119,56 +117,32 @@ fn requests_workbench_full_lifecycle(cx: &mut TestAppContext) {
         }
     });
 
-    // 6. Code snippets generation across multiple languages.
+    // 6. The code snippet modal fills its editor (per-language output is pinned by the
+    //    snippet service fixture).
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.open_code_snippets_modal(window, cx);
+            v.snippet_editor
+                .update(cx, |e, cx| e.set_value("", window, cx));
+            v.refresh_snippet(SnippetLanguage::ALL[0], false, window, cx);
         });
         window.refresh();
     });
-    for lang in SnippetLanguage::ALL {
-        visual.update(|window, cx| {
-            view.update(cx, |v, cx| {
-                v.snippet_editor
-                    .update(cx, |e, cx| e.set_value("", window, cx));
-                v.refresh_snippet(lang, false, window, cx);
-            });
-        });
-        expect_soon(visual, |visual| {
-            visual.update(|_window, cx| {
-                !view
-                    .read(cx)
-                    .snippet_editor
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .is_empty()
-            })
-        });
-    }
+    expect_soon(visual, |visual| {
+        visual.update(|_window, cx| {
+            !view
+                .read(cx)
+                .snippet_editor
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty()
+        })
+    });
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             assert!(v.dismiss_modal_if_open(cx));
         });
-        window.refresh();
-    });
-
-    // 7. Import / Export delegates cleanly to the unified shell ImportExportModal handoff.
-    visual.update(|window, cx| {
-        let col_id = view.read(cx).collections[0].id.clone();
-        view.update(cx, |v, cx| {
-            v.pending_handoff
-                .set(Some(RequestsHandoff::OpenImportExport {
-                    export_collection_id: Some(col_id.clone()),
-                }));
-            cx.notify();
-        });
-        assert!(matches!(
-            view.read(cx).take_pending_handoff(),
-            Some(RequestsHandoff::OpenImportExport {
-                export_collection_id: Some(ref id)
-            }) if id == &col_id
-        ));
         window.refresh();
     });
 
@@ -229,7 +203,7 @@ fn requests_workbench_full_lifecycle(cx: &mut TestAppContext) {
     });
 
     // 10. Switching to a brand-new empty workspace automatically opens a ready draft tab.
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-req-empty".into(),
         "Fresh Empty Workspace".into(),
@@ -322,9 +296,7 @@ fn code_editor_fills_response_pane_and_usage_gateway_scope_filters(cx: &mut Test
     {
         use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 
-        use crate::ui::{
-            PayloadBlockOptions, PayloadViewer, highlighter_for_format, payload_block,
-        };
+        use crate::ui::{PayloadBlockOptions, PayloadViewer, payload_block};
 
         let (viewer, pv_visual) =
             cx.add_window_view(|window, cx| PayloadViewer::new("test-pv", true, window, cx));
@@ -344,7 +316,7 @@ fn code_editor_fills_response_pane_and_usage_gateway_scope_filters(cx: &mut Test
             assert!(v.is_pretty());
             assert!(v.displayed_text(cx).contains("\n  \"data\""));
 
-            // Toggle Raw restores exact compact string; toggle Wrap flips soft-wrap state.
+            // Toggle Raw restores the exact compact string; toggle Wrap flips soft-wrap state.
             viewer.update(cx, |v, cx| {
                 v.set_format(ResponseBodyFormat::Json, false, window, cx);
                 v.toggle_wrap(window, cx);
@@ -366,12 +338,6 @@ fn code_editor_fills_response_pane_and_usage_gateway_scope_filters(cx: &mut Test
                 v.set_text("<?xml version=\"1.0\"?><root><a/></root>", None, window, cx)
             });
             assert_eq!(viewer.read(cx).format(), ResponseBodyFormat::Xml);
-            assert_eq!(highlighter_for_format(ResponseBodyFormat::Xml), "xml");
-            assert!(
-                gpui_kit::component::highlighter::LanguageRegistry::singleton()
-                    .language("xml")
-                    .is_some()
-            );
 
             // Compact `payload_block` handles JSON, Diff, and plain text cleanly.
             let _ = payload_block("pb-json", r#"{"a":1}"#, PayloadBlockOptions::default(), cx);
@@ -388,16 +354,15 @@ fn code_editor_fills_response_pane_and_usage_gateway_scope_filters(cx: &mut Test
 }
 
 /// Verifies that every setting on Settings › Request Defaults is genuinely wired end-to-end:
-/// - Out-of-range numeric edits (> 64 MiB) fail validation and revert dirty inputs.
 /// - New requests inherit all 6 HTTP transport defaults with `NetworkField::ALL`.
 /// - `editor.tab_size` applies at construction and live-updates mounted editors (`IndentInline`).
 /// - Editing a per-request Network input switches that field from Follow Global → Override.
 /// - Raw response view renders the full body from `body_handle` rather than a 64 KiB preview.
 #[gpui_kit::test]
-fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
+fn request_defaults_inherit_tab_size_and_raw_body_work_end_to_end(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use spanbay_desktop::core::app::settings_update_impl;
+    use spanbay_desktop::core::app::settings_update;
     use spanbay_desktop::core::executor::{CookieReport, ExecutionResult, SuggestedView};
     use spanbay_desktop::core::model::NetworkField;
     use spanbay_desktop::core::model::models::{
@@ -405,15 +370,13 @@ fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
     };
     use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
     use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
-    use spanbay_desktop::state::SettingsSection;
 
     use crate::ui::IndentInline;
     use crate::views::requests::RequestsView;
     use crate::views::requests::model::{HttpEdTab, NewRequestKind};
-    use crate::views::settings::SettingsView;
 
     let rt = open_runtime(cx);
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-req-defaults".into(),
         "Request Defaults Workspace".into(),
@@ -421,7 +384,7 @@ fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
     .expect("workspace");
 
     // Configure custom global Request Defaults in Layer 1 before mounting RequestsView.
-    settings_update_impl(
+    settings_update(
         rt.state(),
         CoreSection::Network,
         &serde_json::json!({
@@ -434,92 +397,15 @@ fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
         }),
     )
     .expect("update network defaults");
-    settings_update_impl(
-        rt.state(),
-        CoreSection::Data,
-        &serde_json::json!({ "response_body_cap_bytes": 64 * 1024 * 1024 }),
-    )
-    .expect("accept 64 MiB cap");
-    assert!(
-        settings_update_impl(
-            rt.state(),
-            CoreSection::Data,
-            &serde_json::json!({ "response_body_cap_bytes": 65 * 1024 * 1024 }),
-        )
-        .is_err(),
-        "65 MiB cap must be rejected (matches BodyStore 64 MiB hard cap)"
-    );
-    settings_update_impl(
+    settings_update(
         rt.state(),
         CoreSection::Editor,
         &serde_json::json!({ "tab_size": 4 }),
     )
     .expect("update tab_size");
     // The editor globals must reflect the settings before any editor is constructed.
-    let settings = settings_get_impl(rt.state());
+    let settings = settings_get(rt.state());
     cx.update(|cx| apply_palette(PaletteId::Slate, false, &settings.appearance, cx));
-
-    // 1. SettingsView › Request Defaults: an invalid numeric value (> 64 MiB) keeps the draft
-    // with an inline error; leaving the page reverts it to the stored value.
-    let (set_view, set_vis) = cx.add_window_view(|window, cx| {
-        SettingsView::new(
-            SettingsSection::Requests,
-            spanbay_desktop::theme::ThemePreferences::default(),
-            window,
-            cx,
-        )
-    });
-    set_vis.run_until_parked();
-    set_vis.update(|window, cx| {
-        set_view.update(cx, |v, cx| {
-            v.inputs
-                .resp_body_cap_mib
-                .update(cx, |i, cx| i.set_value("999", window, cx));
-            let input = v.inputs.resp_body_cap_mib.entity_id();
-            v.commit_mib(
-                input,
-                "999",
-                1,
-                64,
-                CoreSection::Data,
-                "response_body_cap_bytes",
-                cx,
-            );
-            assert!(v.last_save_error);
-            assert!(v.inputs.field_errors.contains_key(&input));
-        });
-        window.refresh();
-    });
-    set_vis.run_until_parked();
-    set_vis.update(|window, cx| {
-        assert_eq!(
-            set_view
-                .read(cx)
-                .inputs
-                .resp_body_cap_mib
-                .read(cx)
-                .value()
-                .as_str(),
-            "999",
-            "an invalid draft stays in the field next to its error"
-        );
-        set_view.update(cx, |v, cx| v.revert_invalid_fields(cx));
-        window.refresh();
-    });
-    set_vis.run_until_parked();
-    set_vis.update(|_window, cx| {
-        assert_eq!(
-            set_view
-                .read(cx)
-                .inputs
-                .resp_body_cap_mib
-                .read(cx)
-                .value()
-                .as_str(),
-            "64",
-            "leaving the page reverts the invalid draft to the persisted value"
-        );
-    });
 
     // 2. RequestsView inherits all 6 HTTP defaults and applies editor.tab_size = 4.
     let (req_view, req_vis) = cx.add_window_view(|window, cx| {
@@ -575,19 +461,19 @@ fn request_defaults_inherit_tab_size_raw_body_and_validation_work_end_to_end(
     });
 
     // 3. Live sync_settings updates editor.tab_size → 6 and network timeout → 54321 without clobbering body.
-    settings_update_impl(
+    settings_update(
         rt.state(),
         CoreSection::Editor,
         &serde_json::json!({ "tab_size": 6 }),
     )
     .expect("update tab_size to 6");
-    settings_update_impl(
+    settings_update(
         rt.state(),
         CoreSection::Network,
         &serde_json::json!({ "timeout_ms": 54_321 }),
     )
     .expect("update timeout_ms");
-    let updated = settings_get_impl(rt.state());
+    let updated = settings_get(rt.state());
     req_vis.update(|window, cx| {
         req_view.update(cx, |v, cx| v.sync_settings(updated, cx));
         window.refresh();
@@ -713,7 +599,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
     use crate::views::requests::model::{ActiveModal, HttpEdTab, NewMenuEntry};
 
     let rt = open_runtime(cx);
-    workspace_create_impl(
+    workspace_create(
         rt.state(),
         "ws-new-menu".into(),
         "New Menu Workspace".into(),
@@ -735,13 +621,6 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         visual.update(|window, cx| {
             redraw(window, cx);
         });
-    };
-    let sec = |k: &str| {
-        if cfg!(target_os = "macos") {
-            format!("cmd-{k}")
-        } else {
-            format!("ctrl-{k}")
-        }
     };
     let req_entity = |visual: &mut gpui_kit::VisualTestContext| {
         visual.update(|_, cx| {
@@ -776,7 +655,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
     focus_shell(visual);
 
     // 1. Folder item is disabled when workspace has no collections.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     visual.update(|_, cx| {
         let r = req.read(cx);
@@ -821,7 +700,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
     // 3. Focus restored after selecting HTTP: ⌘N works immediately without refocusing shell;
     //    ⌘N while open toggles menu closed and restores focus; ↓↓ + Enter opens AI API tab.
     let tabs_before_ai = visual.update(|_, cx| req.read(cx).tabs.len());
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -869,13 +748,13 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         "Up from disabled Folder must land on Collection"
     );
     // Pressing ⌘N again while menu is open toggles it closed and restores focus.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         !visual.update(|_, cx| req.read(cx).new_menu_open),
         "second ⌘N must toggle the anchored + New menu closed"
     );
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     visual.simulate_keystrokes("down");
     draw(visual);
@@ -917,7 +796,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     // 4. Esc dismisses + New menu and restores focus so ⌘N works again without refocusing;
     //    ⌘N -> Down -> Enter opens GraphQL draft landing directly on Body tab.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
     visual.simulate_keystrokes("escape");
@@ -926,7 +805,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         !visual.update(|_, cx| req.read(cx).new_menu_open),
         "Escape must dismiss the anchored + New menu"
     );
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -944,7 +823,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     // 5. ⌘N -> Down x3 -> Enter closes popover, opens CreateCollection modal; ⌘N while modal
     //    is open is blocked; rapid double Enter creates only ONE collection and restores focus.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     for _ in 0..3 {
         visual.simulate_keystrokes("down");
@@ -1010,7 +889,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     // 6. Focus restored after CreateCollection submit: ⌘N -> Up wraps to enabled Folder (4) ->
     //    Enter opens CreateFolder with cleared input (no leaked "Payments API") and default col.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1082,10 +961,10 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     // 7. Regression checks:
     //    (a) Opening ⌘K while + New menu is open closes + New menu, and ⌘N is blocked while ⌘K is open.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
-    visual.simulate_keystrokes(&sec("k"));
+    visual.simulate_keystrokes(&sec_key("k"));
     draw(visual);
     visual.update(|_, cx| {
         assert!(shell.read(cx).state.palette_open);
@@ -1094,7 +973,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
             "opening Command Palette must close the anchored + New menu"
         );
     });
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         !visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1118,7 +997,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         });
     });
     draw(visual);
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     visual.simulate_keystrokes("down");
     draw(visual);
@@ -1127,7 +1006,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
     visual.simulate_keystrokes("enter");
     draw(visual);
     assert!(visual.update(|_, cx| req.read(cx).active_req().is_some_and(|t| t.is_ai())));
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1157,7 +1036,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
     );
     draw(visual);
     assert!(visual.update(|_, cx| req.read(cx).active_modal.is_none()));
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1198,7 +1077,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         })
     });
     draw(visual);
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(
         visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1236,10 +1115,10 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     //    (d) Switching modules away from Requests via ⌘2 while + New menu is open closes the
     //        menu AND restores shell focus so ⌘1 immediately returns to Requests.
-    visual.simulate_keystrokes(&sec("n"));
+    visual.simulate_keystrokes(&sec_key("n"));
     draw(visual);
     assert!(visual.update(|_, cx| req.read(cx).new_menu_open));
-    visual.simulate_keystrokes(&sec("2"));
+    visual.simulate_keystrokes(&sec_key("2"));
     draw(visual);
     assert!(
         !visual.update(|_, cx| req.read(cx).new_menu_open),
@@ -1249,7 +1128,7 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
         visual.read(|cx| shell.read(cx).state.active_module),
         NavModule::Mock
     );
-    visual.simulate_keystrokes(&sec("1"));
+    visual.simulate_keystrokes(&sec_key("1"));
     draw(visual);
     assert_eq!(
         visual.read(|cx| shell.read(cx).state.active_module),

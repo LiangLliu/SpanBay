@@ -1,45 +1,38 @@
 use super::redact::*;
 use super::*;
-use std::collections::HashMap;
+use crate::test_support::MemorySecretStore;
 
-/// An in-memory store for tests of code that only needs the trait.
+/// A store that keeps the trait's default `try_redaction_needles_at_least` (no short floors).
 #[derive(Default)]
-struct MapStore(std::sync::Mutex<HashMap<String, String>>);
+struct LegacyStore(MemorySecretStore);
 
-impl SecretStore for MapStore {
+impl SecretStore for LegacyStore {
     fn get(&self, secret_ref: &str) -> Result<Option<String>, AppError> {
-        Ok(self.0.lock().unwrap().get(secret_ref).cloned())
+        self.0.get(secret_ref)
     }
     fn put(&self, secret_ref: &str, plaintext: &str) -> Result<SecretHint, AppError> {
-        self.0
-            .lock()
-            .unwrap()
-            .insert(secret_ref.to_owned(), plaintext.to_owned());
-        self.hint(secret_ref)
+        self.0.put(secret_ref, plaintext)
     }
     fn delete(&self, secret_ref: &str) -> Result<bool, AppError> {
-        Ok(self.0.lock().unwrap().remove(secret_ref).is_some())
+        self.0.delete(secret_ref)
     }
     fn hint(&self, secret_ref: &str) -> Result<SecretHint, AppError> {
-        let value = self.get(secret_ref)?;
-        Ok(SecretHint {
-            secret_ref: secret_ref.to_owned(),
-            has_secret: value.is_some(),
-            hint: value.as_deref().map(mask_secret_hint).unwrap_or_default(),
-            updated_at_ms: 0,
-        })
+        self.0.hint(secret_ref)
     }
     fn active_redaction_needles(&self) -> Vec<String> {
-        self.0.lock().unwrap().values().cloned().collect()
+        self.0.active_redaction_needles()
     }
 }
 
 #[test]
 fn a_legacy_store_cannot_claim_to_have_enumerated_short_secrets() {
-    let store = MapStore::default();
+    let store = LegacyStore::default();
     store.put("short", "pinpin").unwrap();
     store.put("long", "secret-eight-or-more").unwrap();
-    assert!(store.try_redaction_needles_at_least(4).is_err());
+    assert!(matches!(
+        store.try_redaction_needles_at_least(4),
+        Err(AppError::Unsupported { .. })
+    ));
     assert_eq!(
         store.try_redaction_needles_at_least(8).unwrap(),
         ["secret-eight-or-more"]
@@ -104,7 +97,7 @@ fn longer_secrets_win_over_the_shorter_one_they_contain() {
 
 #[test]
 fn placeholders_resolve_and_a_missing_secret_is_an_error() {
-    let store = MapStore::default();
+    let store = MemorySecretStore::default();
     store.put("mcp.s1.env.TOKEN", "t-1").unwrap();
     let text = "--token={{secret:mcp.s1.env.TOKEN}} x {{secret:mcp.s1.env.TOKEN}} {{open";
     assert_eq!(
