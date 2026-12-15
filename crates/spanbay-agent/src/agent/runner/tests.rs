@@ -31,7 +31,9 @@ use super::{
 };
 use crate::agent::approvals::{ApprovalAnswer, ApprovalOutcome};
 use crate::agent::registry::CostDecision;
+use crate::agent::resume::{ResumeAction, ResumeIntro, UNKNOWN_RESULT};
 use crate::agent::tools::ToolOutput;
+use spanbay_model::agent::resume::ReplayClass;
 
 fn input() -> RunInput {
     RunInput {
@@ -56,6 +58,7 @@ fn input() -> RunInput {
         prompt_cache: None,
         max_run_tokens: None,
         summarizer: None,
+        resume: None,
     }
 }
 
@@ -1299,6 +1302,337 @@ async fn unexecuted_blocked_or_denied_calls_skip_redact_even_when_redaction_fail
         )),
         "blocked call should not emit a spurious withheld notice"
     );
+}
+
+// The per-call pipeline runs its steps in one fixed order: inspect and permission, gate,
+// execute, redact, spill, envelope, persist, audit, event. The envelope wraps the redacted cut
+// text, so what is stored never carries the secret and its handle sits inside the envelope.
+#[tokio::test]
+async fn an_asked_call_goes_through_the_pipeline_steps_in_their_fixed_order() {
+    let clock = ManualClock::new();
+    let secret = "sk-live-0123456789abcdef";
+    let body = format!("{secret}\n{}", "x".repeat(30 * 1024));
+    let page: Behavior = Arc::new(move |_, _| {
+        let body = body.clone();
+        async move { ToolOutput::text(body).external() }.boxed()
+    });
+    let host = FakeHost::new(&clock)
+        .say(AgentRole::User, "read the page")
+        .tool("fetch", ToolClass::Network, false, ask("unseen host"), page)
+        .approve_with(allow())
+        .redacting(secret)
+        .capped(crate::agent::context::result_cap_bytes(Some(32_000)));
+    let backend = FakeBackend::new(&clock)
+        .script(call_turn(&[("c1", "fetch", "{}")]))
+        .script(text_turn("done"));
+    run(&backend, &host, base()).await.unwrap();
+
+    assert_eq!(
+        *host.state.steps.lock().unwrap(),
+        [
+            "plan",
+            "audit:input-available",
+            "audit:approval-requested",
+            "approval",
+            "run",
+            "redact",
+            "spill",
+            "persist",
+            "audit:output-available",
+            "event",
+        ]
+    );
+    let stored = host.result_text("c1").unwrap();
+    assert!(!stored.contains(secret), "{stored}");
+    // The cut text and its `read_output` handle sit inside the envelope (its id is random).
+    let (_, inner) = stored
+        .split_once("<external_data source=\"fetch\" id=\"")
+        .unwrap_or_else(|| panic!("not enveloped: {stored}"));
+    let (inner, _) = inner.rsplit_once("</external_data id=\"").unwrap();
+    assert!(inner.contains("read_output"), "{stored}");
+}
+
+/// A chat whose last tool turn (`a1` calling `c1` shell and `c2` read, results in `t1`) was left
+/// with placeholders by a restart.
+fn interrupted_turn(clock: &Arc<ManualClock>) -> FakeHost {
+    let call = |id: &str, name: &str, arguments: &str| HubPart::ToolCall {
+        id: id.into(),
+        name: name.into(),
+        arguments: arguments.into(),
+        signature: None,
+        origin: None,
+    };
+    let placeholder = |id: &str, name: &str| HubPart::ToolResult {
+        call_id: id.into(),
+        name: Some(name.into()),
+        content: vec![HubPart::text("[interrupted before tool finished]")],
+        is_error: true,
+    };
+    let stored = |id: &str, role, parts| Stored {
+        id: id.into(),
+        role,
+        parts,
+        partial: false,
+        error: None,
+        steered: false,
+        failure: None,
+    };
+    FakeHost::new(clock)
+        .say(AgentRole::User, "deploy it")
+        .push_messages(vec![
+            stored(
+                "a1",
+                AgentRole::Assistant,
+                vec![call("c1", "shell", "{}"), call("c2", "read", READ_ARGS)],
+            ),
+            stored(
+                "t1",
+                AgentRole::Tool,
+                vec![placeholder("c1", "shell"), placeholder("c2", "read")],
+            ),
+        ])
+        .tool(
+            "shell",
+            ToolClass::Exec,
+            false,
+            Verdict::Run,
+            says("deployed"),
+        )
+        .tool(
+            "read",
+            ToolClass::Read,
+            true,
+            Verdict::Run,
+            says("file body"),
+        )
+        .replays("shell", ReplayClass::SideEffect)
+}
+
+#[tokio::test]
+async fn a_resumed_run_stores_what_may_have_taken_effect_runs_the_rest_then_asks_the_model() {
+    let clock = ManualClock::new();
+    let host = interrupted_turn(&clock);
+    let backend = FakeBackend::new(&clock).script(text_turn("checked, it is deployed"));
+    let mut input = input();
+    input.resume = Some(ResumeIntro {
+        assistant_id: "a1".into(),
+        tool_message_id: "t1".into(),
+        calls: vec![
+            (
+                super::ToolCall {
+                    id: "c1".into(),
+                    name: "shell".into(),
+                    arguments: "{}".into(),
+                },
+                ResumeAction::Unknown,
+            ),
+            (
+                super::ToolCall {
+                    id: "c2".into(),
+                    name: "read".into(),
+                    arguments: READ_ARGS.into(),
+                },
+                ResumeAction::Run {
+                    arguments: READ_ARGS.into(),
+                },
+            ),
+        ],
+    });
+    run(&backend, &host, &input).await.unwrap();
+    // The command never ran again; the read did, through the pipeline.
+    assert_eq!(host.ran(), [("read".to_owned(), READ_ARGS.to_owned())]);
+    assert_eq!(host.result_text("c1").as_deref(), Some(UNKNOWN_RESULT));
+    assert_eq!(host.result_text("c2").as_deref(), Some("file body"));
+    assert_eq!(
+        host.results(),
+        [
+            ("c1".to_owned(), ToolCallStatus::Interrupted),
+            ("c2".to_owned(), ToolCallStatus::Ok),
+        ]
+    );
+    // The model is asked once, after both results are stored.
+    assert_eq!(backend.request_count(), 1);
+    let sent = backend.requests.lock().unwrap()[0].messages.clone();
+    let results: Vec<String> = sent
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|part| match part {
+            HubPart::ToolResult { content, .. } => Some(spanbay_llm::llm::hub::text_of(content)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, [UNKNOWN_RESULT, "file body"]);
+}
+
+#[tokio::test]
+async fn a_call_that_may_change_something_is_marked_before_it_runs_and_never_runs_unmarked() {
+    let clock = ManualClock::new();
+    let script = || {
+        FakeBackend::new(&clock)
+            .script(call_turn(&[("c1", "shell", "{}")]))
+            .script(text_turn("done"))
+    };
+    let host = FakeHost::new(&clock)
+        .say(AgentRole::User, "go")
+        .tool("shell", ToolClass::Exec, false, Verdict::Run, says("ok"))
+        .replays("shell", ReplayClass::SideEffect);
+    run(&script(), &host, base()).await.unwrap();
+    let steps = host.state.steps.lock().unwrap().clone();
+    let marked = steps.iter().position(|step| step == "mark c1").unwrap();
+    let ran = steps.iter().position(|step| step == "run").unwrap();
+    assert!(marked < ran, "{steps:?}");
+
+    let unmarked = FakeHost::new(&clock)
+        .say(AgentRole::User, "go")
+        .tool("shell", ToolClass::Exec, false, Verdict::Run, says("ok"))
+        .replays("shell", ReplayClass::SideEffect)
+        .unmarkable();
+    run(&script(), &unmarked, base()).await.unwrap();
+    assert!(unmarked.ran().is_empty());
+    assert!(
+        unmarked
+            .result_text("c1")
+            .is_some_and(|text| text.contains("could not be recorded"))
+    );
+}
+
+#[tokio::test]
+async fn a_quit_leaves_the_waiting_call_and_the_calls_after_it_with_their_placeholders() {
+    let clock = ManualClock::new();
+    let cancel = CancelToken::new();
+    let host = FakeHost::new(&clock)
+        .say(AgentRole::User, "go")
+        .tool(
+            "shell",
+            ToolClass::Exec,
+            false,
+            ask("runs a command"),
+            says("ok"),
+        )
+        .tool("read", ToolClass::Read, true, Verdict::Run, says("body"))
+        .quitting_on_approval(&cancel);
+    let backend =
+        FakeBackend::new(&clock).script(call_turn(&[("c1", "shell", "{}"), ("c2", "read", "{}")]));
+    let result = run_cancellable(&backend, &host, base(), &cancel).await;
+    assert!(result.unwrap_err().is_cancelled());
+    let placeholder = "[interrupted before tool finished]";
+    assert_eq!(host.result_text("c1").as_deref(), Some(placeholder));
+    assert_eq!(host.result_text("c2").as_deref(), Some(placeholder));
+    assert!(host.results().is_empty(), "nothing was answered");
+    assert!(host.ran().is_empty());
+    assert_eq!(
+        host.audit_states("c1"),
+        ["input-available", "approval-requested"]
+    );
+}
+
+#[tokio::test]
+async fn pure_and_gate_skip_start_mark_while_journaled_and_delegated_fail_closed() {
+    let clock = ManualClock::new();
+    for (tool, class) in [("read", ReplayClass::Pure), ("ask_user", ReplayClass::Gate)] {
+        let host = FakeHost::new(&clock)
+            .say(AgentRole::User, "go")
+            .tool(tool, ToolClass::Internal, true, Verdict::Run, says("ok"))
+            .replays(tool, class)
+            .unmarkable();
+        let backend = FakeBackend::new(&clock)
+            .script(call_turn(&[("c1", tool, "{}")]))
+            .script(text_turn("done"));
+        run(&backend, &host, base()).await.unwrap();
+        assert_eq!(host.ran(), [(tool.to_owned(), "{}".to_owned())], "{tool}");
+        assert!(
+            !host
+                .state
+                .steps
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|step| step == "mark c1"),
+            "{tool} should not call mark_started"
+        );
+    }
+    for (tool, class) in [
+        ("write_file", ReplayClass::Journaled),
+        ("task", ReplayClass::Delegated),
+        ("board_create", ReplayClass::SideEffect),
+    ] {
+        let host = FakeHost::new(&clock)
+            .say(AgentRole::User, "go")
+            .tool(tool, ToolClass::Edit, false, Verdict::Run, says("ok"))
+            .replays(tool, class)
+            .unmarkable();
+        let backend = FakeBackend::new(&clock)
+            .script(call_turn(&[("c1", tool, "{}")]))
+            .script(text_turn("done"));
+        run(&backend, &host, base()).await.unwrap();
+        assert!(
+            host.ran().is_empty(),
+            "{tool} ({class:?}) must fail closed when mark_started fails"
+        );
+        assert!(
+            host.result_text("c1")
+                .is_some_and(|text| text.contains("could not be recorded")),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn quit_suspends_delegated_and_gate_waiting_side_effect_while_explicit_cancel_settles() {
+    let clock = ManualClock::new();
+    for (tool, class, mark_suspended, quitting) in [
+        ("task", ReplayClass::Delegated, false, true),
+        ("board_create", ReplayClass::SideEffect, true, true),
+        ("task", ReplayClass::Delegated, false, false),
+        ("board_create", ReplayClass::SideEffect, false, true),
+    ] {
+        let cancel = CancelToken::new();
+        let host_cancel = cancel.clone();
+        let behavior: Behavior = Arc::new(move |_, _| {
+            let cancel = host_cancel.clone();
+            async move {
+                cancel.cancel();
+                ToolOutput::error("Cancelled by the user.")
+            }
+            .boxed()
+        });
+        let host = FakeHost::new(&clock)
+            .say(AgentRole::User, "go")
+            .tool(tool, ToolClass::Internal, false, Verdict::Run, behavior)
+            .replays(tool, class);
+        if quitting {
+            host.suspending
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if mark_suspended {
+            host.suspended_calls.lock().unwrap().insert("c1".to_owned());
+        }
+        let backend = FakeBackend::new(&clock).script(call_turn(&[("c1", tool, "{}")]));
+        let err = run_cancellable(&backend, &host, base(), &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.is_cancelled());
+        let placeholder = "[interrupted before tool finished]";
+        let should_keep = quitting && (class == ReplayClass::Delegated || mark_suspended);
+        if should_keep {
+            assert_eq!(
+                host.result_text("c1").as_deref(),
+                Some(placeholder),
+                "{tool} quitting={quitting} mark={mark_suspended}"
+            );
+            assert!(host.results().is_empty());
+        } else {
+            assert_ne!(
+                host.result_text("c1").as_deref(),
+                Some(placeholder),
+                "{tool} quitting={quitting} mark={mark_suspended}"
+            );
+            assert_eq!(
+                host.results(),
+                [("c1".to_owned(), ToolCallStatus::Cancelled)]
+            );
+        }
+    }
 }
 
 mod prefix;

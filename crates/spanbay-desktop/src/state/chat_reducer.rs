@@ -1430,6 +1430,7 @@ pub fn provisional_run_summary(
         cost_currency: meter.and_then(|m| m.currency.clone()),
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     }
 }
 

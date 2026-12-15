@@ -124,6 +124,16 @@ window.PD = window.PD || {};
       "end.cancelled": "已取消 · 运行了 {d} · {steps} 步 · 改动 {files} 个文件 · {cost}",
       "end.review": "审查改动 ▸",
       "end.max_steps": "已到步数上限（{n} 步）：最后一步写出了已完成项与剩余工作",
+      "end.interrupted": "已中断 · 运行了 {d}",
+      "end.resumable": "应用退出时打断了这次运行。继续不会重做可能已生效的命令、请求和 MCP 调用；发新消息即放弃这次运行。",
+      "end.unresumable": "这次运行无法继续：{reason}",
+      "end.reason_limit": "已经续跑过 3次",
+      "end.resume": "继续", "end.dismiss": "不继续",
+      "gate.restored": "应用重启前在等你", "gate.allow_once": "允许一次", "gate.deny": "拒绝",
+      "gate.plan_approve": "批准计划", "gate.plan_revise": "修改计划", "gate.plan_revise_ph": "说明计划需要修改的地方…", "gate.plan_reject": "拒绝计划",
+      "gate.cost_stop": "停止", "gate.board_confirm": "确认继续", "gate.board_reject": "拒绝",
+      "gate.board_waiting": "人工确认节点：等待你确认后看板继续",
+      "tool.unknown": "应用退出时这个调用正在运行，结果未知，可能已生效；续跑不会自动重做，再次运行要先确认。",
       "fail.all_targets_failed": "此对话路由到的模型全部失败",
       "fail.key_rejected": "服务商拒绝了该密钥",
       "fail.refused_or_empty": "模型拒绝回答或返回为空",
@@ -255,6 +265,16 @@ window.PD = window.PD || {};
       "end.cancelled": "Canceled · ran for {d} · {steps} steps · {files} files changed · {cost}",
       "end.review": "Review changes ▸",
       "end.max_steps": "Step limit reached ({n} steps): the last step summarises completed and remaining work",
+      "end.interrupted": "Interrupted · ran for {d}",
+      "end.resumable": "The app quit during this run. Continuing never repeats a command, request or MCP call that may have taken effect; a new message drops the run instead.",
+      "end.unresumable": "This run can't be continued: {reason}",
+      "end.reason_limit": "it was resumed 3 times already",
+      "end.resume": "Continue", "end.dismiss": "Don't continue",
+      "gate.restored": "Waiting for you since before the restart", "gate.allow_once": "Allow once", "gate.deny": "Deny",
+      "gate.plan_approve": "Approve plan", "gate.plan_revise": "Revise plan", "gate.plan_revise_ph": "Describe what to change in the plan…", "gate.plan_reject": "Reject plan",
+      "gate.cost_stop": "Stop", "gate.board_confirm": "Confirm", "gate.board_reject": "Reject",
+      "gate.board_waiting": "Checkpoint: the board goes on once you confirm",
+      "tool.unknown": "This call was running when the app quit. Its result is unknown and it may have taken effect; resuming never repeats it on its own, and running it again asks first.",
       "fail.all_targets_failed": "Every model this chat routes to failed",
       "fail.key_rejected": "The provider rejected the API key",
       "fail.refused_or_empty": "The model refused or returned an empty response",
@@ -1034,7 +1054,83 @@ window.PD = window.PD || {};
       </div>
     </div>`;
 
+  // ── Restart Resume & Restored Gates (composer dock, matching GPUI resume_ui) ─
+  const resumableRow = () => `
+    <div class="gate-card">
+      <div class="gate-body">
+        <div class="row-center" style="gap:8px">
+          <span class="fs-xs text-ink1" style="flex:1">${t("end.resumable")}</span>
+          <button class="btn btn-sm btn-primary" data-cs="dismiss-parent">${t("end.resume")}</button>
+          <button class="btn btn-sm btn-ghost" data-cs="dismiss-parent">${t("end.dismiss")}</button>
+        </div>
+      </div>
+    </div>`;
+
+  const unresumableRow = () => `
+    <div class="gate-card">
+      <div class="gate-body">
+        <span class="fs-xs text-muted">${t("end.unresumable", { reason: t("end.reason_limit") })}</span>
+      </div>
+    </div>`;
+
+  const keptGateCard = (bodyHtml, actionsHtml) => `
+    <div class="gate-card">
+      <div class="gate-body">
+        <span class="fs-2xs text-muted">${t("gate.restored")}</span>
+        ${bodyHtml}
+        <div class="row-center" style="gap:6px;flex-wrap:wrap">${actionsHtml}</div>
+      </div>
+    </div>`;
+
+  CS.restoredDock = (variant) => {
+    if (variant === "resumable_unresumable") return unresumableRow();
+    if (variant === "resumable_question") {
+      return resumableRow() + keptGateCard(
+        `<div class="fs-xs text-ink1">需要同步验证哪些检查项？（可多选）</div>
+         <div class="col-stack-sm" data-cs-options>
+           <button class="cs-opt picked" data-cs="pick-multi"><span class="n">1</span><span><b>单元测试</b></span></button>
+           <button class="cs-opt picked" data-cs="pick-multi"><span class="n">2</span><span><b>冒烟脚本</b></span></button>
+           <button class="cs-opt" data-cs="pick-multi"><span class="n">3</span><span><b>文档检查</b></span></button>
+           <div class="input-box sm"><input placeholder="${t("q.other")}" /></div>
+         </div>`,
+        `<button class="btn btn-sm" data-cs="dismiss-parent">${t("q.skip")}</button>
+         <button class="btn btn-sm btn-primary" data-cs="dismiss-parent">${t("q.answer")}</button>`,
+      );
+    }
+    if (variant === "resumable_plan") {
+      return resumableRow() + keptGateCard(
+        `<div class="fs-xs text-ink1"><b>按 Retry-After 退避替换 429 熔断</b></div>
+         <div class="cs-plan-steps">${planSteps()}</div>
+         <div class="input-box sm"><input placeholder="${t("gate.plan_revise_ph")}" /></div>`,
+        `<button class="btn btn-sm btn-ghost" data-cs="dismiss-parent">${t("gate.plan_reject")}</button>
+         <button class="btn btn-sm" data-cs="dismiss-parent">${t("gate.plan_revise")}</button>
+         <button class="btn btn-sm" data-cs="dismiss-parent">${t("plan.approve_ask")}</button>
+         <button class="btn btn-sm btn-primary" data-cs="dismiss-parent">${t("gate.plan_approve")}</button>`,
+      );
+    }
+    if (variant === "resumable_cost") {
+      return resumableRow() + keptGateCard(
+        `<div class="fs-xs text-ink1">${t("st.wait.cost")} · <span class="mono">US$0.52 / US$0.50</span></div>`,
+        `<button class="btn btn-sm" data-cs="dismiss-parent">${t("gate.cost_stop")}</button>
+         <button class="btn btn-sm btn-primary" data-cs="dismiss-parent">${t("end.resume")}</button>`,
+      );
+    }
+    if (variant === "resumable_board") {
+      return keptGateCard(
+        `<div class="fs-xs text-ink1">${t("gate.board_waiting")}</div>`,
+        `<button class="btn btn-sm" data-cs="dismiss-parent">${t("gate.board_reject")}</button>
+         <button class="btn btn-sm btn-primary" data-cs="dismiss-parent">${t("gate.board_confirm")}</button>`,
+      );
+    }
+    return resumableRow() + keptGateCard(
+      `<div class="fs-xs text-ink1">运行 <code>$ git push origin main</code></div>`,
+      `<button class="btn btn-sm" data-cs="dismiss-parent">${t("gate.allow_once")}</button>
+       <button class="btn btn-sm" data-cs="dismiss-parent">${t("gate.deny")}</button>`,
+    );
+  };
+
   // ── Shell & All 10 Tool Statuses ──────────────────────────────────────────
+
   CS.shellPairSpine = () => [
     thinkRow("th-sh", "0.9", "先运行 router 单元测试验证解析函数，再尝试离线构建检查依赖。"),
     shellRow({

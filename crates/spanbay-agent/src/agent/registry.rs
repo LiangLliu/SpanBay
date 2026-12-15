@@ -20,6 +20,7 @@ use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::resume::RunCounters;
 use spanbay_model::agent::{
     AgentEnvelope, AgentEvent, AgentRunKind, AgentRunStatus, AgentRunSummary, LiveRunSnapshot,
 };
@@ -155,6 +156,8 @@ pub struct SteerMessage {
     pub skills: Vec<String>,
     /// The composer's board switch it was sent with, kept when an unconsumed steer is re-queued.
     pub board_mode: spanbay_model::agent::board::BoardMode,
+    /// The stored row (`agent_steers`) that keeps it across a restart until the run takes it.
+    pub stored_id: Option<String>,
 }
 
 /// Steer queue guarded together with a closed flag so a steer cannot be pushed after run finish.
@@ -218,6 +221,14 @@ pub struct ActiveRun {
     /// The unstored part of the answer; folded inside the hub's commit lock (see
     /// [`ActiveRun::emit`]).
     live: Mutex<LiveAcc>,
+    /// The app is quitting: what waits for the user is kept for a resume instead of ending.
+    suspending: AtomicBool,
+    /// Calls of the tools with a per-run allowance, by tool name.
+    uses: Mutex<HashMap<String, u32>>,
+    /// Model steps the runs this one resumes made before it.
+    steps_before: AtomicU32,
+    /// Times the logical run this one carries on was resumed.
+    resumes: AtomicU32,
 }
 
 impl ActiveRun {
@@ -258,6 +269,10 @@ impl ActiveRun {
             superseded: Mutex::new(HashSet::new()),
             failure: Mutex::new(None),
             live: Mutex::new(LiveAcc::default()),
+            suspending: AtomicBool::new(false),
+            uses: Mutex::new(HashMap::new()),
+            steps_before: AtomicU32::new(0),
+            resumes: AtomicU32::new(0),
         })
     }
 
@@ -344,6 +359,81 @@ impl ActiveRun {
         let mut steer = lock(&self.steer);
         steer.closed = true;
         steer.messages.drain(..).collect()
+    }
+
+    /// Marks the run as stopping because the app quits: its waits for the user and the steers it
+    /// did not take outlive it, for a resume.
+    pub fn suspend(&self) {
+        self.suspending.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether [`ActiveRun::suspend`] was called.
+    #[must_use]
+    pub fn is_suspending(&self) -> bool {
+        self.suspending.load(Ordering::SeqCst)
+    }
+
+    /// Counts one call of the tool `name` against its per-run allowance `limit`; `false`
+    /// (nothing counted) once the run used it up. A resumed run goes on from the interrupted
+    /// run's count.
+    pub fn take_use(&self, name: &str, limit: u32) -> bool {
+        let mut uses = lock(&self.uses);
+        let used = uses.entry(name.to_owned()).or_insert(0);
+        if *used >= limit {
+            return false;
+        }
+        *used += 1;
+        true
+    }
+
+    /// What the run has used so far, for the stored counters a resume goes on from.
+    #[must_use]
+    pub fn counters(&self) -> RunCounters {
+        let ledger = lock(&self.ledger);
+        RunCounters {
+            steps_before: self.steps_before.load(Ordering::SeqCst),
+            resumes: self.resumes.load(Ordering::SeqCst),
+            subagents: self.subagents_started.load(Ordering::SeqCst),
+            tokens: ledger.tokens,
+            uses: lock(&self.uses)
+                .iter()
+                .map(|(name, used)| (name.clone(), *used))
+                .collect(),
+            cap_passes: ledger.cap_passes.iter().cloned().collect(),
+            spend: lock(&self.spend).iter().cloned().collect(),
+        }
+    }
+
+    /// Starts a resumed run from what the interrupted run had used (before it is registered).
+    pub fn seed(&self, counters: &RunCounters) {
+        self.steps_before
+            .store(counters.steps_before, Ordering::SeqCst);
+        self.resumes.store(counters.resumes, Ordering::SeqCst);
+        self.subagents_started
+            .store(counters.subagents, Ordering::SeqCst);
+        *lock(&self.uses) = counters
+            .uses
+            .iter()
+            .map(|(name, used)| (name.clone(), *used))
+            .collect();
+        *lock(&self.spend) = counters
+            .spend
+            .iter()
+            .map(|(currency, micro)| (currency.clone(), *micro))
+            .collect();
+        let mut ledger = lock(&self.ledger);
+        ledger.tokens = counters.tokens;
+        ledger.cap_passes = counters
+            .cap_passes
+            .iter()
+            .map(|(key, passes)| (key.clone(), *passes))
+            .collect();
+    }
+
+    /// Model steps the runs this one resumes made before it.
+    #[must_use]
+    pub fn steps_before(&self) -> u32 {
+        self.steps_before.load(Ordering::SeqCst)
     }
 
     /// Whether a steer message is queued.

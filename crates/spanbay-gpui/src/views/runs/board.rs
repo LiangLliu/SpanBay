@@ -5,6 +5,7 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use spanbay_desktop::core::model::agent::TaskNodeKind;
 use spanbay_desktop::core::model::agent::board::{BoardStageStatus, BoardStatus, BoardTaskStatus};
 use spanbay_desktop::state::{BoardStageView, NodeCardView, StageDisplay};
 
@@ -399,6 +400,16 @@ fn render_node_card(
                     ch.board_node_waiting_approval(&approval.tool)
                 ))
         }))
+        .children(
+            (task.kind == Some(TaskNodeKind::Gate) && task.status == BoardTaskStatus::Running)
+                .then(|| {
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.warn))
+                        .truncate()
+                        .child(format!("▲ {}", ch.board_node_waiting_confirm()))
+                }),
+        )
         .children(task.error.as_ref().map(|err| {
             div()
                 .text_xs()

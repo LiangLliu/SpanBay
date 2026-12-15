@@ -5,8 +5,9 @@
 //! function, optional model role, dependencies inside its stage and the workspace-relative files
 //! it writes), their checks against the board rules and the run limits, and the confirmation
 //! cards. Offered only to a chat's own agent outside Plan mode, never to a sub-agent or a node
-//! run. The run host carries the calls out: replacing an existing board and every change wait on
-//! the user's answer to a `Question` gate first. `submit_plan` takes the same `stages`.
+//! run. The calls reach the board through the run's [`RunControl`]: replacing an existing board
+//! and every change wait on the user's answer to a `Question` gate first; the scheduler then runs
+//! the board. A rejection keeps the board as it is. `submit_plan` takes the same `stages`.
 
 use std::sync::{Arc, LazyLock};
 
@@ -17,14 +18,17 @@ use serde_json::{Value, json};
 use spanbay_base::error::AppError;
 use spanbay_model::agent::board::{
     Board, BoardCaps, BoardChangePatch, BoardDraft, BoardGate, BoardGateNode, BoardOrigin,
-    BoardStageDraft, BoardStageStatus, BoardTask, BoardTaskDraft, validate_board_stages,
+    BoardStageDraft, BoardStageStatus, BoardTask, BoardTaskDraft, check_board_change,
+    validate_board_stages,
 };
 use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentModelRole, NODE_FUNCTIONS, NodeFunction, QuestionOption, TaskNodeKind,
 };
 
-use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
+use super::ask_user::ask;
+use super::{AgentTool, RunControl, ToolContext, ToolOutput, ToolRegistry};
+use crate::agent::gate::{GateAnswer, GateOutcome};
 use crate::agent::limits::{BOARD_NODES, BOARD_STAGES};
 
 /// The create tool's function name (a persisted identifier: never rename it).
@@ -414,9 +418,9 @@ pub fn stages_schema() -> Value {
                             "brief": {"type": "string", "maxLength": MAX_BRIEF_CHARS, "description": "Everything the node's sub-agent needs; it sees nothing of this chat."},
                             "function": {"type": "string", "enum": node_function_names()},
                             "model_role": {"type": "string", "enum": ["fast", "deep", "vision", "task", "image", "pdf", "small"]},
-                            "kind": {"type": "string", "enum": ["explore", "implement", "verify", "gate"]},
+                            "kind": {"type": "string", "enum": ["explore", "implement", "verify", "gate"], "description": "`gate`: a checkpoint; no sub-agent runs, the board waits for the user to confirm (a rejection fails the node)."},
                             "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Keys of nodes of the same stage that must finish first."},
-                            "writes": {"type": "array", "maxItems": MAX_WRITES, "items": {"type": "string"}, "description": "Workspace-relative files the node changes."}
+                            "writes": {"type": "array", "maxItems": MAX_WRITES, "items": {"type": "string"}, "description": "Workspace-relative files or folders the node changes; its file tools refuse any other path."}
                         },
                         "required": ["key", "title", "function"]
                     }
@@ -447,7 +451,102 @@ fn board_schema(rework: bool) -> Value {
     schema
 }
 
-/// `board_create` or `board_propose_change`; the run host carries the call out.
+/// Whether the user picked option `choice` (numbered from 1) of a board question.
+fn picked(outcome: &GateOutcome, choice: u8) -> bool {
+    matches!(
+        outcome,
+        GateOutcome::Answered(GateAnswer::Question(answer))
+            if !answer.skipped && answer.choices.as_slice() == [choice]
+    )
+}
+
+/// Whether the user picked the first option (the confirming one) of a board question.
+fn confirmed(outcome: &GateOutcome) -> bool {
+    picked(outcome, 1)
+}
+
+/// `board_propose_change` (D-396): a change the board refuses goes back to the model before the
+/// user sees a card; an accepted one waits for the user's confirmation, then applies.
+async fn propose_change(
+    ctx: &ToolContext<'_>,
+    control: &dyn RunControl,
+    current: Option<Board>,
+    arguments: &Value,
+) -> ToolOutput {
+    let Some(current) = current else {
+        return ToolOutput::error("This chat has no run board; build one with board_create.");
+    };
+    let patch = match parse_change(arguments) {
+        Ok(patch) => patch,
+        Err(error) => return ToolOutput::error(error.message()),
+    };
+    if let Err(why) = check_board_change(&current, &patch, CAPS) {
+        return ToolOutput::error(format!("The change does not fit the board: {why}"));
+    }
+    let (question, gate) = change_question(&current, &patch);
+    match ask(ctx, control, question, Some(gate), BOARD_PROPOSE_CHANGE).await {
+        Ok(outcome) if confirmed(&outcome) => {}
+        Ok(_) => {
+            return ToolOutput::text(
+                "The user kept the board as it is; do not change it unless they ask again.",
+            );
+        }
+        Err(output) => return output,
+    }
+    match control.change_board(patch).await {
+        Ok(_) => ToolOutput::text(
+            "The user approved the change; the board goes on with it. Finished nodes kept their results.",
+        ),
+        Err(error) => ToolOutput::error(format!("The change was not applied: {error}")),
+    }
+}
+
+/// `board_create` (D-394): replacing an existing board waits for the user's confirmation first.
+async fn create(
+    ctx: &ToolContext<'_>,
+    control: &dyn RunControl,
+    current: Option<Board>,
+    arguments: &Value,
+) -> ToolOutput {
+    let draft = match parse_draft(arguments, BoardOrigin::Auto) {
+        Ok(draft) => draft,
+        Err(error) => return ToolOutput::error(error.message()),
+    };
+    if let Some(current) = current {
+        let (question, gate) = replace_question(&current, &draft.title);
+        match ask(ctx, control, question, Some(gate), BOARD_CREATE).await {
+            Ok(outcome) if confirmed(&outcome) => {}
+            Ok(outcome) if picked(&outcome, 3) => {
+                return ToolOutput::text(
+                    "The user kept the current board and wants this request as a change to it: call board_propose_change with the whole board as it should be (finished nodes stay as they are; list in `rework` any to redo).",
+                );
+            }
+            Ok(_) => {
+                return ToolOutput::text(
+                    "The user kept the current board as it is; do not replace or change it unless they ask again.",
+                );
+            }
+            Err(output) => return output,
+        }
+    }
+    let (stages, nodes) = (
+        draft.stages.len(),
+        draft
+            .stages
+            .iter()
+            .map(|stage| stage.tasks.len())
+            .sum::<usize>(),
+    );
+    match control.replace_board(draft).await {
+        Ok(board) => ToolOutput::text(format!(
+            "The run board \"{}\" is running: {nodes} nodes in {stages} stages run as separate sub-agents and their results appear on the board. Do not do the nodes yourself; reply in one or two sentences that the board is running.",
+            board.title
+        )),
+        Err(error) => ToolOutput::error(format!("The board was not built: {error}")),
+    }
+}
+
+/// `board_create` or `board_propose_change`, carried out through the run's [`RunControl`].
 pub struct BoardTool {
     spec: ToolSpec,
     change: bool,
@@ -504,13 +603,24 @@ impl AgentTool for BoardTool {
         })
     }
 
-    fn call<'a>(
-        &'a self,
-        _ctx: &'a ToolContext<'a>,
-        _arguments: Value,
-    ) -> BoxFuture<'a, ToolOutput> {
-        Box::pin(async {
-            ToolOutput::error("The board tools are only available to the chat's own agent.")
+    fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
+        Box::pin(async move {
+            let Some(control) = ctx.control else {
+                return ToolOutput::error(
+                    "The board tools are only available to the chat's own agent.",
+                );
+            };
+            let current = match control.load_board().await {
+                Ok(current) => current,
+                Err(error) => {
+                    return ToolOutput::error(format!("The board could not be read: {error}"));
+                }
+            };
+            if self.change {
+                propose_change(ctx, control, current, &arguments).await
+            } else {
+                create(ctx, control, current, &arguments).await
+            }
         })
     }
 }

@@ -3,10 +3,11 @@
 //!
 //! The tool's spec, its arguments (the draft is checked like
 //! `board_create`'s), the gate card built from them and the texts the model reads back. Offered
-//! only to a main run in Plan mode. The run host opens a `Plan` gate with [`plan_card`] and waits
-//! ([`super::super::gate`]); approving replaces the chat's board with the draft in one write
-//! (D-396) and starts the execution run in the chosen permission mode; any other answer keeps
-//! the old board.
+//! only to a main run in Plan mode. The call opens a `Plan` gate with [`plan_card`] through the
+//! run's [`super::RunControl`] and waits ([`super::super::gate`]); approving replaces the chat's
+//! board with the draft in one write (D-396) and starts the execution run in the chosen
+//! permission mode; any other answer keeps the old board. Approval and a timeout end the run
+//! after this step; a steer is the user's additions and the run goes on.
 
 use std::sync::Arc;
 
@@ -15,13 +16,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
-use spanbay_model::agent::board::{BoardDraft, BoardOrigin};
+use spanbay_model::agent::board::{BoardDraft, BoardMode, BoardOrigin};
 use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{HumanGateBody, HumanGateDto, HumanGateKind};
 use spanbay_model::settings::ToolApproval;
 
 use super::board::{parse_draft, stages_schema};
-use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
+use super::{AgentTool, GateWait, ToolContext, ToolOutput, ToolRegistry};
+use crate::agent::gate::{GateAnswer, GateOutcome, PlanDecision};
 
 /// The tool's function name.
 pub const SUBMIT_PLAN: &str = "submit_plan";
@@ -69,6 +71,46 @@ pub fn plan_outcome_line(outcome: PlanOutcomeKind, mode: Option<ToolApproval>) -
         None => format!(r#"{{"plan":{{"outcome":"{name}"}}}}"#),
     }
 }
+
+/// Whether the run ends after the step a plan gate closed with `outcome`: an approval (a new turn
+/// carries the plan out) or a timeout.
+#[must_use]
+pub fn plan_ends(outcome: &GateOutcome) -> bool {
+    matches!(
+        outcome,
+        GateOutcome::Answered(GateAnswer::Plan {
+            decision: PlanDecision::Approve,
+            ..
+        }) | GateOutcome::TimedOut
+    )
+}
+
+/// What the model reads after `submit_plan`. Every text but a cancellation starts with the
+/// outcome line the UI stamps the plan block from ([`plan_outcome_line`]).
+#[must_use]
+pub fn plan_answer(outcome: GateOutcome) -> String {
+    let lined = |kind, mode, body: &str| format!("{}\n{body}", plan_outcome_line(kind, mode));
+    match outcome {
+        GateOutcome::Answered(GateAnswer::Plan {
+            decision: PlanDecision::Approve,
+            mode,
+            ..
+        }) => lined(PlanOutcomeKind::Approved, mode, PLAN_APPROVED_RESULT),
+        GateOutcome::Answered(GateAnswer::Plan { text, .. }) if !text.trim().is_empty() => lined(
+            PlanOutcomeKind::Revise,
+            None,
+            &format!("{PLAN_REVISE_RESULT}\n\nUser: {}", text.trim()),
+        ),
+        GateOutcome::Answered(_) | GateOutcome::Superseded => {
+            lined(PlanOutcomeKind::Revise, None, PLAN_REVISE_RESULT)
+        }
+        GateOutcome::TimedOut => lined(PlanOutcomeKind::TimedOut, None, PLAN_TIMED_OUT_RESULT),
+        GateOutcome::Cancelled => PLAN_CANCELLED_RESULT.to_owned(),
+    }
+}
+
+/// The tool result when the run was cancelled while the plan waited.
+const PLAN_CANCELLED_RESULT: &str = "Cancelled while the plan waited for the user.";
 
 #[derive(Debug, Deserialize)]
 struct Args {
@@ -172,7 +214,7 @@ pub fn plan_card(
     }
 }
 
-/// `submit_plan`; the run host carries out the call (it waits on the user).
+/// `submit_plan`: waits on the user through the run's [`super::RunControl`].
 pub struct SubmitPlanTool {
     spec: ToolSpec,
 }
@@ -227,12 +269,38 @@ impl AgentTool for SubmitPlanTool {
         })
     }
 
-    fn call<'a>(
-        &'a self,
-        _ctx: &'a ToolContext<'a>,
-        _arguments: Value,
-    ) -> BoxFuture<'a, ToolOutput> {
-        Box::pin(async { ToolOutput::error("submit_plan is only available in Plan mode.") })
+    fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
+        Box::pin(async move {
+            let Some(control) = ctx.control else {
+                return ToolOutput::error("submit_plan is only available in Plan mode.");
+            };
+            let parsed = match parse(&arguments) {
+                Ok(parsed) => parsed,
+                Err(error) => return ToolOutput::error(error.message()),
+            };
+            if parsed.board.is_some()
+                && ctx
+                    .agent
+                    .is_some_and(|agent| agent.board_mode(ctx.session_id) == BoardMode::None)
+            {
+                return ToolOutput::error(
+                    "The user turned the run board off this turn: submit the plan without `board`.",
+                );
+            }
+            let card = plan_card(
+                ctx.run_id,
+                ctx.call_id,
+                parsed.plan,
+                parsed.title,
+                parsed.board,
+                spanbay_base::time::now_ms(),
+            );
+            match control.await_gate(card, SUBMIT_PLAN, plan_ends).await {
+                GateWait::Ended(outcome) => ToolOutput::text(plan_answer(outcome)),
+                GateWait::AlreadyOpen => ToolOutput::error("This plan already waits for the user."),
+                GateWait::Cancelled => ToolOutput::error(PLAN_CANCELLED_RESULT),
+            }
+        })
     }
 }
 

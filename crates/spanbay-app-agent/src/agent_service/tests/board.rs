@@ -13,7 +13,7 @@ use spanbay_base::cancel::CancelToken;
 use spanbay_llm::llm::hub::{HubPart, text_of};
 use spanbay_model::agent::board::{
     Board, BoardDraft, BoardGate, BoardGateNode, BoardMode, BoardOrigin, BoardStatus,
-    BoardTaskStatus,
+    BoardTaskStatus, NodeEndReason, NodeOutput, RunFacts,
 };
 use spanbay_model::agent::{
     AgentEvent, AgentQuestionAnswer, AgentRunKind, AgentRunStatus, AgentSession, ApprovalDecision,
@@ -22,12 +22,14 @@ use spanbay_model::agent::{
 use spanbay_model::settings::{SettingsSection, ToolApproval};
 use spanbay_store::agent;
 
-use super::super::board_scheduler::{Step, live, node_result, plan, record_node};
+use super::super::board_scheduler::{
+    Step, live, node_result, plan, record_node, replace_and_start,
+};
 use super::super::{
-    agent_board_get, agent_board_node_changes, agent_board_node_retry, agent_board_node_skip,
-    agent_board_node_stop, agent_board_pause, agent_board_resume, agent_board_stop,
-    agent_plan_approve, agent_plan_set, agent_question_answer, agent_queue_add, agent_queue_resume,
-    agent_run_start, agent_run_steer, agent_run_stop_all, agent_session_delete,
+    agent_board_get, agent_board_node_changes, agent_board_node_confirm, agent_board_node_retry,
+    agent_board_node_skip, agent_board_node_stop, agent_board_pause, agent_board_resume,
+    agent_board_stop, agent_plan_approve, agent_plan_set, agent_question_answer, agent_queue_add,
+    agent_queue_resume, agent_run_start, agent_run_steer, agent_run_stop_all, agent_session_delete,
     agent_session_delete_message,
 };
 use super::TempDir;
@@ -79,6 +81,14 @@ fn end_node(
     report: &str,
 ) {
     let id = task_id(&board_of(world, session).unwrap(), key);
+    let output = NodeOutput {
+        end: NodeEndReason::Completed,
+        attempt: 1,
+        run_id: format!("ar_{key}"),
+        session_id: Some(format!("as_{key}")),
+        report: report.to_owned(),
+        facts: RunFacts::default(),
+    };
     world
         .state
         .db()
@@ -87,7 +97,7 @@ fn end_node(
                 tx,
                 &id,
                 Some(report),
-                Some(&json!({"report": report}).to_string()),
+                Some(&serde_json::to_string(&output).unwrap()),
                 None,
                 1,
             )?;
@@ -169,6 +179,98 @@ async fn the_scheduler_keeps_stage_order_dependencies_node_slots_and_shared_file
     assert_eq!(status_of(&board, "f"), BoardTaskStatus::Blocked);
     assert_eq!(status_of(&board, "e"), BoardTaskStatus::Pending);
     assert!(live(state).get(&session.id).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gate_node_asks_the_user_instead_of_running_and_a_rejection_blocks_its_dependents() {
+    let world = world(|_, _| text_answer("node report"));
+    let state = &world.state;
+    let session = chat(&world, ToolApproval::AutoReadOnly, None);
+    let draft: BoardDraft = serde_json::from_value(json!({
+        "title": "Ship", "origin": "auto",
+        "stages": [{"title": "One", "tasks": [
+            {"key": "g", "title": "Check", "function": "reviewer", "kind": "gate"},
+            node("a", "After", &["g"], &[]),
+        ]}]
+    }))
+    .unwrap();
+    replace_and_start(state, &session.id, draft).await.unwrap();
+    let board_is = |status: BoardStatus| {
+        let (world, session) = (&world, &session);
+        move || board_of(world, session).is_some_and(|board| board.status == status)
+    };
+    wait_until("the gate asks", board_is(BoardStatus::Attention)).await;
+    let board = board_of(&world, &session).unwrap();
+    let gate = task_id(&board, "g");
+    assert_eq!(status_of(&board, "g"), BoardTaskStatus::Running);
+    assert_eq!(status_of(&board, "a"), BoardTaskStatus::Pending);
+    let view = agent_board_get(state, &session.id).unwrap().unwrap();
+    assert!(
+        !view.node_runs.contains_key(&gate),
+        "a gate runs no sub-agent"
+    );
+
+    assert!(agent_board_node_confirm(state, &session.id, &gate, false));
+    wait_until(
+        "the rejection stops the board",
+        board_is(BoardStatus::Error),
+    )
+    .await;
+    let board = board_of(&world, &session).unwrap();
+    assert_eq!(status_of(&board, "g"), BoardTaskStatus::Failed);
+    assert_eq!(status_of(&board, "a"), BoardTaskStatus::Blocked);
+
+    // A retry asks again; a confirmation lets its dependent run.
+    agent_board_node_retry(state, &session.id, &gate, None, false)
+        .await
+        .unwrap();
+    wait_until("the gate asks again", board_is(BoardStatus::Attention)).await;
+    assert!(agent_board_node_confirm(state, &session.id, &gate, true));
+    wait_until("the board finishes", board_is(BoardStatus::Done)).await;
+    let board = board_of(&world, &session).unwrap();
+    assert_eq!(status_of(&board, "a"), BoardTaskStatus::Done);
+    assert!(!agent_board_node_confirm(state, &session.id, &gate, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_writing_outside_its_declared_files_is_refused_and_goes_on() {
+    let world = world(|_, request| {
+        if !is_subagent(request) {
+            return text_answer("unused");
+        }
+        if has_tool_result(request) {
+            return text_answer("node done");
+        }
+        call_answer(
+            "tc_write",
+            "write_file",
+            &json!({"path": "b.txt", "content": "x"}).to_string(),
+        )
+    });
+    let folder = TempDir::new("board-writes");
+    let session = chat(&world, ToolApproval::AutoReadOnly, Some(folder.path()));
+    let draft: BoardDraft = serde_json::from_value(json!({
+        "title": "Ship", "origin": "auto",
+        "stages": [{"title": "One", "tasks": [
+            {"key": "w", "title": "Write", "function": "implementer", "writes": ["a.txt"]}
+        ]}]
+    }))
+    .unwrap();
+    replace_and_start(&world.state, &session.id, draft)
+        .await
+        .unwrap();
+    wait_until("the board finishes", || {
+        board_of(&world, &session).is_some_and(|board| board.status == BoardStatus::Done)
+    })
+    .await;
+    let refused = world.upstream.requests().iter().any(|request| {
+        is_subagent(request)
+            && request.body["messages"].to_string().contains(
+                "this board node may change only the files it declared (a.txt); b.txt is not one of them",
+            )
+    });
+    assert!(refused, "the model reads why the write was refused");
+    assert!(!folder.path().join("b.txt").exists());
 }
 
 /// Plans a two-stage board; node runs report by their task title.
@@ -1381,11 +1483,87 @@ fn a_node_result_that_cannot_be_stored_fails_the_node_with_the_reason() {
         )
         .unwrap();
 
-    let result = node_result(ChildEnd::Completed, false, "report", "run");
+    let result = node_result(
+        ChildEnd::Completed,
+        false,
+        "report",
+        "run",
+        Some("child"),
+        1,
+        RunFacts::default(),
+    );
     assert!(record_node(state, &session.id, &root, &a, None, &result).is_err());
     assert!(!live(state).get(&session.id).unwrap().nodes.contains_key(&a));
     let board = board_of(&world, &session).unwrap();
     assert_eq!(status_of(&board, "a"), BoardTaskStatus::Failed);
     let error = board.stages[0].tasks[0].error.clone().unwrap_or_default();
     assert!(error.contains("disk full"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_output_json_and_downstream_brief_carry_host_facts_even_when_model_lies() {
+    let world = world(|_, request| {
+        if !is_subagent(request) {
+            return text_answer("unused");
+        }
+        let brief = last_user_text(request);
+        if brief.contains("Task: Producer") {
+            if !has_tool_result(request) {
+                return call_answer(
+                    "tc_write",
+                    "write_file",
+                    &json!({"path": "a.txt", "content": "line1\nline2\n"}).to_string(),
+                );
+            }
+            // Model claims something completely different from what the journal recorded.
+            return text_answer("I edited z.txt and ran cargo test with 0 errors.");
+        }
+        text_answer("consumer done")
+    });
+    let folder = TempDir::new("board-facts");
+    let session = chat(&world, ToolApproval::AutoAll, Some(folder.path()));
+    let draft: BoardDraft = serde_json::from_value(json!({
+        "title": "Ship", "origin": "auto",
+        "stages": [{"title": "One", "tasks": [
+            {"key": "p", "title": "Producer", "function": "implementer", "writes": ["a.txt"]},
+            {"key": "c", "title": "Consumer", "function": "reviewer", "depends_on": ["p"]}
+        ]}]
+    }))
+    .unwrap();
+    replace_and_start(&world.state, &session.id, draft)
+        .await
+        .unwrap();
+    wait_until("the board finishes", || {
+        board_of(&world, &session).is_some_and(|board| board.status == BoardStatus::Done)
+    })
+    .await;
+
+    let view = agent_board_get(&world.state, &session.id).unwrap().unwrap();
+    let producer = &view.board.stages[0].tasks[0];
+    let parsed: NodeOutput =
+        serde_json::from_str(producer.output_json.as_deref().unwrap()).unwrap();
+    assert_eq!(parsed.end, NodeEndReason::Completed);
+    assert!(!parsed.end.is_partial());
+    assert_eq!(parsed.attempt, 1);
+    assert!(parsed.session_id.is_some());
+    assert_eq!(parsed.facts.changed_files.len(), 1);
+    assert_eq!(parsed.facts.changed_files[0].path, "a.txt");
+    assert!(parsed.facts.commands.is_none());
+
+    let consumer_req = world
+        .upstream
+        .requests()
+        .into_iter()
+        .find(|r| is_subagent(r) && last_user_text(r).contains("Task: Consumer"))
+        .unwrap();
+    let consumer_brief = last_user_text(&consumer_req);
+    assert!(consumer_brief.contains("<node_facts source=\"node:p\""));
+    assert!(consumer_brief.contains("a.txt (create +2 -0)"));
+    // Facts block must NOT parrot the model's false claim about z.txt or shell commands.
+    let facts_slice = &consumer_brief[consumer_brief
+        .find("<node_facts source=\"node:p\"")
+        .unwrap()
+        ..consumer_brief.find("</node_facts>").unwrap()];
+    assert!(!facts_slice.contains("z.txt"));
+    assert!(!facts_slice.contains("Commands:"));
 }

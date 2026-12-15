@@ -421,7 +421,7 @@ fn detail(
                 .is_some_and(|id| on_page.contains(id))
         })
         .collect();
-    let runs = agent::list_agent_runs(connection, Some(&session.id), true, MAX_RUNS)?;
+    let runs = agent::list_session_chat_runs(connection, &session.id, MAX_RUNS)?;
     let queue_paused = state.agent.runs.queue_paused(&session.id).then_some(true);
     let plan_mode = state.agent.plan_active(&session.id).then_some(true);
     let cost_by_currency = agent::agent_session_cost_by_currency(connection, &session.id)?;
@@ -469,7 +469,8 @@ fn live_run(state: &AppState, session_id: &str) -> Option<LiveRunSnapshot> {
 /// A session with one page of its messages, positional: by default the newest `limit` turns
 /// (default 50, at most 500), oldest first, each message with its attachments; `before_seq` pages back, `after_seq` forward, and `around_message_id` opens
 /// the page around the turn of a search hit in one call. `has_more` tells whether earlier turns
-/// exist and `has_more_after` whether later ones do. `runs` lists the session's active runs.
+/// exist and `has_more_after` whether later ones do. `runs` lists the session's recent chat runs
+/// (active, interrupted and ended, newest first, excluding background runs).
 pub fn agent_session_get(
     state: &AppState,
     session_id: &str,

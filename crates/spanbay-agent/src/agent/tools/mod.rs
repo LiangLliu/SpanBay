@@ -16,7 +16,11 @@ use serde_json::Value;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::hub::HubPart;
+use spanbay_model::agent::HumanGateDto;
+use spanbay_model::agent::board::{Board, BoardChangePatch, BoardDraft};
 use spanbay_model::settings::Settings;
+
+use crate::agent::gate::GateOutcome;
 
 pub mod ask_user;
 pub mod board;
@@ -159,11 +163,62 @@ pub enum ToolEvent {
 /// Receives the [`ToolEvent`]s of a running tool.
 pub type ToolEventSink<'a> = &'a (dyn Fn(ToolEvent) + Send + Sync);
 
+/// How a human gate a tool opened through [`RunControl::await_gate`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateWait {
+    /// The same gate already waits for the user; nothing was opened.
+    AlreadyOpen,
+    /// The run was cancelled while the gate waited, or before it got its slot back.
+    Cancelled,
+    /// The user answered or wrote instead, or nobody answered in time.
+    Ended(GateOutcome),
+}
+
+/// What a finished call vouches for ([`RunControl::vouch`]): a later fetch or remote command
+/// of a host it names needs no provenance card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vouched<'a> {
+    /// Text whose URLs and hosts count as seen (search hits).
+    Text(&'a str),
+    /// A URL that was fetched.
+    Url(&'a str),
+    /// A host a command contacted.
+    Host(&'a str),
+}
+
+/// What a tool may ask of the run it is called from; the run host implements it. The run owns
+/// these: a human gate (the run tree's slot is free while it waits), the chat's run board, and
+/// the hosts later calls may reach. A call outside a run ([`ToolContext::control`] is `None`)
+/// has none of them.
+pub trait RunControl: Send + Sync {
+    /// Opens `card`'s gate (a plan or a question; its id is the call's) and waits for the user
+    /// under the gate's timeout rule while the run shows as waiting at `step`. Afterwards the run
+    /// waits for its slot again, unless `ends_run` says the outcome ends the run after this step:
+    /// then the run is asked to end instead.
+    fn await_gate(
+        &self,
+        card: HumanGateDto,
+        step: &'static str,
+        ends_run: fn(&GateOutcome) -> bool,
+    ) -> BoxFuture<'_, GateWait>;
+    /// The chat's run board; `None` when it has none.
+    fn load_board(&self) -> BoxFuture<'_, Result<Option<Board>, AppError>>;
+    /// Replaces the chat's run board with `draft` and starts it.
+    fn replace_board(&self, draft: BoardDraft) -> BoxFuture<'_, Result<Board, AppError>>;
+    /// Applies a confirmed change to the chat's run board.
+    fn change_board(&self, patch: BoardChangePatch) -> BoxFuture<'_, Result<Board, AppError>>;
+    /// Remembers what a finished call vouches for.
+    fn vouch(&self, seen: Vouched<'_>);
+}
+
 /// Everything a tool call may use, borrowed from the run for the duration of the call.
 pub struct ToolContext<'a> {
     /// The application handle, type-erased: the tools that need the whole `AppState` (they live
     /// in `spanbay-app`) downcast it. This crate never names a crate above itself.
     pub host: Option<&'a (dyn std::any::Any + Send + Sync)>,
+    /// What the run lets the call do beyond its own work (wait on the user, change the board);
+    /// `None` outside a run.
+    pub control: Option<&'a dyn RunControl>,
     /// The agent runtime (live MCP connections, runs). Same crate, so it is typed.
     pub agent: Option<&'a crate::agent::runtime::AgentRuntime>,
     /// Optional database handle for tools that record process ledger rows (`shell`).
@@ -247,6 +302,7 @@ impl<'a> ToolContext<'a> {
     ) -> Self {
         Self {
             host,
+            control: None,
             settings,
             session_id: "s",
             run_id: "r",

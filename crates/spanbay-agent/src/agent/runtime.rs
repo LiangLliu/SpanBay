@@ -15,6 +15,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tokio::sync::watch;
 
+use spanbay_model::agent::resume::PendingGate;
 use spanbay_model::events::EventHub;
 use spanbay_store::{Tx, agent};
 
@@ -129,6 +130,9 @@ pub struct AgentRuntime {
     pub seen_tools: SeenTools,
     /// The main window has focus (someone is looking); the desktop shell reports changes.
     window_focused: AtomicBool,
+    /// The gates kept from before the last restart that still wait for the user (D-409); the
+    /// store holds them, this is the attention snapshot's copy.
+    restored_gates: Mutex<Vec<PendingGate>>,
 }
 
 impl AgentRuntime {
@@ -159,6 +163,7 @@ impl AgentRuntime {
             unseen_seeded: AtomicBool::new(false),
             seen_tools: SeenTools::default(),
             window_focused: AtomicBool::new(true),
+            restored_gates: Mutex::new(Vec::new()),
         }
     }
 
@@ -247,6 +252,24 @@ impl AgentRuntime {
         }
     }
 
+    /// Rereads the gates kept from before the last restart and publishes the attention snapshot.
+    pub fn refresh_restored_gates(&self, store: &spanbay_store::DbConnection) {
+        match agent::restored_gates(store, None) {
+            Ok(gates) => {
+                *self
+                    .restored_gates
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = gates;
+                self.publish_attention();
+            }
+            Err(error) => spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.resume",
+                &format!("could not read the gates kept from before the restart: {error}"),
+            ),
+        }
+    }
+
     /// Pushes the current attention snapshot to the hub when it differs from the last one.
     pub fn publish_attention(&self) {
         let snapshot = AgentAttention::assemble(
@@ -260,6 +283,12 @@ impl AgentRuntime {
             self.gates.count(GateKind::Plan),
             self.gates.count(GateKind::Question),
             self.gates.count(GateKind::Cost),
+        )
+        .with_restored(
+            self.restored_gates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
         );
         let mut last = self
             .last_attention

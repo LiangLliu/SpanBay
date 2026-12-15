@@ -17,7 +17,9 @@ mod config;
 mod context_breakdown;
 mod context_payload;
 pub(crate) mod host;
+mod lifecycle;
 mod model_info;
+pub(crate) mod node_facts;
 mod open;
 mod plan;
 mod policies;
@@ -25,6 +27,7 @@ mod processes;
 mod queue;
 pub(crate) mod request_changes;
 mod resolve;
+mod resume;
 mod roles;
 mod run;
 mod search_check;
@@ -53,8 +56,9 @@ pub use attachments::{
 pub use board::agent_board;
 pub use board_controls::{
     BoardView, agent_board_cards, agent_board_get, agent_board_node_changes,
-    agent_board_node_retry, agent_board_node_skip, agent_board_node_stop, agent_board_pause,
-    agent_board_resume, agent_board_stop, agent_board_subscribe, agent_board_unsubscribe,
+    agent_board_node_confirm, agent_board_node_retry, agent_board_node_skip, agent_board_node_stop,
+    agent_board_pause, agent_board_resume, agent_board_stop, agent_board_subscribe,
+    agent_board_unsubscribe,
 };
 pub use catalog::tool_entries;
 pub use catalog::{
@@ -87,6 +91,9 @@ pub use queue::{
     agent_queue_add, agent_queue_clear, agent_queue_list, agent_queue_remove, agent_queue_steer,
     agent_queue_update,
 };
+pub use resume::{
+    RestoredAnswer, agent_gate_answer, agent_gates_restored, agent_run_dismiss, agent_run_resume,
+};
 pub use roles::{AgentRoleStatus, RoleWarning, agent_roles_get};
 pub use run::{
     agent_attention_subscribe, agent_context_compact, agent_message_edit, agent_message_retry,
@@ -104,7 +111,7 @@ pub use sessions::{
     agent_session_get, agent_session_list, agent_session_restore, agent_session_search,
     agent_session_update,
 };
-pub(crate) use subagent::run_subagent;
+pub(crate) use subagent::{interrupted_child, run_subagent};
 pub use title::agent_session_generate_title;
 pub use tool_output::agent_tool_output_read;
 pub(crate) use tool_output::agent_tool_output_read_all;

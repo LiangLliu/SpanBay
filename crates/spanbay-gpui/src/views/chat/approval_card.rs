@@ -371,6 +371,7 @@ fn reason_lines(appr: &LiveApproval, cx: &App) -> Vec<Div> {
             "folder_busy" => Some(ch.approval_why_folder_busy()),
             "url_provenance" => Some(ch.approval_why_url_provenance()),
             "shell_remote" => Some(ch.approval_why_shell_remote()),
+            "resume_repeat" => Some(ch.approval_why_resume_repeat()),
             _ => None,
         })
         .map(str::to_owned)

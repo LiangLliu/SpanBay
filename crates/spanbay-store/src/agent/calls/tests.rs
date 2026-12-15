@@ -291,3 +291,60 @@ fn a_runs_journal_lists_only_those_runs_of_the_chat_and_skips_applying_rows() {
             .is_empty()
     );
 }
+
+#[test]
+fn run_scoped_queries_return_only_that_runs_calls_and_changes_in_order() {
+    let store = store_with(&["a", "b"]);
+    let mut c1 = tool_call("a", "c1", "r1");
+    c1.started_ms = Some(20);
+    let mut c2 = tool_call("a", "c2", "r1");
+    c2.started_ms = Some(10);
+    let c_other = tool_call("a", "c3", "r2");
+    for call in [&c1, &c2, &c_other] {
+        write(&store, |tx| agent::upsert_tool_call(tx, call)).unwrap();
+    }
+    let call_ids: Vec<String> = agent::list_run_tool_calls(&store, &["r1".into()])
+        .unwrap()
+        .into_iter()
+        .map(|call| call.call_id)
+        .collect();
+    assert_eq!(call_ids, ["c2", "c1"]);
+    let chain_calls: Vec<String> = agent::list_run_tool_calls(&store, &["r1".into(), "r2".into()])
+        .unwrap()
+        .into_iter()
+        .map(|call| call.call_id)
+        .collect();
+    assert_eq!(chain_calls, ["c3", "c2", "c1"]);
+    assert!(agent::list_run_tool_calls(&store, &[]).unwrap().is_empty());
+
+    let at = |session: &str, id: &str, run: &str, status, created_at_ms| FileChange {
+        created_at_ms,
+        ..change(session, id, run, status)
+    };
+    for change in [
+        at("a", "fc1", "r1", FileChangeStatus::Pending, 20),
+        at("a", "fc2", "r1", FileChangeStatus::Kept, 10),
+        at("a", "fc_apply", "r1", FileChangeStatus::Applying, 5),
+        at("a", "fc_other", "r2", FileChangeStatus::Pending, 15),
+    ] {
+        write(&store, |tx| agent::insert_file_change(tx, &change)).unwrap();
+    }
+    let file_ids: Vec<String> = agent::list_run_file_changes(&store, &["r1".into()])
+        .unwrap()
+        .into_iter()
+        .map(|change| change.id)
+        .collect();
+    assert_eq!(file_ids, ["fc2", "fc1"]);
+    let chain_files: Vec<String> =
+        agent::list_run_file_changes(&store, &["r1".into(), "r2".into()])
+            .unwrap()
+            .into_iter()
+            .map(|change| change.id)
+            .collect();
+    assert_eq!(chain_files, ["fc2", "fc_other", "fc1"]);
+    assert!(
+        agent::list_run_file_changes(&store, &[])
+            .unwrap()
+            .is_empty()
+    );
+}

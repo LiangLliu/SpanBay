@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use spanbay_model::agent::AgentRunStatus;
 use spanbay_model::agent::permissions::ApprovalCard;
+use spanbay_model::agent::resume::PendingGate;
 use spanbay_model::agent::tools::ToolApprovalPreview;
 
 /// A run at least this long (awake time) that ends is worth an away-from-app signal.
@@ -111,6 +112,10 @@ pub struct AgentAttention {
     /// Runs paused at a cost or token cap.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cost_paused: u32,
+    /// Gates kept from before the last restart that still wait for the user, oldest first; an
+    /// answer resumes their run (D-409).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restored: Vec<PendingGate>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -163,6 +168,13 @@ impl AgentAttention {
         self.waiting_plan = count(plans);
         self.waiting_question = count(questions);
         self.cost_paused = count(cost_pauses);
+        self
+    }
+
+    /// The same snapshot with the gates kept from before the last restart.
+    #[must_use]
+    pub fn with_restored(mut self, restored: Vec<PendingGate>) -> Self {
+        self.restored = restored;
         self
     }
 

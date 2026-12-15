@@ -305,6 +305,11 @@ pub(super) fn render_trace_detail(
                 Tone::Warning => to_hsla(p.warn),
                 _ => to_hsla(p.ink_2),
             };
+            let display = if pres.error_code.as_deref() == Some("resume_unknown") {
+                SharedString::from(ch.resume_tool_unknown())
+            } else {
+                SharedString::from(text.clone())
+            };
             card = card.child(
                 div()
                     .w_full()
@@ -312,7 +317,7 @@ pub(super) fn render_trace_detail(
                     .py(px(8.0))
                     .text_xs()
                     .text_color(fg)
-                    .child(SharedString::from(text.clone())),
+                    .child(display),
             );
         }
     }

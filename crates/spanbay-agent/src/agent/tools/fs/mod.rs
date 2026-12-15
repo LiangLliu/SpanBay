@@ -316,6 +316,7 @@ impl FsTool {
                     diff
                 },
             }),
+            writes: vec![env.relative(&path.canonical)],
             ..env.inspection(path, true)
         }
     }
@@ -573,6 +574,7 @@ impl AgentTool for FsTool {
                     hard_block: source.hard_block.or(target.hard_block),
                     ask_code: source.ask_code.or(target.ask_code),
                     always_ask: source.always_ask.or(target.always_ask),
+                    writes: vec![from_rel, to_rel],
                     ..source
                 })
             }

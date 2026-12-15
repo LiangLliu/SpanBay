@@ -163,6 +163,7 @@ fn input() -> RunInput {
         prompt_cache: None,
         max_run_tokens: None,
         summarizer: None,
+        resume: None,
     }
 }
 

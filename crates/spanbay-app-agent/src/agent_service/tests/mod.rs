@@ -111,6 +111,7 @@ mod config;
 mod plan;
 mod process_output;
 mod queue;
+mod resume;
 mod roles;
 mod run;
 mod sessions;

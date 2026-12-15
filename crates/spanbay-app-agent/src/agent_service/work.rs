@@ -108,10 +108,14 @@ pub fn app_running_work(state: &AppState) -> RunningWork {
     }
 }
 
-/// Stops the agent's work for a confirmed quit: cancels every run and waits up to two seconds for
-/// them to end (their tool calls answered, results stored), then closes the MCP children and
-/// kills the background process groups.
+/// Stops the agent's work for a confirmed quit: every run is suspended (it ends interrupted, what
+/// it waited on and the steers it did not take kept for a resume, D-410) and cancelled; waits up
+/// to two seconds for them to end, then closes the MCP children and kills the background process
+/// groups.
 pub async fn agent_work_stop(state: &AppState) {
+    for run in state.agent.runs.active_runs() {
+        run.suspend();
+    }
     super::run::agent_run_stop_all(state);
     let deadline = tokio::time::Instant::now() + RUN_DRAIN;
     while !state.agent.runs.active_runs().is_empty() && tokio::time::Instant::now() < deadline {

@@ -58,6 +58,9 @@ pub struct CallInspection {
     /// The key of the tool's per-tool policy when it is not the function name: an MCP tool is
     /// `mcp:<server id>:<server-side tool name>`, so renaming the server keeps its policies.
     pub policy_key: Option<String>,
+    /// The workspace-relative files a file tool's call changes (both of a move), checked
+    /// against a board node's declared `writes`.
+    pub writes: Vec<String>,
 }
 
 /// The permission class of a tool: the capability matrix row the approval gate derives

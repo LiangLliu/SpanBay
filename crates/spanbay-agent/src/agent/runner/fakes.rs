@@ -1,7 +1,7 @@
 //! Test doubles of the run loop: a scripted model, an in-memory host and a clock that moves only
 //! when a test says so.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +22,7 @@ use spanbay_llm::llm::hub::{
 };
 use spanbay_llm::llm::records::ModelRef;
 use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::resume::ReplayClass;
 use spanbay_model::agent::tools::{ToolClass, ToolSource};
 use spanbay_model::agent::{AgentEvent, AgentMessage, AgentMessageMeta, AgentRole};
 
@@ -392,6 +393,15 @@ pub(super) struct FakeHostState {
     pub max_active: AtomicUsize,
     /// Full outputs the runner kept, by call id.
     pub kept: Mutex<Vec<(String, String)>>,
+    /// The per-call pipeline steps the host saw, in order (`plan`, `audit:<state>`, `approval`,
+    /// `run`, `redact`, `spill`, `persist`, `event`).
+    pub steps: Mutex<Vec<String>>,
+}
+
+impl FakeHostState {
+    fn step(&self, step: impl Into<String>) {
+        self.steps.lock().unwrap().push(step.into());
+    }
 }
 
 /// An in-memory [`RunHost`].
@@ -410,6 +420,16 @@ pub(super) struct FakeHost {
     /// `folder_untrusted`.
     untrusted_folder: bool,
     withhold_redaction: bool,
+    /// `replay_class` by tool name (absent: pure).
+    replay: HashMap<String, ReplayClass>,
+    /// `mark_started` cannot record.
+    unmarkable: bool,
+    /// `suspending`: the app quits.
+    pub suspending: std::sync::atomic::AtomicBool,
+    /// Cancelled when an approval is asked (the app quits while it waits).
+    cancel_on_approval: Option<CancelToken>,
+    /// Call ids marked as suspended at an internal human gate during app quit.
+    pub suspended_calls: Mutex<HashSet<String>>,
 }
 
 impl FakeHost {
@@ -426,7 +446,30 @@ impl FakeHost {
             result_cap: None,
             untrusted_folder: false,
             withhold_redaction: false,
+            replay: HashMap::new(),
+            unmarkable: false,
+            suspending: std::sync::atomic::AtomicBool::new(false),
+            cancel_on_approval: None,
+            suspended_calls: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// The app quits while an approval waits: the run is suspended and `cancel` fires.
+    pub(super) fn quitting_on_approval(mut self, cancel: &CancelToken) -> Self {
+        self.cancel_on_approval = Some(cancel.clone());
+        self
+    }
+
+    /// Calls of `tool` may not run again after a restart unless their start is known.
+    pub(super) fn replays(mut self, tool: &str, class: ReplayClass) -> Self {
+        self.replay.insert(tool.to_owned(), class);
+        self
+    }
+
+    /// The start of a call cannot be recorded.
+    pub(super) fn unmarkable(mut self) -> Self {
+        self.unmarkable = true;
+        self
     }
 
     /// The run works in a folder the user has not trusted.
@@ -630,7 +673,27 @@ impl RunHost for FakeHost {
         self.state.failures.lock().unwrap().push(failure);
     }
 
+    fn replay_class(&self, name: &str) -> ReplayClass {
+        self.replay.get(name).copied().unwrap_or(ReplayClass::Pure)
+    }
+
+    async fn mark_started(&self, call: &ToolCall, _replay: ReplayClass, _started_ms: i64) -> bool {
+        self.state.step(format!("mark {}", call.id));
+        !self.unmarkable
+    }
+
+    fn suspending(&self) -> bool {
+        self.suspending.load(Ordering::SeqCst)
+    }
+
+    fn call_suspended(&self, call_id: &str) -> bool {
+        self.suspended_calls.lock().unwrap().contains(call_id)
+    }
+
     fn emit(&self, event: AgentEvent) {
+        if matches!(event, AgentEvent::ToolResult { .. }) {
+            self.state.step("event");
+        }
         self.state.events.lock().unwrap().push(event);
     }
 
@@ -655,6 +718,7 @@ impl RunHost for FakeHost {
     }
 
     async fn spill_output(&self, call_id: &str, text: String) -> Option<u64> {
+        self.state.step("spill");
         self.result_cap?;
         let size = text.len() as u64;
         self.state
@@ -666,6 +730,7 @@ impl RunHost for FakeHost {
     }
 
     async fn redact(&self, parts: Vec<HubPart>) -> (Vec<HubPart>, bool) {
+        self.state.step("redact");
         if self.withhold_redaction {
             return (
                 vec![HubPart::text(
@@ -816,6 +881,7 @@ impl RunHost for FakeHost {
         let HubPart::ToolResult { call_id, .. } = &result else {
             panic!("a tool result was expected");
         };
+        self.state.step("persist");
         let mut messages = self.state.messages.lock().unwrap();
         let message = messages
             .iter_mut()
@@ -855,6 +921,7 @@ impl RunHost for FakeHost {
     }
 
     async fn record_call(&self, audit: CallAudit) {
+        self.state.step(format!("audit:{}", audit.state));
         self.state.audits.lock().unwrap().push(audit);
     }
 
@@ -925,6 +992,7 @@ impl RunHost for FakeHost {
     }
 
     async fn plan_call(&self, call: &ToolCall) -> ToolPlan {
+        self.state.step("plan");
         let Some(tool) = self.tools.get(&call.name) else {
             return ToolPlan {
                 class: ToolClass::Internal,
@@ -944,6 +1012,12 @@ impl RunHost for FakeHost {
     }
 
     async fn request_approval(&self, call: &ToolCall, ask: &AskInfo) -> ApprovalOutcome {
+        self.state.step("approval");
+        if let Some(cancel) = &self.cancel_on_approval {
+            self.suspending.store(true, Ordering::SeqCst);
+            cancel.cancel();
+            return ApprovalOutcome::Cancelled;
+        }
         self.state
             .approvals_asked
             .lock()
@@ -988,6 +1062,7 @@ impl RunHost for FakeHost {
     }
 
     async fn run_tool(&self, call: &ToolCall) -> ToolOutput {
+        self.state.step("run");
         self.state
             .ran
             .lock()

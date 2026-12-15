@@ -42,6 +42,7 @@ fn run_row(id: &str, session_id: &str, status: AgentRunStatus) -> AgentRunSummar
         cost_currency: None,
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     }
 }
 
@@ -674,4 +675,67 @@ async fn context_breakdown_reports_compact_turns_from_compaction_cut() {
         .expect("breakdown");
     assert!(compactable.can_compact);
     assert_eq!(compactable.compact_turns, Some(3));
+}
+
+#[test]
+fn session_get_returns_interrupted_chat_runs_after_restart_and_excludes_background_roots() {
+    let state = state();
+    let mut main = session(&state, "Interrupted chat");
+    main.target = Some(AgentTarget::Named {
+        name: "p/m".to_owned(),
+    });
+    state
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &main))
+        .unwrap();
+    let mut child = session(&state, "Child task");
+    child.parent_session_id = Some(main.id.clone());
+    child.target = main.target.clone();
+    state
+        .db()
+        .write(|tx| agent::save_agent_session(tx, &child))
+        .unwrap();
+
+    let mut older_main = run_row("r_done", &main.id, AgentRunStatus::Completed);
+    older_main.started_at_ms = 10;
+    let mut interrupted_main = run_row("r_interrupted", &main.id, AgentRunStatus::Running);
+    interrupted_main.started_at_ms = 20;
+    let mut board_root = run_row("r_bg", &main.id, AgentRunStatus::Running);
+    board_root.kind = AgentRunKind::Background;
+    board_root.started_at_ms = 30;
+    let mut child_run = run_row("r_child", &child.id, AgentRunStatus::Running);
+    child_run.kind = AgentRunKind::Subagent;
+    child_run.parent_run_id = Some(interrupted_main.run_id.clone());
+    child_run.started_at_ms = 25;
+
+    state
+        .db()
+        .write(|tx| -> Result<(), spanbay_store::StorageError> {
+            for run in [&older_main, &interrupted_main, &board_root, &child_run] {
+                agent::insert_agent_run(tx, run)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    spanbay_agent::agent::recovery::recover_on_start(state.db(), &state.agent, 100).unwrap();
+
+    let main_detail = get(&state, &main.id);
+    assert!(main_detail.live.is_none());
+    let ids: Vec<&str> = main_detail
+        .runs
+        .iter()
+        .map(|run| run.run_id.as_str())
+        .collect();
+    assert_eq!(ids, ["r_interrupted", "r_done"]);
+    assert_eq!(main_detail.runs[0].status, AgentRunStatus::Interrupted);
+    assert_eq!(
+        main_detail.runs[0].resume.as_ref().map(|r| r.state),
+        Some(spanbay_model::agent::resume::ResumeState::Resumable)
+    );
+
+    let child_detail = get(&state, &child.id);
+    assert_eq!(child_detail.runs.len(), 1);
+    assert_eq!(child_detail.runs[0].run_id, "r_child");
+    assert_eq!(child_detail.runs[0].kind, AgentRunKind::Subagent);
 }

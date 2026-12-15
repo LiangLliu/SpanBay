@@ -12,9 +12,9 @@
 //! off by the output cap is never run. It returns how the run stopped; the caller turns
 //! that into the run's final status and its one `Done` or `Error`.
 
+mod pipeline;
 mod progress;
 mod stream;
-mod tools;
 mod wake;
 
 #[cfg(test)]
@@ -44,6 +44,7 @@ use spanbay_llm::llm::records::ModelRef;
 use spanbay_llm::llm::usage::{BookedCost, CostUsage, PriceResolution, book_cost};
 use spanbay_model::agent::context::repair_orphan_tool_calls;
 use spanbay_model::agent::failure::AgentFailure;
+use spanbay_model::agent::resume::ReplayClass;
 use spanbay_model::agent::tools::{ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentEvent, AgentMessage, AgentRunResult, AgentStopReason, ReasoningEffort, ToolCallStatus,
@@ -507,6 +508,31 @@ pub trait RunHost: Sync {
     fn working_state_summary(&self) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
+    /// Whether a call of tool `name` may run again after the app stopped while it ran (D-408).
+    fn replay_class(&self, _name: &str) -> ReplayClass {
+        ReplayClass::Pure
+    }
+    /// Records that `call` starts now under `replay`, before the tool runs: after a restart the
+    /// mark tells a call that may have taken effect from one that never ran. `false` when it
+    /// could not be recorded.
+    fn mark_started(
+        &self,
+        _call: &ToolCall,
+        _replay: ReplayClass,
+        _started_ms: i64,
+    ) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
+    /// The app is quitting (D-410): a wait for the user and the calls not run yet keep their
+    /// placeholders and gates for a resume instead of ending.
+    fn suspending(&self) -> bool {
+        false
+    }
+    /// Whether `call_id` suspended while waiting on a human gate during app quit (D-410), so
+    /// its placeholder and kept gate stay for a resume instead of settling as cancelled.
+    fn call_suspended(&self, _call_id: &str) -> bool {
+        false
+    }
 }
 
 /// What the loop needs to know about the model.
@@ -631,6 +657,8 @@ pub struct RunInput {
     pub max_run_tokens: Option<u64>,
     /// Writes the compaction summaries; `None` for the run's own model.
     pub summarizer: Option<Summarizer>,
+    /// A resumed run's first work: the calls its interrupted run left without a result.
+    pub resume: Option<super::resume::ResumeIntro>,
 }
 
 /// What the next model call is built from and may change between two steps: the system prompt
@@ -920,6 +948,20 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
     }
 
     async fn run(&mut self) -> Result<AgentRunResult, AppError> {
+        if let Some(intro) = &self.input.resume {
+            self.last_message_id.clone_from(&intro.assistant_id);
+            let calls = pipeline::CallRun {
+                host: self.host,
+                cancel: self.cancel,
+                assistant_id: &intro.assistant_id,
+                tool_message_id: &intro.tool_message_id,
+                probe: &self.probe,
+                learned_cap: self.learned_result_cap(),
+            };
+            if pipeline::resume_calls(&calls, &intro.calls).await? {
+                return Err(AppError::cancelled());
+            }
+        }
         let max = self.input.max_iterations;
         for index in 0..max {
             self.check_cancelled()?;
@@ -1261,7 +1303,7 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
         self.host.emit(AgentEvent::MessageSaved {
             message: Box::new(tool_message),
         });
-        let run = tools::CallRun {
+        let run = pipeline::CallRun {
             host: self.host,
             cancel: self.cancel,
             assistant_id: &message_id,
@@ -1270,12 +1312,13 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
             learned_cap: self.learned_result_cap(),
         };
         if wrap_up {
-            tools::refuse_calls(&run, &calls, ToolCallStatus::Cancelled, STEP_LIMIT_TEXT).await?;
+            pipeline::refuse_calls(&run, &calls, ToolCallStatus::Cancelled, STEP_LIMIT_TEXT)
+                .await?;
             return Ok(false);
         }
         let mut calls = calls;
         if truncated && let Some(cut) = calls.pop() {
-            tools::refuse_calls(
+            pipeline::refuse_calls(
                 &run,
                 std::slice::from_ref(&cut),
                 ToolCallStatus::Error,
@@ -1283,7 +1326,7 @@ impl<B: ChatBackend, H: RunHost> Loop<'_, B, H> {
             )
             .await?;
         }
-        if tools::execute_calls(&run, calls).await? {
+        if pipeline::execute_calls(&run, calls).await? {
             return Err(AppError::cancelled());
         }
         Ok(truncated || self.stuck())

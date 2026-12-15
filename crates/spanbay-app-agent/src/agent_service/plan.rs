@@ -16,7 +16,8 @@ use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::logging::{LogLevel, log_line};
 use spanbay_model::agent::board::BoardDraft;
-use spanbay_model::agent::{AgentRunStatus, AgentSessionPatch, HumanGateBody};
+use spanbay_model::agent::resume::PendingGateKind;
+use spanbay_model::agent::{AgentRunStatus, AgentSessionPatch, HumanGateBody, HumanGateDto};
 use spanbay_model::settings::ToolApproval;
 use spanbay_store::agent;
 
@@ -80,14 +81,8 @@ pub async fn agent_plan_approve(
         (run, gate)
     });
     let previous = session.permission_mode;
-    let next = mode.unwrap_or(match previous {
-        ToolApproval::AutoAll => ToolApproval::AutoReadOnly,
-        other => other,
-    });
-    let text = text
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| PLAN_APPROVED_TEXT.to_owned());
+    let next = approved_mode(previous, mode);
+    let text = approved_text(text);
     let mut approved_board: Option<BoardDraft> = None;
     match waiting {
         Some((_, None)) => return Err(AppError::conflict("wait for the plan to be written first")),
@@ -116,31 +111,83 @@ pub async fn agent_plan_approve(
             }
             run.ended().await;
         }
-        None => {}
+        // A plan kept from before the restart: approving it carries out its board too.
+        None => {
+            let id = session_id.to_owned();
+            approved_board = blocking(state, move |state| take_kept_plan(state, &id)).await??;
+        }
     }
+    launch_approved_plan(
+        state,
+        ApprovedPlan {
+            session_id: session_id.to_owned(),
+            previous,
+            next,
+            text,
+            board: approved_board,
+            skills,
+            contexts,
+        },
+    )
+    .await
+}
+
+/// Everything needed to leave Plan mode and launch the run that carries an approved plan out.
+pub(super) struct ApprovedPlan {
+    pub session_id: String,
+    pub previous: ToolApproval,
+    pub next: ToolApproval,
+    pub text: String,
+    pub board: Option<BoardDraft>,
+    pub skills: Vec<String>,
+    pub contexts: Vec<ContextRef>,
+}
+
+/// The permission mode an execution run starts in after approving a plan (Full access returns as
+/// Approve reads when no mode is picked explicitly).
+pub(super) fn approved_mode(previous: ToolApproval, chosen: Option<ToolApproval>) -> ToolApproval {
+    chosen.unwrap_or(match previous {
+        ToolApproval::AutoAll => ToolApproval::AutoReadOnly,
+        other => other,
+    })
+}
+
+/// The user message carrying an approved plan out, falling back to [`PLAN_APPROVED_TEXT`].
+pub(super) fn approved_text(text: Option<String>) -> String {
+    text.map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| PLAN_APPROVED_TEXT.to_owned())
+}
+
+/// Leaves Plan mode, switches to `plan.next`, starts `plan.board` if present, and launches the
+/// execution run; restores Plan mode and `plan.previous` on failure.
+pub(super) async fn launch_approved_plan(
+    state: &AppState,
+    plan: ApprovedPlan,
+) -> Result<AgentRunStarted, AppError> {
     let mut board_started = false;
     let started = async {
-        if next != previous {
-            set_mode(state, session_id, next).await?;
+        if plan.next != plan.previous {
+            set_mode(state, &plan.session_id, plan.next).await?;
         }
-        store_plan(state, session_id, false).await?;
-        let launch_text = match approved_board {
-            None => text,
+        store_plan(state, &plan.session_id, false).await?;
+        let launch_text = match plan.board {
+            None => plan.text,
             Some(draft) => {
-                replace_and_start(state, session_id, draft).await?;
+                replace_and_start(state, &plan.session_id, draft).await?;
                 board_started = true;
-                format!("{text}\n\n{BOARD_STARTED_TEXT}")
+                format!("{}\n\n{BOARD_STARTED_TEXT}", plan.text)
             }
         };
         agent_run_start(
             state,
             AgentRunInput {
-                session_id: session_id.to_owned(),
+                session_id: plan.session_id.clone(),
                 text: launch_text,
-                skills,
-                contexts,
+                skills: plan.skills,
+                contexts: plan.contexts,
                 // The run that carries the plan out keeps the composer's board switch.
-                board_mode: state.agent.board_mode(session_id),
+                board_mode: state.agent.board_mode(&plan.session_id),
                 ..AgentRunInput::default()
             },
         )
@@ -148,10 +195,32 @@ pub async fn agent_plan_approve(
     }
     .await;
     if let Err(error) = &started {
-        let mode = (next != previous).then_some(previous);
-        restore(state, session_id, mode, board_started, error).await;
+        let mode = (plan.next != plan.previous).then_some(plan.previous);
+        restore(state, &plan.session_id, mode, board_started, error).await;
     }
     started
+}
+
+/// The board of the plan gate chat `session_id` kept from before the restart, if one waits; the
+/// gate is deleted (the approval is its answer). Blocking.
+fn take_kept_plan(state: &AppState, session_id: &str) -> Result<Option<BoardDraft>, AppError> {
+    let store = state.db().conn()?;
+    let Some(gate) = agent::restored_gates(&store, Some(session_id))?
+        .into_iter()
+        .rfind(|gate| gate.kind == PendingGateKind::Plan)
+    else {
+        return Ok(None);
+    };
+    spanbay_store::write(&store, |tx| {
+        agent::close_pending_gate(tx, &gate.run_id, &gate.gate_id)
+    })?;
+    let board = serde_json::from_value::<HumanGateDto>(gate.payload)
+        .ok()
+        .and_then(|card| match card.body {
+            HumanGateBody::Plan { board, .. } => board,
+            _ => None,
+        });
+    Ok(board)
 }
 
 /// Puts a chat whose approved plan could not be carried out back in Plan with the mode it had,

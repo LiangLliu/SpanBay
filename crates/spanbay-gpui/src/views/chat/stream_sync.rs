@@ -12,8 +12,8 @@ use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::agent::attention::AgentAttention;
 use spanbay_desktop::core::agent::dto::AgentSubscribeTarget;
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_attention_subscribe, agent_run_subscribe, agent_run_unsubscribe,
-    agent_session_dismiss_notice, agent_session_get,
+    AgentPageRequest, agent_attention_subscribe, agent_gates_restored, agent_run_subscribe,
+    agent_run_unsubscribe, agent_session_dismiss_notice, agent_session_get,
 };
 use spanbay_desktop::core::model::agent::{AgentEnvelope, AgentRole, AgentSessionDetail};
 use spanbay_desktop::core::model::events::{EventSink, Sequenced};
@@ -45,11 +45,43 @@ impl ChatView {
             |state, sink| agent_attention_subscribe(state, None, sink),
             |this, batch: Vec<Sequenced<AgentAttention>>, cx| {
                 if !batch.is_empty() {
+                    this.load_restored_gates(cx);
                     this.load_board(cx);
                 }
             },
-            |this, cx| this.load_board(cx),
+            |this, cx| {
+                this.load_restored_gates(cx);
+                this.load_board(cx);
+            },
         ));
+    }
+
+    /// Reloads the restored gates of the open chat and its descendant child chats.
+    pub(super) fn load_restored_gates(&mut self, cx: &mut Context<Self>) {
+        let sid = self.thread.session_id.clone();
+        if sid.is_empty() {
+            if !self.restored_gates.is_empty() {
+                self.restored_gates.clear();
+                self.prune_restored_gate_drafts();
+                cx.notify();
+            }
+            return;
+        }
+        let sid_check = sid.clone();
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_gates_restored(state, Some(&sid)).unwrap_or_default(),
+            move |this, restored, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
+                if this.restored_gates != restored {
+                    this.restored_gates = restored;
+                    this.prune_restored_gate_drafts();
+                    cx.notify();
+                }
+            },
+        );
     }
 
     pub(super) fn start_elapsed_ticker(&mut self, cx: &mut Context<Self>) {
@@ -133,9 +165,11 @@ impl ChatView {
                     .ok()
                     .filter(|_| first_load)
                     .map(|d| load_session_extras(state, &d.session));
-                (detail, sub, extras)
+                let restored = agent_gates_restored(state, Some(&sid)).unwrap_or_default();
+
+                (detail, sub, extras, restored)
             },
-            move |this, (detail, sub, extras), cx| {
+            move |this, (detail, sub, extras, restored), cx| {
                 let current = this.stream_epoch == epoch;
                 match (detail, sub) {
                     (Ok(detail), Some(Ok(sub_id))) if current => {
@@ -144,6 +178,8 @@ impl ChatView {
                         this.subscribed_session_id = Some(this.thread.session_id.clone());
                         this.subscribe_attempts = 0;
                         this.thread.stream_degraded = false;
+                        this.restored_gates = restored;
+                        this.prune_restored_gate_drafts();
                         if let Some(extras) = extras {
                             this.apply_session_extras(extras);
                         }
@@ -313,11 +349,10 @@ impl ChatView {
             // Nothing runs live: show the latest persisted run and clean up if we missed `Done`
             // while disconnected or during an overflow.
             None => {
-                if !fx.finished
-                    && let Some(run) = detail.runs.first()
-                {
-                    self.thread.active_run = Some(run.clone());
+                if !fx.finished {
+                    self.thread.active_run = detail.runs.first().cloned();
                 }
+
                 let missed_done = was_active_run
                     || (self.is_submitting()
                         && detail.runs.first().is_some_and(|r| !r.status.is_active()));

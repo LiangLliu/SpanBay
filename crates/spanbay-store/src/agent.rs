@@ -15,6 +15,7 @@ mod mcp;
 mod messages;
 mod pins;
 mod queue;
+mod resume;
 mod rules;
 mod runs;
 mod search;
@@ -49,16 +50,17 @@ pub use board::{
     list_unseen_agent_runs, mark_agent_run_seen, mark_agent_runs_seen, set_agent_run_extras,
 };
 pub use board_graph::{
-    apply_change_patch, board_task_status, list_board_cards, load_board,
+    apply_change_patch, board_task_status, board_task_writes, list_board_cards, load_board,
     mark_interrupted_boards_on_startup, record_board_task_output, replace_board, set_board_status,
     set_board_task_guidance, set_board_task_progress, set_board_task_status, switch_board_status,
 };
 pub use calls::{
     delete_file_change, delete_mcp_tool_policies, delete_tool_policy, finish_file_change,
     get_file_changes, get_tool_call, insert_file_change, list_applying_file_changes,
-    list_chat_file_changes, list_runs_file_changes, list_runs_tool_calls, list_tool_calls,
-    list_tool_policy, set_file_change_status, set_tool_call_spill_ref, set_tool_policy,
-    turn_file_changes, update_file_change_after_revert, upsert_tool_call,
+    list_chat_file_changes, list_run_file_changes, list_run_tool_calls, list_runs_file_changes,
+    list_runs_tool_calls, list_tool_calls, list_tool_policy, set_file_change_status,
+    set_tool_call_spill_ref, set_tool_policy, turn_file_changes, update_file_change_after_revert,
+    upsert_tool_call,
 };
 pub use edits::{delete_message, edit_user_message, prepare_retry, preview_message_deletion};
 pub use mcp::{
@@ -68,26 +70,37 @@ pub use mcp::{
 #[cfg(test)]
 pub(crate) use messages::upsert_partial_assistant;
 pub use messages::{
-    agent_session_has_user_messages, append_agent_message, append_assistant_with_pending_results,
-    append_compaction_summary, get_agent_message, list_agent_messages, list_messages_after,
-    list_messages_around, list_messages_page, list_model_history, list_run_messages_with_prompt,
-    list_runs_messages, list_sessions_user_messages, set_message_stop_reason,
-    update_tool_result_part, update_tool_result_parts, upsert_partial_assistant_fast,
+    PENDING_RESULT_TEXT, agent_session_has_user_messages, append_agent_message,
+    append_assistant_with_pending_results, append_compaction_summary, get_agent_message,
+    list_agent_messages, list_messages_after, list_messages_around, list_messages_page,
+    list_model_history, list_run_messages_with_prompt, list_runs_messages,
+    list_sessions_user_messages, set_message_stop_reason, update_tool_result_part,
+    update_tool_result_parts, upsert_partial_assistant_fast,
 };
 pub use pins::{clear_mcp_tool_pins, mcp_tool_pins, pin_mcp_tools};
 pub use queue::{
     add_queued_turn, clear_queue, list_queue, pop_queue_front, remove_queued_turn, requeue_front,
     sessions_with_queue, take_queued_turn, update_queued_turn,
 };
+pub use resume::{
+    CallStart, StoredSteer, answer_pending_gate, call_starts, close_pending_gate, close_run_gates,
+    delete_steer, drop_steers, drop_trailing_partials, get_pending_gate, list_steers,
+    mark_tool_call_started, move_steers, open_pending_gate, push_steer, release_steers,
+    restored_gates, run_gates, supersede_session_gates, take_run_gates,
+};
 pub use rules::{
     delete_permission_rule, list_all_permission_rules, list_permission_rules, save_permission_rule,
 };
 pub use runs::{
-    agent_runs_by_ids, board_task_run_ids, clear_run_board_task, get_agent_run,
-    has_active_agent_run, insert_agent_run, interrupt_unfinished_agent_runs,
-    latest_board_task_runs, list_agent_runs, list_child_agent_runs, list_session_main_runs,
-    set_run_board_task, update_agent_run,
+    agent_runs_by_ids, board_task_run_ids, child_run_of_call, clear_run_board_task,
+    dismiss_child_runs, dismiss_task_runs, get_agent_run, has_active_agent_run, insert_agent_run,
+    interrupt_unfinished_agent_runs, latest_board_task_runs, list_agent_runs,
+    list_child_agent_runs, list_session_chat_runs, list_session_main_runs,
+    resumable_run_of_session, resumable_task_run, resume_chain_run_ids, resume_from, run_counters,
+    set_run_board_task, set_run_counters, switch_resume_state, unjudged_interrupted_runs,
+    update_agent_run,
 };
+
 pub use search::search_agent_messages;
 pub use sessions::{
     add_session_usage, add_session_usage_rollup, clear_session_notice, end_full_access,

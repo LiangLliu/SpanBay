@@ -2,9 +2,10 @@
 //!
 //! The tool's spec, its arguments, the gate card built from them, the check
 //! of an answer against the card and the text the model reads back. Offered only to a chat's own
-//! agent; a sub-agent puts its question in its report. The run host opens a `Question` gate with
-//! [`question_card`] and waits ([`super::super::gate`]). The answer is information for the model
-//! and approves nothing: a later file write still asks for approval.
+//! agent; a sub-agent puts its question in its report. The call opens a `Question` gate with
+//! [`question_card`] through the run's [`RunControl`] and waits ([`super::super::gate`]). The
+//! answer is information for the model and approves nothing: a later file write still asks for
+//! approval.
 
 use std::sync::Arc;
 
@@ -13,12 +14,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use spanbay_base::error::AppError;
+use spanbay_model::agent::board::BoardGate;
 use spanbay_model::agent::tools::{CallInspection, ToolClass, ToolSource, ToolSpec};
 use spanbay_model::agent::{
     AgentQuestionAnswer, HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
 };
 
-use super::{AgentTool, ToolContext, ToolOutput, ToolRegistry};
+use super::{AgentTool, GateWait, RunControl, ToolContext, ToolOutput, ToolRegistry};
+use crate::agent::gate::{GateAnswer, GateOutcome};
 
 /// The tool's function name (a persisted identifier: never rename it).
 pub const ASK_USER: &str = "ask_user";
@@ -203,7 +206,39 @@ pub fn result_text(options: &[QuestionOption], end: QuestionEnd<'_>) -> String {
     lines.join("\n")
 }
 
-/// `ask_user`; the run host carries out the call (it waits on the user).
+/// Opens a `Question` card with `question` (and what a board confirmation is about) for the
+/// call, shown as step `step`, and waits for the user through `control`; `Err` is the tool result
+/// when the question already waits or the wait was cancelled.
+pub(crate) async fn ask(
+    ctx: &ToolContext<'_>,
+    control: &dyn RunControl,
+    question: (String, Vec<QuestionOption>, bool),
+    board: Option<BoardGate>,
+    step: &'static str,
+) -> Result<GateOutcome, ToolOutput> {
+    let mut card = question_card(
+        ctx.run_id,
+        ctx.call_id,
+        question,
+        spanbay_base::time::now_ms(),
+    );
+    if let HumanGateBody::Question { board: slot, .. } = &mut card.body {
+        *slot = board;
+    }
+    match control.await_gate(card, step, |_| false).await {
+        GateWait::Ended(outcome) => Ok(outcome),
+        GateWait::AlreadyOpen => Err(ToolOutput::error(
+            "This question already waits for the user.",
+        )),
+        GateWait::Cancelled => Err(ToolOutput::error(
+            "Cancelled while the question waited for the user.",
+        )),
+    }
+}
+
+/// `ask_user`: waits on the user through the run's [`RunControl`]. The answer, a skip, a steer
+/// (the user wrote instead) or a timeout all go back to the model as the tool result and the run
+/// goes on; none of them approves anything.
 pub struct AskUserTool {
     spec: ToolSpec,
 }
@@ -261,12 +296,29 @@ impl AgentTool for AskUserTool {
         })
     }
 
-    fn call<'a>(
-        &'a self,
-        _ctx: &'a ToolContext<'a>,
-        _arguments: Value,
-    ) -> BoxFuture<'a, ToolOutput> {
-        Box::pin(async { ToolOutput::error("ask_user is only available to the chat's own agent.") })
+    fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
+        Box::pin(async move {
+            let Some(control) = ctx.control else {
+                return ToolOutput::error("ask_user is only available to the chat's own agent.");
+            };
+            let parsed = match parse(&arguments) {
+                Ok(parsed) => parsed,
+                Err(error) => return ToolOutput::error(error.message()),
+            };
+            let options = parsed.1.clone();
+            let outcome = match ask(ctx, control, parsed, None, ASK_USER).await {
+                Ok(outcome) => outcome,
+                Err(output) => return output,
+            };
+            let end = match &outcome {
+                GateOutcome::Answered(GateAnswer::Question(answer)) => {
+                    QuestionEnd::Answered(answer)
+                }
+                GateOutcome::TimedOut => QuestionEnd::TimedOut,
+                _ => QuestionEnd::Wrote,
+            };
+            ToolOutput::text(result_text(&options, end))
+        })
     }
 }
 

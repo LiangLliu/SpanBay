@@ -256,11 +256,18 @@ pub fn format_tool_trace(
 
     let (unwrapped, external_isolated) = strip_external_envelope(raw);
     let (error_code_opt, clean_slice) = strip_coded_error_prefix(unwrapped.as_ref());
-    let error_code = error_code_opt.map(str::to_owned);
     let clean_trimmed = clean_slice.trim_matches(['\r', '\n']);
+    let error_code = error_code_opt.map(str::to_owned).or_else(|| {
+        (is_error && clean_trimmed == spanbay_core::agent::resume::UNKNOWN_RESULT)
+            .then(|| "resume_unknown".to_owned())
+    });
 
     if is_error {
-        let (preview, truncated_inline) = build_plain_or_tail_error(clean_trimmed, category);
+        let (preview, truncated_inline) = if error_code.as_deref() == Some("resume_unknown") {
+            build_plain_text_preview(clean_trimmed)
+        } else {
+            build_plain_or_tail_error(clean_trimmed, category)
+        };
         return ToolTracePresentation {
             category,
             target,
@@ -1515,5 +1522,19 @@ mod tests {
             plan_outcome_line(PlanOutcomeKind::Approved, Some(ToolApproval::Ask))
         );
         assert_eq!(plan_outcome(&[HubPart::text(mcp_lookalike)]), None);
+    }
+
+    #[test]
+    fn resume_unknown_shell_result_uses_plain_text_and_coded_marker() {
+        let pres = format_tool_trace(
+            "shell",
+            r#"{"command":"cargo bench router"}"#,
+            Some(spanbay_core::agent::resume::UNKNOWN_RESULT),
+            true,
+            false,
+            None,
+        );
+        assert_eq!(pres.error_code.as_deref(), Some("resume_unknown"));
+        assert!(matches!(pres.preview, ToolPreviewBody::PlainText { .. }));
     }
 }

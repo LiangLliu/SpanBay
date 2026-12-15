@@ -452,6 +452,7 @@ fn batched_board_and_message_queries_match_single_row_queries() {
         last_seq: 0,
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     };
     write(&store, |tx| agent::insert_agent_run(tx, &run)).unwrap();
     let child = AgentRunSummary {

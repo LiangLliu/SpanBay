@@ -89,7 +89,7 @@ impl RunProbeTool {
                     }
                 }),
             ),
-            limit: RunLimit::new(PROBES_PER_RUN),
+            limit: RunLimit::new(RUN_PROBE, PROBES_PER_RUN),
             shown: Mutex::new(HashSet::new()),
         }
     }
@@ -263,7 +263,7 @@ async fn run(
             Ok::<_, AppError>((input, provider, secrets))
         })
         .await??;
-    if !tool.limit.take(ctx.run_id) {
+    if !tool.limit.take(ctx) {
         return Err(AppError::validation(format!(
             "At most {} probes per turn.",
             tool.limit.limit()

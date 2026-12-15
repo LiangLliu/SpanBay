@@ -4,6 +4,8 @@
 //! The `agent_queue_*` entry points behave like the queue use-case each wraps (same errors)
 //! and tell the chat's run stream the queue changed.
 
+use std::sync::Arc;
+
 use spanbay_agent::agent::dto::ContextRef;
 use spanbay_agent::agent::registry::SteerMessage;
 use spanbay_app_state::AppState;
@@ -15,7 +17,7 @@ use spanbay_store::agent;
 
 use super::context_payload::MAX_CONTEXTS_PER_MESSAGE;
 use super::host::blocking;
-use super::run::{dispatch_next, queue_changed, queued_context_parts, requeue_front};
+use super::run::{dispatch_next, forget_steer, queue_changed, queued_context_parts, requeue_front};
 use super::sessions::{load_session, validate_user_parts_with_contexts};
 
 /// A queued message's content from the command's arguments.
@@ -208,7 +210,7 @@ pub async fn agent_queue_steer(
     else {
         return Ok(false);
     };
-    let (id, queued) = (session_id.to_owned(), queue_id.to_owned());
+    let (id, queued, steered) = (session_id.to_owned(), queue_id.to_owned(), Arc::clone(&run));
     let taken = blocking(state, move |state| {
         load_session(state, &id)?;
         let Some(turn) = queue_of(state, &id)?
@@ -225,16 +227,20 @@ pub async fn agent_queue_steer(
         };
         // Mentions are read before the message leaves the queue, so a failure keeps it there.
         let (context_parts, context_meta) = queued_context_parts(state, &id, &content)?;
-        let removed = state
-            .db()
-            .write(|tx| agent::take_queued_turn(tx, &id, &queued))?;
-        Ok::<_, AppError>(removed.map(|_| SteerMessage {
+        // The message moves from the queue to the run's stored steers in one write.
+        let moved = state.db().write(|tx| {
+            agent::take_queued_turn(tx, &id, &queued)?
+                .map(|_| agent::push_steer(tx, &steered.run_id, &id, &content))
+                .transpose()
+        })?;
+        Ok::<_, AppError>(moved.map(|stored_id| SteerMessage {
             parts: content.parts,
             context_parts,
             context_meta,
             contexts: content.contexts,
             skills: content.skills,
             board_mode: content.board_mode,
+            stored_id: Some(stored_id),
         }))
     })
     .await??;
@@ -247,15 +253,21 @@ pub async fn agent_queue_steer(
             Ok(true)
         }
         Err(steer) => {
-            // The run ended before the steer could be accepted: restore the ORIGINAL user parts
-            // and `ContextRef`s at the front of the queue (never the expanded `<context>` XML).
-            let content = QueuedContent {
-                parts: steer.parts,
-                skills: steer.skills,
-                contexts: steer.contexts,
-                board_mode: steer.board_mode,
-            };
-            requeue_front(state, session_id, content).await;
+            let removed = steer
+                .stored_id
+                .as_deref()
+                .map_or(Some(true), |stored_id| forget_steer(state, stored_id));
+            // Requeue only when we actually removed the steer row; `Some(false)` means `finish`
+            // already released it back to the queue, so requeueing again would duplicate it.
+            if removed == Some(true) {
+                let content = QueuedContent {
+                    parts: steer.parts,
+                    skills: steer.skills,
+                    contexts: steer.contexts,
+                    board_mode: steer.board_mode,
+                };
+                requeue_front(state, session_id, content).await;
+            }
             queue_changed(state, session_id);
             Ok(false)
         }

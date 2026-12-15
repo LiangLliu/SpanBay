@@ -24,7 +24,8 @@ use spanbay_model::hub::HubPart;
 use super::{invalid_data, require_session};
 use crate::agent::attachments::link_attachments_on;
 use crate::{StorageError, Tx};
-use indexing::{PENDING_RESULT_TEXT, attachment_ids, indexed_text, search_text};
+pub use indexing::PENDING_RESULT_TEXT;
+use indexing::{attachment_ids, indexed_text, search_text};
 
 pub(super) use query::load_message;
 

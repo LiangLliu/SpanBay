@@ -7,6 +7,7 @@ pub mod failure;
 pub mod ledger;
 pub mod mcp;
 pub mod permissions;
+pub mod resume;
 pub mod roles;
 pub mod tools;
 
@@ -1352,6 +1353,9 @@ pub struct AgentRunSummary {
     /// Not persisted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_detail: Option<String>,
+    /// An interrupted run's resume facts; `None` for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<resume::RunResume>,
 }
 
 /// What deleting a message takes with it (also the preview shown before the user confirms).
@@ -1526,6 +1530,58 @@ pub struct AgentToolCallRecord {
     /// When the approval card appeared, Unix milliseconds; `None` for a call that never asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_ms: Option<i64>,
+}
+
+/// What a stored audit row says became of its call ([`audit_outcome`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditOutcome {
+    Ok,
+    /// The app stopped before the call finished.
+    Interrupted,
+    Error,
+    /// A rule, the mode or Plan mode refused the call.
+    Blocked,
+    /// The user said no.
+    Denied,
+    Cancelled,
+    /// The approval timed out; the call did not run.
+    TimedOut,
+    /// The approval became moot before an answer.
+    Expired,
+    /// A newer instruction replaced the call.
+    Superseded,
+    /// The call waits for the user's approval.
+    WaitingApproval,
+    Running,
+}
+
+/// Whether `decided_by` names a policy, rule or mode block rather than a user denial.
+#[must_use]
+pub fn is_blocked_decider(decided_by: Option<&str>) -> bool {
+    matches!(decided_by, Some("mode" | "plan"))
+        || decided_by.is_some_and(|by| by.starts_with("hard_block:") || by.starts_with("block:"))
+}
+
+/// What the audit `state` of a call says became of it. The table keeps an interrupted call as
+/// `output-error` (or an unfinished state when the process crashed) and a blocked one as
+/// `output-denied`; `placeholder` (the stored result is the crash-recovery marker) and
+/// `decided_by` tell them apart.
+#[must_use]
+pub fn audit_outcome(state: &str, decided_by: Option<&str>, placeholder: bool) -> AuditOutcome {
+    match state {
+        "output-available" => AuditOutcome::Ok,
+        "output-error" if placeholder => AuditOutcome::Interrupted,
+        "output-error" => AuditOutcome::Error,
+        "output-denied" if is_blocked_decider(decided_by) => AuditOutcome::Blocked,
+        "output-denied" => AuditOutcome::Denied,
+        "output-cancelled" => AuditOutcome::Cancelled,
+        "approval-timed-out" => AuditOutcome::TimedOut,
+        "approval-expired" => AuditOutcome::Expired,
+        "output-superseded" => AuditOutcome::Superseded,
+        _ if placeholder => AuditOutcome::Interrupted,
+        "approval-requested" => AuditOutcome::WaitingApproval,
+        _ => AuditOutcome::Running,
+    }
 }
 
 /// What an edit did to a file.

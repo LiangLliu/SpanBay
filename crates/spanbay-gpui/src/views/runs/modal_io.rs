@@ -5,9 +5,10 @@ use std::time::Duration;
 use gpui_kit::{Context, Task, WeakEntity, Window};
 use spanbay_desktop::core::agent::dto::{BoardEvent, BoardEventKind};
 use spanbay_desktop::core::app::{
-    agent_board_get, agent_board_node_changes, agent_board_node_retry, agent_board_node_skip,
-    agent_board_node_stop, agent_board_pause, agent_board_resume, agent_board_stop,
-    agent_change_diff, agent_run_steer, agent_run_topology, agent_tool_output_read,
+    agent_board_get, agent_board_node_changes, agent_board_node_confirm, agent_board_node_retry,
+    agent_board_node_skip, agent_board_node_stop, agent_board_pause, agent_board_resume,
+    agent_board_stop, agent_change_diff, agent_run_steer, agent_run_topology,
+    agent_tool_output_read,
 };
 use spanbay_desktop::core::error::AppError;
 use spanbay_desktop::core::model::agent::board::{BoardStatus, BoardTaskStatus};
@@ -198,6 +199,28 @@ impl WorkflowMonitorModal {
             move |state| agent_board_node_stop(state, &sid, &task_id),
             move |this, stopped, cx| {
                 let msg = stopped.then(|| crate::ui::tr(cx).chat().board_node_stopped().to_owned());
+                this.after_action(&sid_cb, Ok(msg), cx);
+            },
+        );
+    }
+
+    /// Confirms (`confirm`) or rejects waiting gate node `task_id`.
+    pub fn confirm_node(&mut self, task_id: String, confirm: bool, cx: &mut Context<Self>) {
+        let sid = self.session_id.clone();
+        let sid_cb = sid.clone();
+        self.tasks.pending_tasks.spawn_blocking(
+            cx,
+            move |state| agent_board_node_confirm(state, &sid, &task_id, confirm),
+            move |this, answered, cx| {
+                let ch = crate::ui::tr(cx).chat();
+                let msg = answered.then(|| {
+                    if confirm {
+                        ch.board_node_confirmed()
+                    } else {
+                        ch.board_node_rejected()
+                    }
+                    .to_owned()
+                });
                 this.after_action(&sid_cb, Ok(msg), cx);
             },
         );

@@ -143,7 +143,7 @@ pub use widgets::{
 #[cfg(feature = "test-support")]
 #[derive(Default)]
 pub struct TestBoundsRegistry(
-    std::collections::HashMap<String, gpui_kit::Bounds<gpui_kit::Pixels>>,
+    std::collections::HashMap<(gpui_kit::WindowId, String), gpui_kit::Bounds<gpui_kit::Pixels>>,
 );
 
 #[cfg(feature = "test-support")]
@@ -152,8 +152,18 @@ impl gpui_kit::Global for TestBoundsRegistry {}
 #[cfg(feature = "test-support")]
 impl TestBoundsRegistry {
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
-        self.0.get(key).copied()
+    pub fn get(
+        &self,
+        window: gpui_kit::WindowId,
+        key: &str,
+    ) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        self.0.get(&(window, key.to_owned())).copied()
+    }
+
+    /// Drops recorded bounds for `window` before a full repaint so removed elements are not kept
+    /// stale across frames while other open windows keep theirs.
+    pub fn clear_window(&mut self, window: gpui_kit::WindowId) {
+        self.0.retain(|(wid, _), _| *wid != window);
     }
 }
 
@@ -167,12 +177,14 @@ pub fn track_test_bounds<T: gpui_kit::ParentElement>(
     {
         use gpui_kit::component::ElementExt as _;
         let key = key();
-        element.on_prepaint(move |bounds, _, cx| {
+        element.on_prepaint(move |bounds, window, cx| {
+            let wid = window.window_handle().window_id();
             cx.default_global::<TestBoundsRegistry>()
                 .0
-                .insert(key, bounds);
+                .insert((wid, key), bounds);
         })
     }
+
     #[cfg(not(feature = "test-support"))]
     {
         let _ = key;

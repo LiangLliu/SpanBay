@@ -81,9 +81,10 @@ pub use process_graph::{
     snap_drag_position,
 };
 pub use run_status::{
-    GraphNodeStatus, is_blocked_decider, map_audit_tool_state, map_run_status, map_todo_status,
-    map_tool_call_status, map_tool_status,
+    GraphNodeStatus, map_audit_tool_state, map_run_status, map_todo_status, map_tool_call_status,
+    map_tool_status,
 };
+
 pub use shell::{
     EnvironmentResourceTarget, NavGroup, NavModule, SettingsGroup, SettingsSection, ShellState,
     ToastKind, ToastMessage, UtilityDialog,

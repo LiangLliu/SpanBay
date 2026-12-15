@@ -11,7 +11,8 @@ use spanbay_desktop::core::app::agent_queue_update;
 
 use crate::ui::{
     Disableable as _, ScrollableElement as _, Tone, UiIcon, alert_banner, badge, btn_danger,
-    btn_ghost, btn_icon, btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla, v_col,
+    btn_ghost, btn_icon, btn_primary, h_row, icon_xs, palette, round_icon_btn, to_hsla,
+    track_test_bounds, v_col,
 };
 
 use super::ChatView;
@@ -155,7 +156,10 @@ pub fn render_dock(
     let ch = crate::ui::tr(cx).chat();
     let running = view.is_run_active();
 
-    let mut stack: Vec<(Option<Tone>, AnyElement)> = Vec::new();
+    let mut stack: Vec<(Option<Tone>, AnyElement)> = super::resume_ui::dock_rows(view, cx)
+        .into_iter()
+        .map(|row| (Some(Tone::Warning), row))
+        .collect();
     for (ix, (run_id, gate)) in view.thread.open_gates.iter().enumerate() {
         let row = render_gate(view, run_id, gate, ix == 0, cx);
         stack.push((Some(Tone::Accent), row));
@@ -577,5 +581,5 @@ fn render_editable_queue_bar(view: &ChatView, cx: &mut Context<ChatView>) -> imp
                 ),
         );
     }
-    box_el
+    track_test_bounds(box_el, || "chat-queued-bar".to_owned())
 }

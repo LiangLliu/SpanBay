@@ -281,21 +281,29 @@ impl Tree {
 
 /// How many calls of a tool one run may make (20 sends, 3 probes per turn).
 pub(crate) struct RunLimit {
+    tool: &'static str,
     limit: u32,
     counts: Mutex<HashMap<String, u32>>,
 }
 
 impl RunLimit {
-    /// A limit of `limit` calls per run.
-    pub(crate) fn new(limit: u32) -> Self {
+    /// A limit of `limit` calls of `tool` per run.
+    pub(crate) fn new(tool: &'static str, limit: u32) -> Self {
         Self {
+            tool,
             limit,
             counts: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Counts one call of `run_id`; `false` once the run used its allowance.
-    pub(crate) fn take(&self, run_id: &str) -> bool {
+    /// Counts one call of the run `ctx` belongs to; `false` once the run used its allowance. The
+    /// count lives on the run, so a resumed run goes on from the interrupted run's (D-407); a call
+    /// outside a registered run counts here.
+    pub(crate) fn take(&self, ctx: &spanbay_agent::agent::tools::ToolContext<'_>) -> bool {
+        if let Some(run) = ctx.agent.and_then(|agent| agent.runs.get(ctx.run_id)) {
+            return run.take_use(self.tool, self.limit);
+        }
+        let run_id = ctx.run_id;
         let mut counts = self
             .counts
             .lock()

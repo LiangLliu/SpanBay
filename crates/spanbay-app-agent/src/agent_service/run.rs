@@ -21,9 +21,7 @@ use spanbay_agent::agent::dto::{
 use spanbay_agent::agent::failure::error_kind_name;
 use spanbay_agent::agent::gate::{GateAnswer, GateKind};
 use spanbay_agent::agent::registry::{ActiveRun, CostDecision, SteerMessage};
-use spanbay_agent::agent::runner::{
-    CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput, run_agent,
-};
+use spanbay_agent::agent::runner::{CompactionPolicy, CostCap, ModelInfo, RunHost, RunInput};
 use spanbay_app_state::AppState;
 use spanbay_base::cancel::CancelToken;
 use spanbay_base::error::AppError;
@@ -42,7 +40,8 @@ use spanbay_model::settings::AgentFallbacks;
 use spanbay_store::{agent, agent::SpanBayBinding};
 
 use super::attachments::load_sendable;
-use super::host::{HostParts, ServiceHost, blocking, new_message, persist_run, store_user_message};
+use super::host::{HostParts, HostResume, ServiceHost, blocking, new_message, store_user_message};
+use super::lifecycle::{Begun, Launch, Resume, run_to_end};
 use super::model_info::resolve_model;
 use super::resolve::{Resolved, resolve};
 use super::sessions::{
@@ -148,14 +147,6 @@ enum Turn {
     Stored(Box<AgentMessage>),
 }
 
-/// A run that is registered and stored but has not started executing.
-struct Begun {
-    run: Arc<ActiveRun>,
-    session: AgentSession,
-    user: AgentMessage,
-    title: Option<String>,
-}
-
 pub(super) fn initial_summary(
     session_id: &str,
     kind: AgentRunKind,
@@ -186,6 +177,7 @@ pub(super) fn initial_summary(
         cost_currency: None,
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     }
 }
 
@@ -234,6 +226,8 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
     );
     state.agent.runs.register(&run)?;
     let stored = (|| {
+        // The user goes on in the chat: an interrupted run there is not resumed any more.
+        super::resume::dismiss_session(state, session_id)?;
         let settings = state.settings();
         let mut title = None;
         let user = match turn {
@@ -288,8 +282,9 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
         Ok((user, title)) => Ok(Begun {
             run,
             session,
-            user,
+            user: Some(user),
             title,
+            resume: None,
         }),
         Err(error) => {
             state.agent.runs.discard(&run.run_id);
@@ -300,7 +295,7 @@ fn begin(state: &AppState, session_id: &str, turn: Turn) -> Result<Begun, AppErr
 
 /// The cost caps in force, one per currency whose setting is on, whatever the run's own model is
 /// priced in: a sub-agent on another model spends in its own currency.
-fn cost_caps(settings: &spanbay_model::settings::Settings) -> Vec<CostCap> {
+pub(super) fn cost_caps(settings: &spanbay_model::settings::Settings) -> Vec<CostCap> {
     [
         ("USD", settings.ai.agent.cost_cap_usd),
         ("CNY", settings.ai.agent.cost_cap_cny),
@@ -333,12 +328,19 @@ async fn launch(
     let started = AgentRunStarted {
         run_id: begun.run.run_id.clone(),
         session_id: session_id.to_owned(),
-        user_message_id: begun.user.id.clone(),
+        user_message_id: begun
+            .user
+            .as_ref()
+            .map(|user| user.id.clone())
+            .unwrap_or_default(),
     };
     state.agent.publish_attention();
     // A panic inside the run (a dependency's) must not leave the chat marked as answering.
     let (watched, run) = (state.clone(), Arc::clone(&begun.run));
-    let task = tokio::spawn(drive(state.clone(), begun));
+    let driven = state.clone();
+    let task = tokio::spawn(async move {
+        run_to_end(&driven, begun, Launch::Main).await;
+    });
     tokio::spawn(async move {
         if task.await.is_err() {
             let error = AppError::internal("the run stopped unexpectedly");
@@ -699,6 +701,18 @@ pub fn agent_run_steer(
         .iter()
         .filter_map(|ctx| serde_json::to_value(ctx).ok())
         .collect();
+    let board_mode = state.agent.board_mode(&run.session_id);
+    // Stored first, so a steer the run has not taken yet outlives a restart (D-410).
+    let stored_id = store_steer(
+        state,
+        &run,
+        &QueuedContent {
+            parts: parts.clone(),
+            skills: skills.clone(),
+            contexts: raw_contexts.clone(),
+            board_mode,
+        },
+    )?;
     // Atomic check-and-push: if the run ended while contexts were read, refuse cleanly so the
     // caller keeps the draft instead of silently dropping it into a finished run.
     if run
@@ -708,10 +722,18 @@ pub fn agent_run_steer(
             context_meta,
             contexts: raw_contexts,
             skills,
-            board_mode: state.agent.board_mode(&run.session_id),
+            board_mode,
+            stored_id: Some(stored_id.clone()),
         })
         .is_err()
     {
+        let removed = forget_steer(state, &stored_id);
+        // For a main run, `Some(false)` means `finish` already released this stored steer into
+        // the chat's queue: report accepted so the caller does not restore a duplicate draft.
+        if removed == Some(false) && run.kind == AgentRunKind::Main {
+            queue_changed(state, &run.session_id);
+            return Ok(true);
+        }
         return Ok(false);
     }
     // A sub-agent waiting for an approval ends with the steer: it is stopped and the parent's
@@ -735,6 +757,37 @@ pub fn agent_run_steer(
         }
     }
     Ok(true)
+}
+
+/// Stores `content` as a steer of `run` that it has not taken yet; returns the row id.
+///
+/// # Errors
+/// [`AppError::Database`] when it cannot be stored (the steer is then refused).
+pub(super) fn store_steer(
+    state: &AppState,
+    run: &ActiveRun,
+    content: &QueuedContent,
+) -> Result<String, AppError> {
+    Ok(state
+        .db()
+        .write(|tx| agent::push_steer(tx, &run.run_id, &run.session_id, content))?)
+}
+
+/// Removes the stored steer `id` that the run refused. Returns `Some(true)` when this call
+/// deleted the row, `Some(false)` when the run's end already released or dropped it, or `None`
+/// when the store write failed.
+pub(super) fn forget_steer(state: &AppState, id: &str) -> Option<bool> {
+    match state.db().write(|tx| agent::delete_steer(tx, id)) {
+        Ok(deleted) => Some(deleted),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.steer",
+                &format!("could not remove a refused steer: {error}"),
+            );
+            None
+        }
+    }
 }
 
 /// Answers the cost-cap pause of a run: `proceed` runs on (the next pause comes one more cap
@@ -993,6 +1046,10 @@ pub(super) struct Prepared {
 
 /// Resolves the model, the tools and the prompt of a run for `session`; `role` says whether the
 /// chat's own agent or a `task` sub-agent runs (it changes the tools and the prompt).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each caller passes its own run pieces; a struct would only rename them"
+)]
 pub(super) async fn prepare(
     state: &AppState,
     run: &Arc<ActiveRun>,
@@ -1001,7 +1058,11 @@ pub(super) async fn prepare(
     role: Role,
     model: ModelInfo,
     attached_skills: &[String],
+    resume: Option<Resume>,
 ) -> Result<Prepared, AppError> {
+    let (intro, host_resume) = resume.map_or((None, HostResume::default()), |resume| {
+        (resume.intro, resume.host)
+    });
     let target = session
         .target
         .clone()
@@ -1040,7 +1101,11 @@ pub(super) async fn prepare(
         tools: resolved.specs.clone(),
         native_web_search: resolved.native_web_search,
         reasoning: session.reasoning_effort,
-        max_iterations: agent.max_tool_iterations,
+        // A resumed run has the steps its interrupted runs left (at least one, to sum up).
+        max_iterations: agent
+            .max_tool_iterations
+            .saturating_sub(run.steps_before())
+            .max(1),
         compaction: CompactionPolicy {
             auto: agent.auto_compact,
             threshold_pct: agent.compact_threshold_pct,
@@ -1068,6 +1133,7 @@ pub(super) async fn prepare(
         ),
         max_run_tokens: agent.max_run_tokens,
         summarizer,
+        resume: intro,
     };
     let host = ServiceHost::new(HostParts {
         state: state.clone(),
@@ -1079,6 +1145,7 @@ pub(super) async fn prepare(
         model_label: target.label(),
         model,
         slot,
+        resume: host_resume,
     });
     Ok(Prepared {
         host,
@@ -1089,92 +1156,24 @@ pub(super) async fn prepare(
     })
 }
 
-/// Drives one run from `Queued` to its end.
-async fn drive(state: AppState, begun: Begun) {
-    let run = Arc::clone(&begun.run);
-    let outcome = execute(&state, &begun).await;
-    finish(&state, &run, outcome).await;
-}
-
-async fn execute(state: &AppState, begun: &Begun) -> Result<AgentRunResult, AppError> {
-    let run = &begun.run;
-    let limit = || usize::from(state.settings().ai.agent.max_concurrent_runs);
-    let slot = state
-        .agent
-        .runs
-        .acquire_slot(limit, &run.cancel)
-        .await
-        .ok_or_else(AppError::cancelled)?;
-    let target = begun
-        .session
-        .target
-        .as_ref()
-        .ok_or_else(super::sessions::no_model)?;
-    let model = resolve_model(state, target).await;
-    // A cap the model's price cannot reach is said up front.
-    let cap_inapplicable = (!cost_caps(&state.settings()).is_empty()
-        && matches!(
-            &model.price,
-            spanbay_llm::llm::usage::PriceResolution::Unknown(_)
-        ))
-    .then_some(true);
-    let summary = run.update(|summary| {
-        summary.status = AgentRunStatus::Running;
-        summary.cap_inapplicable = cap_inapplicable;
-    });
-    persist_run(state, summary.clone()).await;
-    run.emit(AgentEvent::RunStarted {
-        run: Box::new(summary),
-    });
-    let prepared = prepare(
-        state,
-        run,
-        &begun.session,
-        Some(slot),
-        Role::Main,
-        model,
-        &begun.user.meta.skills,
-    )
-    .await?;
-    run.emit(AgentEvent::UserMessage {
-        message: Box::new(begun.user.clone()),
-        skills_undelivered: prepared.skills_undelivered,
-    });
-    if let Some(title) = &begun.title {
-        run.emit(AgentEvent::SessionTitleUpdated {
-            session_id: begun.session.id.clone(),
-            title: title.clone(),
-        });
-    }
-    run.emit(AgentEvent::QueuedUpdated {
-        session_id: begun.session.id.clone(),
-        queued: prepared.queued,
-        paused: state.agent.runs.queue_paused(&begun.session.id),
-    });
-    state.agent.publish_attention();
-    if !prepared.connecting.is_empty() {
-        run.emit(AgentEvent::McpConnecting {
-            server_names: prepared.connecting,
-        });
-    }
-    let outcome = run_agent(
-        &state.llm_client().for_session(&begun.session.id),
-        &prepared.host,
-        &prepared.input,
-        &run.cancel,
-    )
-    .await;
-    prepared.host.report_untracked_changes().await;
-    outcome
-}
-
 /// Ends a run: final status in the row, the queue's fate, the one terminal event, the registry.
 pub(super) async fn finish(
     state: &AppState,
     run: &Arc<ActiveRun>,
     outcome: Result<AgentRunResult, AppError>,
 ) {
+    // A run the app's quit stopped is interrupted, not cancelled: what it waited on and the
+    // steers it did not take stay for a resume (D-410).
+    let suspended = run.is_suspending() && matches!(&outcome, Err(error) if error.is_cancelled());
     let (status, stop_reason, error) = match &outcome {
+        _ if suspended => (
+            AgentRunStatus::Interrupted,
+            "interrupted",
+            Some((
+                "interrupted".to_owned(),
+                "The app quit while the run was going.".to_owned(),
+            )),
+        ),
         Ok(result) if result.stop_reason == AgentStopReason::CostLimit => (
             AgentRunStatus::Cancelled,
             result.stop_reason.as_str(),
@@ -1214,35 +1213,48 @@ pub(super) async fn finish(
         .ok()
         .filter(|result| !result.message_id.is_empty())
         .map(|result| (result.message_id.clone(), result.stop_reason));
-    // Close the steer queue before persisting so no late steer can miss the drain.
-    let unconsumed = run.close_and_take_steer();
+    // Close the steer queue before persisting so no late steer can miss the drain. The steers
+    // it did not take are the stored ones (`agent_steers`), handled below.
+    let _ = run.close_and_take_steer();
     let session_id = run.session_id.clone();
-    let (awake_ms, flagged) = (run.awake_ms(), run.approval_timed_out());
+    let (awake_ms, flagged, counters) = (run.awake_ms(), run.approval_timed_out(), run.counters());
     let persisted = blocking(state, move |state| {
-        state.db().write(|tx| -> Result<Vec<QueuedTurn>, AppError> {
-            agent::update_agent_run(tx, &summary)?;
-            if let Some((message_id, reason)) = &message_end {
-                agent::set_message_stop_reason(tx, message_id, *reason)?;
-            }
-            agent::set_agent_run_extras(tx, &summary.run_id, None, awake_ms, flagged)?;
-            if main {
-                // Keep the original parts and refs, not the expanded context payload.
-                for steer in unconsumed.into_iter().rev() {
-                    let content = QueuedContent {
-                        parts: steer.parts,
-                        skills: steer.skills,
-                        contexts: steer.contexts,
-                        board_mode: steer.board_mode,
-                    };
-                    agent::requeue_front(tx, &session_id, &content)?;
+        let store = state.db().conn()?;
+        let (queued, dismissed_children) =
+            spanbay_store::write(&store, |tx| -> Result<(Vec<QueuedTurn>, usize), AppError> {
+                agent::update_agent_run(tx, &summary)?;
+                if let Some((message_id, reason)) = &message_end {
+                    agent::set_message_stop_reason(tx, message_id, *reason)?;
                 }
-            }
-            if pause_queue {
-                Ok(agent::list_queue(tx, &session_id)?)
-            } else {
-                Ok(Vec::new())
-            }
-        })
+                agent::set_agent_run_extras(tx, &summary.run_id, None, awake_ms, flagged)?;
+                agent::set_run_counters(tx, &summary.run_id, &counters)?;
+                let mut dismissed_children = 0;
+                if !suspended {
+                    // Keep the original parts and refs, not the expanded context payload.
+                    if main {
+                        agent::release_steers(tx, &summary.run_id)?;
+                        // Any resumable child of an ancestor run that this resumed run never took
+                        // up cannot be answered after the parent chain ends.
+                        if counters.resumes > 0 {
+                            dismissed_children =
+                                super::resume::dismiss_chain_children(tx, &summary.run_id)?;
+                        }
+                    } else {
+                        agent::drop_steers(tx, &summary.run_id)?;
+                    }
+                    agent::close_run_gates(tx, &summary.run_id)?;
+                }
+                let queued = if pause_queue {
+                    agent::list_queue(tx, &session_id)?
+                } else {
+                    Vec::new()
+                };
+                Ok((queued, dismissed_children))
+            })?;
+        if dismissed_children > 0 {
+            state.agent.refresh_restored_gates(&store);
+        }
+        Ok::<_, AppError>(queued)
     })
     .await;
     match persisted {
@@ -1389,6 +1401,7 @@ async fn compact_now(
         prompt_cache: None,
         max_run_tokens: None,
         summarizer,
+        resume: None,
     };
     let host = ServiceHost::new(HostParts {
         state: state.clone(),
@@ -1404,6 +1417,7 @@ async fn compact_now(
         model_label: target.label(),
         model,
         slot: None,
+        resume: HostResume::default(),
     });
     let entries = host.load_history().await?;
     compaction::compact(

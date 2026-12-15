@@ -6,6 +6,7 @@ use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
 };
+use spanbay_desktop::core::model::agent::TaskNodeKind;
 use spanbay_desktop::core::model::agent::board::BoardTaskStatus;
 
 use crate::ui::{
@@ -185,6 +186,41 @@ pub fn render_node_inspector(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_chat_and_close(sid.clone(), cx);
                         })),
+                ),
+        );
+    }
+    if task.kind == Some(TaskNodeKind::Gate) && task.status == BoardTaskStatus::Running {
+        let (confirm_id, reject_id) = (task.id.clone(), task.id.clone());
+        body = body.child(
+            v_col()
+                .w_full()
+                .gap(px(6.0))
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .bg(to_hsla(p.warn_soft))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(to_hsla(p.warn))
+                        .child(ch.board_node_waiting_confirm()),
+                )
+                .child(
+                    h_row()
+                        .gap(px(6.0))
+                        .child(
+                            btn_secondary("wf-node-reject", ch.board_node_reject()).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.confirm_node(reject_id.clone(), false, cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            btn_primary("wf-node-confirm", ch.board_node_confirm()).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.confirm_node(confirm_id.clone(), true, cx);
+                                }),
+                            ),
+                        ),
                 ),
         );
     }

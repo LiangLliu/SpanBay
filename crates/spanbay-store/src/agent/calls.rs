@@ -90,7 +90,7 @@ impl RawChange {
 }
 
 /// Inserts a tool call's audit row or, for a known `(session_id, call_id)`, updates it (the
-/// call moves through states: streaming, approval, done). `exit_code`, `truncated`,
+/// call moves through states: streaming, approval, done). `started_ms`, `exit_code`, `truncated`,
 /// `output_bytes`, `spill_ref` and `decided_by` keep their stored value when the new row
 /// leaves them empty (`NULL`, or `0`/`false` for the two counters), so an earlier write is
 /// never erased by a later partial one; a later value still wins. `requested_ms` keeps the
@@ -105,7 +105,8 @@ pub fn upsert_tool_call(tx: &Tx<'_>, call: &AgentToolCallRecord) -> Result<(), S
                  name = excluded.name, class = excluded.class, state = excluded.state,
                  args_json = excluded.args_json, risk = excluded.risk,
                  decision = excluded.decision,
-                 decided_ms = excluded.decided_ms, started_ms = excluded.started_ms,
+                 decided_ms = excluded.decided_ms,
+                 started_ms = COALESCE(excluded.started_ms, started_ms),
                  ended_ms = excluded.ended_ms,
                  exit_code = COALESCE(excluded.exit_code, exit_code),
                  truncated = MAX(excluded.truncated, truncated),
@@ -188,6 +189,23 @@ pub fn list_runs_tool_calls(
     rows.collect::<Result<_, _>>().map_err(Into::into)
 }
 
+/// Tool calls of `run_ids` in execution order (`started_ms`, then first-recorded `rowid`).
+pub fn list_run_tool_calls(
+    connection: &Connection,
+    run_ids: &[String],
+) -> Result<Vec<AgentToolCallRecord>, StorageError> {
+    if run_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CALL_COLUMNS} FROM agent_tool_calls
+         WHERE run_id IN (SELECT value FROM json_each(?1))
+         ORDER BY started_ms, rowid"
+    ))?;
+    let rows = statement.query_map(params![serde_json::to_string(run_ids)?], call_from_row)?;
+    rows.collect::<Result<_, _>>().map_err(Into::into)
+}
+
 /// One tool call's audit row; `None` when the session never made that call.
 pub fn get_tool_call(
     connection: &Connection,
@@ -242,6 +260,23 @@ pub fn list_chat_file_changes(
          ORDER BY created_ms, rowid"
     ))?;
     let rows = statement.query_map(params![session_id], change_from_row)?;
+    rows.map(|row| row?.into_domain()).collect()
+}
+
+/// The journal rows recorded by `run_ids`, oldest first; rows still being applied are skipped.
+pub fn list_run_file_changes(
+    connection: &Connection,
+    run_ids: &[String],
+) -> Result<Vec<FileChange>, StorageError> {
+    if run_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+         WHERE run_id IN (SELECT value FROM json_each(?1)) AND status <> 'applying'
+         ORDER BY created_ms, rowid"
+    ))?;
+    let rows = statement.query_map(params![serde_json::to_string(run_ids)?], change_from_row)?;
     rows.map(|row| row?.into_domain()).collect()
 }
 

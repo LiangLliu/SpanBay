@@ -143,7 +143,7 @@ impl SendRequestTool {
                     }
                 }),
             ),
-            limit: RunLimit::new(SENDS_PER_RUN),
+            limit: RunLimit::new(SEND_REQUEST, SENDS_PER_RUN),
             jars: Mutex::new(VecDeque::new()),
             approved: Mutex::new(VecDeque::new()),
         }
@@ -845,7 +845,7 @@ async fn send(
     if needs_dns {
         check_resolved_host(crate::agent_tools::app_state(ctx), &prepared, &host).await?;
     }
-    if !tool.limit.take(ctx.run_id) {
+    if !tool.limit.take(ctx) {
         return Err(AppError::validation(format!(
             "At most {} sends per turn.",
             tool.limit.limit()

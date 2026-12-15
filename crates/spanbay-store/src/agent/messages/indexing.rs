@@ -12,7 +12,7 @@ const TOOL_RESULT_SEARCH_BYTES: usize = 4096;
 
 /// Text of the placeholder result stored with a tool turn until its tool finishes; it is what
 /// the model sees if the application dies first.
-pub(super) const PENDING_RESULT_TEXT: &str = "[interrupted before tool finished]";
+pub const PENDING_RESULT_TEXT: &str = "[interrupted before tool finished]";
 
 /// The first and last half of `cap` bytes of `text` when it is longer than `cap`, joined by an
 /// ellipsis line, each cut on a character boundary.

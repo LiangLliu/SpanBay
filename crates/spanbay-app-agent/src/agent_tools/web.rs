@@ -19,11 +19,12 @@ use spanbay_agent::agent::limits::FETCHES_PER_RUN;
 use spanbay_agent::agent::search::{SearchConfig, http_client_with_ca, search_output, web_search};
 #[cfg(test)]
 use spanbay_agent::agent::tools::ToolRegistry;
-use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput};
+use spanbay_agent::agent::tools::{AgentTool, ToolContext, ToolOutput, Vouched};
 use spanbay_agent_policy::untrusted::sanitize_untrusted;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::secrets::{SEARCH_BRAVE, SEARCH_TAVILY};
+use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::tools::{
     CallInspection, ToolApprovalPreview, ToolClass, ToolSource, ToolSpec,
 };
@@ -250,9 +251,20 @@ impl AgentTool for WebSearchTool {
 
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
-            run_search(ctx, &self.spec.input_schema, &arguments)
+            let output = run_search(ctx, &self.spec.input_schema, &arguments)
                 .await
-                .unwrap_or_else(|error| ToolOutput::error(error.message()))
+                .unwrap_or_else(|error| ToolOutput::error(error.message()));
+            // The hosts of the hits count as seen for later fetches.
+            if let Some(control) = ctx.control
+                && !output.is_error
+            {
+                for part in &output.parts {
+                    if let HubPart::Text { text, .. } = part {
+                        control.vouch(Vouched::Text(text));
+                    }
+                }
+            }
+            output
         })
     }
 }
@@ -296,7 +308,7 @@ impl FetchUrlTool {
                     "required": ["url"]
                 }),
             ),
-            limit: RunLimit::new(FETCHES_PER_RUN),
+            limit: RunLimit::new(FETCH_URL, FETCHES_PER_RUN),
         }
     }
 }
@@ -375,51 +387,62 @@ impl AgentTool for FetchUrlTool {
 
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
-            let args: FetchArgs = match parse_args(&self.spec.input_schema, &arguments) {
-                Ok(args) => args,
-                Err(error) => return ToolOutput::error(error.message()),
-            };
-            if let Some(offset) = args.offset {
-                let state = crate::agent_tools::app_state(ctx).clone();
-                let (session, cap) = (ctx.session_id.to_owned(), ctx.result_cap);
-                let url = args.url.trim().to_owned();
-                let read = tokio::task::spawn_blocking(move || {
-                    kept_page(&state, &session, &url, offset, cap)
-                });
-                return match read.await {
-                    Ok(Ok(text)) => ToolOutput::text(text).external(),
-                    Ok(Err(error)) => ToolOutput::error(error.message()),
-                    Err(error) => {
-                        ToolOutput::error(format!("reading the kept text failed: {error}"))
-                    }
-                };
-            }
-            if !self.limit.take(ctx.run_id) {
-                return ToolOutput::error(format!(
-                    "Not run: this run already made {FETCHES_PER_RUN} web fetches, the most one run may make."
-                ));
-            }
-            match secret_refusal(crate::agent_tools::app_state(ctx), &args.url).await {
-                Ok(Some(refusal)) => return ToolOutput::error(refusal),
-                Ok(None) => {}
-                Err(error) => return ToolOutput::error(error.message()),
-            }
-            let effective_net = effective_web_network(ctx);
-            match fetch_readable_with_ca(
-                &args.url,
-                fetch_proxy(&effective_net, &args.url).as_deref(),
-                &effective_net.ca_bundle_path,
-                FETCH_MAX_BYTES,
-                FETCH_MAX_CHARS,
-                Some(ctx.cancel),
-            )
-            .await
+            let output = self.fetch(ctx, &arguments).await;
+            // A fetch that ran was of a host seen already or approved by the user.
+            if let Some(control) = ctx.control
+                && let Some(url) = arguments.get("url").and_then(Value::as_str)
             {
-                // Page text is external data: hidden characters made visible, then enveloped.
-                Ok(text) => ToolOutput::text(sanitize_untrusted(&text).into_owned()).external(),
-                Err(error) => ToolOutput::error(error.message()),
+                control.vouch(Vouched::Url(url));
             }
+            output
         })
+    }
+}
+
+impl FetchUrlTool {
+    /// Fetches the page of `arguments`, or reads on in the text an earlier fetch kept.
+    async fn fetch(&self, ctx: &ToolContext<'_>, arguments: &Value) -> ToolOutput {
+        let args: FetchArgs = match parse_args(&self.spec.input_schema, arguments) {
+            Ok(args) => args,
+            Err(error) => return ToolOutput::error(error.message()),
+        };
+        if let Some(offset) = args.offset {
+            let state = crate::agent_tools::app_state(ctx).clone();
+            let (session, cap) = (ctx.session_id.to_owned(), ctx.result_cap);
+            let url = args.url.trim().to_owned();
+            let read =
+                tokio::task::spawn_blocking(move || kept_page(&state, &session, &url, offset, cap));
+            return match read.await {
+                Ok(Ok(text)) => ToolOutput::text(text).external(),
+                Ok(Err(error)) => ToolOutput::error(error.message()),
+                Err(error) => ToolOutput::error(format!("reading the kept text failed: {error}")),
+            };
+        }
+        if !self.limit.take(ctx) {
+            return ToolOutput::error(format!(
+                "Not run: this run already made {FETCHES_PER_RUN} web fetches, the most one run may make."
+            ));
+        }
+        match secret_refusal(crate::agent_tools::app_state(ctx), &args.url).await {
+            Ok(Some(refusal)) => return ToolOutput::error(refusal),
+            Ok(None) => {}
+            Err(error) => return ToolOutput::error(error.message()),
+        }
+        let effective_net = effective_web_network(ctx);
+        match fetch_readable_with_ca(
+            &args.url,
+            fetch_proxy(&effective_net, &args.url).as_deref(),
+            &effective_net.ca_bundle_path,
+            FETCH_MAX_BYTES,
+            FETCH_MAX_CHARS,
+            Some(ctx.cancel),
+        )
+        .await
+        {
+            // Page text is external data: hidden characters made visible, then enveloped.
+            Ok(text) => ToolOutput::text(sanitize_untrusted(&text).into_owned()).external(),
+            Err(error) => ToolOutput::error(error.message()),
+        }
     }
 }
 

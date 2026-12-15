@@ -1107,16 +1107,28 @@ pub fn compute_saved_call_status(
                 | "approval-expired"
                 | "output-superseded"
         );
-        let placeholder = (!run_active && !settled)
-            || result.is_some_and(|(parts, _)| is_pending_placeholder_parts(parts));
+        let interrupted_marker = result.is_some_and(|(parts, _)| {
+            is_pending_placeholder_parts(parts) || is_unknown_resume_result_parts(parts)
+        });
+        let placeholder = (!run_active && !settled) || interrupted_marker;
         map_audit_tool_state(audit, placeholder)
-    } else if result.is_some_and(|(parts, _)| is_pending_placeholder_parts(parts)) {
+    } else if result.is_some_and(|(parts, _)| {
+        is_pending_placeholder_parts(parts) || is_unknown_resume_result_parts(parts)
+    }) {
         GraphNodeStatus::Interrupted
     } else if result.is_some_and(|(_, is_err)| is_err) {
         GraphNodeStatus::Failed
     } else {
         GraphNodeStatus::Completed
     }
+}
+
+fn is_unknown_resume_result_parts(parts: &[HubPart]) -> bool {
+    matches!(
+        parts,
+        [HubPart::Text { text, .. }]
+            if text.trim() == spanbay_core::agent::resume::UNKNOWN_RESULT
+    )
 }
 
 fn resolve_plan_status(

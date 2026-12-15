@@ -117,6 +117,7 @@ pub(crate) fn run(
         cost_currency: None,
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     }
 }
 

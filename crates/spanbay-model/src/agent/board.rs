@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::roles::{AgentModelRole, NodeFunction};
-use super::{TaskNodeKind, validate_dependency_graph};
+use super::{FileChangeKind, FileChangeStatus, TaskNodeKind, validate_dependency_graph};
 
 /// The composer's board switch: whether this turn may, must or must not build a run board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,6 +509,170 @@ pub fn validate_board_stages(stages: &[BoardStageDraft], caps: BoardCaps) -> Res
         validate_dependency_graph(&graph)?;
     }
     Ok(())
+}
+
+/// Why a child or board node run ended (`agent_board_tasks.output_json.end`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeEndReason {
+    Completed,
+    StepLimit,
+    CostLimit,
+    ContextFull,
+    Failed,
+    Cancelled,
+    Suspended,
+}
+
+impl NodeEndReason {
+    /// The stable wire name (`snake_case`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::StepLimit => "step_limit",
+            Self::CostLimit => "cost_limit",
+            Self::ContextFull => "context_full",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Suspended => "suspended",
+        }
+    }
+
+    /// Whether the run stopped short of a clean completion.
+    #[must_use]
+    pub const fn is_partial(self) -> bool {
+        !matches!(self, Self::Completed)
+    }
+}
+
+/// What a file change recorded in the journal did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangedFileKind {
+    Create,
+    Edit,
+    Delete,
+}
+
+impl ChangedFileKind {
+    /// The stable wire name (`snake_case`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Edit => "edit",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+/// One journaled file change left by a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFileFact {
+    pub path: String,
+    pub kind: ChangedFileKind,
+    pub added: u32,
+    pub removed: u32,
+    pub status: FileChangeStatus,
+}
+
+/// One saved-request change (`create_request`) left by a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedRequestFact {
+    /// Stored reference (`spanbay-request://<workspace>/<request>`), or display path if absent.
+    #[serde(rename = "ref")]
+    pub request_ref: String,
+    /// Human-readable request placement (`SpanBay: Collection/Folder/Name`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    pub kind: FileChangeKind,
+    pub status: FileChangeStatus,
+}
+
+/// Summary of `shell` calls executed by a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandFacts {
+    pub count: u32,
+    pub failed: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_command: Option<String>,
+}
+
+/// Summary of folder changes detected outside the file-change journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntrackedFacts {
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sample: Vec<String>,
+}
+
+/// One HTTP request (`send_request`) summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestSummaryFact {
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+}
+
+/// Summary of HTTP requests (`send_request`) executed by a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestFacts {
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last: Vec<RequestSummaryFact>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Host-computed facts of one child or board node run (never model claims).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunFacts {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed_files: Vec<ChangedFileFact>,
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub changed_files_more: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed_requests: Vec<ChangedRequestFact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<CommandFacts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untracked: Option<UntrackedFacts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requests: Option<RequestFacts>,
+}
+
+impl RunFacts {
+    /// Whether the run left no recorded file, request, command, untracked or HTTP facts.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.changed_files.is_empty()
+            && self.changed_files_more == 0
+            && self.changed_requests.is_empty()
+            && self.commands.is_none()
+            && self.untracked.is_none()
+            && self.requests.is_none()
+    }
+}
+
+/// Structured output of a board node run stored in `agent_board_tasks.output_json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeOutput {
+    pub end: NodeEndReason,
+    pub attempt: u32,
+
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report: String,
+    #[serde(flatten)]
+    pub facts: RunFacts,
 }
 
 #[cfg(test)]

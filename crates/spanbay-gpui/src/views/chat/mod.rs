@@ -20,6 +20,8 @@ pub mod media;
 pub mod metrics;
 pub mod modals;
 pub mod reasoning;
+mod resume_gates;
+pub mod resume_ui;
 pub mod review_actions;
 pub mod review_panel;
 pub mod run_actions;
@@ -205,6 +207,14 @@ pub struct ChatView {
     pub todos_open: bool,
     pub(super) error_details_open: bool,
     pub(super) attention_task: Option<Task<()>>,
+    /// Gates kept from before the last restart that still wait in the open chat and its child
+    /// chats (`agent_gates_restored(state, Some(&sid))`).
+    pub(crate) restored_gates: Vec<spanbay_desktop::core::model::agent::resume::PendingGate>,
+
+    /// Selected 1-based options for restored question gates, keyed by `(run_id, gate_id)`.
+    pub(crate) restored_question_choices: HashMap<(String, String), Vec<u8>>,
+    /// Per-card text inputs ("Other" answer or plan revision feedback), keyed by `(run_id, gate_id)`.
+    pub(crate) restored_gate_inputs: HashMap<(String, String), resume_ui::RestoredGateInput>,
     pub(super) tick_task: Option<Task<()>>,
     pub(super) _subscriptions: Vec<Subscription>,
     pub(super) pending_tasks: crate::bridge::TaskBag,
@@ -439,6 +449,9 @@ impl ChatView {
             todos_open: false,
             error_details_open: false,
             attention_task: None,
+            restored_gates: Vec::new(),
+            restored_question_choices: HashMap::new(),
+            restored_gate_inputs: HashMap::new(),
             tick_task: None,
             _subscriptions: vec![
                 enter_sub,
@@ -519,6 +532,8 @@ impl Render for ChatView {
             _ => {}
         }
         self.sync_question_inputs(window, cx);
+        self.sync_restored_gate_inputs(window, cx);
+
         let p = palette(cx);
         // Cap the stacked gates/queue/todos so the composer below always stays fully visible.
         let dock_stack_max_h = window.viewport_size().height * 0.45;

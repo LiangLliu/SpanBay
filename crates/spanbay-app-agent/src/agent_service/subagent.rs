@@ -5,7 +5,7 @@
 //! and permission mode) with a run of kind `Subagent` whose cancellation hangs off the parent's, so
 //! stopping the parent, deleting the parent chat or stopping the child alone all end it. It takes
 //! no top-level concurrency slot (a parent waiting for its children would hold one). The loop,
-//! approvals, cost and persistence are the ones of any run ([`prepare`], [`finish`]); this module
+//! approvals, cost, persistence and cleanup are the ones of any run ([`run_to_end`]); this module
 //! adds the parent's view: `SubagentStarted`, a summary of the child's events (no text deltas),
 //! `SubagentFinished`. The child's cost already reaches the parent through the run host
 //! (`ServiceHost::record_usage` adds it to the parent run as it is spent).
@@ -13,23 +13,25 @@
 use std::sync::Arc;
 
 use spanbay_agent::agent::registry::ActiveRun;
-use spanbay_agent::agent::runner::run_agent;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::id::prefixed_uuid;
 use spanbay_base::time;
-use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage, text_of};
+use spanbay_llm::llm::hub::{HubImage, HubPart, HubUsage};
 use spanbay_model::agent::{
-    AgentEvent, AgentMessage, AgentModelRole, AgentRole, AgentRunKind, AgentRunResult,
-    AgentRunStatus, AgentSession, AgentStopReason, AgentTarget, AttachmentKind,
+    AgentEvent, AgentModelRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSession,
+    AgentTarget, AttachmentKind,
 };
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::agent;
 
-use super::host::{blocking, new_message, persist_run, store_user_message};
-use super::model_info::resolve_model;
+use super::host::blocking;
+use super::lifecycle::{
+    ActiveChild, Begun, ChildStart, Launch, begin_child, last_text, run_to_end,
+};
+use super::node_facts::{UntrackedCollector, collect_facts};
 use super::roles::role_target;
-use super::run::{finish, initial_summary, prepare};
+use super::run::initial_summary;
 use super::sessions::load_session;
 use super::tools::Role;
 use crate::agent_tools::subagent::{ChildEnd, ChildReport, ChildRequest, SubagentKind, TaskBrief};
@@ -101,13 +103,48 @@ fn origin_line(role: &RoleModel, run: &ActiveRun) -> String {
     format!("[{}]", fields.join(" · "))
 }
 
-/// A child that is registered and stored but has not started.
-pub(super) struct Begun {
-    pub(super) run: Arc<ActiveRun>,
-    pub(super) session: AgentSession,
-    pub(super) user: AgentMessage,
+/// How a stored child run ended, as its parent's `task` tool reports it when a resumed parent
+/// reuses a child that finished before the restart.
+pub(super) fn stored_child_end(run: &AgentRunSummary) -> ChildEnd {
+    match run.status {
+        AgentRunStatus::Completed => match run.stop_reason.as_deref() {
+            Some("max_iterations") => ChildEnd::StepLimit,
+            Some("context_full") => ChildEnd::ContextFull,
+            Some("cost_limit") => ChildEnd::CostLimit,
+            Some("no_progress") => {
+                ChildEnd::Failed("it kept repeating the same call without progress".to_owned())
+            }
+            _ => ChildEnd::Completed,
+        },
+        AgentRunStatus::Cancelled => match run.stop_reason.as_deref() {
+            Some("cost_limit") => ChildEnd::CostLimit,
+            _ => ChildEnd::Cancelled,
+        },
+        AgentRunStatus::Failed => ChildEnd::Failed(
+            run.error
+                .clone()
+                .unwrap_or_else(|| "the sub-agent failed".to_owned()),
+        ),
+        AgentRunStatus::Interrupted
+        | AgentRunStatus::Queued
+        | AgentRunStatus::Running
+        | AgentRunStatus::WaitingApproval => {
+            ChildEnd::Failed("the app stopped before the sub-agent finished".to_owned())
+        }
+    }
 }
 
+/// The `[role · model · spend]` first line for a stored child run that ran under a role.
+pub(super) fn stored_origin_line(run: &AgentRunSummary) -> Option<String> {
+    let role = run.role?;
+    let mut fields = vec![role.as_str().to_owned(), run.model_label.clone()];
+    if let Some(currency) = run.cost_currency.as_deref()
+        && run.cost_micro_usd > 0
+    {
+        fields.push(spend_text(currency, run.cost_micro_usd));
+    }
+    Some(format!("[{}]", fields.join(" · ")))
+}
 /// A new child chat of `source` for a job titled `title`, run by `parent_run_id`: it copies the
 /// folder, permission mode, tool, skill and web switches and the SpanBay binding, but not the
 /// chat's own instructions (a child sees only its job).
@@ -187,8 +224,10 @@ fn forwarder(
     parent: Arc<ActiveRun>,
     parent_call_id: String,
     child_run_id: String,
+    untracked: Arc<UntrackedCollector>,
 ) -> Arc<dyn EventSink<Sequenced<AgentEvent>>> {
     Arc::new(move |envelope: Sequenced<AgentEvent>| {
+        untracked.observe(&envelope.event);
         if let Some(event) = summarize(envelope.event) {
             parent.emit(AgentEvent::SubagentEvent {
                 parent_call_id: parent_call_id.clone(),
@@ -251,6 +290,31 @@ fn begin(
         state
             .db()
             .write(|tx| agent::save_agent_session(tx, &existing))?;
+        // A sub-agent the app's restart interrupted goes on from its own history, where it
+        // stopped, without a new brief (D-407).
+        let interrupted = agent::resumable_run_of_session(
+            &*state.db().conn()?,
+            &existing.id,
+            AgentRunKind::Subagent,
+        )?;
+        if let Some(old) = interrupted {
+            let mut summary = initial_summary(&existing.id, AgentRunKind::Subagent, &target);
+            summary.parent_run_id = Some(parent.run_id.clone());
+            summary.parent_call_id = Some(call_id.to_owned());
+            summary.role = role.map(|role| role.role.base());
+            let run = ActiveRun::new(summary, parent.cancel.child());
+            if parent.is_suspending() {
+                run.suspend();
+            }
+            let resume = super::resume::take_up(state, &old, &run)?;
+            return Ok(Begun {
+                run,
+                session: existing,
+                user: None,
+                title: None,
+                resume: Some(resume),
+            });
+        }
         (existing, false)
     } else {
         // A sub-agent sees only its task, not the chat; it gets the user's global instructions
@@ -261,163 +325,26 @@ fn begin(
             .write(|tx| agent::save_agent_session(tx, &session))?;
         (session, true)
     };
-    let started = (|| {
-        let mut summary = initial_summary(&session.id, AgentRunKind::Subagent, &target);
-        summary.parent_run_id = Some(parent.run_id.clone());
-        summary.parent_call_id = Some(call_id.to_owned());
-        // The run row keeps the base role: a `task` child counts as `fast`.
-        summary.role = role.map(|role| role.role.base());
-        let run = ActiveRun::new(summary, parent.cancel.child());
-        state.agent.runs.register(&run)?;
-        let user = new_message(
-            &session.id,
-            Some(&run.run_id),
-            AgentRole::User,
-            std::iter::once(HubPart::text(brief.prompt.clone()))
-                .chain(images)
-                .collect(),
-        );
-        // The run row first, with the connection released before the message takes it again.
-        let inserted = state
-            .db()
-            .write(|tx| agent::insert_agent_run(tx, &run.summary()));
-        let stored = inserted
-            .map_err(AppError::from)
-            .and_then(|()| store_user_message(state, &user));
-        match stored {
-            Ok(user) => Ok((run, user)),
-            Err(error) => {
-                state.agent.runs.discard(&run.run_id);
-                Err(error)
-            }
-        }
-    })();
-    match started {
-        Ok((run, user)) => Ok(Begun { run, session, user }),
-        Err(error) => {
-            if newly_created {
-                // The chat never ran; it goes with the next purge instead of lingering unseen.
-                let _ = state
-                    .db()
-                    .write(|tx| agent::soft_delete_session(tx, &session.id, now));
-            }
-            Err(error)
-        }
-    }
-}
-
-/// The child's loop without a top-level slot.
-pub(super) async fn execute(
-    state: &AppState,
-    begun: &Begun,
-    role: Role,
-) -> Result<AgentRunResult, AppError> {
-    let run = &begun.run;
-    let summary = run.update(|summary| summary.status = AgentRunStatus::Running);
-    persist_run(state, summary.clone()).await;
-    run.emit(AgentEvent::RunStarted {
-        run: Box::new(summary),
-    });
-    run.emit(AgentEvent::UserMessage {
-        message: Box::new(begun.user.clone()),
-        skills_undelivered: Vec::new(),
-    });
-    state.agent.publish_attention();
-    if run.cancel.is_cancelled() {
-        return Err(AppError::cancelled());
-    }
-    let target = begun
-        .session
-        .target
-        .as_ref()
-        .ok_or_else(super::sessions::no_model)?;
-    let model = resolve_model(state, target).await;
-    let prepared = prepare(
+    begin_child(
         state,
-        run,
-        &begun.session,
-        None,
-        role,
-        model,
-        &begun.user.meta.skills,
-    )
-    .await?;
-    if !prepared.connecting.is_empty() {
-        run.emit(AgentEvent::McpConnecting {
-            server_names: prepared.connecting,
-        });
-    }
-    let outcome = run_agent(
-        &state.llm_client().for_session(&begun.session.id),
-        &prepared.host,
-        &prepared.input,
-        &run.cancel,
-    )
-    .await;
-    prepared.host.report_untracked_changes().await;
-    outcome
-}
-
-pub(super) fn end_of(outcome: &Result<AgentRunResult, AppError>) -> ChildEnd {
-    match outcome {
-        Ok(result) => match result.stop_reason {
-            // A report cut short by the output cap is still the child's answer.
-            AgentStopReason::Completed | AgentStopReason::OutputLimit => ChildEnd::Completed,
-            AgentStopReason::ContextFull => ChildEnd::ContextFull,
-            AgentStopReason::MaxIterations => ChildEnd::StepLimit,
-            AgentStopReason::NoProgress => {
-                ChildEnd::Failed("it kept repeating the same call without progress".to_owned())
-            }
-            AgentStopReason::CostLimit => ChildEnd::CostLimit,
+        parent,
+        ChildStart {
+            session,
+            created: newly_created,
+            target,
+            parent_call_id: Some(call_id.to_owned()),
+            // The run row keeps the base role: a `task` child counts as `fast`.
+            role: role.map(|role| role.role.base()),
+            board_task: None,
+            parts: Some(
+                std::iter::once(HubPart::text(brief.prompt.clone()))
+                    .chain(images)
+                    .collect(),
+            ),
+            now,
+            resume: None,
         },
-        Err(error) if error.is_cancelled() => ChildEnd::Cancelled,
-        Err(error) => ChildEnd::Failed(error.message().to_owned()),
-    }
-}
-
-/// The child's last assistant message that has text; empty when it wrote none.
-pub(super) async fn last_text(state: &AppState, session_id: &str) -> String {
-    let id = session_id.to_owned();
-    let history = match blocking(state, move |state| {
-        let store = state.db().conn()?;
-        agent::list_model_history(&store, &id)
-    })
-    .await
-    {
-        Ok(Ok(history)) => history,
-        Ok(Err(error)) => {
-            spanbay_base::logging::log_line(
-                spanbay_base::logging::LogLevel::Warn,
-                "agent.subagent",
-                &format!("could not read subagent history for {session_id}: {error}"),
-            );
-            Vec::new()
-        }
-        Err(error) => {
-            spanbay_base::logging::log_line(
-                spanbay_base::logging::LogLevel::Warn,
-                "agent.subagent",
-                &format!("could not run subagent history read for {session_id}: {error}"),
-            );
-            Vec::new()
-        }
-    };
-    history
-        .iter()
-        .rev()
-        .filter(|message| message.role == AgentRole::Assistant)
-        .map(|message| text_of(&message.parts))
-        .find(|text| !text.trim().is_empty())
-        .unwrap_or_default()
-}
-
-/// Counts one active child of its parent run until dropped.
-pub(super) struct ActiveChild(pub(super) Arc<ActiveRun>);
-
-impl Drop for ActiveChild {
-    fn drop(&mut self) {
-        self.0.end_child();
-    }
+    )
 }
 
 /// Runs the child to its end and reports to the parent. Spawned so that it also finishes (row,
@@ -437,40 +364,51 @@ async fn drive(
         child_run: Box::new(run.summary()),
         child_session_id: begun.session.id.clone(),
     });
-    let forwarding = run
-        .hub
-        .subscribe(
-            None,
-            forwarder(Arc::clone(&parent), call_id.clone(), run.run_id.clone()),
-        )
-        .ok();
     let session_id = begun.session.id.clone();
-    // A panic inside the loop (a dependency's) must still end the child's run and report.
-    let loop_state = state.clone();
-    let looped =
-        tokio::spawn(async move { execute(&loop_state, &begun, Role::Subagent(kind)).await }).await;
-    let outcome =
-        looped.unwrap_or_else(|_| Err(AppError::internal("the sub-agent stopped unexpectedly")));
-    let end = end_of(&outcome);
-    finish(&state, &run, outcome).await;
-    if let Some(id) = forwarding {
-        run.hub.unsubscribe(id);
-    }
-    // What the child left running goes with it, however it ended, and ephemeral in-memory caches
-    // are reclaimed so long-lived sessions never leak per-subagent entries.
-    state.agent.processes.kill_session(&session_id).await;
-    state.agent.read_hashes.forget_session(&session_id);
-    state.agent.runs.forget_context_state(&session_id);
+    let untracked = Arc::new(UntrackedCollector::default());
+    let watcher = forwarder(
+        Arc::clone(&parent),
+        call_id.clone(),
+        run.run_id.clone(),
+        Arc::clone(&untracked),
+    );
+    let end = run_to_end(
+        &state,
+        begun,
+        Launch::Child {
+            role: Role::Subagent(kind),
+            watcher: Some(watcher),
+            stopped: "the sub-agent stopped unexpectedly",
+        },
+    )
+    .await;
     parent.emit(AgentEvent::SubagentFinished {
         parent_call_id: call_id,
         child_run: Box::new(run.summary()),
     });
+    let text = last_text(&state, &session_id).await;
+    let facts = collect_facts(&state, &session_id, &run.run_id, untracked.take()).await;
     ChildReport {
         end,
-        text: last_text(&state, &session_id).await,
+        text,
         origin: role.as_ref().map(|role| origin_line(role, &run)),
         session_id: Some(session_id),
+        facts,
     }
+}
+
+/// The interrupted run of sub-agent chat `child` that may be resumed, if any.
+pub(crate) async fn interrupted_child(state: &AppState, child: &str) -> Option<String> {
+    let child = child.to_owned();
+    blocking(state, move |state| {
+        agent::resumable_run_of_session(&*state.db().conn().ok()?, &child, AgentRunKind::Subagent)
+            .ok()
+            .flatten()
+            .map(|run| run.run_id)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Runs the sub-agent `request` describes and waits for its report. A child with a role runs on

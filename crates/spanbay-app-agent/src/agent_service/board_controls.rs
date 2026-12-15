@@ -1,7 +1,8 @@
 //! The run board's use cases for the UI (D-397): read a chat's board and the Runs module's cards,
 //! follow board changes, pause and resume a board, and stop, retry (with guidance, optionally
-//! after undoing its file changes) or skip one node. Steering a node is steering its run
-//! (`agent_run_steer` with the node's run id from [`BoardView::node_runs`]).
+//! after undoing its file changes), skip one node, or confirm or reject a waiting gate node.
+//! Steering a node is steering its run (`agent_run_steer` with the node's run id from
+//! [`BoardView::node_runs`]).
 //!
 //! Check what the user asked for against the board and hand the rest to
 //! the scheduler (`board_scheduler`).
@@ -11,18 +12,20 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use spanbay_agent::agent::dto::{BoardEvent, BoardEventKind};
+use spanbay_agent::agent::gate::GateAnswer;
 use spanbay_agent::agent::runtime::LiveBoard;
 use spanbay_app_state::AppState;
 use spanbay_base::error::AppError;
 use spanbay_base::time;
 use spanbay_model::agent::board::{Board, BoardSessionCard, BoardStatus, BoardTaskStatus};
-use spanbay_model::agent::{FileChange, FileChangeStatus};
+use spanbay_model::agent::resume::PendingGateKind;
+use spanbay_model::agent::{AgentQuestionAnswer, FileChange, FileChangeStatus};
 use spanbay_model::events::{EventSink, Sequenced};
 use spanbay_store::agent;
 
 use super::board_scheduler::{
-    detach_cancelled, emit, end_detached, ensure_chat_model_for, find_task, kick, live,
-    unfinished_nodes,
+    GATE_CONFIRM, GATE_REJECT, detach_cancelled, emit, end_detached, ensure_chat_model_for,
+    find_task, kick, live, unfinished_nodes,
 };
 use super::changes::agent_change_undo;
 use super::host::blocking;
@@ -228,13 +231,93 @@ pub fn agent_board_node_stop(state: &AppState, session_id: &str, task_id: &str) 
     };
     match live.nodes.get(task_id) {
         Some(Some(run)) => run.cancel.cancel(),
-        // Its run is being created: it is cancelled as soon as it exists.
+        // Its run is being created: it is cancelled as soon as it exists. A gate node never has
+        // a run: its wait ends here, or right after its gate opens.
         Some(None) => {
             live.stopping.insert(task_id.to_owned());
+            state
+                .agent
+                .gates
+                .deliver(&live.root.run_id, task_id, GateAnswer::Skipped);
         }
         None => return false,
     }
     true
+}
+
+/// Answers gate node `task_id` of chat `session_id`'s board: `confirm` lets the board go on,
+/// otherwise the node fails and its dependents wait for a retry or a skip. Returns whether the
+/// node was waiting for the user.
+pub fn agent_board_node_confirm(
+    state: &AppState,
+    session_id: &str,
+    task_id: &str,
+    confirm: bool,
+) -> bool {
+    let Some(root) = live(state)
+        .get(session_id)
+        .map(|live| live.root.run_id.clone())
+    else {
+        return confirm_kept(state, session_id, task_id, confirm);
+    };
+    let choice = if confirm { GATE_CONFIRM } else { GATE_REJECT };
+    state.agent.gates.deliver(
+        &root,
+        task_id,
+        GateAnswer::Question(AgentQuestionAnswer {
+            choices: vec![choice],
+            ..AgentQuestionAnswer::default()
+        }),
+    )
+}
+
+/// Answers the checkpoint of gate node `task_id` that chat `session_id`'s board kept from before
+/// the restart (D-409): the node is done or failed now and the board goes on when the user
+/// resumes it. Returns whether such a checkpoint waited.
+fn confirm_kept(state: &AppState, session_id: &str, task_id: &str, confirm: bool) -> bool {
+    let answered = (|| -> Result<bool, AppError> {
+        let store = state.db().conn()?;
+        let Some(gate) = agent::restored_gates(&store, Some(session_id))?
+            .into_iter()
+            .find(|gate| gate.kind == PendingGateKind::BoardNode && gate.gate_id == task_id)
+        else {
+            return Ok(false);
+        };
+        let answer = serde_json::json!({ "confirm": confirm });
+        let status = if confirm {
+            BoardTaskStatus::Done
+        } else {
+            BoardTaskStatus::Failed
+        };
+        let answered = spanbay_store::write(&store, |tx| -> Result<bool, AppError> {
+            if !agent::answer_pending_gate(tx, &gate.run_id, task_id, gate.kind, &answer)? {
+                return Ok(false);
+            }
+            agent::close_pending_gate(tx, &gate.run_id, task_id)?;
+            agent::set_board_task_status(tx, task_id, status, time::now_ms())?;
+            Ok(true)
+        })?;
+        if answered {
+            state.agent.refresh_restored_gates(&store);
+        }
+        Ok(answered)
+    })();
+    match answered {
+        Ok(answered) => {
+            if answered {
+                changed(state, session_id);
+            }
+            answered
+        }
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Warn,
+                "agent.board",
+                &format!("could not answer a kept checkpoint: {error}"),
+            );
+            false
+        }
+    }
 }
 
 /// Runs node `task_id` again with the user's `guidance` (none clears it); with `undo` its runs'
@@ -291,6 +374,8 @@ pub async fn agent_board_node_retry(
             for id in std::iter::once(&tid).chain(&stale) {
                 agent::set_board_task_progress(tx, id, 0, now)?;
                 agent::set_board_task_status(tx, id, BoardTaskStatus::Pending, now)?;
+                // Run afresh: an interrupted run of the node is not taken up (D-407).
+                agent::dismiss_task_runs(tx, id)?;
             }
             if orphans {
                 repend(tx, &sid, &[], now)?;
@@ -457,6 +542,7 @@ pub async fn agent_board_node_skip(
             }
             let now = time::now_ms();
             agent::set_board_task_status(tx, &tid, BoardTaskStatus::Skipped, now)?;
+            agent::dismiss_task_runs(tx, &tid)?;
             agent::switch_board_status(tx, &sid, &[BoardStatus::Error], BoardStatus::Running, now)?;
             Ok(())
         })

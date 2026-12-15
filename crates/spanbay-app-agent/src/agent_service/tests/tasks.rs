@@ -785,3 +785,25 @@ async fn parent_waits_for_concurrency_slot_after_waiting_child_is_cancelled() {
         "parent must resume once Run 2 frees the slot"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn task_report_includes_host_computed_facts_from_child_journal() {
+    let world = world(delegates("general", |request| {
+        if has_tool_result(request) {
+            text_answer("wrote real.txt only")
+        } else {
+            call_answer(
+                "child_w",
+                "write_file",
+                r#"{"path":"real.txt","content":"hello\n"}"#,
+            )
+        }
+    }));
+    let workspace = workspace_with("a.txt", "seed");
+    let session = chat(&world, ToolApproval::AutoAll, Some(workspace.path()));
+    let (_, seen) = run_to_end(&world, &session, "delegate write").await;
+    let (status, text) = tool_result(&events(&seen), "call_task");
+    assert_eq!(status, ToolCallStatus::Ok);
+    assert!(text.contains("<node_facts source=\"subagent\""), "{text}");
+    assert!(text.contains("real.txt (create +1 -0)"), "{text}");
+}

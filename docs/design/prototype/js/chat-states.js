@@ -539,6 +539,12 @@
         ["cancelled", "已取消 + 队列暂停"],
         ["max_steps", "达步数上限 (20步)"],
         ["compaction", "上下文压缩 + 备用链切换提示"],
+        ["resumable", "重启后可继续 + 留存审批"],
+        ["resumable_unresumable", "重启后无法继续（已达上限）"],
+        ["resumable_question", "重启留存：多选提问卡"],
+        ["resumable_plan", "重启留存：计划卡（批准/修改/拒绝）"],
+        ["resumable_cost", "重启留存：费用暂停卡"],
+        ["resumable_board", "重启留存：看板确认节点"],
       ],
       thread: (v) => {
         if (v === "cancelled") {
@@ -568,6 +574,19 @@
                 extraHtml: `<div class="cs-end">${CS.dot("warn")}<span>${t("end.max_steps", { n: 20 })}</span></div>`,
                 stopChip: frag.tag("已到步数上限", "warn"),
                 costTxt: "3m 10s · 94k token · $0.14",
+              })}
+            </div>`;
+        }
+        if (v && v.startsWith("resumable")) {
+          return `
+            <div class="turn-block">
+              ${frag.userWithAtts()}
+              ${frag.asstTurn({
+                id: "t-res",
+                dur: "1m 12s",
+                spineHtml: `${frag.editRow({ path: "crates/spanbay-core/src/llm/router.rs", added: 18, removed: 4, fileIdx: 0 })}${frag.spRow({ id: "sh-res", st: "interrupted", title: "运行 <code>$ cargo bench router</code>", meta: "—", detail: `<span class="text-warn">${t("tool.unknown")}</span>`, open: true })}`,
+                extraHtml: `<div class="cs-end">${CS.dot("warn")}<span>${t("end.interrupted", { d: "1m 12s" })}</span></div>`,
+                costTxt: "1m 12s · 31k token · $0.05",
               })}
             </div>`;
         }
@@ -603,7 +622,11 @@
             })}
           </div>`;
       },
-      dock: (v) => (v === "cancelled" ? CS.queueBarHtml(queueItems, true) : ""),
+      dock: (v) => {
+        if (v === "cancelled") return CS.queueBarHtml(queueItems, true);
+        if (v && v.startsWith("resumable")) return CS.restoredDock(v);
+        return "";
+      },
     },
 
     // 13. Long History with Older Turns Auto-Collapsed
@@ -1574,6 +1597,9 @@
       case "pick":
         tgt.parentElement.querySelectorAll(".cs-opt").forEach((o) => o.classList.toggle("picked", o === tgt));
         break;
+      case "pick-multi":
+        tgt.classList.toggle("picked");
+        break;
       case "resolve-gate":
         tgt.closest(".gate-card").outerHTML = banner("", tgt.dataset.csMsg, `<button class="btn btn-sm" data-cs="reset">还原演示</button>`);
         break;
@@ -1583,7 +1609,7 @@
         ov()?.toast("已删除本轮回复并重新发起（agent_message_retry）");
         break;
       case "dismiss-error": $("#cs-err")?.remove(); break;
-      case "dismiss-parent": tgt.closest(".inline-banner")?.remove(); break;
+      case "dismiss-parent": (tgt.closest(".inline-banner") || tgt.closest(".gate-card"))?.remove(); break;
       case "open-child": go("subagents", "child"); break;
       case "back-parent": go("subagents", "parallel"); break;
       case "ctx": {

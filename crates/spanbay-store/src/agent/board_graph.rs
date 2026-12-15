@@ -547,6 +547,26 @@ pub fn board_task_status(
         .transpose()
 }
 
+/// The files node `task_id` declared it changes, or `None` when the node is gone.
+///
+/// # Errors
+/// [`StorageError::InvalidAgentData`] when its `writes_json` is not a list of paths.
+pub fn board_task_writes(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<Vec<String>>, StorageError> {
+    let writes: Option<String> = connection
+        .prepare_cached("SELECT writes_json FROM agent_board_tasks WHERE id = ?1")?
+        .query_row(params![task_id], |row| row.get(0))
+        .optional()?;
+    writes
+        .map(|json| {
+            serde_json::from_str(&json)
+                .map_err(|error| invalid_data(format!("agent_board_tasks.writes_json: {error}")))
+        })
+        .transpose()
+}
+
 /// A node row as SQLite returns it, before its enum columns are parsed.
 struct RawTask {
     id: String,

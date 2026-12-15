@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use gpui_kit::{Context, FollowMode};
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_board, agent_changes_list, agent_process_list, agent_queue_list,
-    agent_session_create, agent_session_generate_title, agent_session_get, agent_session_list,
-    agent_session_search, agent_session_update, agent_skill_list, agent_workspace_info,
-    workspace_list,
+    AgentPageRequest, agent_board, agent_changes_list, agent_gates_restored, agent_process_list,
+    agent_queue_list, agent_session_create, agent_session_generate_title, agent_session_get,
+    agent_session_list, agent_session_search, agent_session_update, agent_skill_list,
+    agent_workspace_info, workspace_list,
 };
 use spanbay_desktop::core::model::agent::{
     AgentSessionFilter, AgentSessionInput, AgentSessionPatch, AgentToolCallRecord,
@@ -179,9 +179,10 @@ impl ChatView {
                 let changes = agent_changes_list(state, &sid).unwrap_or_default();
                 let procs = agent_process_list(state, Some(&sid)).unwrap_or_default();
                 let queue = agent_queue_list(state, &sid).unwrap_or_default();
-                (detail, changes, procs, queue)
+                let restored = agent_gates_restored(state, Some(&sid)).unwrap_or_default();
+                (detail, changes, procs, queue, restored)
             },
-            move |this, (res, changes, procs, queue), cx| {
+            move |this, (res, changes, procs, queue, restored), cx| {
                 if this.thread.session_id != sid_check {
                     return;
                 }
@@ -193,6 +194,8 @@ impl ChatView {
                 }
                 this.processes = procs;
                 this.thread.queued_turns = queue;
+                this.restored_gates = restored;
+                this.prune_restored_gate_drafts();
                 this.reconcile_editing_queue_id(cx);
                 if let Ok(detail) = res {
                     if let Some(run) = detail.runs.first() {
@@ -200,6 +203,8 @@ impl ChatView {
                         if !this.is_run_active() {
                             this.thread.active_run = Some(run.clone());
                         }
+                    } else if !this.is_run_active() {
+                        this.thread.active_run = None;
                     }
                     this.merge_audit_tool_calls(detail.tool_calls);
                     this.plan_mode = detail.plan_mode.unwrap_or(false);
@@ -240,8 +245,8 @@ impl ChatView {
                     }
                     this.session = Some(session);
                     this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
     }
@@ -301,6 +306,10 @@ impl ChatView {
         self.reset_trigger_state(cx);
         self.question_draft_choices.clear();
         self.question_other_inputs.clear();
+        self.restored_gates.clear();
+        self.restored_question_choices.clear();
+        self.restored_gate_inputs.clear();
+
         self.active_modal = None;
         self.tool_output_loading_more = false;
         self.clear_review_diff_cache();

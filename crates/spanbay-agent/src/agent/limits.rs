@@ -59,6 +59,8 @@ pub const UNKNOWN_WINDOW_TOKENS: u64 = 128_000;
 pub const SENDS_PER_RUN: u32 = 20;
 /// `fetch_url` calls one run may make.
 pub const FETCHES_PER_RUN: u32 = 40;
+/// Times one interrupted run may be resumed after a restart (a resume that crashes again counts).
+pub const MAX_RESUMES: u32 = 3;
 /// Size of a saved request's body `get_request` shows; the rest stays behind a `read_output`
 /// handle.
 pub const GET_REQUEST_BODY_BYTES: usize = 8 * 1024;

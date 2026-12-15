@@ -43,7 +43,7 @@ use crate::agent::login_path::user_shell;
 use crate::agent::process_ledger::{LedgerHandle, LedgerKey};
 use crate::agent::tools::process::{BackgroundProcess, ProcessState, StartOutcome};
 use crate::agent::tools::{
-    AgentTool, OutputSink, ToolContext, ToolEvent, ToolEventSink, ToolOutput, ToolRegistry,
+    AgentTool, OutputSink, ToolContext, ToolEvent, ToolEventSink, ToolOutput, ToolRegistry, Vouched,
 };
 use ansi::AnsiStripper;
 pub use env::{
@@ -843,6 +843,63 @@ impl ShellTool {
             ),
         }
     }
+
+    /// Runs the command of `arguments` (in the background when asked).
+    async fn execute(&self, ctx: &ToolContext<'_>, arguments: &Value) -> ToolOutput {
+        if ctx.cancel.is_cancelled() {
+            return ToolOutput::error("Cancelled.");
+        }
+        let args = match ShellArgs::parse(arguments) {
+            Ok(args) => args,
+            Err(error) => return ToolOutput::error(error.message()),
+        };
+        let (data_root, session, workspace, cancel) = (
+            ctx.data_root.map(Path::to_path_buf),
+            ctx.session_id.to_owned(),
+            ctx.workspace_dir.map(Path::to_path_buf),
+            ctx.cancel.clone(),
+        );
+        let prepared = tokio::task::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                return Err(AppError::cancelled());
+            }
+            let host = HostPaths::of(data_root.as_deref(), &session, true)?;
+            let workspace = validate_workspace(workspace.as_deref(), &host)?;
+            Ok::<_, AppError>((host, workspace))
+        })
+        .await
+        .map_err(|error| AppError::internal(format!("shell prepare task failed: {error}")))
+        .and_then(|result| result);
+        let (host, workspace) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => return ToolOutput::error(error.message()),
+        };
+        let limits = limits(ctx.settings);
+        let login_path = resolved_path().await;
+        if ctx.cancel.is_cancelled() {
+            return ToolOutput::error("Cancelled.");
+        }
+        let env = scrub_env(
+            std::env::vars_os()
+                .filter(|(name, _)| name != "PATH")
+                .chain([(OsString::from("PATH"), login_path)]),
+            host.tmp_dir.as_deref(),
+            &ctx.settings.ai.agent.shell_env_passthrough,
+        );
+        let request = RunRequest {
+            command: &args.command,
+            workspace: &workspace,
+            timeout: effective_timeout(args.timeout_s, limits.timeout),
+            env: &env,
+            output_cap: limits.output_cap,
+            ledger: ctx.db.cloned().map(LedgerHandle::new),
+            label: ctx.call_id,
+        };
+        if args.background {
+            return start_background(ctx.processes, ctx.session_id, &request, ctx.cancel).await;
+        }
+        run_command(&request, ctx.cancel, ctx.output, ctx.events).await
+    }
 }
 
 impl Default for ShellTool {
@@ -914,59 +971,18 @@ impl AgentTool for ShellTool {
 
     fn call<'a>(&'a self, ctx: &'a ToolContext<'a>, arguments: Value) -> BoxFuture<'a, ToolOutput> {
         Box::pin(async move {
-            if ctx.cancel.is_cancelled() {
-                return ToolOutput::error("Cancelled.");
-            }
-            let args = match ShellArgs::parse(&arguments) {
-                Ok(args) => args,
-                Err(error) => return ToolOutput::error(error.message()),
-            };
-            let (data_root, session, workspace, cancel) = (
-                ctx.data_root.map(Path::to_path_buf),
-                ctx.session_id.to_owned(),
-                ctx.workspace_dir.map(Path::to_path_buf),
-                ctx.cancel.clone(),
-            );
-            let prepared = tokio::task::spawn_blocking(move || {
-                if cancel.is_cancelled() {
-                    return Err(AppError::cancelled());
+            let output = self.execute(ctx, &arguments).await;
+            // A networked command that ran was seen already or approved, like a fetch.
+            if let Some(control) = ctx.control
+                && let Some(command) = arguments.get("command").and_then(Value::as_str)
+            {
+                for host in
+                    spanbay_agent_policy::permissions::remote_hosts(command).unwrap_or_default()
+                {
+                    control.vouch(Vouched::Host(&host));
                 }
-                let host = HostPaths::of(data_root.as_deref(), &session, true)?;
-                let workspace = validate_workspace(workspace.as_deref(), &host)?;
-                Ok::<_, AppError>((host, workspace))
-            })
-            .await
-            .map_err(|error| AppError::internal(format!("shell prepare task failed: {error}")))
-            .and_then(|result| result);
-            let (host, workspace) = match prepared {
-                Ok(prepared) => prepared,
-                Err(error) => return ToolOutput::error(error.message()),
-            };
-            let limits = limits(ctx.settings);
-            let login_path = resolved_path().await;
-            if ctx.cancel.is_cancelled() {
-                return ToolOutput::error("Cancelled.");
             }
-            let env = scrub_env(
-                std::env::vars_os()
-                    .filter(|(name, _)| name != "PATH")
-                    .chain([(OsString::from("PATH"), login_path)]),
-                host.tmp_dir.as_deref(),
-                &ctx.settings.ai.agent.shell_env_passthrough,
-            );
-            let request = RunRequest {
-                command: &args.command,
-                workspace: &workspace,
-                timeout: effective_timeout(args.timeout_s, limits.timeout),
-                env: &env,
-                output_cap: limits.output_cap,
-                ledger: ctx.db.cloned().map(LedgerHandle::new),
-                label: ctx.call_id,
-            };
-            if args.background {
-                return start_background(ctx.processes, ctx.session_id, &request, ctx.cancel).await;
-            }
-            run_command(&request, ctx.cancel, ctx.output, ctx.events).await
+            output
         })
     }
 }

@@ -68,6 +68,11 @@ window.PD = window.PD || {};
       "node.error": "错误",
       "node.waiting_approval": "等待批准：{what}",
       "node.go_gate": "前往关卡区审批 →",
+      "node.waiting_confirm": "人工确认节点：等待你确认后看板继续",
+      "node.confirm": "确认继续",
+      "node.reject": "拒绝",
+      "node.confirmed": "已确认，看板继续",
+      "node.rejected": "已拒绝：节点记为失败，可重试或跳过",
       "node.view_calls": "查看调用",
       "node.stop": "停止节点",
       "node.steer": "引导",
@@ -163,6 +168,11 @@ window.PD = window.PD || {};
       "node.error": "Error",
       "node.waiting_approval": "Waiting for approval: {what}",
       "node.go_gate": "Go to the gate area →",
+      "node.waiting_confirm": "Checkpoint: the board goes on once you confirm",
+      "node.confirm": "Confirm",
+      "node.reject": "Reject",
+      "node.confirmed": "Confirmed; the board goes on",
+      "node.rejected": "Rejected: the node failed; retry or skip it",
       "node.view_calls": "View calls",
       "node.stop": "Stop node",
       "node.steer": "Steer",
@@ -245,6 +255,7 @@ window.PD = window.PD || {};
             calls: [{ tool: "edit_file", args: "crates/spanbay-core/src/llm/config.rs", out: "进行中", st: "running", dur: "—" }],
             writeWait: { node: "解析 Retry-After 秒数与 HTTP-date", path: "router.rs" } }),
           n("b4", "汇总改动说明", "文档", "轻量", "deepseek/deepseek-v4-flash", "pending", { deps: ["b2", "b3"] }),
+          n("b5", "确认熔断拆分方案", "审查", "—", "—", "running", { deps: ["b1"], gate: true }),
         ] },
         { title: "验证", tasks: [
           n("c1", "运行单元测试", "测试", "任务", "deepseek/deepseek-v4-pro", "pending"),
@@ -378,6 +389,7 @@ window.PD = window.PD || {};
         <span class="bd-node-meta">${word(task.status)}<span class="mono">${esc(task.dur)}</span>${task.status === "running" ? `<span class="bd-bar"><i style="width:${task.progress}%"></i></span>` : ""}</span>
         ${names.length ? `<span class="fs-2xs text-muted truncate">${esc(t("board.deps", { list: names.join("、") }))}</span>` : ""}
         ${task.approval ? `<span class="fs-2xs text-warn truncate">▲ ${esc(task.approval)}</span>` : ""}
+        ${task.gate && task.status === "running" ? `<span class="fs-2xs text-warn truncate">▲ ${esc(t("node.waiting_confirm"))}</span>` : ""}
         ${task.writeWait ? `<span class="fs-2xs text-muted truncate">${esc(t("node.write_wait", task.writeWait))}</span>` : ""}
       </button>`;
   }
@@ -427,6 +439,7 @@ window.PD = window.PD || {};
           ${kv(t("node.progress"), `<span class="bd-bar wide"><i style="width:${task.progress}%"></i></span>`)}
         </div>
         ${task.approval ? `<div class="inline-banner warn"><span>${t("node.waiting_approval", { what: `<code>${esc(task.approval)}</code>` })}</span><button type="button" class="btn btn-sm" data-action="close-dialog" data-nav-to="chat">${t("node.go_gate")}</button></div>` : ""}
+        ${task.gate && task.status === "running" ? `<div class="inline-banner warn"><span>${t("node.waiting_confirm")}</span><button type="button" class="btn btn-sm" data-bd-act="reject">${t("node.reject")}</button><button type="button" class="btn btn-sm btn-primary" data-bd-act="confirm">${t("node.confirm")}</button></div>` : ""}
         ${task.error ? `<div class="card-panel"><div class="card-panel-head"><span class="text-bad">${t("node.error")}</span></div><div class="code-box fs-2xs">${esc(task.error)}</div></div>` : ""}
         ${task.input ? `<div class="card-panel"><div class="card-panel-head"><span>${t("node.input")}</span></div><div class="fs-xs text-ink2">${esc(task.input)}</div></div>` : ""}
         ${calls ? `<div class="card-panel"><div class="card-panel-head"><span>${t("node.calls")}</span><button type="button" class="btn btn-sm btn-ghost" data-action="close-dialog" data-nav-to="usage">${t("node.view_calls")}</button></div>${calls}</div>` : ""}
@@ -548,6 +561,8 @@ window.PD = window.PD || {};
       const act = el.dataset.bdAct;
       if (act === "steer") { toast(task.approval ? t("node.steer_queued") : t("node.steer_sent")); return; }
       if (act === "stop") { task.status = "paused"; toast(t("node.stopped")); }
+      if (act === "confirm") { task.status = "done"; task.progress = 100; task.output = t("node.confirmed"); toast(t("node.confirmed")); }
+      if (act === "reject") { task.status = "failed"; task.error = t("node.rejected"); toast(t("node.rejected")); }
       if (act === "retry" || act === "undo-retry") { task.status = "running"; task.error = null; task.progress = 5; task.dur = "0s"; if (act === "undo-retry") task.files = []; toast(t("node.retrying")); }
       if (act === "skip") {
         task.status = "skipped";

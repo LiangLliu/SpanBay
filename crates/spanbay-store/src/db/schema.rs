@@ -1050,13 +1050,20 @@ CREATE TABLE agent_runs (
     last_event_ms      INTEGER,
     finished_at_ms     INTEGER,
     seen_at_ms         INTEGER,
-    board_task_id      TEXT REFERENCES agent_board_tasks(id) ON DELETE SET NULL
+    board_task_id      TEXT REFERENCES agent_board_tasks(id) ON DELETE SET NULL,
+    resumed_from_run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+    resume_state       TEXT NOT NULL DEFAULT 'none'
+                       CHECK (resume_state IN ('none', 'resumable', 'resumed', 'dismissed', 'unresumable')),
+    resume_note        TEXT,
+    counters_json      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(counters_json)),
+    harness_v          INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX idx_agent_runs_parent ON agent_runs(parent_run_id);
 CREATE INDEX idx_agent_runs_task ON agent_runs(board_task_id);
 CREATE INDEX idx_agent_runs_session ON agent_runs(session_id, started_at_ms DESC);
 CREATE INDEX idx_agent_runs_status ON agent_runs(status);
+CREATE INDEX idx_agent_runs_resumed_from ON agent_runs(resumed_from_run_id);
 
 CREATE TABLE agent_tool_calls (
     session_id   TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
@@ -1078,6 +1085,8 @@ CREATE TABLE agent_tool_calls (
     output_bytes INTEGER NOT NULL DEFAULT 0,
     spill_ref    TEXT,
     requested_ms INTEGER,
+    replay_class TEXT CHECK (replay_class IS NULL
+                             OR replay_class IN ('pure', 'journaled', 'side_effect', 'delegated', 'gate')),
     PRIMARY KEY (session_id, call_id)
 );
 
@@ -1128,6 +1137,36 @@ CREATE TABLE agent_queue (
 );
 
 CREATE INDEX idx_agent_queue_session ON agent_queue(session_id, ord);
+
+CREATE TABLE agent_steers (
+    id           TEXT PRIMARY KEY,
+    run_id       TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    session_id   TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    ord          INTEGER NOT NULL,
+    content_json TEXT NOT NULL CHECK (json_valid(content_json)),
+    created_ms   INTEGER NOT NULL
+);
+
+CREATE INDEX idx_agent_steers_run ON agent_steers(run_id, ord);
+
+CREATE TABLE agent_pending_gates (
+    run_id       TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+    gate_id      TEXT NOT NULL,
+    session_id   TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    call_id      TEXT,
+    kind         TEXT NOT NULL CHECK (kind IN ('approval', 'question', 'plan', 'cost', 'board_node')),
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    card_digest  TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'open'
+                 CHECK (status IN ('open', 'answered')),
+    answer_json  TEXT CHECK (answer_json IS NULL OR json_valid(answer_json)),
+    opened_ms    INTEGER NOT NULL,
+    answered_ms  INTEGER,
+    PRIMARY KEY (run_id, gate_id)
+);
+
+CREATE INDEX idx_agent_pending_gates_open ON agent_pending_gates(status, session_id);
+
 
 CREATE TABLE agent_folder_trust (
     path                TEXT PRIMARY KEY,

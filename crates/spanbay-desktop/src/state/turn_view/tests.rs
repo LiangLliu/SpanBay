@@ -2,15 +2,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use spanbay_core::model::agent::{
-    AgentMessage, AgentMessageMeta, AgentRole, FileChange, FileChangeKind, FileChangeStatus,
-    ReasoningEffort,
+    AgentMessage, AgentMessageMeta, AgentRole, AgentToolCallRecord, FileChange, FileChangeKind,
+    FileChangeStatus, ReasoningEffort,
 };
 use spanbay_core::model::hub::{HubPart, HubUsage};
 
 use super::super::chat_reducer::ChatThreadState;
+use super::super::run_status::GraphNodeStatus;
 use super::super::tool_trace::ToolInlineMetric;
 use super::{
     ThreadTurnEntry, TranscriptDensity, TurnActivityItem, TurnViewCache, build_thread_turn_entries,
+    compute_saved_call_status,
 };
 
 fn mk_msg(id: &str, seq: i64, role: AgentRole, parts: Vec<HubPart>) -> AgentMessage {
@@ -992,4 +994,38 @@ fn cache_invalidates_on_version_bump_even_when_side_slices_mutate_in_place_and_o
         panic!("expected session B assistant turn");
     };
     assert_eq!(t_third.final_markdown, "Session B reply");
+}
+
+#[test]
+fn settled_resume_unknown_result_maps_to_interrupted_status() {
+    let audit = AgentToolCallRecord {
+        session_id: "s".into(),
+        call_id: "c1".into(),
+        run_id: "r".into(),
+        message_id: None,
+        name: "shell".into(),
+        class: "exec".into(),
+        state: "output-error".into(),
+        args_json: "{}".into(),
+        risk: "high".into(),
+        decided_by: None,
+        decision: None,
+        decided_ms: None,
+        started_ms: Some(10),
+        ended_ms: Some(20),
+        exit_code: None,
+        truncated: false,
+        output_bytes: 0,
+        spill_ref: None,
+        requested_ms: None,
+    };
+    let parts = [HubPart::text(spanbay_core::agent::resume::UNKNOWN_RESULT)];
+    assert_eq!(
+        compute_saved_call_status(false, false, None, Some(&audit), Some((&parts, true))),
+        GraphNodeStatus::Interrupted
+    );
+    assert_eq!(
+        compute_saved_call_status(false, false, None, None, Some((&parts, true))),
+        GraphNodeStatus::Interrupted
+    );
 }

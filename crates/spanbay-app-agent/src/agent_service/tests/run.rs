@@ -926,6 +926,7 @@ async fn starting_validates_inputs_and_startup_interrupts_stale_runs() {
         cost_currency: None,
         cap_inapplicable: None,
         status_detail: None,
+        resume: None,
     };
     disk.db()
         .write(|tx| agent::insert_agent_run(tx, &stale))

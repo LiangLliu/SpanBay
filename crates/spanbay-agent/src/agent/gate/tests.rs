@@ -120,6 +120,35 @@ async fn a_watched_chat_in_an_unfocused_window_times_out_and_focus_clears_the_cl
 }
 
 #[tokio::test]
+async fn an_untimed_gate_nobody_watches_runs_no_clock_and_still_takes_the_answer() {
+    let gates = HumanGate::default();
+    let ticket = gates.open(request(GateKind::Question, "t1")).unwrap();
+    let world = World::new(0, false);
+    let cancel = CancelToken::new();
+    let (outcome, ()) = tokio::join!(ticket.wait_untimed(&world, &cancel), async {
+        settle().await;
+        assert_eq!(world.armed(), 0, "unwatched, yet no clock runs");
+        world.focus(true);
+        world.focus(false);
+        settle().await;
+        assert_eq!(
+            world.armed(),
+            0,
+            "another unwatched spell starts no clock either"
+        );
+        assert!(gates.deliver(
+            "r",
+            "t1",
+            GateAnswer::Question(spanbay_model::agent::AgentQuestionAnswer::default())
+        ));
+    });
+    assert!(matches!(
+        outcome,
+        GateOutcome::Answered(GateAnswer::Question(_))
+    ));
+}
+
+#[tokio::test]
 async fn a_cost_pause_ignores_a_steer_and_takes_one_decision() {
     let gates = HumanGate::default();
     let ticket = gates.open(request(GateKind::Cost, "cost:1")).unwrap();

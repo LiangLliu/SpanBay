@@ -170,6 +170,12 @@ const RUN_LIMITS: &[LimitRow] = &[
         consts: &["GET_REQUEST_BODY_BYTES:KiB"],
         range: None,
     },
+    LimitRow {
+        key: "Resumes per interrupted run",
+        value_re: r"^(\d+)$",
+        consts: &["MAX_RESUMES"],
+        range: None,
+    },
 ];
 
 fn parse_spec(spec: &str) -> (&str, u64) {

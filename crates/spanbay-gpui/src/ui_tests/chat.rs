@@ -247,6 +247,7 @@ fn chat_approval_preview_cancel_marker_todos_and_search(cx: &mut TestAppContext)
         last_seq: 0,
         role: None,
         status_detail: None,
+        resume: None,
         cost_currency: None,
         failure: None,
         cap_inapplicable: None,
@@ -1542,6 +1543,7 @@ fn chat_needs_you_lists_waiting_chats_outside_the_loaded_page(cx: &mut TestAppCo
             last_seq: 0,
             role: None,
             status_detail: None,
+            resume: None,
             cost_currency: None,
             failure: None,
             cap_inapplicable: None,
@@ -1631,6 +1633,708 @@ fn chat_needs_you_lists_waiting_chats_outside_the_loaded_page(cx: &mut TestAppCo
     visual.simulate_click(at, Modifiers::none());
     visual.update(|_, cx| {
         assert_eq!(view.read(cx).thread.session_id, "s-wait");
+    });
+
+    rt.shutdown_blocking();
+}
+
+fn mk_interrupted_run(
+    run_id: &str,
+    session_id: &str,
+    kind: spanbay_desktop::core::model::agent::AgentRunKind,
+    started_at_ms: i64,
+) -> spanbay_desktop::core::model::agent::AgentRunSummary {
+    use spanbay_desktop::core::model::agent::{AgentRunStatus, AgentRunSummary};
+    use spanbay_desktop::core::model::hub::HubUsage;
+    AgentRunSummary {
+        run_id: run_id.to_owned(),
+        session_id: session_id.to_owned(),
+        kind,
+        parent_run_id: None,
+        parent_call_id: None,
+        status: AgentRunStatus::Interrupted,
+        model_label: "deepseek/reasoner".to_owned(),
+        target: None,
+        iterations: 1,
+        usage: HubUsage::default(),
+        cost_micro_usd: 0,
+        started_at_ms,
+        finished_at_ms: Some(started_at_ms + 1_000),
+        last_event_ms: Some(started_at_ms + 1_000),
+        last_step: None,
+        stop_reason: None,
+        error_kind: None,
+        error: None,
+        last_seq: 0,
+        role: None,
+        status_detail: None,
+        resume: None,
+        cost_currency: None,
+        failure: None,
+        cap_inapplicable: None,
+    }
+}
+
+/// Opening an interrupted chat loads its resumable run (not shadowed by a newer board background
+/// root) and restored gates from a real snapshot; clicking "Don't continue" removes the dock rows
+/// and surfaces the released steer in the refreshed queue.
+#[gpui_kit::test]
+fn chat_dock_offers_resuming_an_interrupted_run_and_lists_its_kept_gates(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use spanbay_desktop::core::model::agent::resume::{
+        PendingGate, PendingGateKind, PendingGateStatus, ResumeState,
+    };
+    use spanbay_desktop::core::model::agent::{AgentRunKind, QueuedContent};
+    use spanbay_desktop::core::model::hub::{HubPart, text_of};
+    use spanbay_desktop::core::store::agent;
+
+    use crate::views::chat::ChatView;
+
+    let rt = open_runtime(cx);
+    let (view, visual) = cx.add_window_view(ChatView::new);
+    let session = seed_chat_session(&rt, Some("Interrupted"), None, None);
+    let run = mk_interrupted_run("r-int", &session.id, AgentRunKind::Main, 1_000);
+    let bg_root = mk_interrupted_run("r-bg", &session.id, AgentRunKind::Background, 2_000);
+    let gate = PendingGate {
+        run_id: "r-int".to_owned(),
+        gate_id: "call-w".to_owned(),
+        session_id: session.id.clone(),
+        call_id: Some("call-w".to_owned()),
+        kind: PendingGateKind::Approval,
+        payload: serde_json::json!({}),
+        card_digest: String::new(),
+        status: PendingGateStatus::Open,
+        answer: None,
+        opened_ms: 1_500,
+        answered_ms: None,
+    };
+    rt.state()
+        .db()
+        .write(|tx| {
+            agent::insert_agent_run(tx, &run)?;
+            agent::insert_agent_run(tx, &bg_root)?;
+            agent::switch_resume_state(
+                tx,
+                "r-int",
+                ResumeState::None,
+                ResumeState::Resumable,
+                None,
+            )?;
+            agent::push_steer(
+                tx,
+                "r-int",
+                &session.id,
+                &QueuedContent::from(vec![HubPart::text("steer after crash")]),
+            )?;
+            agent::open_pending_gate(tx, &gate)
+        })
+        .expect("seed interrupted run");
+    rt.state()
+        .agent
+        .refresh_restored_gates(&rt.state().db().conn().unwrap());
+
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(session.id.clone(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        test_bounds(visual, "kept-r-int-call-w").is_some()
+            && test_bounds(visual, "chat-resume-continue").is_some()
+            && test_bounds(visual, "chat-resume-dismiss").is_some()
+    });
+
+    let at = test_bounds(visual, "chat-resume-dismiss")
+        .expect("Don't continue is drawn")
+        .center();
+    visual.simulate_click(at, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let dismissed = agent::get_agent_run(&conn, "r-int")
+            .unwrap()
+            .and_then(|r| r.resume)
+            .is_some_and(|r| r.state == ResumeState::Dismissed);
+        let gate_gone = agent::get_pending_gate(&conn, "r-int", "call-w")
+            .unwrap()
+            .is_none();
+        let rows_gone = test_bounds(visual, "chat-resume-dismiss").is_none()
+            && test_bounds(visual, "chat-resume-continue").is_none()
+            && test_bounds(visual, "kept-r-int-call-w").is_none();
+        let steer_queued = test_bounds(visual, "chat-queued-bar").is_some()
+            && visual.read(|cx| {
+                view.read(cx)
+                    .thread
+                    .queued_turns
+                    .iter()
+                    .any(|turn| text_of(&turn.parts) == "steer after crash")
+            });
+        dismissed && gate_gone && rows_gone && steer_queued
+    });
+
+    rt.shutdown_blocking();
+}
+
+/// Builds a fresh child session linked to `parent` for a first-time `INSERT` (since
+/// `save_agent_session` keeps `parent_session_id` immutable on update).
+fn mk_child_session(
+    parent: &spanbay_desktop::core::model::agent::AgentSession,
+    id: &str,
+    title: &str,
+) -> spanbay_desktop::core::model::agent::AgentSession {
+    let mut child = parent.clone();
+    child.id = id.to_owned();
+    child.title = title.to_owned();
+    child.parent_session_id = Some(parent.id.clone());
+    child.parent_run_id = None;
+    child.last_message_id = None;
+    child
+}
+
+/// Sub-agent child chats never render standalone Continue / Don't continue controls because their
+/// runs resume through their parent run or board.
+#[gpui_kit::test]
+fn chat_dock_hides_standalone_resume_in_subagent_child_chat(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::agent::AgentRunKind;
+    use spanbay_desktop::core::model::agent::resume::ResumeState;
+    use spanbay_desktop::core::store::agent;
+
+    use crate::views::chat::ChatView;
+
+    let rt = open_runtime(cx);
+    let (view, visual) = cx.add_window_view(ChatView::new);
+    let parent = seed_chat_session(&rt, Some("Parent"), None, None);
+    let child = mk_child_session(&parent, "s-sub-hide", "Subagent");
+    let sub_run = mk_interrupted_run("r-sub", &child.id, AgentRunKind::Subagent, 1_000);
+    rt.state()
+        .db()
+        .write(|tx| {
+            agent::save_agent_session(tx, &child)?;
+            agent::insert_agent_run(tx, &sub_run)?;
+            agent::switch_resume_state(tx, "r-sub", ResumeState::None, ResumeState::Resumable, None)
+        })
+        .expect("seed child session");
+
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(child.id.clone(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        visual.read(|cx| {
+            let v = view.read(cx);
+            v.session.as_ref().is_some_and(|s| s.id == child.id)
+                && v.thread
+                    .active_run
+                    .as_ref()
+                    .is_some_and(|r| r.run_id == "r-sub")
+        })
+    });
+    assert!(test_bounds(visual, "chat-resume-continue").is_none());
+    assert!(test_bounds(visual, "chat-resume-dismiss").is_none());
+
+    rt.shutdown_blocking();
+}
+
+/// Restored approval and question gates belonging to a hidden `task` child chat surface in the
+/// parent chat's dock and can be answered there without navigating into the child chat.
+#[gpui_kit::test]
+fn chat_dock_surfaces_and_answers_restored_child_gates_in_parent_chat(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use spanbay_desktop::core::app::RestoredAnswer;
+    use spanbay_desktop::core::model::agent::resume::{
+        PendingGate, PendingGateKind, PendingGateStatus, ResumeState,
+    };
+    use spanbay_desktop::core::model::agent::{
+        AgentRunKind, ApprovalDecision, HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
+    };
+    use spanbay_desktop::core::store::agent;
+
+    use crate::views::chat::ChatView;
+
+    let rt = open_runtime(cx);
+    let (view, visual) = cx.add_window_view(ChatView::new);
+    let parent = seed_chat_session(&rt, Some("Parent"), None, None);
+    let child = mk_child_session(&parent, "s-sub-gates", "Subagent");
+
+    let parent_run = mk_interrupted_run("r-parent", &parent.id, AgentRunKind::Main, 1_000);
+
+    let mut sub_run = mk_interrupted_run("r-sub", &child.id, AgentRunKind::Subagent, 1_500);
+    sub_run.parent_run_id = Some("r-parent".to_owned());
+    sub_run.parent_call_id = Some("call-task".to_owned());
+
+    let q_dto = HumanGateDto {
+        id: "sub-q".to_owned(),
+        run_id: "r-sub".to_owned(),
+        call_id: "sub-q".to_owned(),
+        kind: HumanGateKind::Question,
+        created_at_ms: 1_700,
+        body: HumanGateBody::Question {
+            question: "Which target?".to_owned(),
+            options: vec![
+                QuestionOption {
+                    label: "Debug".to_owned(),
+                    detail: None,
+                },
+                QuestionOption {
+                    label: "Release".to_owned(),
+                    detail: None,
+                },
+            ],
+            multi: false,
+            board: None,
+        },
+    };
+    rt.state()
+        .db()
+        .write(|tx| {
+            agent::save_agent_session(tx, &child)?;
+            agent::insert_agent_run(tx, &parent_run)?;
+            agent::insert_agent_run(tx, &sub_run)?;
+            agent::switch_resume_state(
+                tx,
+                "r-parent",
+                ResumeState::None,
+                ResumeState::Resumable,
+                None,
+            )?;
+            agent::switch_resume_state(
+                tx,
+                "r-sub",
+                ResumeState::None,
+                ResumeState::Resumable,
+                None,
+            )?;
+            agent::open_pending_gate(
+                tx,
+                &PendingGate {
+                    run_id: "r-sub".to_owned(),
+                    gate_id: "sub-appr".to_owned(),
+                    session_id: child.id.clone(),
+                    call_id: Some("sub-appr".to_owned()),
+                    kind: PendingGateKind::Approval,
+                    payload: serde_json::json!({}),
+                    card_digest: String::new(),
+                    status: PendingGateStatus::Open,
+                    answer: None,
+                    opened_ms: 1_600,
+                    answered_ms: None,
+                },
+            )?;
+            agent::open_pending_gate(
+                tx,
+                &PendingGate {
+                    run_id: "r-sub".to_owned(),
+                    gate_id: "sub-q".to_owned(),
+                    session_id: child.id.clone(),
+                    call_id: Some("sub-q".to_owned()),
+                    kind: PendingGateKind::Question,
+                    payload: serde_json::to_value(&q_dto).unwrap(),
+                    card_digest: String::new(),
+                    status: PendingGateStatus::Open,
+                    answer: None,
+                    opened_ms: 1_700,
+                    answered_ms: None,
+                },
+            )
+        })
+        .expect("seed parent and child gates");
+    rt.state()
+        .agent
+        .refresh_restored_gates(&rt.state().db().conn().unwrap());
+
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(parent.id.clone(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        test_bounds(visual, "kept-r-sub-sub-appr-allow").is_some()
+            && test_bounds(visual, "kept-r-sub-sub-q-q1").is_some()
+            && test_bounds(visual, "kept-r-sub-sub-q-submit").is_some()
+    });
+
+    // Answer the child's restored approval gate from the parent chat.
+    let allow_pt = test_bounds(visual, "kept-r-sub-sub-appr-allow")
+        .expect("child Allow once drawn in parent dock")
+        .center();
+    visual.simulate_click(allow_pt, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let Some(stored) = agent::get_pending_gate(&conn, "r-sub", "sub-appr").unwrap() else {
+            return false;
+        };
+        let parsed = stored
+            .answer
+            .and_then(|v| serde_json::from_value::<RestoredAnswer>(v).ok());
+        stored.status == PendingGateStatus::Answered
+            && matches!(
+                parsed,
+                Some(RestoredAnswer::Approval(a)) if a.decision == ApprovalDecision::Allow
+            )
+            && test_bounds(visual, "kept-r-sub-sub-appr").is_none()
+    });
+
+    // Answer the child's restored question gate from the parent chat.
+    let q1_pt = test_bounds(visual, "kept-r-sub-sub-q-q1")
+        .expect("child option 1 drawn in parent dock")
+        .center();
+    visual.simulate_click(q1_pt, Modifiers::none());
+    visual.run_until_parked();
+    visual.update(redraw);
+    let sub_pt = test_bounds(visual, "kept-r-sub-sub-q-submit")
+        .expect("child Submit drawn in parent dock")
+        .center();
+    visual.simulate_click(sub_pt, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let Some(stored) = agent::get_pending_gate(&conn, "r-sub", "sub-q").unwrap() else {
+            return false;
+        };
+        let parsed = stored
+            .answer
+            .and_then(|v| serde_json::from_value::<RestoredAnswer>(v).ok());
+        stored.status == PendingGateStatus::Answered
+            && matches!(
+                parsed,
+                Some(RestoredAnswer::Question(ans)) if ans.choices == vec![1]
+            )
+            && test_bounds(visual, "kept-r-sub-sub-q").is_none()
+    });
+
+    rt.shutdown_blocking();
+}
+
+/// Restored board checkpoint gates render working Confirm / Reject controls directly in the dock
+/// (even though restart moved the task back to `pending`) and disappear once answered.
+#[gpui_kit::test]
+fn chat_dock_confirms_restored_board_gate_and_clears_row(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use spanbay_desktop::core::model::agent::board::{
+        BoardCaps, BoardDraft, BoardOrigin, BoardStageDraft, BoardTaskDraft, BoardTaskStatus,
+    };
+    use spanbay_desktop::core::model::agent::resume::{
+        PendingGate, PendingGateKind, PendingGateStatus,
+    };
+    use spanbay_desktop::core::model::agent::roles::NodeFunction;
+    use spanbay_desktop::core::model::agent::{AgentRunKind, TaskNodeKind};
+    use spanbay_desktop::core::store::agent;
+
+    use crate::views::chat::ChatView;
+
+    let rt = open_runtime(cx);
+    let (view, visual) = cx.add_window_view(ChatView::new);
+    let session = seed_chat_session(&rt, Some("Board"), None, None);
+    let draft = BoardDraft {
+        title: "Board".to_owned(),
+        goal: String::new(),
+        origin: BoardOrigin::Auto,
+        stages: vec![BoardStageDraft {
+            title: "Check".to_owned(),
+            tasks: vec![BoardTaskDraft {
+                key: "gate1".to_owned(),
+                title: "Confirm split".to_owned(),
+                brief: String::new(),
+                function: NodeFunction::Reviewer,
+                model_role: None,
+                kind: Some(TaskNodeKind::Gate),
+                depends_on: Vec::new(),
+                writes: Vec::new(),
+            }],
+        }],
+    };
+    let root = mk_interrupted_run("r-root", &session.id, AgentRunKind::Background, 1_000);
+    let tid = rt
+        .state()
+        .db()
+        .write(|tx| {
+            let board = agent::replace_board(
+                tx,
+                &session.id,
+                &draft,
+                BoardCaps {
+                    stages: 10,
+                    nodes: 50,
+                },
+                1,
+            )?;
+            let tid = board.stages[0].tasks[0].id.clone();
+            agent::insert_agent_run(tx, &root)?;
+            agent::open_pending_gate(
+                tx,
+                &PendingGate {
+                    run_id: "r-root".to_owned(),
+                    gate_id: tid.clone(),
+                    session_id: session.id.clone(),
+                    call_id: None,
+                    kind: PendingGateKind::BoardNode,
+                    payload: serde_json::json!({}),
+                    card_digest: String::new(),
+                    status: PendingGateStatus::Open,
+                    answer: None,
+                    opened_ms: 1_500,
+                    answered_ms: None,
+                },
+            )?;
+            Ok::<_, spanbay_desktop::core::store::StorageError>(tid)
+        })
+        .expect("seed board gate");
+    rt.state()
+        .agent
+        .refresh_restored_gates(&rt.state().db().conn().unwrap());
+
+    let row_key = format!("kept-r-root-{tid}");
+    let confirm_key = format!("kept-r-root-{tid}-confirm");
+    let reject_key = format!("kept-r-root-{tid}-reject");
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(session.id.clone(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        test_bounds(visual, &confirm_key).is_some() && test_bounds(visual, &reject_key).is_some()
+    });
+
+    let at = test_bounds(visual, &confirm_key)
+        .expect("Confirm button drawn")
+        .center();
+    visual.simulate_click(at, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let done = agent::board_task_status(&conn, &tid).unwrap() == Some(BoardTaskStatus::Done);
+        let gate_gone = agent::get_pending_gate(&conn, "r-root", &tid)
+            .unwrap()
+            .is_none();
+        done && gate_gone && test_bounds(visual, &row_key).is_none()
+    });
+
+    rt.shutdown_blocking();
+}
+
+/// Restored multi-choice questions submit all selected chips plus optional free text, and restored
+/// plans validate empty revisions and bind Reject directly to `(run_id, gate_id)`.
+#[gpui_kit::test]
+fn chat_dock_submits_restored_multi_question_and_rejects_restored_plan(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    use spanbay_desktop::core::app::RestoredAnswer;
+    use spanbay_desktop::core::model::agent::resume::{
+        PendingGate, PendingGateKind, PendingGateStatus, ResumeState,
+    };
+    use spanbay_desktop::core::model::agent::{
+        AgentRunKind, HumanGateBody, HumanGateDto, HumanGateKind, QuestionOption,
+    };
+    use spanbay_desktop::core::store::agent;
+
+    use crate::ui::Tone;
+    use crate::views::chat::ChatView;
+
+    let rt = open_runtime(cx);
+    let (view, visual) = cx.add_window_view(ChatView::new);
+
+    // Part A: restored multi-select question + optional free text.
+    let sess_q = seed_chat_session(&rt, Some("Question"), None, None);
+    let run_q = mk_interrupted_run("r-q", &sess_q.id, AgentRunKind::Main, 1_000);
+    let q_dto = HumanGateDto {
+        id: "q1".to_owned(),
+        run_id: "r-q".to_owned(),
+        call_id: "q1".to_owned(),
+        kind: HumanGateKind::Question,
+        created_at_ms: 1_500,
+        body: HumanGateBody::Question {
+            question: "Pick checks".to_owned(),
+            options: vec![
+                QuestionOption {
+                    label: "Unit tests".to_owned(),
+                    detail: None,
+                },
+                QuestionOption {
+                    label: "Smoke".to_owned(),
+                    detail: None,
+                },
+            ],
+            multi: true,
+            board: None,
+        },
+    };
+    rt.state()
+        .db()
+        .write(|tx| {
+            agent::insert_agent_run(tx, &run_q)?;
+            agent::switch_resume_state(tx, "r-q", ResumeState::None, ResumeState::Resumable, None)?;
+            agent::open_pending_gate(
+                tx,
+                &PendingGate {
+                    run_id: "r-q".to_owned(),
+                    gate_id: "q1".to_owned(),
+                    session_id: sess_q.id.clone(),
+                    call_id: Some("q1".to_owned()),
+                    kind: PendingGateKind::Question,
+                    payload: serde_json::to_value(&q_dto).unwrap(),
+                    card_digest: String::new(),
+                    status: PendingGateStatus::Open,
+                    answer: None,
+                    opened_ms: 1_500,
+                    answered_ms: None,
+                },
+            )
+        })
+        .expect("seed question gate");
+    rt.state()
+        .agent
+        .refresh_restored_gates(&rt.state().db().conn().unwrap());
+
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(sess_q.id.clone(), cx));
+    });
+    let q_key = ("r-q".to_owned(), "q1".to_owned());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        test_bounds(visual, "kept-r-q-q1-q1").is_some()
+            && test_bounds(visual, "kept-r-q-q1-q2").is_some()
+            && test_bounds(visual, "kept-r-q-q1-submit").is_some()
+            && visual.read(|cx| view.read(cx).restored_gate_inputs.contains_key(&q_key))
+    });
+    for chip in ["kept-r-q-q1-q1", "kept-r-q-q1-q2"] {
+        let pt = test_bounds(visual, chip).expect("chip drawn").center();
+        visual.simulate_click(pt, Modifiers::none());
+        visual.run_until_parked();
+        visual.update(redraw);
+    }
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            if let Some(entry) = v.restored_gate_inputs.get(&q_key) {
+                entry
+                    .input
+                    .update(cx, |inp, cx| inp.set_value("extra note", window, cx));
+            }
+        });
+    });
+    visual.run_until_parked();
+    visual.update(redraw);
+    let submit_pt = test_bounds(visual, "kept-r-q-q1-submit")
+        .expect("Submit drawn")
+        .center();
+    visual.simulate_click(submit_pt, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let Some(stored) = agent::get_pending_gate(&conn, "r-q", "q1").unwrap() else {
+            return false;
+        };
+        let parsed = stored
+            .answer
+            .and_then(|v| serde_json::from_value::<RestoredAnswer>(v).ok());
+        let matched = matches!(
+            parsed,
+            Some(RestoredAnswer::Question(ans))
+                if ans.choices == vec![1, 2]
+                    && ans.other.as_deref() == Some("extra note")
+                    && !ans.skipped
+        );
+        stored.status == PendingGateStatus::Answered
+            && matched
+            && test_bounds(visual, "kept-r-q-q1").is_none()
+    });
+
+    // Part B: restored plan gate — empty revise warns, Reject binds to (run_id, gate_id),
+    // dismisses the run, clears plan mode and removes the dock rows.
+    let sess_p = seed_chat_session(&rt, Some("Plan"), None, None);
+    let run_p = mk_interrupted_run("r-p", &sess_p.id, AgentRunKind::Main, 2_000);
+    let p_dto = HumanGateDto {
+        id: "p1".to_owned(),
+        run_id: "r-p".to_owned(),
+        call_id: "p1".to_owned(),
+        kind: HumanGateKind::Plan,
+        created_at_ms: 2_500,
+        body: HumanGateBody::Plan {
+            markdown: "1. Refactor router".to_owned(),
+            title: Some("Router plan".to_owned()),
+            steps: 1,
+            board: None,
+        },
+    };
+    rt.state()
+        .db()
+        .write(|tx| {
+            agent::set_session_plan_mode(tx, &sess_p.id, true)?;
+            agent::insert_agent_run(tx, &run_p)?;
+            agent::switch_resume_state(tx, "r-p", ResumeState::None, ResumeState::Resumable, None)?;
+            agent::open_pending_gate(
+                tx,
+                &PendingGate {
+                    run_id: "r-p".to_owned(),
+                    gate_id: "p1".to_owned(),
+                    session_id: sess_p.id.clone(),
+                    call_id: Some("p1".to_owned()),
+                    kind: PendingGateKind::Plan,
+                    payload: serde_json::to_value(&p_dto).unwrap(),
+                    card_digest: String::new(),
+                    status: PendingGateStatus::Open,
+                    answer: None,
+                    opened_ms: 2_500,
+                    answered_ms: None,
+                },
+            )
+        })
+        .expect("seed plan gate");
+    {
+        let conn = rt.state().db().conn().unwrap();
+        rt.state().agent.seed_plans(&conn);
+        rt.state().agent.refresh_restored_gates(&conn);
+    }
+
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.open_session(sess_p.id.clone(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        test_bounds(visual, "kept-r-p-p1-plan-revise").is_some()
+            && test_bounds(visual, "kept-r-p-p1-plan-reject").is_some()
+            && test_bounds(visual, "kept-r-p-p1-plan-approve").is_some()
+    });
+    // Empty revision warns without closing the gate.
+    let rev_pt = test_bounds(visual, "kept-r-p-p1-plan-revise")
+        .expect("Revise drawn")
+        .center();
+    visual.simulate_click(rev_pt, Modifiers::none());
+    visual.run_until_parked();
+    visual.update(redraw);
+    assert!(visual.read(|cx| { matches!(view.read(cx).status_msg, Some((Tone::Warning, _))) }));
+    assert!(
+        agent::get_pending_gate(&rt.state().db().conn().unwrap(), "r-p", "p1")
+            .unwrap()
+            .is_some()
+    );
+
+    let rej_pt = test_bounds(visual, "kept-r-p-p1-plan-reject")
+        .expect("Reject drawn")
+        .center();
+    visual.simulate_click(rej_pt, Modifiers::none());
+    expect_soon(visual, |visual| {
+        visual.run_until_parked();
+        visual.update(redraw);
+        let conn = rt.state().db().conn().unwrap();
+        let gate_gone = agent::get_pending_gate(&conn, "r-p", "p1")
+            .unwrap()
+            .is_none();
+        let dismissed = agent::get_agent_run(&conn, "r-p")
+            .unwrap()
+            .and_then(|r| r.resume)
+            .is_some_and(|r| r.state == ResumeState::Dismissed);
+        let plan_off = visual.read(|cx| !view.read(cx).plan_mode);
+        let rows_gone = test_bounds(visual, "kept-r-p-p1").is_none()
+            && test_bounds(visual, "chat-resume-dismiss").is_none();
+        gate_gone && dismissed && plan_off && rows_gone
     });
 
     rt.shutdown_blocking();

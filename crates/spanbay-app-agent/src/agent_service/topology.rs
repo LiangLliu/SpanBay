@@ -17,8 +17,8 @@ use spanbay_base::time;
 use spanbay_llm::llm::hub::HubPart;
 use spanbay_model::agent::{
     AgentMessage, AgentRole, AgentRunKind, AgentRunStatus, AgentRunSummary, AgentSession,
-    AgentTodoStatus, AgentToolCallRecord, FileChange, LiveRunSnapshot, LiveToolState,
-    ToolCallStatus,
+    AgentTodoStatus, AgentToolCallRecord, AuditOutcome, FileChange, LiveRunSnapshot, LiveToolState,
+    ToolCallStatus, audit_outcome,
 };
 use spanbay_store::agent;
 
@@ -695,29 +695,23 @@ fn is_parallel_safe_tool(name: &str, class: &str) -> bool {
 
 const PENDING_TOOL_RESULT_MARKER: &str = "[interrupted before tool finished]";
 
-fn is_blocked_decider(decided_by: Option<&str>) -> bool {
-    matches!(decided_by, Some("mode" | "plan"))
-        || decided_by.is_some_and(|by| by.starts_with("hard_block:") || by.starts_with("block:"))
-}
-
 fn normalize_audit_status(
     state: &str,
     decided_by: Option<&str>,
     placeholder: bool,
 ) -> &'static str {
-    match state {
-        "output-available" => "ok",
-        "output-error" if placeholder => "interrupted",
-        "output-error" => "error",
-        "output-denied" if is_blocked_decider(decided_by) => "blocked",
-        "output-denied" => "denied",
-        "output-cancelled" => "cancelled",
-        "approval-timed-out" => "timed_out",
-        "approval-expired" => "expired",
-        "output-superseded" => "superseded",
-        _ if placeholder => "interrupted",
-        "approval-requested" => "waiting_approval",
-        _ => "running",
+    match audit_outcome(state, decided_by, placeholder) {
+        AuditOutcome::Ok => "ok",
+        AuditOutcome::Interrupted => "interrupted",
+        AuditOutcome::Error => "error",
+        AuditOutcome::Blocked => "blocked",
+        AuditOutcome::Denied => "denied",
+        AuditOutcome::Cancelled => "cancelled",
+        AuditOutcome::TimedOut => "timed_out",
+        AuditOutcome::Expired => "expired",
+        AuditOutcome::Superseded => "superseded",
+        AuditOutcome::WaitingApproval => "waiting_approval",
+        AuditOutcome::Running => "running",
     }
 }
 
@@ -1129,6 +1123,7 @@ mod tests {
             cost_currency: Some("USD".to_owned()),
             cap_inapplicable: None,
             status_detail: None,
+            resume: None,
         }
     }
 

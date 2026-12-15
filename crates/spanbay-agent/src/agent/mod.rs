@@ -22,6 +22,7 @@ pub mod process_ledger;
 pub mod prompt;
 pub mod recovery;
 pub mod registry;
+pub mod resume;
 pub mod retention;
 pub mod runner;
 pub mod runtime;

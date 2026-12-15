@@ -2,7 +2,8 @@
 //! from the stored and live states the core reports.
 
 use spanbay_core::model::agent::{
-    AgentRunStatus, AgentTodoStatus, AgentToolCallRecord, ToolCallStatus,
+    AgentRunStatus, AgentTodoStatus, AgentToolCallRecord, AuditOutcome, ToolCallStatus,
+    audit_outcome,
 };
 
 /// Normalized visual lifecycle state for any Execution Graph node or group member.
@@ -110,33 +111,22 @@ pub const fn map_tool_call_status(status: ToolCallStatus) -> GraphNodeStatus {
     }
 }
 
-/// Whether `decided_by` names a policy/rule/mode block rather than a user denial.
-#[must_use]
-pub fn is_blocked_decider(decided_by: Option<&str>) -> bool {
-    matches!(decided_by, Some("mode" | "plan"))
-        || decided_by.is_some_and(|by| by.starts_with("hard_block:") || by.starts_with("block:"))
-}
-
-/// Maps a stored audit row. The table keeps Interrupted as `output-error` (or an unfinished state
-/// when the process crashed) and Blocked as `output-denied`; `placeholder` (the result is the
-/// crash-recovery marker) and `decided_by` tell them apart.
+/// Maps a stored audit row through the core's reading of it ([`audit_outcome`]); `placeholder`
+/// says the stored result is the crash-recovery marker.
 #[must_use]
 pub fn map_audit_tool_state(record: &AgentToolCallRecord, placeholder: bool) -> GraphNodeStatus {
-    match record.state.as_str() {
-        "output-available" => GraphNodeStatus::Completed,
-        "output-error" if placeholder => GraphNodeStatus::Interrupted,
-        "output-error" => GraphNodeStatus::Failed,
-        "output-denied" if is_blocked_decider(record.decided_by.as_deref()) => {
-            GraphNodeStatus::Blocked
-        }
-        "output-denied" => GraphNodeStatus::Denied,
-        "output-cancelled" => GraphNodeStatus::Cancelled,
-        "approval-timed-out" => GraphNodeStatus::TimedOut,
-        "approval-expired" => GraphNodeStatus::Expired,
-        "output-superseded" => GraphNodeStatus::Superseded,
-        _ if placeholder => GraphNodeStatus::Interrupted,
-        "approval-requested" => GraphNodeStatus::Waiting,
-        _ => GraphNodeStatus::Running,
+    match audit_outcome(&record.state, record.decided_by.as_deref(), placeholder) {
+        AuditOutcome::Ok => GraphNodeStatus::Completed,
+        AuditOutcome::Interrupted => GraphNodeStatus::Interrupted,
+        AuditOutcome::Error => GraphNodeStatus::Failed,
+        AuditOutcome::Blocked => GraphNodeStatus::Blocked,
+        AuditOutcome::Denied => GraphNodeStatus::Denied,
+        AuditOutcome::Cancelled => GraphNodeStatus::Cancelled,
+        AuditOutcome::TimedOut => GraphNodeStatus::TimedOut,
+        AuditOutcome::Expired => GraphNodeStatus::Expired,
+        AuditOutcome::Superseded => GraphNodeStatus::Superseded,
+        AuditOutcome::WaitingApproval => GraphNodeStatus::Waiting,
+        AuditOutcome::Running => GraphNodeStatus::Running,
     }
 }
 

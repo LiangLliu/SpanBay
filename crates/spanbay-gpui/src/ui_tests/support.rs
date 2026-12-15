@@ -118,6 +118,8 @@ pub(super) fn mount_shell_with(
 
 /// Lays out and paints the window once, so render code runs.
 pub(super) fn redraw(window: &mut Window, cx: &mut App) {
+    cx.default_global::<crate::ui::TestBoundsRegistry>()
+        .clear_window(window.window_handle().window_id());
     window.refresh();
     window.draw(cx).clear(cx);
 }
@@ -127,14 +129,14 @@ pub(super) fn draw(visual: &mut VisualTestContext) {
     visual.update(redraw);
 }
 
-/// Bounds a view registered for `selector` while it painted.
+/// Bounds a view registered for `selector` while it painted in `visual`'s current frame.
 pub(super) fn test_bounds(
     visual: &mut VisualTestContext,
     selector: &str,
 ) -> Option<Bounds<Pixels>> {
-    visual.read(|cx| {
+    visual.update(|window, cx| {
         cx.try_global::<crate::ui::TestBoundsRegistry>()?
-            .get(selector)
+            .get(window.window_handle().window_id(), selector)
     })
 }
 

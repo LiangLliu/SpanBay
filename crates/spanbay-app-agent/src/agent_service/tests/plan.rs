@@ -172,17 +172,17 @@ async fn writing_instead_of_approving_keeps_the_run_planning() {
 #[test]
 fn a_plan_nobody_answered_reads_timed_out_on_its_first_line_and_ends_the_run() {
     use spanbay_agent::agent::gate::GateOutcome;
+    use spanbay_agent::agent::tools::submit_plan::{plan_answer, plan_ends};
 
-    use super::super::host::plan_answer;
-    let (text, resolved, ends) = plan_answer(GateOutcome::TimedOut);
+    let text = plan_answer(GateOutcome::TimedOut);
     assert!(
         text.starts_with("{\"plan\":{\"outcome\":\"timed_out\"}}\n"),
         "{text}"
     );
     assert!(text.contains(spanbay_agent::agent::tools::submit_plan::PLAN_TIMED_OUT_RESULT));
-    assert_eq!(resolved, GateOutcomeDto::TimedOut);
-    assert!(ends);
+    assert_eq!(GateOutcome::TimedOut.dto(), GateOutcomeDto::TimedOut);
+    assert!(plan_ends(&GateOutcome::TimedOut));
     // A cancellation is an error text, not a plan outcome.
-    let (cancelled, _, _) = plan_answer(GateOutcome::Cancelled);
+    let cancelled = plan_answer(GateOutcome::Cancelled);
     assert!(!cancelled.starts_with('{'));
 }

@@ -53,6 +53,7 @@ fn input(prompt_cache: Option<&str>) -> RunInput {
         prompt_cache: prompt_cache.map(str::to_owned),
         max_run_tokens: None,
         summarizer: None,
+        resume: None,
     }
 }
 

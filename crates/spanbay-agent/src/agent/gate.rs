@@ -18,7 +18,7 @@ use tokio::sync::{oneshot, watch};
 
 use spanbay_base::cancel::CancelToken;
 use spanbay_model::agent::approvals::RuleContext;
-use spanbay_model::agent::{AgentQuestionAnswer, HumanGateDto};
+use spanbay_model::agent::{AgentQuestionAnswer, GateOutcomeDto, HumanGateDto};
 use spanbay_model::settings::ToolApproval;
 
 use super::approvals::ApprovalAnswer;
@@ -133,6 +133,22 @@ pub enum GateOutcome {
     Superseded,
     /// The run was cancelled, or the gate was dropped.
     Cancelled,
+}
+
+impl GateOutcome {
+    /// How a plan or question gate resolved, as `GateResolved` reports it: a skipped question
+    /// is skipped, any other answer or a steer is answered, a cancellation is moot.
+    #[must_use]
+    pub fn dto(&self) -> GateOutcomeDto {
+        match self {
+            Self::Answered(GateAnswer::Question(answer)) if answer.skipped => {
+                GateOutcomeDto::Skipped
+            }
+            Self::Answered(_) | Self::Superseded => GateOutcomeDto::Answered,
+            Self::TimedOut => GateOutcomeDto::TimedOut,
+            Self::Cancelled => GateOutcomeDto::Moot,
+        }
+    }
 }
 
 /// What a wait needs to know about the world outside the gate.
@@ -306,10 +322,25 @@ impl GateTicket {
     /// Waits for the answer under the timeout rule: while [`watched`] is false a timer of
     /// `timeout` runs; watching again cancels it, and the next unwatched spell starts from zero.
     pub async fn wait(
-        mut self,
+        self,
         watch: &dyn GateWatch,
         cancel: &CancelToken,
         timeout: Duration,
+    ) -> GateOutcome {
+        self.wait_for(watch, cancel, Some(timeout)).await
+    }
+
+    /// Waits like [`GateTicket::wait`] but never times out: for a gate whose whole job is to
+    /// wait for the user (a board's gate node, D-405), where a timeout would only stop the work.
+    pub async fn wait_untimed(self, watch: &dyn GateWatch, cancel: &CancelToken) -> GateOutcome {
+        self.wait_for(watch, cancel, None).await
+    }
+
+    async fn wait_for(
+        mut self,
+        watch: &dyn GateWatch,
+        cancel: &CancelToken,
+        timeout: Option<Duration>,
     ) -> GateOutcome {
         let mut changes = watch.changes();
         let mut timer: Option<BoxFuture<'static, ()>> = None;
@@ -322,7 +353,7 @@ impl GateTicket {
             if watched(watch.watchers(), watch.focused()) {
                 timer = None;
             } else if timer.is_none() {
-                timer = Some(watch.sleep(timeout));
+                timer = timeout.map(|timeout| watch.sleep(timeout));
             }
             tokio::select! {
                 answer = &mut self.receiver => {
