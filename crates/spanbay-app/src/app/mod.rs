@@ -14,7 +14,7 @@ use spanbay_base::error::{AppError, ErrorCode};
 use spanbay_model::WorkspaceId;
 use spanbay_store::{DbConnection, workspace};
 
-// Every item has one public path: the re-export at this module's root (D-391).
+// Every item has one public path: the re-export at this module's root.
 pub(crate) mod ai_run_service;
 pub(crate) mod app_info_service;
 pub(crate) mod data_service;

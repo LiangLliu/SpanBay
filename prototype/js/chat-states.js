@@ -150,7 +150,7 @@
       q: "Retry-After 解析需要同时支持秒数和 HTTP-date 吗？",
       fold: () => t("turn.fold_ro", { d: "2.1s", f: 1, s: 1 }),
       spine: () => frag.exploreGroup({ id: "exp-h2", files: 1, searches: 1 }),
-      a: "需要。RFC 9110 §10.2.3 允许 delta-seconds 或 HTTP-date 两种格式，上游中转站两种都会返回。",
+      a: "需要。RFC 9110 允许 delta-seconds 或 HTTP-date 两种格式，上游中转站两种都会返回。",
       cost: "2.1s · 6.4k token · $0.005",
     },
     {
@@ -166,7 +166,7 @@
       q: "流式输出开始后如果遇到中断，还会切备用链吗？",
       fold: () => t("turn.fold_ro", { d: "1.5s", f: 1, s: 0 }),
       spine: () => frag.exploreGroup({ id: "exp-h4", files: 1, searches: 0 }),
-      a: "不会。首个内容事件发出后即锁定当前目标，这是网关的流式提交点（PRD §4）。",
+      a: "不会。首个内容事件发出后即锁定当前目标，这是网关的流式提交点。",
       cost: "1.5s · 4.2k token · $0.004",
     },
   ];
@@ -236,7 +236,7 @@
       id: "welcome",
       group: "1 核心对话流",
       title: "1. 空闲欢迎态（Idle Welcome）",
-      ref: "spec §2.3 · §3",
+      ref: "对话空态与任务启动卡",
       note: "展示当前绑定的工作区/仓库上下文与 3 张任务启动卡；点击卡片填入输入框",
       thread: () => CS.welcomeHtml(),
     },
@@ -246,7 +246,7 @@
       id: "running",
       group: "1 核心对话流",
       title: "2. 运行中轮：实时探索组、思考、计时与引导/可编辑待发队列",
-      ref: "spec §3 · §8",
+      ref: "实时探索聚合 · 待发队列与引导",
       note: "连续只读实时聚合为「正在探索…」；待发队列支持点「编辑 ✎」载入输入框原位修改，或点「立即引导 ⌘↵」注入当前轮",
       variants: [["streaming", "流式生成中 + 待发队列"], ["thinking", "刚发送（思考中…）"]],
       running: true,
@@ -288,7 +288,7 @@
       id: "turn",
       group: "1 核心对话流",
       title: "3. 已完成多步轮：步骤合并、单次模型头、展开 vs 收拢",
-      ref: "spec §3 · §4 · §5",
+      ref: "单次模型头 · 折叠与展开密度",
       note: "一轮只有一个模型头、一张改动汇总卡、一条悬停操作栏；切换变体或顶栏「紧凑/常规/详细」对比折叠效果",
       variants: [["expanded", "常规（当前轮展开步骤）"], ["collapsed", "紧凑（收拢为已工作 11.4s ›）"], ["verbose", "详细（全展开含内联 Diff）"]],
       thread: (v) => {
@@ -337,7 +337,7 @@
       id: "shell",
       group: "2 代码审查与工具",
       title: "5. 终端命令：成功默认折叠 vs 失败（非零退出码）自动展开",
-      ref: "spec §4 · §5.2",
+      ref: "命令折叠规则 · 10 种工具调用状态",
       note: "exit 0 不显示退出码徽标且输出默认折叠；exit 101 标红且 stderr 尾部自动展开；切换变体看 10 种工具状态",
       variants: [["pair", "成功折叠 + 失败自动展开"], ["statuses", "全部 10 种工具状态"]],
       thread: (v) => `
@@ -358,7 +358,7 @@
       id: "approval",
       group: "3 审批与人工关卡",
       title: "6. 内联权限审批卡：命令 / 完整 Diff / 带反馈拒绝 / 高危",
-      ref: "spec §7.1",
+      ref: "内联权限审批 · 作用域与带反馈拒绝",
       note: "支持 ↵ 允许一次、允许范围 ▾、Tab 或点「拒绝」输入反馈后按 ↵（智能体不中断本轮，按反馈调整方案继续）",
       variants: [
         ["command", "命令审批（操作符高亮）"],
@@ -397,7 +397,7 @@
       id: "plan",
       group: "3 审批与人工关卡",
       title: "7. 计划确认关卡（Plan Approval Gate）",
-      ref: "spec §7.2",
+      ref: "计划确认关卡 · 原位修订与批准",
       note: "支持阶段/Markdown 切换；直接在下方输入框打字按 ↵ 即可提交修订意见（Revise），或点「批准并执行」",
       thread: () => `
         <div class="turn-block">
@@ -423,7 +423,7 @@
       id: "question",
       group: "3 审批与人工关卡",
       title: "8. 澄清提问关卡（Question Gate）",
-      ref: "spec §7.3",
+      ref: "澄清提问关卡 · 快捷选项与跳过",
       note: "数字键 1–3 快速选择方案，或底部输入自定义回答；↵ 回答，Esc 跳过",
       thread: () => `
         <div class="turn-block">
@@ -486,7 +486,7 @@
       id: "todos",
       group: "4 智能体、待办与长对话",
       title: "10. 待办进度条：全局唯一位置（流内静默 todo_write）",
-      ref: "spec §1.2 · §4 · §8.1",
+      ref: "输入框上方唯一任务进度条",
       note: "流内彻底不再为 todo_write 生成「已工作 0ms · 1步」卡片；唯一进度条固定在输入框上方，可展开查看 7 项任务",
       variants: [["open", "展开任务清单 (3/7)"], ["closed", "默认单行收起"]],
       running: true,
@@ -508,7 +508,7 @@
       id: "cost",
       group: "3 审批与人工关卡",
       title: "11. 费用/token 预算暂停关卡（Budget Pause Gate）",
-      ref: "spec §7.4",
+      ref: "费用预算暂停关卡 · 费用构成明细",
       note: "展示主智能体/子智能体/压缩费用构成、下一次暂停阈值及未计价模型说明",
       thread: () => `
         <div class="turn-block">
@@ -530,7 +530,7 @@
       id: "error",
       group: "4 智能体、待办与长对话",
       title: "12. 错误横幅与重试、已取消、步数上限、流重连与上下文压缩",
-      ref: "spec §3.2 · §5.2",
+      ref: "错误恢复 · 步数上限 · 压缩与断点续跑",
       note: "切换上方变体查看：模型全部失败 / 密钥被拒 / 超出上下文窗口 / 已取消（带队列暂停） / 达步数上限 / 实时压缩与备用切换提示",
       variants: [
         ["all_targets_failed", "模型全部失败 + 重试"],
@@ -634,7 +634,7 @@
       id: "history",
       group: "4 智能体、待办与长对话",
       title: "13. 长对话历史：旧轮次自动收拢为「已工作 Ns ›」+ 加载更早 + 跳到最新",
-      ref: "spec §3 · §5.1",
+      ref: "历史轮次自动收拢 · 视口稳定加载",
       note: "前 4 轮已完成对话自动收拢为单行「▸ 已工作 Ns · 已探索…」（点任意一轮可展开步骤），最新第 5 轮保持展开；点顶部「加载更早」视口不跳动",
       thread: () => `
         <div class="row-center" style="justify-content:center" id="cs-earlier">
@@ -665,7 +665,7 @@
       id: "hover",
       group: "5 外框操作与输入框",
       title: "14. 悬停消息操作栏与轮次 7 项指标明细浮层（Hover Chrome & Metrics）",
-      ref: "spec §6",
+      ref: "悬停操作栏 · 7 项轮次指标浮层",
       note: "平时隐藏操作按钮与冗长指标；悬停时显示用户操作（编辑并重发/删除）与智能体轮操作（复制/重试/执行图/删除），编辑与重试会删除其后的全部消息；点击右侧胶囊弹出 7 项指标卡",
       thread: () => `
         <div class="turn-block">
@@ -688,7 +688,7 @@
       id: "composer",
       group: "5 外框操作与输入框",
       title: "15. 精简输入框：上下文水位环 ◔14%、模式/模型合一弹层、附件与批注芯片",
-      ref: "spec §9 · design §3.4",
+      ref: "精简输入框 · 上下文水位环与模型弹层",
       note: "底栏精简为 6 个控件（+、/ 技能、权限、◔ 14%、模型·推理·联网、发送）；顶部挂载截图、文件与 @router.rs:215 批注芯片，技能与提及内嵌正文芯片；切换变体看上下文压缩、模型推理弹层与侧栏搜索",
       variants: [
         ["context", "上下文窗口明细 + 立即压缩 (◔ 14%)"],
@@ -737,7 +737,7 @@
       id: "slash",
       group: "6 输入框触发补全（/ & @）",
       title: "16. / 触发空查询：动作（6 项）+ 技能（固定顺序 · 覆盖停靠区）",
-      ref: "plan §2 · design §3.4",
+      ref: "/ 触发补全 · 动作与技能分组",
       note: "弹窗紧贴输入框正上方且与输入框同宽对齐；默认「动作」→「技能」固定顺序，至多 8 行可见并支持滚动；切换变体可验证覆盖停靠区效果",
       variants: [["clean", "标准空查询 (/)"], ["over-dock", "覆盖停靠区（队列+任务条在下方）"]],
       dock: (v) => (v === "over-dock" ? `${CS.queueBarHtml(queueItems, false)}${CS.workStripHtml({ steps: 3, secs: 9, showTodos: true, todosOpen: true })}` : ""),
@@ -751,7 +751,7 @@
       id: "slash-filter",
       group: "6 输入框触发补全（/ & @）",
       title: "17. / 模糊过滤：最佳命中组置顶 & 弱匹配不预高亮",
-      ref: "plan §2.2 · design §3.4",
+      ref: "/ 模糊过滤 · 最佳命中组置顶",
       note: "键入 /rev 时技能 rust-review 分数最高，技能组自动升至动作组之上并高亮命中字符；弱匹配变体不预高亮任何行，按 ↵ 原文发送",
       variants: [["strong", "强匹配 (/rev · 技能组置顶)"], ["weak", "弱匹配 (/rv · 不预高亮)"]],
       thread: compactTurnThread,
@@ -764,7 +764,7 @@
       id: "slash-nomatch",
       group: "6 输入框触发补全（/ & @）",
       title: "18. / 无匹配空态（Enter 按原文发送）",
-      ref: "plan §2.2 · design §3.4",
+      ref: "/ 无匹配空态 · 回车原文发送",
       note: "无任何动作或技能命中时展示「没有匹配「/xyzfoo」」，不高亮任何行，按 ↵ 原文发送，Esc 关闭且同一 token 未编辑前不复弹",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "/", query: "xyzfoo", text: "/xyzfoo" }); },
@@ -773,7 +773,7 @@
       id: "at",
       group: "6 输入框触发补全（/ & @）",
       title: "19. @ 空查询（已绑目录）：顶层文件/目录 + 6 类 SpanBay 对象",
-      ref: "plan §3.1 · design §3.4",
+      ref: "@ 触发补全 · 工作区文件与 6 类对象",
       note: "已绑定项目文件夹时列出遵循 .gitignore 的顶层目录与文件，下方列出请求、历史、环境、流程、Mock 服务、对话 6 类对象入口",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "", text: "@", dirBound: true }); },
@@ -782,7 +782,7 @@
       id: "at-files",
       group: "6 输入框触发补全（/ & @）",
       title: "20. @ 模糊过滤：文件/目录 + SpanBay 对象与长路径中间省略",
-      ref: "plan §3.2 · design §3.4",
+      ref: "@ 模糊检索 · 路径中间省略与类型徽标",
       note: "跨工作区文件与 SpanBay 对象统一模糊检索；命中字符高亮，长父路径省略中间目录保留完整文件名，右侧显式标注类型徽标",
       thread: compactTurnThread,
       after: () => {
@@ -794,7 +794,7 @@
       id: "at-folder",
       group: "6 输入框触发补全（/ & @）",
       title: "21. @ 文件夹钻入（Tab 进目录 @src/，Enter 选目录）",
-      ref: "plan §3.3 · design §3.4",
+      ref: "@ 目录钻入 · Tab 展开与回车选目录",
       note: "在目录行按 Tab 展开子级并保持弹窗开启（@src/），继续按 Tab 可逐级深入；按 ↵ 则直接将该目录插入为文件夹芯片",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "src/", text: "@src/", dirBound: true }); },
@@ -803,7 +803,7 @@
       id: "at-loading",
       group: "6 输入框触发补全（/ & @）",
       title: "22. @ 异步搜索延迟加载态（>200ms 显示加载条 · 保留旧结果）",
-      ref: "plan §3.4 · design §3.4",
+      ref: "@ 异步检索 · 200ms 防闪烁加载条",
       note: "超过 200ms 未返回新结果时显示顶部加载提示，同时保留上一组候选列表避免闪白或误显无匹配",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "failover", oldQuery: "rou", text: "@failover", dirBound: true, loading: true }); },
@@ -812,7 +812,7 @@
       id: "at-empty",
       group: "6 输入框触发补全（/ & @）",
       title: "23. @ 无匹配空态",
-      ref: "plan §3.4 · design §3.4",
+      ref: "@ 无匹配空态 · 查询串回显",
       note: "无任何文件、目录或 SpanBay 对象匹配时清晰回显查询串",
       thread: compactTurnThread,
       after: () => { trig?.openPreset({ trigger: "@", query: "nonexistent_xyz", text: "@nonexistent_xyz", dirBound: true }); },
@@ -821,7 +821,7 @@
       id: "at-nodir",
       group: "6 输入框触发补全（/ & @）",
       title: "24. @ 未绑定目录：仅展示 SpanBay 对象 + 绑定目录提示行",
-      ref: "plan §3.5 · design §3.4",
+      ref: "@ 未绑定目录 · 仅对象与绑定入口",
       note: "未绑定项目文件夹时仅列出 SpanBay 对象，顶部提供弱化提示行「绑定项目文件夹后可引用文件」及绑定按钮（可点击体验）",
       head: () => defaultHeadHtml.replace(/Billing · ~\/me\/SpanBay \(main\) ▾/, t("head.nodir")),
       thread: compactTurnThread,
@@ -831,7 +831,7 @@
       id: "chips",
       group: "6 输入框触发补全（/ & @）",
       title: "25. 行内原子芯片混排与悬停 Tooltip（消歧 / 行号 / ≤100 KiB 规则）",
-      ref: "plan §4 · design §3.4",
+      ref: "行内原子芯片 · 同名消歧与载荷上限",
       note: "支持文本流中混排技能、同名消歧文件（a/mod.rs 与 b/mod.rs）、行号范围、大文件、文件夹与请求芯片；Backspace 整块删除；悬停任意芯片查看完整路径与载荷规则",
       variants: [["small", "悬停 ≤100 KiB 文件 (附全文)"], ["large", "悬停 >100 KiB 文件 (仅附路径)"]],
       thread: () => `
@@ -887,12 +887,12 @@
       },
     },
 
-    // Run board gates (D-394, D-396): change confirm, overwrite confirm, chat without a board
+    // Run board gates: change confirm, overwrite confirm, chat without a board
     {
       id: "board",
       group: "4 智能体、待办与长对话",
       title: "看板：变更确认卡、替换确认卡与无看板对话",
-      ref: "decisions §154 · product §7",
+      ref: "运行看板 · 变更确认与替换确认关卡",
       note: "变更卡只改未完成、新增与返工节点；替换卡写出已完成 N/M；没有看板时头部「看板」按钮不可用，输入框「看板」开关可强制建或不建",
       variants: [["change", "执行中：智能体提议修改看板"], ["overwrite", "全新任务：替换现有看板"], ["none", "简单任务：无看板，只用待办清单"]],
       running: true,
@@ -909,7 +909,7 @@
       id: "legend",
       group: "7 规范图例",
       title: "26. 统一状态表、工具文案与触发补全图例",
-      ref: "spec §4.2 · plan · design §3.4 & §6",
+      ref: "统一状态表 · 工具单行文案与触发图例",
       note: "汇总 14 种状态的形状/词色/双语文案，以及参照 Codex/Claude Code/ZCode 核定的工具单行文案规范",
       thread: () => CS.legend(),
       after: () => { el.scroller.scrollTop = 0; },

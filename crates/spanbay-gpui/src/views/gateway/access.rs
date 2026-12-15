@@ -1,4 +1,4 @@
-//! Gateway Access Control tab matching `docs/design/prototype/js/data-subtabs.js`:
+//! Gateway Access Control tab matching `prototype/js/data-subtabs.js`:
 //! inset-grouped `settings_section` + `setting_row` boundary card (port, autostart, token auth,
 //! LAN bind, extra allowed Hosts) and runtime Host / circuit controls card.
 

@@ -36,7 +36,7 @@ pub enum UnsavedItem {
     AgentInstructions,
 }
 
-/// A workspace switch waiting on the same confirmation as quitting (design §9.3).
+/// A workspace switch waiting on the same confirmation as quitting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceSwitch {
     pub workspace_id: String,

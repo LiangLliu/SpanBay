@@ -1,5 +1,5 @@
 //! A chat without a SpanBay workspace is not offered the tools that need one, and the system
-//! prompt says so (docs/architecture.md §11.1); a model that calls one anyway reads a `not_bound` result.
+//! prompt says so; a model that calls one anyway reads a `not_bound` result.
 
 use std::collections::BTreeSet;
 

@@ -108,8 +108,7 @@ pub struct AiConfigDto {
     pub skills: Vec<AgentSkill>,
     /// The configured skill folders.
     pub skill_folders: Vec<SkillFolderDto>,
-    /// Every tool the UI can offer, with its permission class and whether "Always allow" applies
-    /// (D-223).
+    /// Every tool the UI can offer, with its permission class and whether "Always allow" applies.
     pub tools: Vec<AgentToolEntry>,
     /// Per-tool policies that differ from the mode default.
     pub tool_policies: Vec<AgentToolPolicy>,

@@ -1,5 +1,5 @@
 //! `HumanGate`: every wait for the user (an approval, a cost pause, a plan, a question) in
-//! one registry with one wait and one timeout rule (`docs/architecture.md` §11.2).
+//! one registry with one wait and one timeout rule.
 //!
 //! Hold the open gates by (run id, gate id), hand one [`GateAnswer`] to the
 //! run waiting on it, and decide how long a run waits. A gate is watched when its chat has a live
@@ -331,7 +331,7 @@ impl GateTicket {
     }
 
     /// Waits like [`GateTicket::wait`] but never times out: for a gate whose whole job is to
-    /// wait for the user (a board's gate node, D-405), where a timeout would only stop the work.
+    /// wait for the user (a board's gate node), where a timeout would only stop the work.
     pub async fn wait_untimed(self, watch: &dyn GateWatch, cancel: &CancelToken) -> GateOutcome {
         self.wait_for(watch, cancel, None).await
     }

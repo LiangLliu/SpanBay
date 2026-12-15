@@ -1,5 +1,5 @@
 //! The board modal's header (status, progress, concurrency, pause and resume), the interrupted
-//! banner, the serial stages with their node graph (D-395) and the footer.
+//! banner, the serial stages with their node graph and the footer.
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

@@ -168,9 +168,9 @@ pub struct ChatView {
     /// Approval card whose deny-reason field is open.
     pub(super) deny_reason_call: Option<String>,
     pub(super) deny_reason_input: Entity<InputState>,
-    /// Focus of the first waiting approval card (Esc there denies, design §7).
+    /// Focus of the first waiting approval card (Esc there denies).
     pub approval_focus: FocusHandle,
-    /// Focus of the first waiting plan/question gate card (Esc / digits / Enter, design §7).
+    /// Focus of the first waiting plan/question gate card (Esc / digits / Enter).
     pub gate_focus: FocusHandle,
     /// True after "Keep planning" was clicked until the plan gate closes or a revision is sent.
     pub plan_revising: bool,
@@ -498,7 +498,7 @@ impl Render for ChatView {
                 .update(cx, |c, cx| c.set_value(inst, window, cx));
         }
         // Auto-focus a newly arrived gate/approval card when the composer is empty or nothing
-        // else holds focus (design §7), unless a modal dialog is open.
+        // else holds focus, unless a modal dialog is open.
         let first_gate = if self.active_modal.is_some() {
             None
         } else {

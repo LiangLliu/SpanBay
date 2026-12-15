@@ -130,7 +130,7 @@ pub struct AgentRuntime {
     pub seen_tools: SeenTools,
     /// The main window has focus (someone is looking); the desktop shell reports changes.
     window_focused: AtomicBool,
-    /// The gates kept from before the last restart that still wait for the user (D-409); the
+    /// The gates kept from before the last restart that still wait for the user; the
     /// store holds them, this is the attention snapshot's copy.
     restored_gates: Mutex<Vec<PendingGate>>,
 }
@@ -355,7 +355,7 @@ impl GateWatch for RunGate<'_> {
             .as_deref()
             .and_then(|id| self.runtime.runs.get(id));
         // A board node (or a sub-agent under one) waiting for the user keeps waiting when
-        // steered: the guidance goes with its next step (D-398).
+        // steered: the guidance goes with its next step.
         if self.runtime.runs.under_board_root(self.run) {
             return std::future::pending().boxed();
         }

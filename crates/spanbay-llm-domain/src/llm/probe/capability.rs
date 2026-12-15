@@ -1,5 +1,5 @@
 //! Measured capability states derived from a finished check: which [`Capability`] each result
-//! measured and with which [`Measurement`]. Measurements are results, not configuration (D-43).
+//! measured and with which [`Measurement`]. Measurements are results, not configuration.
 //! A measurement never replaces a `UserOverride`
 //! ([`spanbay_model::capabilities::ModelCapabilities::apply_measurement`] enforces it), and only
 //! Apply writes measurements into the matrix routing filters on (`apply::plan_capabilities`).

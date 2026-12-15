@@ -5,7 +5,7 @@
 //! `board_create`'s), the gate card built from them and the texts the model reads back. Offered
 //! only to a main run in Plan mode. The call opens a `Plan` gate with [`plan_card`] through the
 //! run's [`super::RunControl`] and waits ([`super::super::gate`]); approving replaces the chat's
-//! board with the draft in one write (D-396) and starts the execution run in the chosen
+//! board with the draft in one write and starts the execution run in the chosen
 //! permission mode; any other answer keeps the old board. Approval and a timeout end the run
 //! after this step; a steer is the user's additions and the run goes on.
 

@@ -303,7 +303,7 @@ fn build_client_for_options(
     let client_certificate = matching_client_certificate(certificates, host, port);
 
     let probe = Arc::new(ConnectProbe::default());
-    // `timeout_ms` is an idle timeout (docs/architecture.md §6): it bounds the connect and every
+    // `timeout_ms` is an idle timeout: it bounds the connect and every
     // read, the wait for the headers included, and restarts with each chunk, so a stream that
     // keeps sending is never cut by it. The total limit is the send loop's deadline.
     let idle = Duration::from_millis(timeout_ms);

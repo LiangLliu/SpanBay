@@ -7,7 +7,7 @@
 //! forces the card in every mode; the call it let through carries the approval, which maps to
 //! `confirmed_cost`. A call that was never inspected is refused with the estimate. What the probe
 //! spends counts against the run's cost cap as the estimate's share of the finished cells. Results
-//! are never applied (D-13).
+//! are never applied.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
@@ -35,7 +35,7 @@ use super::schema::parse_args;
 /// Name of the tool.
 pub const RUN_PROBE: &str = "run_probe";
 
-/// Probes one run may start (PRD §6).
+/// Probes one run may start.
 const PROBES_PER_RUN: u32 = 3;
 /// Models one probe tests.
 const MAX_MODELS: usize = 8;

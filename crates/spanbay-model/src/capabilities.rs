@@ -6,7 +6,7 @@
 //! A probe result alone never lands here: it stays evidence per key in
 //! `llm_probe_results` until the user applies the run, because routing filters on this matrix.
 //! Pills in the UI are solid only for [`CapabilitySource::Measured`] and
-//! [`CapabilitySource::UserOverride`] (D-43); the rest is dashed.
+//! [`CapabilitySource::UserOverride`]; the rest is dashed.
 
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +117,7 @@ impl Capability {
     ];
 }
 
-/// Per-model capability matrix (`docs/architecture.md` §8, `docs/decisions.md` §12 L-11).
+/// Per-model capability matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ModelCapabilities {
     /// Image input.
@@ -290,7 +290,7 @@ impl ModelCapabilities {
     }
 
     /// Whether the capability is *measured or set by the user* as absent: the only evidence the
-    /// router's pre-filter acts on (D-43).
+    /// router's pre-filter acts on.
     #[must_use]
     pub const fn known_absent(&self, capability: Capability) -> bool {
         let state = self.get(capability);

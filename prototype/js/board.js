@@ -1,4 +1,4 @@
-/* SpanBay Prototype — Run Board (D-394…D-402)
+/* SpanBay Prototype — Run Board
  * One board per chat: Runs module cards grouped by state (no history), the 90% board modal
  * (serial stages × in-stage DAG), the single-sub-agent node inspector with node controls,
  * task-level pause/stop/resume, chat change/overwrite gates, the header button and the
@@ -217,12 +217,12 @@ window.PD = window.PD || {};
     return (dict[k] ?? I18N.zh[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => (n in vars ? vars[n] : `{${n}}`));
   };
 
-  // Node status → shared status-table shape (design.md §2.2).
+  // Node status → shared status-table shape.
   const SHAPE = {
     pending: ["dot-idle", ""], running: ["dot-run", ""], done: ["dot-ok", ""], paused: ["bd-dot-pause", ""],
     blocked: ["dot-warn", "text-warn"], failed: ["dot-bad", "text-bad"], skipped: ["bd-dot-square", ""], cancelled: ["bd-dot-square", ""],
   };
-  // Board status as shape + word + word colour, never a filled badge (design §2.2): only "needs you",
+  // Board status as shape + word + word colour, never a filled badge: only "needs you",
   // interrupted (warning) and failed (error) carry a colour; done and running read as secondary text.
   const BOARD_SHAPE = {
     running: ["dot-run", "text-muted"], attention: ["dot-warn", "text-warn"], error: ["dot-bad", "text-bad"],

@@ -16,8 +16,7 @@
 //!   is never a failure.
 //!
 //! The absolute p50/p95 table is the perf harness, an `#[ignore]` test:
-//! `cargo test -p spanbay-core --release --test gateway_latency -- --ignored --nocapture`
-//! (see `docs/development.md` §3.3).
+//! `cargo test -p spanbay-core --release --test gateway_latency -- --ignored --nocapture`.
 
 #![expect(
     clippy::unwrap_used,

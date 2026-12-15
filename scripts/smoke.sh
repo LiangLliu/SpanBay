@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # smoke.sh: isolated-HOME smoke of the RELEASE build. Required when a change touches startup, the
-# database, the mock server, trace, secrets or the gateway. UI steps are not scripted: docs/product/smoke-checklist.md.
+# database, the mock server, trace, secrets or the gateway. UI steps are not scripted: docs/reference/smoke-checklist.md.
 #
 #   scripts/smoke.sh [path/to/spanbay]        (default: $SPANBAY_BIN, then target/release/spanbay)
 #
@@ -109,7 +109,7 @@ MARK=$H/.smoke-start
 
 launch() {
   # CFFIXED_USER_HOME as well as HOME: WebKit resolves its data directory through CoreFoundation and ignores HOME alone.
-  # SPANBAY_DATA_DIR is dropped so the release build uses its default directory under $H (docs/development.md §4).
+  # SPANBAY_DATA_DIR is dropped so the release build uses its default directory under $H.
   env -u SPANBAY_DATA_DIR \
     HOME="$H" CFFIXED_USER_HOME="$H" XDG_DATA_HOME="$H/.local/share" XDG_CONFIG_HOME="$H/.config" XDG_CACHE_HOME="$H/.cache" \
     "$BIN" >>"$H/app.log" 2>&1 &

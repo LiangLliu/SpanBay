@@ -1,7 +1,7 @@
 //! Approval scopes: which narrow rule an approval can leave behind and whether a stored rule may
 //! still apply.
 //!
-//! The scope table of the PRD. A grant is always
+//! Stored permission scopes. A grant is always
 //! narrower than the tool: an argv prefix for `shell`, a folder path for file writes, a host for
 //! `fetch_url`, method plus host for `send_request`, a provider for `run_probe`, the tool itself
 //! (chat scope only) for a trusted-server MCP tool. [`derive_rule`] makes the pattern at approval

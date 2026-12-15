@@ -1,6 +1,5 @@
 //! Post-turn File Changes Summary Card, in-thread Plan block, hover-only Turn Footer, and
-//! live-turn banners (`mcp_connecting`, `live_compactions`) for [`AssistantTurnView`]
-//! (`docs/design.md`).
+//! live-turn banners (`mcp_connecting`, `live_compactions`) for [`AssistantTurnView`].
 
 use gpui_kit::{
     Context, InteractiveElement as _, ParentElement as _, SharedString,

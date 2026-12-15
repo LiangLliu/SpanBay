@@ -187,8 +187,8 @@ impl SettingsView {
 
     // Numeric commits
 
-    /// Validates a numeric field. Errors stay inline under the field and keep the user's draft
-    /// (design §6 / §9.1); a valid value clears the error and is written.
+    /// Validates a numeric field. Errors stay inline under the field and keep the user's draft;
+    /// a valid value clears the error and is written.
     #[expect(
         clippy::too_many_arguments,
         reason = "a settings field commit carries its input, bounds, section, key and context"
@@ -230,7 +230,7 @@ impl SettingsView {
     }
 
     /// Leaving a page drops its invalid drafts: inputs re-sync from stored settings and a toast
-    /// says so (design §9.1 field-type save).
+    /// says so.
     pub(crate) fn revert_invalid_fields(&mut self, cx: &mut Context<Self>) {
         if self.inputs.field_errors.is_empty() {
             return;

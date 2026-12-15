@@ -1,4 +1,4 @@
-/* SpanBay Prototype — settings field writes (design §9.1 "字段型").
+/* SpanBay Prototype — settings field writes (commit on blur / Enter).
  * Numbers and the proxy URL are written on blur / Enter: a valid value is saved with a toast; an
  * invalid one stays in the field with the error under it and is not written. Leaving the page puts
  * every invalid field back to its saved value and says so in a warning toast. */

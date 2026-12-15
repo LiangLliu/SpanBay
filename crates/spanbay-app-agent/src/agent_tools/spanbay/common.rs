@@ -297,7 +297,7 @@ impl RunLimit {
     }
 
     /// Counts one call of the run `ctx` belongs to; `false` once the run used its allowance. The
-    /// count lives on the run, so a resumed run goes on from the interrupted run's (D-407); a call
+    /// count lives on the run, so a resumed run goes on from the interrupted run's; a call
     /// outside a registered run counts here.
     pub(crate) fn take(&self, ctx: &spanbay_agent::agent::tools::ToolContext<'_>) -> bool {
         if let Some(run) = ctx.agent.and_then(|agent| agent.runs.get(ctx.run_id)) {

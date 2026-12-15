@@ -1,4 +1,4 @@
-//! The Runs module (`NavModule::Runs`, D-394): one card per chat that has a run board, in four
+//! The Runs module (`NavModule::Runs`): one card per chat that has a run board, in four
 //! groups, and the shared 90% board modal (`WorkflowMonitorModal`) a card or the chat header
 //! opens. Boards have no history; calls stay in Usage & logs.
 

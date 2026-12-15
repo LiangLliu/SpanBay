@@ -865,7 +865,7 @@ pub struct FlowRunResult {
     /// Number of steps the flow has (not the number that ran: see `max_steps`, failures).
     pub steps_total: usize,
     /// Flow-scope variables after the last executed step: earlier extractions plus what scripts
-    /// set with `pm.variables` (see `docs/architecture.md` §7).
+    /// set with `pm.variables`.
     pub variables: Vec<KeyValue>,
     /// Keys of `variables` whose values are secrets (a secret extraction, or a seed with its
     /// name).

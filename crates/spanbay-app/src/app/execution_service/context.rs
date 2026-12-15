@@ -32,7 +32,7 @@ pub struct ExecutionMeta {
 /// The credential values one send actually carried: its auth fields, credential headers and
 /// query parameters after the pre-request scripts and inherited auth, and the OAuth 2.0 access
 /// token it attached. Memory only, never serialized; the agent's `send_request` masks them by
-/// value in what the model reads (`docs/architecture.md` §11).
+/// value in what the model reads.
 #[derive(Clone, Default)]
 pub struct SentCredentials(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 

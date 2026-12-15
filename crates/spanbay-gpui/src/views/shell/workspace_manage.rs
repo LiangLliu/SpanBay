@@ -1,4 +1,4 @@
-//! Workspace rename and delete for [`AppShell`] (design §9.3). Rename reuses the New Workspace
+//! Workspace rename and delete for [`AppShell`]. Rename reuses the New Workspace
 //! dialog; delete asks with a danger dialog that names what goes with the workspace. The last
 //! workspace cannot be deleted, and deleting the current one first passes the workspace-switch
 //! check (unsaved documents, running flow and collection runs).

@@ -291,7 +291,7 @@ fn begin(
             .db()
             .write(|tx| agent::save_agent_session(tx, &existing))?;
         // A sub-agent the app's restart interrupted goes on from its own history, where it
-        // stopped, without a new brief (D-407).
+        // stopped, without a new brief.
         let interrupted = agent::resumable_run_of_session(
             &*state.db().conn()?,
             &existing.id,

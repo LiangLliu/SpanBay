@@ -1,6 +1,6 @@
 //! Which model a provider's model id stands for.
 //!
-//! Map `(provider, model id)` to a `model_key` (D-259). The precedence
+//! Map `(provider, model id)` to a `model_key`. The precedence
 //! (the user's alias, else the id itself when it is a key, else the key of the catalog row
 //! [`super::lookup_record`] finds, else `id:<model id>` for an unlisted model) is
 //! [`spanbay_model::model_catalog::resolve_with`]'s; this module supplies its three SQL lookups.

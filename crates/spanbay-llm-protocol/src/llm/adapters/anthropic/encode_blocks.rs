@@ -115,7 +115,7 @@ pub(super) fn document_block(document: &HubDocument) -> Result<Value, AppError> 
 /// A cited source as a client's text citation, `None` without a URL: another protocol's source is
 /// a web page, so it reads as `web_search_result_location`. Anthropic's own `encrypted_index` is
 /// never known here, so it is empty; a passthrough strips such citations before an Anthropic
-/// upstream sees them again (docs/architecture.md §8).
+/// upstream sees them again.
 pub(super) fn client_citation(citation: &HubCitation) -> Option<Value> {
     if citation.url.is_empty() {
         return None;

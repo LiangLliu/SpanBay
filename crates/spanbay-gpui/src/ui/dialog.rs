@@ -214,7 +214,7 @@ fn dialog_title_dot(tone: Tone, cx: &App) -> Option<AnyElement> {
 
 /// Renders a centered modal dialog with an optional semantic 3px top accent stripe and title
 /// status indicator (`.dialog-box.warn` / `.dialog-box.danger`). `initial` is chosen by whether
-/// the action is risky, not by the tone (design §9.3).
+/// the action is risky, not by the tone.
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn toned_modal_dialog(
@@ -448,7 +448,7 @@ fn toned_modal_dialog_inner(
     .into_any_element()
 }
 
-/// Where keyboard focus lands when a dialog opens (design §9.3). Footers put Cancel first and
+/// Where keyboard focus lands when a dialog opens. Footers put Cancel first and
 /// the primary action last, so `Cancel` is the first control and `Primary` the last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogFocus {
@@ -459,7 +459,7 @@ pub enum DialogFocus {
 }
 
 /// Window-level layer of every modal: takes focus when it opens, keeps Tab/Shift-Tab inside via
-/// the Root focus trap (design §7), and gives focus back to the opener when it closes unless
+/// the Root focus trap, and gives focus back to the opener when it closes unless
 /// focus moved on. With several dialogs stacked only the topmost one claims focus.
 #[derive(IntoElement)]
 struct DialogLayer {

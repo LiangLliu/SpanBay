@@ -330,7 +330,7 @@ fn markup_format_shared_fixture() {
     }
 }
 
-/// The native half of the 10 MiB first-screen target (`docs/development.md` §3): formatting a
+/// The native half of the 10 MiB first-screen target: formatting a
 /// 10 MiB JSON body. Ignored: the nightly job runs it for the printed time; only an optimised
 /// build asserts the budget (`cargo test -p spanbay-response --release --locked -- --ignored
 /// ten_mib`), a debug build only reports.

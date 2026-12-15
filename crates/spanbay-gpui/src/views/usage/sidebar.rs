@@ -1,4 +1,4 @@
-//! Left provider-scope sidebar for `UsageView` matching `docs/design/prototype/index.html:1381-1413`.
+//! Left provider-scope sidebar for `UsageView` matching `prototype/index.html:1381-1413`.
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

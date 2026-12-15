@@ -375,9 +375,9 @@ fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContex
             requested_at_ms: 1_000,
         },
     );
-    // 1a. P1-10a: The ScopeApproval modal opened from the focused approval card takes focus
-    //     (design §7), so Esc reaches the modal (AppShell's CloseOverlay closes it) and never
-    //     the card underneath: the approval is not denied.
+    // 1a. P1-10a: The ScopeApproval modal opened from the focused approval card takes focus,
+    //     so Esc reaches the modal (AppShell's CloseOverlay closes it) and never the card
+    //     underneath: the approval is not denied.
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.thread.pending_approvals = vec![appr.clone()];

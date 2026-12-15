@@ -1,5 +1,4 @@
-//! Which keys of a provider may call which model, over which protocols
-//! (D-258).
+//! Which keys of a provider may call which model, over which protocols.
 //!
 //! Answer "does this key serve this model" and "which protocols may this
 //! key use for it" from what each key's own model list returned. Relays such as sub2api and

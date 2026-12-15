@@ -1,6 +1,6 @@
-//! Gateway Clients tab matching `docs/design/prototype/js/data-subtabs.js`: one `Client Tokens`
+//! Gateway Clients tab matching `prototype/js/data-subtabs.js`: one `Client Tokens`
 //! table (token hint, model scope, actions) with the one-time token banner. Pasting a token into
-//! a tool is the user's job (Gateway › Client setup, D-392).
+//! a tool is the user's job (Gateway › Client setup).
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 

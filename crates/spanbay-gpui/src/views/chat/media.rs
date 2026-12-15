@@ -1,6 +1,6 @@
 //! Non-text message content: user attachments (image thumbnails, file chips, removed marker),
-//! tool-result images, documents and audio, and cited sources. Remote images are never loaded
-//! (design §8): they show as a host-named link opened by the core's URL check.
+//! tool-result images, documents and audio, and cited sources. Remote images are never loaded:
+//! they show as a host-named link opened by the core's URL check.
 
 use std::sync::Arc;
 

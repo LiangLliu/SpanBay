@@ -1,5 +1,5 @@
-//! SQL functions every connection registers: the Unicode case folding history search uses
-//! (decisions §73).
+//! SQL functions every connection registers, including the Unicode case folding used by history
+//! search.
 
 use rusqlite::Connection;
 

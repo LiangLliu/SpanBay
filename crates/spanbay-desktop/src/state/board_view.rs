@@ -1,4 +1,4 @@
-//! Headless run board view-models (D-394..D-398): the Runs module's four card groups and the
+//! Headless run board view-models: the Runs module's four card groups and the
 //! board modal (serial stages, each a dependency graph of nodes, plus the node inspector).
 //!
 //! State and pure derivation over `spanbay-model` board types. Loading is

@@ -366,7 +366,7 @@ pub(super) async fn resolve(
         (kept, specs)
     } else {
         let mut registry = tools.registry;
-        // Only a chat's own agent outside Plan builds or changes a board (D-394).
+        // Only a chat's own agent outside Plan builds or changes a board.
         if role == Role::Main && board_mode != BoardMode::None {
             spanbay_agent::agent::tools::board::register(&mut registry);
         }
@@ -394,7 +394,7 @@ pub(super) async fn resolve(
         Role::Main | Role::Subagent(_) => None,
     };
     let board_note = if plan {
-        // In Plan the switch shapes the plan's board draft instead (D-394).
+        // In Plan the switch shapes the plan's board draft instead.
         match board_mode {
             BoardMode::Build => Some(PLAN_BOARD_BUILD),
             BoardMode::None => Some(PLAN_BOARD_NONE),

@@ -1,6 +1,6 @@
 //! Which price applies to one model at one provider, and why.
 //!
-//! The precedence is a pure function over what the store read (D-259): the provider's row of the
+//! The precedence is a pure function over what the store read: the provider's row of the
 //! model, the provider's catalog basis, the model's every-provider row, the official offer, the
 //! reference offer, else no price. The store (`llm::store::pricing`) reads the inputs one model at
 //! a time for a request or all at once for a table; both end here.

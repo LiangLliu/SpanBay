@@ -9,7 +9,7 @@
 //! links: a message that showed the file stays valid, the model sees
 //! `[attachment unavailable: <name>]` for it and `agent_attachment_get_bytes` answers
 //! `NotFound`. The UI shows the "Attachment removed" chip for such a row; a stored flag on
-//! `AgentAttachment` would need a schema change (see `docs/product.md` §7, `docs/decisions.md` §12 D-228).
+//! `AgentAttachment` would need a schema change.
 
 #[cfg(test)]
 mod tests;

@@ -110,7 +110,7 @@ impl ImportExportModal {
         let conflict = self.io_conflict;
         let u = tr(cx).utility();
 
-        // cURL opens directly as an unsaved request draft in Requests (docs/product.md §1).
+        // cURL opens directly as an unsaved request draft in Requests.
         if fmt == "curl" {
             match request_curl_import(ws_id, payload) {
                 Ok(req) => {

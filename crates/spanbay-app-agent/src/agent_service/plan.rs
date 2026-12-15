@@ -6,7 +6,7 @@
 //! anyway: `app::agent_service::resolve`, `host::plan_call`). The model hands its plan over with
 //! `submit_plan`, which waits on a `Plan` gate. Approving answers that gate (the run ends
 //! `Completed`), leaves Plan, sets the chosen mode, replaces the chat's run board with the plan's
-//! draft when it has one (D-396; any other answer keeps the old board) and starts the run that
+//! draft when it has one (any other answer keeps the old board) and starts the run that
 //! carries the plan out with the user's localised text. Plan is stored on the chat
 //! (`agent_sessions.plan_mode`) and survives a relaunch; a sub-agent never inherits it.
 

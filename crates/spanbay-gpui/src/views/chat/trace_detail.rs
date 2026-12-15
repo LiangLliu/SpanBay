@@ -20,7 +20,7 @@ use super::ChatView;
 use super::thread_header::render_binding_popover_with_trigger;
 use super::types::ChatHandoff;
 
-/// Localised sentence for one of the 6 core coded tool errors (delta §2.14).
+/// Localised sentence for one of the 6 core coded tool errors.
 pub(super) fn localized_tool_error(code: &str, verb: &str, cx: &gpui_kit::App) -> Option<String> {
     let ch = crate::ui::tr(cx).chat();
     match code {

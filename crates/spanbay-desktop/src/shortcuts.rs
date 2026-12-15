@@ -234,7 +234,7 @@ impl ShortcutSpec {
     }
 }
 
-/// Complete canonical keyboard shortcut registry (45 entries matching spec §3.3 A–E).
+/// Complete canonical keyboard shortcut registry (45 entries).
 pub const SHORTCUT_SPECS: &[ShortcutSpec] = &[
     // ── A. Global & Window ──
     ShortcutSpec {
@@ -998,7 +998,7 @@ pub fn canonicalize_user_input(raw: &str) -> Option<String> {
     Some(joined)
 }
 
-/// Looks up a user override for `spec_id`, falling back to legacy ID aliases on read (§8.4).
+/// Looks up a user override for `spec_id`, falling back to legacy ID aliases on read.
 #[must_use]
 fn raw_override_for<'a>(spec_id: &str, overrides: &'a BTreeMap<String, String>) -> Option<&'a str> {
     if let Some(val) = overrides.get(spec_id) {
@@ -1167,7 +1167,7 @@ pub fn shortcut_label(
     Some(format_key_display(&key, os))
 }
 
-/// Localized reason category for OS-reserved or text-editing-protected shortcuts (§6).
+/// Localized reason category for OS-reserved or text-editing-protected shortcuts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservedReason {
     PrintableKey,
@@ -1197,7 +1197,7 @@ impl ReservedReason {
     }
 }
 
-/// Outcome of the §6 OS-reserved keystroke guard.
+/// Outcome of the OS-reserved keystroke guard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservedCheck {
     /// Must be rejected (OS unconditionally intercepts or breaks basic text editing).
@@ -1226,7 +1226,7 @@ fn is_function_key(key: &str) -> bool {
         && key[1..].parse::<u8>().is_ok_and(|n| (1..=20).contains(&n))
 }
 
-/// Checks whether `canonical` hits an OS-reserved or text-editing-protected keystroke on `os` (§6).
+/// Checks whether `canonical` hits an OS-reserved or text-editing-protected keystroke on `os`.
 ///
 /// Pass `spec_id` when validating a specific command so `app.quit` (`⌘Q`/`Ctrl+Q`) and
 /// `app.hide` (`⌘H`) are recognized as their own owners.

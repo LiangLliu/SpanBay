@@ -500,7 +500,7 @@ pub fn mock_server_export_suggested_filename() -> String {
 /// Writes `server_ids` (all servers of the workspace when `None`) as a SpanBay mock export to
 /// the chosen path, owner-only because headers and callbacks can carry secrets. Literal values
 /// of credential headers (proxy request and callback headers) are left empty, with a warning
-/// that counts them, unless `include_credentials` asks for them (D-272). The path is checked
+/// that counts them, unless `include_credentials` asks for them. The path is checked
 /// first, so a canceled dialog (`None`) builds and writes nothing. A server that is unknown or
 /// belongs to another workspace is `NotFound`; an empty selection is a validation error.
 pub fn mock_server_export_save_to_path(

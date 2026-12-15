@@ -1,4 +1,4 @@
-//! The run board's use cases for the UI (D-397): read a chat's board and the Runs module's cards,
+//! The run board's use cases for the UI: read a chat's board and the Runs module's cards,
 //! follow board changes, pause and resume a board, and stop, retry (with guidance, optionally
 //! after undoing its file changes), skip one node, or confirm or reject a waiting gate node.
 //! Steering a node is steering its run (`agent_run_steer` with the node's run id from
@@ -272,7 +272,7 @@ pub fn agent_board_node_confirm(
 }
 
 /// Answers the checkpoint of gate node `task_id` that chat `session_id`'s board kept from before
-/// the restart (D-409): the node is done or failed now and the board goes on when the user
+/// the restart: the node is done or failed now and the board goes on when the user
 /// resumes it. Returns whether such a checkpoint waited.
 fn confirm_kept(state: &AppState, session_id: &str, task_id: &str, confirm: bool) -> bool {
     let answered = (|| -> Result<bool, AppError> {
@@ -374,7 +374,7 @@ pub async fn agent_board_node_retry(
             for id in std::iter::once(&tid).chain(&stale) {
                 agent::set_board_task_progress(tx, id, 0, now)?;
                 agent::set_board_task_status(tx, id, BoardTaskStatus::Pending, now)?;
-                // Run afresh: an interrupted run of the node is not taken up (D-407).
+                // Run afresh: an interrupted run of the node is not taken up.
                 agent::dismiss_task_runs(tx, id)?;
             }
             if orphans {

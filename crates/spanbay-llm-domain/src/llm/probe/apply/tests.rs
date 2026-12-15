@@ -338,7 +338,7 @@ fn a_pass_with_one_key_group_wins_and_known_or_stale_facts_are_left_out() {
 
 #[test]
 fn merged_measurements_let_any_pass_win_whatever_the_order() {
-    // The last result is an absence, yet the pass of another key decides (D-276).
+    // The last result is an absence, yet the pass of another key decides.
     let merged = merge_measurements(&[
         vision_with("m", "kA", Measurement::Yes, 100),
         vision_with("m", "kB", Measurement::No, 200),

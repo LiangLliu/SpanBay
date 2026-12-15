@@ -1,4 +1,4 @@
-//! Live event stream of the open chat (architecture §12 client rules): the snapshot is read and
+//! Live event stream of the open chat: the snapshot is read and
 //! the subscription opened in one background step (from the snapshot's live position, so nothing
 //! is missed or applied twice), sequence gaps resync from a fresh snapshot without resubscribing,
 //! and a lost subscription retries after 1 s, 3 s and 9 s, then marks the stream degraded and

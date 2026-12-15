@@ -168,7 +168,7 @@ window.PD = window.PD || {};
     return raw ? formatKey(raw, platform) : (getLang() === "en" ? "Unassigned" : "未绑定");
   }
 
-  // OS-reserved denylist matching spec §6
+  // OS-reserved shortcut denylist
   function checkOsReserved(canonical, platform = getPlatform()) {
     if (!canonical) return null;
     const isMac = platform === "macos";

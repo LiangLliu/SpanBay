@@ -4,7 +4,7 @@
 //! an empty string, a `{{secret:…}}` slot); none keeps its own list of positions. The Mock
 //! export reads the URL positions through [`url_credentials`]; the mock documents of folder sync
 //! do not use it yet: they mask credential header rows by name only, so a synced mock URL keeps
-//! its userinfo and query (the cost recorded with this rule set in docs/decisions.md).
+//! its userinfo and query.
 //!
 //! The positions: URL userinfo, a URL query value or query row whose name is a credential name,
 //! a credential header row (`is_secret_header_name`), a credential-named field of a

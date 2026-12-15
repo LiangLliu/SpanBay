@@ -1,4 +1,4 @@
-//! Resuming after a restart (D-407..D-410) through `AppState` against a fake upstream: a quit
+//! Resuming after a restart through `AppState` against a fake upstream: a quit
 //! keeps a waiting approval, the restart lists it and its answer resumes the run; a run that
 //! crashed while a command ran never runs it again and a repeat asks first; a resume is taken
 //! once; a new message dismisses an interrupted run; steers outlive the quit.

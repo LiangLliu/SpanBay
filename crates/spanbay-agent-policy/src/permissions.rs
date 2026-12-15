@@ -1,7 +1,7 @@
 //! Decides whether one tool call runs, asks the user first, or is refused.
 //!
-//! The one permission decision of the PRD ("The decision order")
-//! and what the approval card shows about it. [`evaluate_permission`] takes the call and its
+//! The six-layer permission decision and what the approval card shows about it.
+//! [`evaluate_permission`] takes the call and its
 //! context and returns [`Outcome::Allow`], [`Outcome::Ask`] or [`Outcome::Block`] with the deciding
 //! [`DecisionLayer`] and a plain-language reason. The first layer that matches decides:
 //!
@@ -451,7 +451,7 @@ fn stored_allow<'a>(
     best
 }
 
-/// The mode's default for this call (the mode x class table of the PRD).
+/// The mode's default for this call.
 fn mode_decision(query: &PermissionQuery<'_>) -> PermissionDecision {
     let reads = query.spec.class == ToolClass::Internal
         || (query.inspection.read_only && query.spec.class != ToolClass::Network);

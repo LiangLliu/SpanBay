@@ -409,8 +409,8 @@
   }
   window.PD.setSettingsPage = setSettingsPage;
 
-  // In-flight sends turn the button into a secondary "停止 …" with the stop icon (design §5:
-  // stop buttons name their object); returns true while the send is still running or was just stopped.
+  // In-flight sends turn the button into a secondary "停止 …" with the stop icon (stop buttons
+  // name their object); returns true while the send is still running or was just stopped.
   function inflight(btn, stopLabel, stoppedMsg, done) {
     if (btn.dataset.done) return false;
     const restore = () => {
@@ -740,7 +740,7 @@
     }
     const runBtn = byId("flow-run-btn");
     if (runBtn) {
-      // Stop is a secondary action that names its object; Run is the one primary (design §3.1).
+      // Stop is a secondary action that names its object; Run is the one primary.
       runBtn.innerHTML = flowUi.running ? `${PD.ico("stop")} 停止流程` : `${PD.ico("play")} 运行流程`;
       runBtn.className = `btn btn-sm ${flowUi.running ? "" : "btn-primary"}`;
     }
@@ -1456,7 +1456,7 @@
     const t = e.target.closest("button, td[data-action], tr[data-usage-view], [data-nav-to], [data-req-mode], [data-prov-view], [data-env-tab], [data-env-pick], [data-profile-pick], [data-env-color], [data-env-edit-mode], [data-usage-view], [data-usage-scope], [data-tab-jump], [data-tab], [data-mock-server], [data-set-page], [data-set-palette], [data-set-accent], [data-set-syntax], [data-set-mode], [data-set-density], [data-set-platform], [data-action]");
     if (!t) { if (wirePop && !wirePop.hidden && !e.target.closest("#wire-popover")) wirePop.hidden = true; return; }
 
-    // Restorable deletes never confirm: the toast names the object and offers Undo (design §9.2).
+    // Restorable deletes never confirm: the toast names the object and offers Undo.
     // Not restorable (a running server, unsaved changes) asks first; a running flow must be stopped.
     if (t.dataset.deleteConfirm) { ov()?.openDialog(t.dataset.deleteConfirm); return; }
     if (t.dataset.deleteGuard === "flow" && flowUi.running) {
@@ -1466,7 +1466,7 @@
     if (t.dataset.deleteUndo) {
       if (t.closest(".dialog-box")) ov()?.closeDialog();
       const what = t.dataset.deleteUndo;
-      const sp = /^[A-Za-z0-9]/.test(what) ? " " : ""; // CJK–Latin spacing (design §2.4)
+      const sp = /^[A-Za-z0-9]/.test(what) ? " " : ""; // CJK–Latin spacing
       ov()?.toast(`已删除${sp}${what}`, { tone: "warn", undo: () => ov()?.toast(`已恢复${sp}${what}`) });
       return;
     }
@@ -1966,7 +1966,7 @@
       return;
     }
 
-    // ── Esc strict peel stack (spec §4) ──
+    // ── Esc strict peel stack ──
     if (e.key === "Escape") {
       if (sc()?.isCheatsheetOpen?.()) { sc().toggleCheatsheet(false); return; }
       if (!cmdModal.hidden) { toggleCmd(false); return; }

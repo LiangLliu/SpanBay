@@ -1,6 +1,6 @@
 //! Edits of a session's message list: edit and retry truncate it, delete removes a suffix.
 //!
-//! A session's messages are one list ordered by `seq` (D-393). Editing a past user message or
+//! A session's messages are one list ordered by `seq`. Editing a past user message or
 //! retrying a turn deletes every later message in the same transaction. The runs, the tool-call
 //! audit and the file-change journal of the removed turns stay: their spend and their effects on
 //! disk happened, and a pending change keeps its Keep and Undo. Deleting a message lives in

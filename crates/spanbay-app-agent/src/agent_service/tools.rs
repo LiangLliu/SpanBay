@@ -94,7 +94,7 @@ pub(super) enum Role {
     Main,
     /// A sub-agent of this kind. Depth is 1: it never gets `task`.
     Subagent(SubagentKind),
-    /// A board node's run (D-397): a general sub-agent narrowed to its function's tools.
+    /// A board node's run: a general sub-agent narrowed to its function's tools.
     Node(NodeFunction),
 }
 

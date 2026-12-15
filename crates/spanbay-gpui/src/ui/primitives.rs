@@ -118,7 +118,7 @@ pub fn text_input_mono(state: &Entity<InputState>, cx: &App) -> Div {
 }
 
 /// Compact numeric input with an optional trailing muted unit rendered *inside* the same bordered
-/// `30px` `.input-box` frame (matching `docs/design/prototype/js/data-settings.js` `num()`).
+/// `30px` `.input-box` frame (matching `prototype/js/data-settings.js` `num()`).
 #[must_use]
 pub fn number_input_box(
     state: &Entity<InputState>,
@@ -929,8 +929,8 @@ fn list_arrow_navigation(event: &gpui_kit::KeyDownEvent, window: &mut Window, cx
     }
 }
 
-/// Design §2.5 keyboard focus ring: a 2px solid accent-mark stroke drawn inward, so clipping
-/// containers never cut it and the row keeps its size.
+/// Keyboard focus ring: a 2px solid accent-mark stroke drawn inward, so clipping containers
+/// never cut it and the row keeps its size.
 fn keyboard_focus_ring(style: StyleRefinement, ring: Hsla) -> StyleRefinement {
     style.shadow(vec![
         BoxShadow::new(px(0.0), px(0.0), ring)
@@ -940,8 +940,8 @@ fn keyboard_focus_ring(style: StyleRefinement, ring: Hsla) -> StyleRefinement {
     ])
 }
 
-/// Makes `el` a keyboard list item (design §7): Tab reaches it, Enter/Space activate its
-/// `on_click`, ↑/↓ move within its list, and keyboard focus shows the §2.5 ring.
+/// Makes `el` a keyboard list item: Tab reaches it, Enter/Space activate its `on_click`, ↑/↓
+/// move within its list, and keyboard focus shows the 2px inset focus ring.
 pub fn list_nav_item(el: Stateful<Div>, cx: &App) -> Stateful<Div> {
     let ring = to_hsla(palette(cx).accent_mark);
     el.key_context(LIST_ROW_CONTEXT)

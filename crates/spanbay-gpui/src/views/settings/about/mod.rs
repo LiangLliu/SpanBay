@@ -1,4 +1,4 @@
-//! Settings › About page (`SettingsSection::About`, D-244).
+//! Settings › About page (`SettingsSection::About`).
 //!
 //! Displays two focused areas with live core data loaded off the UI thread:
 //! 1. Build identity (version, build date, dev badge, licence, and optional repository links);

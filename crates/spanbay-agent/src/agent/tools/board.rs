@@ -1,5 +1,5 @@
-//! `board_create` and `board_propose_change`: the main run builds its chat's run board (D-394)
-//! or proposes a change to it (D-396).
+//! `board_create` and `board_propose_change`: the main run builds its chat's run board
+//! or proposes a change to it.
 //!
 //! The tools' specs, the arguments (stages of nodes, each with a node
 //! function, optional model role, dependencies inside its stage and the workspace-relative files
@@ -465,7 +465,7 @@ fn confirmed(outcome: &GateOutcome) -> bool {
     picked(outcome, 1)
 }
 
-/// `board_propose_change` (D-396): a change the board refuses goes back to the model before the
+/// `board_propose_change`: a change the board refuses goes back to the model before the
 /// user sees a card; an accepted one waits for the user's confirmation, then applies.
 async fn propose_change(
     ctx: &ToolContext<'_>,
@@ -501,7 +501,7 @@ async fn propose_change(
     }
 }
 
-/// `board_create` (D-394): replacing an existing board waits for the user's confirmation first.
+/// `board_create`: replacing an existing board waits for the user's confirmation first.
 async fn create(
     ctx: &ToolContext<'_>,
     control: &dyn RunControl,

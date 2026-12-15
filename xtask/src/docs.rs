@@ -19,11 +19,15 @@ const BANNED_PREVIEW: usize = 60;
 
 const BYTE_CAPS: &[(&str, usize)] = &[
     ("README.md", 7000),
-    ("docs/product.md", 56_000),
-    ("docs/architecture.md", 68_000),
-    ("docs/design.md", 36_000),
-    ("docs/decisions.md", 136_000),
-    ("docs/development.md", 22_000),
+    ("docs/overview.md", 20_000),
+    ("docs/workbench/requests-and-environments.md", 24_000),
+    ("docs/workbench/mock-flows-and-history.md", 18_000),
+    ("docs/ai/providers-and-gateway.md", 20_000),
+    ("docs/ai/agent-and-boards.md", 28_000),
+    ("docs/architecture/system-and-crates.md", 20_000),
+    ("docs/architecture/storage-security-and-sync.md", 20_000),
+    ("docs/design/ui-and-interaction.md", 20_000),
+    ("docs/reference/development.md", 20_000),
 ];
 
 pub trait RepoView {
@@ -90,39 +94,28 @@ pub type FailFn<'a> = &'a mut dyn FnMut(&str, &str, String, Option<String>);
 
 fn doc_path_for(name: &str) -> Option<&'static str> {
     match name {
-        "architecture" => Some("docs/architecture.md"),
-        "product" => Some("docs/product.md"),
-        "design" => Some("docs/design.md"),
-        "decisions" => Some("docs/decisions.md"),
-        "development" => Some("docs/development.md"),
-        "PRD" => Some(PRD),
-        _ => None,
-    }
-}
-
-fn module_chapter(area: &str) -> Option<u32> {
-    match area {
-        "requests" => Some(2),
-        "mock" => Some(3),
-        "flows" => Some(4),
-        "history" => Some(5),
-        "environments" => Some(6),
-        "chat" => Some(7),
-        "providers" => Some(8),
-        "settings" => Some(9),
-        "usage" => Some(10),
+        "overview" => Some("docs/overview.md"),
+        "requests-and-environments" => Some("docs/workbench/requests-and-environments.md"),
+        "mock-flows-and-history" => Some("docs/workbench/mock-flows-and-history.md"),
+        "providers-and-gateway" => Some("docs/ai/providers-and-gateway.md"),
+        "agent-and-boards" => Some(PRD),
+        "system-and-crates" => Some("docs/architecture/system-and-crates.md"),
+        "storage-security-and-sync" => Some("docs/architecture/storage-security-and-sync.md"),
+        "ui-and-interaction" => Some("docs/design/ui-and-interaction.md"),
+        "content-bible" => Some("docs/design/content-bible.md"),
+        "development" => Some("docs/reference/development.md"),
+        "smoke-checklist" => Some("docs/reference/smoke-checklist.md"),
+        "glossary" => Some("docs/reference/glossary.md"),
         _ => None,
     }
 }
 
 fn is_md(f: &str) -> bool {
-    f.ends_with(".md")
-        && (f.starts_with("docs/") || !f.contains('/'))
-        && !f.starts_with("docs/design/prototype/")
+    f.ends_with(".md") && (f.starts_with("docs/") || !f.contains('/'))
 }
 
 fn is_code(f: &str) -> bool {
-    let ext_ok = [".rs", ".js", ".css", ".sh", ".toml"]
+    let ext_ok = [".rs", ".js", ".css", ".html", ".sh", ".toml", ".yml"]
         .iter()
         .any(|ext| f.ends_with(ext));
     if !ext_ok {
@@ -202,20 +195,7 @@ pub fn check(repo: &dyn RepoView) -> Vec<Failure> {
     let mut slug_cache: HashMap<String, HashSet<String>> = HashMap::new();
     let mut sec_cache: HashMap<String, HashSet<String>> = HashMap::new();
 
-    let acceptance_texts: Vec<String> = repo
-        .files()
-        .iter()
-        .filter(|p| p.starts_with("docs/product/acceptance/"))
-        .filter_map(|p| repo.read(p))
-        .collect();
-
-    check_markdown_files(
-        repo,
-        &md_files,
-        &acceptance_texts,
-        &mut slug_cache,
-        &mut push_fail,
-    );
+    check_markdown_files(repo, &md_files, &mut slug_cache, &mut push_fail);
     check_design_dir(repo, &mut push_fail);
     check_section_refs(repo, &code_files, &md_files, &mut sec_cache, &mut push_fail);
     check_run_limits(repo, &mut push_fail);
@@ -226,7 +206,6 @@ pub fn check(repo: &dyn RepoView) -> Vec<Failure> {
 fn check_markdown_files(
     repo: &dyn RepoView,
     md_files: &[String],
-    acceptance_texts: &[String],
     slug_cache: &mut HashMap<String, HashSet<String>>,
     fail: FailFn<'_>,
 ) {
@@ -242,7 +221,8 @@ fn check_markdown_files(
     let Ok(scheme_re) = Regex::new(r"(?i)^[a-z]+:") else {
         return;
     };
-    let Ok(repo_path_re) = Regex::new(r"^(crates|docs|scripts|fixtures|xtask|tokens|\.github)/")
+    let Ok(repo_path_re) =
+        Regex::new(r"^(crates|docs|prototype|scripts|fixtures|xtask|tokens|\.github)/")
     else {
         return;
     };
@@ -250,9 +230,6 @@ fn check_markdown_files(
         return;
     };
     let Ok(rust_test_re) = Regex::new(r"^(.+\.rs)::([a-z][a-z0-9_]*)$") else {
-        return;
-    };
-    let Ok(ac_re) = Regex::new(r"\bAC-[A-Z]+-\d+\b") else {
         return;
     };
 
@@ -361,7 +338,7 @@ fn check_markdown_files(
                 }
             }
 
-            // 3. Line length, banned words, and AC ids.
+            // 3. Line length and banned words.
             if raw.chars().count() > MAX_MD_LINE {
                 fail(
                     "line-length",
@@ -380,12 +357,6 @@ fn check_markdown_files(
                     );
                 }
             }
-            for m in ac_re.find_iter(raw) {
-                let id = m.as_str();
-                if !acceptance_texts.iter().any(|t| t.contains(id)) {
-                    fail("ac-id", f, id.to_owned(), Some(where_str.clone()));
-                }
-            }
         }
     }
 }
@@ -393,14 +364,17 @@ fn check_markdown_files(
 fn check_design_dir(repo: &dyn RepoView, fail: FailFn<'_>) {
     for f in repo.files() {
         if f.starts_with("docs/design/")
-            && !f.starts_with("docs/design/prototype/")
             && f.ends_with(".md")
-            && f != "docs/design/content-bible.md"
+            && !matches!(
+                f.as_str(),
+                "docs/design/content-bible.md" | "docs/design/ui-and-interaction.md"
+            )
         {
             fail(
                 "design-dir",
                 f,
-                "only content-bible.md may live in docs/design/".to_owned(),
+                "only ui-and-interaction.md and content-bible.md may live in docs/design/"
+                    .to_owned(),
                 None,
             );
         }
@@ -415,18 +389,57 @@ fn check_section_refs(
     fail: FailFn<'_>,
 ) {
     let Ok(ref_re) = Regex::new(
-        r"(?:docs/(?:product/)?)?(architecture|product|design|decisions|development|PRD)\.md`? §(\d+(?:\.\d+)*)",
+        r"(docs/(?:[\w.-]+/)*)?(overview|requests-and-environments|mock-flows-and-history|providers-and-gateway|agent-and-boards|system-and-crates|storage-security-and-sync|ui-and-interaction|content-bible|development|smoke-checklist|glossary)\.md`? §(\d+(?:\.\d+)*)(?:[–-]§?(\d+(?:\.\d+)*))?",
     ) else {
         return;
     };
-    let Ok(area_re) = Regex::new(r"^crates/spanbay-gpui/src/views/([^/]+)/") else {
+    let Ok(retired_re) = Regex::new(
+        r"(?:docs/(?:product/)?)?(architecture|product|design|decisions|PRD)\.md`? §\d+",
+    ) else {
+        return;
+    };
+    let Ok(code_sec_re) = Regex::new(
+        r"`?(?:docs/(?:[\w.-]+/)*[\w.-]+|overview|requests-and-environments|mock-flows-and-history|providers-and-gateway|agent-and-boards|system-and-crates|storage-security-and-sync|ui-and-interaction|content-bible|development|smoke-checklist|glossary|architecture|product|design|decisions|PRD)\.md`?\s*§\d+(?:\.\d+)*(?:[–-]§?\d+(?:\.\d+)*)?",
+    ) else {
         return;
     };
 
-    for f in code_files.iter().chain(md_files.iter()) {
-        let want = area_re.captures(f).and_then(|c| module_chapter(&c[1]));
+    for f in code_files {
         let content = repo.read(f).unwrap_or_default();
         for (i, line) in content.split('\n').enumerate() {
+            let where_str = format!("{f}:{}", i + 1);
+            for m in code_sec_re.find_iter(line) {
+                let prefix = line[..m.start()].trim_end_matches('`');
+                if let Some(prev) = prefix.chars().next_back()
+                    && (prev.is_alphanumeric() || matches!(prev, '_' | '/' | '-'))
+                {
+                    continue;
+                }
+                fail(
+                    "section",
+                    f,
+                    format!(
+                        "{}: code comments must state invariants directly instead of citing docs/... §N",
+                        m.as_str()
+                    ),
+                    Some(where_str.clone()),
+                );
+            }
+        }
+    }
+
+    for f in md_files {
+        let content = repo.read(f).unwrap_or_default();
+        for (i, line) in content.split('\n').enumerate() {
+            let where_str = format!("{f}:{}", i + 1);
+            for m in retired_re.find_iter(line) {
+                if let Some(prev) = line[..m.start()].chars().next_back()
+                    && (prev.is_alphanumeric() || matches!(prev, '_' | '/' | '-'))
+                {
+                    continue;
+                }
+                fail("section", f, m.as_str().to_owned(), Some(where_str.clone()));
+            }
             for caps in ref_re.captures_iter(line) {
                 let Some(full) = caps.get(0) else { continue };
                 // Equivalent of `(?<![\w/-])` without requiring lookbehind.
@@ -435,12 +448,24 @@ fn check_section_refs(
                 {
                     continue;
                 }
-                let doc_key = &caps[1];
-                let sec_num = &caps[2];
+                let doc_key = &caps[2];
+                let sec_num = &caps[3];
+                let end_sec = caps.get(4).map(|m| m.as_str());
                 let Some(doc_path) = doc_path_for(doc_key) else {
                     continue;
                 };
-                let where_str = format!("{f}:{}", i + 1);
+                if let Some(prefix) = caps.get(1) {
+                    let explicit = format!("{}{doc_key}.md", prefix.as_str());
+                    if explicit != doc_path {
+                        fail(
+                            "section",
+                            f,
+                            format!("{explicit} §{sec_num}"),
+                            Some(where_str.clone()),
+                        );
+                        continue;
+                    }
+                }
                 let doc_secs = sec_cache
                     .entry(doc_path.to_owned())
                     .or_insert_with(|| sections(&repo.read(doc_path).unwrap_or_default()));
@@ -449,24 +474,18 @@ fn check_section_refs(
                         "section",
                         f,
                         format!("{doc_key}.md §{sec_num}"),
-                        Some(where_str),
+                        Some(where_str.clone()),
                     );
                     continue;
                 }
-                if doc_key == "product"
-                    && let Some(want_ch) = want
-                    && let Some(ch) = sec_num
-                        .split('.')
-                        .next()
-                        .and_then(|s| s.parse::<u32>().ok())
-                    && ch != 1
-                    && ch != want_ch
+                if let Some(end) = end_sec
+                    && !doc_secs.contains(end)
                 {
                     fail(
-                        "module-chapter",
+                        "section",
                         f,
-                        format!("product.md §{sec_num} (want §{want_ch})"),
-                        Some(where_str),
+                        format!("{doc_key}.md §{end}"),
+                        Some(where_str.clone()),
                     );
                 }
             }
@@ -569,12 +588,12 @@ mod tests {
         m.insert(PRD.to_owned(), Some(prd_ch6));
         m.insert(LIMITS_RS.to_owned(), Some(limits));
         m.insert(
-            "docs/product.md".to_owned(),
-            Some("# P\n\n## 1. Shell\n\n## 7. Chat\n\n## 10. Usage\n".to_owned()),
+            "docs/ai/providers-and-gateway.md".to_owned(),
+            Some("# P\n\n## 1. Providers\n\n## 2. Gateway\n\n## 3. Usage\n".to_owned()),
         );
         m.insert(
-            "docs/architecture.md".to_owned(),
-            Some("# A\n\n## 4. Front end\n\n### 4.5 Ports\n".to_owned()),
+            "docs/architecture/system-and-crates.md".to_owned(),
+            Some("# A\n\n## 4. Startup\n\n### 4.3 Shutdown\n".to_owned()),
         );
         m.insert(
             "docs/design/content-bible.md".to_owned(),
@@ -582,7 +601,7 @@ mod tests {
         );
         m.insert(
             "docs/README.md".to_owned(),
-            Some("[limits](product/PRD.md#run-limits-normative) [arch](architecture.md#45-ports) `docs/product.md` `crates/x.rs`\n".to_owned()),
+            Some("[limits](ai/agent-and-boards.md#run-limits-normative) [arch](architecture/system-and-crates.md#43-shutdown) `docs/ai/providers-and-gateway.md` `crates/x.rs` (docs/ai/providers-and-gateway.md §3, docs/architecture/system-and-crates.md §4–§4.3)\n".to_owned()),
         );
         m.insert(
             "crates/x.rs".to_owned(),
@@ -590,7 +609,7 @@ mod tests {
         );
         m.insert(
             "crates/spanbay-gpui/src/views/usage/a.rs".to_owned(),
-            Some("// docs/product.md §10, docs/architecture.md §4.5\n".to_owned()),
+            Some("// Usage view state transitions.\n".to_owned()),
         );
         m
     }
@@ -659,23 +678,16 @@ mod tests {
         assert_eq!(
             kinds_with(vec![(
                 "docs/README.md",
-                Some("[x](product/PRD.md#no-such-heading)\n".to_owned())
+                Some("[x](ai/agent-and-boards.md#no-such-heading)\n".to_owned())
             )]),
             vec!["anchor"]
         );
         assert_eq!(
             kinds_with(vec![(
-                "crates/y.rs",
-                Some("// docs/architecture.md §4.9\n".to_owned())
+                "docs/README.md",
+                Some("docs/architecture/system-and-crates.md §4.9\n".to_owned())
             )]),
             vec!["section"]
-        );
-        assert_eq!(
-            kinds_with(vec![(
-                "crates/spanbay-gpui/src/views/usage/a.rs",
-                Some("// docs/product.md §7\n".to_owned())
-            )]),
-            vec!["module-chapter"]
         );
         assert_eq!(
             kinds_with(vec![(
@@ -694,7 +706,7 @@ mod tests {
         assert_eq!(
             kinds_with(vec![(
                 "docs/README.md",
-                Some("see docs/design.md:12\n".to_owned())
+                Some("see docs/design/ui-and-interaction.md:12\n".to_owned())
             )]),
             vec!["banned"]
         );
@@ -703,8 +715,53 @@ mod tests {
             vec!["design-dir"]
         );
         assert_eq!(
-            kinds_with(vec![("docs/README.md", Some("AC-REQ-1\n".to_owned()))]),
-            vec!["ac-id"]
+            kinds_with(vec![(
+                "docs/README.md",
+                Some("docs/design/system-and-crates.md §4.3\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                "docs/README.md",
+                Some("docs/product/PRD.md §6\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                "docs/README.md",
+                Some("docs/architecture/system-and-crates.md §4–§9\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                "crates/y.rs",
+                Some("// (docs/architecture/system-and-crates.md §4.3)\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                "prototype/js/app.js",
+                Some("// docs/design/ui-and-interaction.md §3.2\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                "scripts/smoke.sh",
+                Some("# docs/reference/development.md §1\n".to_owned())
+            )]),
+            vec!["section"]
+        );
+        assert_eq!(
+            kinds_with(vec![(
+                ".github/workflows/ci.yml",
+                Some("# docs/architecture/system-and-crates.md §4\n".to_owned())
+            )]),
+            vec!["section"]
         );
         assert_eq!(
             kinds_with(vec![(

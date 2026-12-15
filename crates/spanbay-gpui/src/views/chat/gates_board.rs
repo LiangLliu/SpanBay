@@ -1,4 +1,4 @@
-//! The run board's two confirm cards in the chat gate area (D-394, D-396): replacing the chat's
+//! The run board's two confirm cards in the chat gate area: replacing the chat's
 //! board with a new one, and a proposed change to it. Both are question gates whose option 1
 //! confirms and option 2 keeps the board (the replace gate's option 3 keeps it and asks for a
 //! change instead); anything else (skip, steer, timeout) keeps it too.

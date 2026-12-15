@@ -1,7 +1,7 @@
 //! The gateway's own refusals and the error bodies clients see.
 //!
 //! One place that knows, per refusal, the HTTP status, the client-visible
-//! text and code in each dialect (OpenAI, Anthropic, Gemini; PRD 7.11 error table) and the
+//! text and code in each dialect (OpenAI, Anthropic, Gemini) and the
 //! reason recorded in the log row. A missing, unknown and revoked token answer with the same
 //! bytes, so a caller learns nothing about which tokens exist; only the log row differs.
 

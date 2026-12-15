@@ -45,7 +45,7 @@ pub(super) struct Begun {
     pub(super) user: Option<AgentMessage>,
     /// The chat's new title, for a top-level run's first message.
     pub(super) title: Option<String>,
-    /// What a resumed run does first and knows from before the restart (D-407).
+    /// What a resumed run does first and knows from before the restart.
     pub(super) resume: Option<Resume>,
 }
 

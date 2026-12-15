@@ -36,7 +36,7 @@ pub fn wrap_root(view: impl Into<AnyView>, window: &mut Window, cx: &mut App) ->
     cx.new(|cx| Root::new(view, window, cx))
 }
 
-/// Non-color-only geometric status indicator matching `docs/design.md §2.2`.
+/// Non-color-only geometric status indicator.
 ///
 /// Every semantic state has a distinct geometry so status remains legible under color-vision
 /// deficiency: filled circle (`Ok`), haloed dot (`Live`), triangle (`Warn`), 45-degree diamond

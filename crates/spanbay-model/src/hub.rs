@@ -1268,7 +1268,7 @@ pub fn text_of(parts: &[HubPart]) -> String {
         .collect()
 }
 
-/// Removes the provider-native tools `caps` says the model cannot run (`docs/architecture.md` §8): today
+/// Removes the provider-native tools `caps` says the model cannot run: today
 /// that is web search when `caps.web_search` is not supported. The caller then offers its own
 /// function tool instead and tells the user. Returns whether anything was removed.
 pub fn lower_native_tools(req: &mut HubRequest, caps: &ModelCapabilities) -> bool {

@@ -516,7 +516,7 @@ pub(super) fn render_binding_popover_with_trigger<T: Selectable + IntoElement + 
                     );
                 }
             } else {
-                // No workspace to bind yet: offer the shell's New Workspace dialog (D-39).
+                // No workspace to bind yet: offer the shell's New Workspace dialog.
                 let (ent, pop_h) = (chat_ent.clone(), pop_cx.entity().clone());
                 m = m.child(menu_item(
                     "chat-bind-new-workspace",

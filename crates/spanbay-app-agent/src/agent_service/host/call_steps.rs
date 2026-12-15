@@ -284,7 +284,7 @@ impl ServiceHost {
         let active = self.state.agent.runs.active_runs();
         // Runs of this run's own tree (a board's sibling nodes) share the folder by design:
         // declared writes, the read-before-write hashes and the folder write lock keep them
-        // apart, so they never force an ask (D-405).
+        // apart, so they never force an ask.
         let other_sessions: Vec<String> = if touches_files && resolved.workspace.is_some() {
             active
                 .iter()
@@ -305,7 +305,7 @@ impl ServiceHost {
                     .map(spanbay_base::platform::normalize_display_path)
             })
             .flatten();
-        // A board node's file change is checked against the files its node declared (D-405).
+        // A board node's file change is checked against the files its node declared.
         let node_task = (matches!(self.role, Role::Node(_)) && !inspection.writes.is_empty())
             .then(|| self.run.board_node())
             .flatten();
@@ -421,7 +421,7 @@ impl ServiceHost {
             self.guard_shell_remote(&mut inspection);
         }
         // A call that may already have taken effect before the restart is not repeated on the
-        // model's word alone, in any mode (D-408).
+        // model's word alone, in any mode.
         let repeats_unknown = self.repeats_unknown(call);
         if inspection.always_ask.is_none() && repeats_unknown {
             inspection.always_ask = Some(RESUME_REPEAT_REASON.to_owned());
@@ -469,7 +469,7 @@ impl ServiceHost {
         let mut decision = evaluate_permission(&rules, &policies, &blocked, &query);
         // Internal tools bypass `forced_reason` so stray rules never prompt on `todo_write` or
         // `task`, but a repeated unknown side-effecting call (like `board_create` or
-        // `board_propose_change`) must still ask in every mode (D-408).
+        // `board_propose_change`) must still ask in every mode.
         if repeats_unknown && decision.outcome == Outcome::Allow {
             decision = PermissionDecision {
                 outcome: Outcome::Ask,

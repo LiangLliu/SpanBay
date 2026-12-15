@@ -1,4 +1,4 @@
-//! Read state of a module's list (design §6): nothing while the first read runs, an error
+//! Read state of a module's list: nothing while the first read runs, an error
 //! placeholder with Retry and copyable details when it never succeeded, and a "may be outdated"
 //! banner over the kept data when a later refresh fails. Empty is drawn only after a read
 //! succeeded, so a failure never looks like an empty workspace.

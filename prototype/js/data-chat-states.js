@@ -1,5 +1,5 @@
 /* SpanBay Prototype — Agent Chat Redesign State Data & Templates.
-   Bilingual UI chrome via `t()`, lowercase `token`, status words per docs/design.md §6,
+   Bilingual UI chrome via `t()`, lowercase `token`, unified status words,
    and exact one-line tool labels. */
 window.PD = window.PD || {};
 
@@ -15,14 +15,14 @@ window.PD = window.PD || {};
       "head.compact": "紧凑", "head.normal": "常规", "head.verbose": "详细",
       "head.workflow": "工作流", "head.more": "更多操作",
 
-      // Status words (docs/design.md §2.2 & §6)
+      // Unified status words
       "st.pending": "待开始", "st.queued": "排队中", "st.running": "运行中", "st.completed": "完成",
       "st.failed": "失败", "st.interrupted": "已中断", "st.blocked": "已阻止", "st.timed_out": "超时未运行",
       "st.denied": "已拒绝", "st.cancelled": "已取消", "st.expired": "已过期", "st.superseded": "已被取代",
       "st.skipped": "已跳过", "st.wait.approval": "等待批准", "st.wait.plan": "等待确认",
       "st.wait.question": "等待回答", "st.wait.cost": "费用暂停",
 
-      // Exact one-line tool & turn labels (spec §4.2)
+      // Exact one-line tool & turn labels
       "turn.fold": "已工作 {d} · 编辑 {e} 个文件，已探索 {f} 个文件，{s} 次搜索",
       "turn.fold_ro": "已工作 {d} · 已探索 {f} 个文件，{s} 次搜索",
       "exp.running": "正在探索 · 已读 {f} 个文件，{s} 次搜索",
@@ -307,7 +307,7 @@ window.PD = window.PD || {};
   CS.t = t;
   CS.L = L;
 
-  // ── Unified status table (§c.1 / docs/design.md §2.2 & §6) ────────────────
+  // ── Unified status table ──
   const STATUS = {
     pending: { shape: "idle", tone: "neutral" }, queued: { shape: "idle", tone: "neutral" },
     running: { shape: "run", tone: "neutral" }, waiting: { shape: "warn", tone: "warn" },
@@ -1288,7 +1288,7 @@ window.PD = window.PD || {};
     const shapeName = { idle: "空心圆", run: "开口弧", warn: "三角", ok: "实心圆", bad: "菱形", stopped: "空心方" };
     return `
       <div class="asst-turn">
-        <div class="row-between"><b>1. 统一状态表（docs/design.md §2.2 &amp; §6）</b><span class="fs-2xs text-muted">形状 + 状态词 + 颜色三线索</span></div>
+        <div class="row-between"><b>1. 统一状态表</b><span class="fs-2xs text-muted">形状 + 状态词 + 颜色三线索</span></div>
         <table class="cs-legend"><thead><tr><th>状态</th><th>呈现</th><th>形状</th><th>词色</th><th>zh-CN</th><th>en</th><th>规则说明</th></tr></thead><tbody>
         ${rows.map(([st, when]) => {
           const s = STATUS[st];
@@ -1298,7 +1298,7 @@ window.PD = window.PD || {};
         }).join("")}
         </tbody></table>
 
-        <div class="row-between" style="margin-top:12px"><b>2. 各工具单行精确文案规范（参照 Codex / Claude Code / ZCode）</b><span class="fs-2xs text-muted">详见 docs/design.md</span></div>
+        <div class="row-between" style="margin-top:12px"><b>2. 各工具单行精确文案规范（参照 Codex / Claude Code / ZCode）</b><span class="fs-2xs text-muted">双语单行模板与折叠规则</span></div>
         <table class="cs-legend"><thead><tr><th>类别</th><th>zh-CN 单行文案</th><th>en 单行文案</th><th>折叠与展开规则</th></tr></thead><tbody>
           <tr><td>整轮折叠头</td><td><code>▸ 已工作 11.4 秒 · 编辑 2 个文件，已探索 3 个文件，2 次搜索</code></td><td><code>▸ Worked for 11.4s · Edited 2 files, explored 3 files, 2 searches</code></td><td class="text-muted">历史已完成轮次（或紧凑模式）自动收拢</td></tr>
           <tr><td>只读探索组</td><td><code>▸ 已探索 3 个文件 · 2 次搜索</code></td><td><code>▸ Explored 3 files, 2 searches</code></td><td class="text-muted">连续 ≥2 次只读自动合并；展开用 <code>└</code> 树枝且按文件名去重；绝不默认内联代码预览</td></tr>
@@ -1307,7 +1307,7 @@ window.PD = window.PD || {};
           <tr><td>待办更新</td><td>仅在输入框上方：<code>▸ 任务 3/7 · 当前：运行 router 单测</code></td><td>Composer strip only: <code>▸ Tasks 3/7 · Now: Run router unit tests</code></td><td class="text-muted">流内完全隐藏 <code>todo_write</code>，彻底消除「已工作 0ms · 1步」噪音</td></tr>
         </tbody></table>
 
-        <div class="row-between" style="margin-top:12px"><b>3. 输入框触发补全（/ 与 @）与行内原子芯片状态索引</b><span class="fs-2xs text-muted">详见 docs/design.md §3.4</span></div>
+        <div class="row-between" style="margin-top:12px"><b>3. 输入框触发补全（/ 与 @）与行内原子芯片状态索引</b><span class="fs-2xs text-muted">触发边界 · 模糊分组 · 原子芯片</span></div>
         <table class="cs-legend"><thead><tr><th>状态 ID</th><th>触发与场景</th><th>核心规则说明</th><th>快捷预览</th></tr></thead><tbody>
           <tr><td><code>slash</code></td><td><code>/</code> 空查询</td><td class="text-muted">固定分组顺序：「动作」（6 项即时执行并清空输入）→「技能」（插行内 <code>/skill</code> 芯片）；至多 8 行 + 滚动，覆盖停靠区</td><td><button class="btn btn-sm" data-cs-go="slash">打开</button></td></tr>
           <tr><td><code>slash-filter</code></td><td><code>/rev</code> 过滤 / 弱匹配</td><td class="text-muted">按最佳命中把最相关分组置顶并高亮字符；弱匹配（变体 <code>weak</code>）取消预高亮，<code>↵</code> 按原文发送</td><td><button class="btn btn-sm" data-cs-go="slash-filter">打开</button></td></tr>

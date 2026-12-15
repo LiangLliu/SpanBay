@@ -7,7 +7,7 @@
 //! every other byte, image parts included; [`client_headers`] picks the client headers the upstream
 //! needs as well: the multipart content type (it names the boundary) and the
 //! `TypeSafe-Danger-Zone-*` switches. The upstream gets the body uncompressed: setting the model
-//! inside a compressed body means decoding it anyway (docs/decisions.md D-390).
+//! inside a compressed body means decoding it anyway.
 
 use std::io::Read;
 use std::ops::Range;

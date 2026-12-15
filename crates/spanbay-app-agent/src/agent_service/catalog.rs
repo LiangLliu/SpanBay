@@ -38,7 +38,7 @@ pub struct AgentToolEntry {
     pub info: AgentToolInfo,
     /// The capability-matrix row of the tool.
     pub class: ToolClass,
-    /// Whether the approval card may offer a standing "Allow" for this tool (D-223).
+    /// Whether the approval card may offer a standing "Allow" for this tool.
     pub allow_offered: bool,
     /// An MCP tool that was not in the list the last time it was read.
     pub is_new: bool,

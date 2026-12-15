@@ -247,7 +247,7 @@ impl ChatView {
         let check_first_turn = !self.title_generated_sessions.contains(&sid);
         let sid_for_cb = sid.clone();
         let rt_bind = runtime(cx);
-        // The board switch applies to the next turn only (PRD §5): it resets once the run started.
+        // The board switch applies to the next turn only: it resets once the run started.
         let board_mode = self.board_mode;
         self.pending_tasks.spawn_async(
             cx,

@@ -1,5 +1,5 @@
 //! Redesigned chat turn blocks: compact right-aligned user pills with hover actions (~75% max width)
-//! and cohesive left-aligned, borderless assistant turns (`docs/design.md`).
+//! and cohesive left-aligned, borderless assistant turns.
 
 use std::time::Instant;
 

@@ -5,7 +5,7 @@
 //! Route these paths and forward them to a Gemini target as they are. A
 //! resource lives in the project of the API key that made it, so the `gemini` bindings remember
 //! which provider key made each one and send every follow-up, and every `generateContent` that
-//! names a remembered `cachedContent`, to that same key (`bindings`, docs/decisions.md D-388).
+//! names a remembered `cachedContent`, to that same key (`bindings`).
 
 use std::time::Duration;
 

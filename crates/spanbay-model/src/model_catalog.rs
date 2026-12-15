@@ -514,7 +514,7 @@ pub struct ModelCatalogRow {
     /// Release date, `YYYY-MM` or `YYYY-MM-DD`; `None` when unknown (always for user rows).
     #[serde(default)]
     pub release_date: Option<String>,
-    /// The model this row stands for (see `docs/decisions.md`, model grouping): models.dev's
+    /// The model this row stands for: models.dev's
     /// canonical id, a matched one, `<family>/<model_id>`, or `user:<family>/<model_id>`.
     #[serde(default)]
     pub model_key: String,
@@ -728,7 +728,7 @@ impl ModelResolution {
 /// Prefix of the key of a model id no catalog row matches.
 pub const UNLISTED_PREFIX: &str = "id:";
 
-/// Canonical D-259 model-id resolution over alias, key and catalog lookup callbacks.
+/// Canonical model-id resolution over alias, key and catalog lookup callbacks.
 ///
 /// Precedence: `id:` prefix passthrough, then per-provider alias, then exact `model_key`, then
 /// catalog `(family, model_id)` lookup, else `id:<model_id>`.

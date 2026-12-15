@@ -1,4 +1,4 @@
-//! One SpanBay process per data directory (docs/architecture.md §3).
+//! One SpanBay process per data directory.
 //!
 //! Hold an exclusive advisory lock on `<root>/spanbay.lock` for the life
 //! of the process. The desktop shell takes it before it opens the database, so the start-up

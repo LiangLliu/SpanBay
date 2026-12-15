@@ -77,7 +77,7 @@ window.PD = window.PD || {};
       startBtn.textContent = isEn ? "Start Gateway" : "启动网关";
     }
     if (createBtn) {
-      createBtn.className = "btn btn-sm"; // a running service has no primary (design §3.1)
+      createBtn.className = "btn btn-sm"; // a running service has no primary action
       createBtn.textContent = isEn ? "+ Create token" : "+ 创建令牌";
     }
     if (restartBtn) {

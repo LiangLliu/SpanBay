@@ -1,6 +1,5 @@
-//! Pending tool approvals: the approval facade over [`HumanGate`] (the
-//! registry, the wait and the timeout rule of `docs/architecture.md` §11.2, `docs/decisions.md`
-//! §5 D-119).
+//! Pending tool approvals: the approval facade over [`HumanGate`] (the shared
+//! gate registry, wait, and timeout rule).
 //!
 //! Hand one [`ApprovalAnswer`] from `agent_approval_answer` to the run
 //! waiting for it. A watched run (a live subscriber and a focused window) never times out; an

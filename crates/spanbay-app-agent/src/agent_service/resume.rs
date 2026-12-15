@@ -1,4 +1,4 @@
-//! Resuming a run the app's restart (or quit) interrupted (D-407..D-410).
+//! Resuming a run the app's restart (or quit) interrupted.
 //!
 //! An interrupted run is judged at startup (`spanbay_agent::agent::recovery`): resumable, or not
 //! with a reason. Resuming is always the user's choice ([`agent_run_resume`], or answering one of

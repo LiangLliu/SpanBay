@@ -4,7 +4,7 @@
 //! with their mounts, the model list, the key verdict and a balance finding, each with redacted
 //! evidence. It sends at most 12 budgeted requests with a key, 8 without one and 20 in an
 //! extended scan; the opt-in real requests are counted in `requests_used` but sit outside the
-//! budget, the balance requests inside it. Nothing is saved here (D-41, D-42).
+//! budget, the balance requests inside it. Nothing is saved here.
 //!
 //! Entry point: [`sniff_provider`]. The phases run on a scan state (`scan.rs`) through a budgeted,
 //! redacting executor (`exec.rs`); `report.rs` assembles the result. [`AuthMemory`],

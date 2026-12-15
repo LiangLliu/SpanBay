@@ -256,7 +256,7 @@
   border: 1px solid var(--border-subtle); font-size: var(--fs-xs); color: var(--ink-2);
 }
 
-/* Read states of list modules (js/load-states.js, design §6): blocks hidden unless html[data-ls] matches. */
+/* Read states of list modules (js/load-states.js): blocks hidden unless html[data-ls] matches. */
 .ls-block { display: none; }
 html[data-ls="stale"] .ls-block[data-ls-show="stale"],
 html[data-ls="empty"] .ls-block[data-ls-show="empty"],

@@ -1,4 +1,4 @@
-/* SpanBay Prototype — Lucide icon helper (design §4: one icon set, no glyph characters).
+/* SpanBay Prototype — Lucide icon helper (one icon set, no glyph characters).
  * `PD.ico(name, cls)` returns an inline Lucide SVG; elements written as
  * `<i data-ico="name"></i>` are swapped for the SVG on load. Paths are copied from Lucide. */
 window.PD = window.PD || {};

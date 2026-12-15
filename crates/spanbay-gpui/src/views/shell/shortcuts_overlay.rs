@@ -1,8 +1,8 @@
 //! Live `⌘/` (`Ctrl+/`) Keyboard Shortcuts Cheatsheet overlay (`ShortcutsOverlay ModalOverlay`).
 //!
 //! Prioritizes the active module's shortcut group first, displays live platform-formatted
-//! bindings reflecting user overrides (plus secondary platform aliases), includes the §3.3 F
-//! read-only structural context/gate keys, supports real-time bilingual search filtering,
+//! bindings reflecting user overrides (plus secondary platform aliases), includes the read-only
+//! structural context/gate keys, supports real-time bilingual search filtering,
 //! and jumps directly into `Settings › Shortcuts`.
 
 use std::cell::Cell;

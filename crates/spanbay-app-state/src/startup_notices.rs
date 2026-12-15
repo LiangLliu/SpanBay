@@ -1,4 +1,4 @@
-//! What the post-paint start routine wants the user to know (docs/architecture.md §3).
+//! What the post-paint start routine wants the user to know.
 //!
 //! Keep the notices of the second start stage (leftover processes
 //! stopped, a cleanup step that failed, a gateway that did not start) until the UI shell asks.

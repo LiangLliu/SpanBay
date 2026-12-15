@@ -494,7 +494,7 @@ fn undo_turn_changes(state: &AppState, session_id: &str, message_id: &str) -> Re
 }
 
 /// Undoes the pending changes of the turn that holds `message_id` before an edit or retry
-/// truncates it, once the chat could start the run that follows (D-393).
+/// truncates it, once the chat could start the run that follows.
 fn undo_before_truncation(
     state: &AppState,
     session_id: &str,
@@ -658,7 +658,7 @@ fn cancel(state: &AppState, run: &ActiveRun) {
 
 /// Sends a message into a running turn: it is stored as a steer message at the next step boundary
 /// and the calls still waiting for approval are superseded, except a board node's: its approval
-/// stays pending and the message goes with its next step (D-398). `false` when the run is
+/// stays pending and the message goes with its next step. `false` when the run is
 /// unknown, ended or a background run.
 ///
 /// # Errors
@@ -702,7 +702,7 @@ pub fn agent_run_steer(
         .filter_map(|ctx| serde_json::to_value(ctx).ok())
         .collect();
     let board_mode = state.agent.board_mode(&run.session_id);
-    // Stored first, so a steer the run has not taken yet outlives a restart (D-410).
+    // Stored first, so a steer the run has not taken yet outlives a restart.
     let stored_id = store_steer(
         state,
         &run,
@@ -738,7 +738,7 @@ pub fn agent_run_steer(
     }
     // A sub-agent waiting for an approval ends with the steer: it is stopped and the parent's
     // `task` call ends superseded, so the parent reads the new message. On a board the
-    // approvals stay and the message goes with the next step (D-398).
+    // approvals stay and the message goes with the next step.
     let on_board = state.agent.runs.under_board_root(&run);
     for child in state
         .agent
@@ -1163,7 +1163,7 @@ pub(super) async fn finish(
     outcome: Result<AgentRunResult, AppError>,
 ) {
     // A run the app's quit stopped is interrupted, not cancelled: what it waited on and the
-    // steers it did not take stay for a resume (D-410).
+    // steers it did not take stay for a resume.
     let suspended = run.is_suspending() && matches!(&outcome, Err(error) if error.is_cancelled());
     let (status, stop_reason, error) = match &outcome {
         _ if suspended => (

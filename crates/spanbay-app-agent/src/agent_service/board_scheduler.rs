@@ -1,4 +1,4 @@
-//! The run board's scheduler (D-397): dispatches the ready nodes of a chat's board as sub-agent
+//! The run board's scheduler: dispatches the ready nodes of a chat's board as sub-agent
 //! runs and records what they leave.
 //!
 //! Decide what runs next and carry one node run through. Stages run in
@@ -756,7 +756,7 @@ const BRIEF_END: &str =
     "\n\nWhen you are done, reply with a concise report of what you did and found.";
 
 /// What the interrupted last run of node `task` did, when the node starts afresh after it (a
-/// restart left no `output_json`, D-407): computed from its stored records like a finished
+/// restart left no `output_json`): computed from its stored records like a finished
 /// run's. `None` when the node has an output already (the brief shows that one) or its last run
 /// was not interrupted. Blocking.
 fn interrupted_attempt(state: &AppState, task: &BoardTask) -> Result<Option<NodeOutput>, AppError> {
@@ -984,7 +984,7 @@ fn begin_node(
             None,
         ),
     };
-    // A node run the app's restart or quit interrupted goes on in its own chat (D-407).
+    // A node run the app's restart or quit interrupted goes on in its own chat.
     let interrupted = agent::resumable_task_run(&*state.db().conn()?, &task.id)?;
     if let Some(old) = interrupted {
         let session = super::sessions::load_session(state, &old.session_id)?;
@@ -1157,7 +1157,7 @@ async fn confirm_node(
         false,
     );
     let card = question_card(&root.run_id, &task.id, question, time::now_ms());
-    // Stored too, so the checkpoint can be answered after a restart (D-409).
+    // Stored too, so the checkpoint can be answered after a restart.
     let kept = PendingGate {
         run_id: root.run_id.clone(),
         gate_id: task.id.clone(),

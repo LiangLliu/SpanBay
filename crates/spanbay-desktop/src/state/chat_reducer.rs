@@ -1,8 +1,8 @@
 //! Pure-Rust headless reducer for Chat / Coding Agent streaming runs (`AgentEnvelope`).
 //!
-//! Consumes coalesced [`AgentEnvelope`] events under the per-run sequence rule of
-//! `docs/architecture.md` §12 (dedup, gap detection, buffered resync against a fresh snapshot),
-//! producing render-ready state for any UI shell (unit-testable without GPU or window).
+//! Consumes coalesced [`AgentEnvelope`] events under the per-run sequence rule (dedup, gap
+//! detection, buffered resync against a fresh snapshot), producing render-ready state for any
+//! UI shell (unit-testable without GPU or window).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

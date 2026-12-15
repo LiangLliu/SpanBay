@@ -369,7 +369,7 @@ pub struct Measured<'a> {
     pub http_status: Option<u16>,
 }
 
-/// The verdict of one model and capability over every key (D-276).
+/// The verdict of one model and capability over every key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedMeasurement<'a> {
     pub model_id: &'a str,

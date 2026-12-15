@@ -386,7 +386,7 @@ pub struct AgentMessageMeta {
 }
 
 /// One stored message of a session. A session's messages are one list ordered by `seq`; edit
-/// and retry truncate it (D-393).
+/// and retry truncate it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentMessage {
     /// Message id.

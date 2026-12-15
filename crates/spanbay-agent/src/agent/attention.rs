@@ -113,7 +113,7 @@ pub struct AgentAttention {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cost_paused: u32,
     /// Gates kept from before the last restart that still wait for the user, oldest first; an
-    /// answer resumes their run (D-409).
+    /// answer resumes their run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restored: Vec<PendingGate>,
 }

@@ -1,5 +1,5 @@
 //! Shared layout primitives and model picker popover matching the SpanBay Settings prototype
-//! (`docs/design/prototype/js/data-settings.js` & `styles/modules.css`).
+//! (`prototype/js/data-settings.js` & `styles/modules.css`).
 
 use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::records::ProviderModel;

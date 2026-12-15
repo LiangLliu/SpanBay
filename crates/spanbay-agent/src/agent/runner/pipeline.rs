@@ -24,7 +24,7 @@
 //! 10. Event: `ToolResult`.
 //!
 //! Step 4 first marks a call that may change something as started (a restart then tells it from
-//! one that never ran, D-408). When the app quits (D-410), a call waiting on the user and the
+//! one that never ran). When the app quits, a call waiting on the user and the
 //! calls not run yet keep their placeholder results and gates for a resume; [`resume_calls`] is a
 //! resumed run's first work on them.
 //!
@@ -212,7 +212,7 @@ fn unplanned() -> ToolPlan {
     }
 }
 
-/// A resumed run's first work (D-407): stores the decided result of each call its interrupted
+/// A resumed run's first work: stores the decided result of each call its interrupted
 /// run left with a placeholder, and runs the others through the pipeline, in call order; `true`
 /// when the run was cancelled meanwhile.
 ///

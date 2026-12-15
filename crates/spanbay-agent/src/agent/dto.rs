@@ -35,7 +35,7 @@ pub struct AgentRunInput {
     pub contexts: Vec<ContextRef>,
     /// Which byte budget `contexts` use.
     pub context_use: ContextUse,
-    /// The composer's board switch for this turn (D-394).
+    /// The composer's board switch for this turn.
     pub board_mode: BoardMode,
 }
 

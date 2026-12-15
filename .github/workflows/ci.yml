@@ -1,6 +1,6 @@
 name: CI
 
-# Unified pure-Rust CI pipeline (docs/development.md §2.4):
+# Unified pure-Rust CI pipeline:
 # - PR: path-filtered static checks, cargo-deny, dual-OS clippy, Linux full + macOS targeted nextest,
 #   and dual-OS headless GPUI UI tests.
 # - Push to main/master: full dual-OS clippy, full dual-OS nextest, dual-OS headless GPUI UI tests,
@@ -54,11 +54,13 @@ jobs:
           filters: |
             docs:
               - 'docs/**'
+              - 'prototype/**'
               - '*.md'
               - 'xtask/**'
               - 'crates/spanbay-agent/src/agent/limits.rs'
             assets:
               - 'tokens/**'
+              - 'prototype/styles/tokens.css'
               - 'locales/**'
               - 'assets/**'
               - 'fixtures/**'

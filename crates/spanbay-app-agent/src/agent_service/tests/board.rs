@@ -1,4 +1,4 @@
-//! The run board (D-394 to D-397): the scheduler's dispatch rules, a plan-built board run end
+//! The run board: the scheduler's dispatch rules, a plan-built board run end
 //! to end, the replace and change confirmations, and the composer's board switch.
 
 use std::sync::Arc;

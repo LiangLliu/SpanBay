@@ -5,7 +5,7 @@
 //! [`AiRequestConfig`]. Code that ignores the AI settings (runner, flows, Postman export,
 //! scripts) therefore still sees a valid HTTP request. For a provider target the
 //! URL field only holds a non-routable label and the core fixes URL, host and credential at
-//! run time (D-200); the helpers here are the pure rules every layer shares.
+//! run time; the helpers here are the pure rules every layer shares.
 //!
 //! Decisions:
 //! * `ai` is `Some` exactly when `mode` is `ai_api`. A request in `http` mode that still carries

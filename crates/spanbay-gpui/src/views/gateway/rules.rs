@@ -1,4 +1,4 @@
-//! Gateway Fallback Rules tab matching `docs/design/prototype/js/data-subtabs.js`:
+//! Gateway Fallback Rules tab matching `prototype/js/data-subtabs.js`:
 //! single unified table card (`Primary Model | Ordered Fallback Chain | Status | Today | Actions`),
 //! inline rule editor, and read-only route preview panel.
 

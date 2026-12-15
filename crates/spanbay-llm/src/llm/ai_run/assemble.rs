@@ -25,7 +25,7 @@ use crate::llm::failure::{FailureKind, classify};
 use crate::llm::upstream::provider_message;
 use crate::llm::usage::{CostUsage, PriceResolution, cost, estimate_tokens};
 
-/// Output tokens from which a tokens-per-second figure is shown (D-44).
+/// Output tokens from which a tokens-per-second figure is shown.
 const TPS_MIN_TOKENS: u64 = 300;
 /// Frames the result carries (the drawer's cap).
 const RESULT_FRAMES: usize = MAX_FRAMES;

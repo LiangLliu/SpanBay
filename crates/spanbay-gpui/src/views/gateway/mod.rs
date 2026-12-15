@@ -1,12 +1,12 @@
 //! Dedicated Local AI Gateway Cockpit (`NavModule::Gateway`).
 //!
-//! Full-width service cockpit aligned 1:1 with `docs/design/prototype/`:
+//! Full-width service cockpit aligned 1:1 with `prototype/`:
 //! - Compact single-line `work-head` toolbar with live indicator, copyable endpoint, auth badge,
 //!   status summary pill, and action cluster (`Client setup…` / `Start Gateway`, lifecycle,
 //!   and `Usage analytics ↗` pre-filtered to `source = Gateway`);
 //! - 6 full-width tabs: `Overview` / `Client setup` / `Clients` / `Fallback Rules` / `Traffic` /
 //!   `Access`; the setup tab (`setup.rs`) only shows copyable settings, SpanBay never writes
-//!   another program's config (D-392).
+//!   another program's config.
 
 pub mod access;
 pub mod actions;
@@ -410,7 +410,7 @@ impl Render for GatewayView {
             pr.prov_gateway_start_the_gateway_to_route().into()
         };
 
-        // A running service has no primary (design §3.1):
+        // A running service has no primary action:
         // running => [+ Create token] [Restart] [Stop gateway] [View usage]
         // stopped => [Start gateway] (primary) [+ Create token] [View usage]
         let mut right_actions = h_row().flex_shrink_0().gap(px(6.0));

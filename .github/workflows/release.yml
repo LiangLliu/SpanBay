@@ -1,6 +1,6 @@
 name: Release
 
-# Release pipeline (docs/development.md §2.4): 100% pure-Rust desktop packaging & draft release CD.
+# Release pipeline: 100% pure-Rust desktop packaging & draft release CD.
 # Uses `cargo build --release -p spanbay-gpui` + `cargo xtask bundle` (zero Node / zero Tauri CLI).
 on:
   push:

@@ -38,7 +38,6 @@ const PREVIEW_CHARS: usize = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DocKind {
-    Adr,
     Changelog,
     Glossary,
     Data,
@@ -46,16 +45,27 @@ enum DocKind {
     Spec,
 }
 
+fn matches_rel(f: &str, rel: &str) -> bool {
+    f == rel || (f.ends_with(rel) && f[..f.len() - rel.len()].ends_with('/'))
+}
+
 fn kind_of(f: &str) -> DocKind {
-    if f == "docs/decisions.md" {
-        DocKind::Adr
-    } else if f == "CHANGELOG.md" {
+    let mut f = f;
+    while let Some(rest) = f.strip_prefix("./") {
+        f = rest;
+    }
+    if matches_rel(f, "CHANGELOG.md") {
         DocKind::Changelog
-    } else if f == "docs/reference/glossary.md" {
+    } else if matches_rel(f, "docs/reference/glossary.md") {
         DocKind::Glossary
-    } else if f.contains("smoke-checklist") || f.contains("content-bible") {
+    } else if matches_rel(f, "docs/reference/smoke-checklist.md")
+        || matches_rel(f, "docs/design/content-bible.md")
+    {
         DocKind::Data
-    } else if f.starts_with("docs/design/") && !f.starts_with("docs/design/content-bible") {
+    } else if (f.starts_with("docs/design/") || f.contains("/docs/design/"))
+        && !matches_rel(f, "docs/design/content-bible.md")
+        && !matches_rel(f, "docs/design/ui-and-interaction.md")
+    {
         DocKind::Proposal
     } else {
         DocKind::Spec
@@ -111,6 +121,7 @@ pub struct Hit {
 enum Target {
     Any,
     Prose,
+    NonTable,
     Head,
     Thead,
 }
@@ -621,14 +632,14 @@ fn check_rule_line(
             target: Target::Prose,
             strip: false,
             raw: true,
-            skip: &[DocKind::Adr],
+            skip: &[],
             msg: "粗体开头的段落或列表项",
             check: |r, t| matches_b01(t, &r.b01),
         },
         RuleDef {
             id: "P01",
             sev: Severity::Warn,
-            target: Target::Any,
+            target: Target::NonTable,
             strip: true,
             raw: false,
             skip: &[],
@@ -651,8 +662,8 @@ fn check_rule_line(
             target: Target::Any,
             strip: true,
             raw: false,
-            skip: &[DocKind::Adr, DocKind::Changelog],
-            msg: "版本史措辞（应放 CHANGELOG 或决策记录）",
+            skip: &[DocKind::Changelog],
+            msg: "版本史措辞（应放 CHANGELOG）",
             check: |r, t| matches_h01(t, &r.h01_base),
         },
         RuleDef {
@@ -682,7 +693,7 @@ fn check_rule_line(
             strip: true,
             raw: false,
             skip: &[],
-            msg: "作者的核实状态（未核实/待核实）进了入库文档，按指南 §14 改写或删掉",
+            msg: "作者的核实状态（未核实/待核实）进了入库文档，请核实后改写或删掉",
             check: |r, t| r.u01.is_match(t),
         },
         RuleDef {
@@ -729,6 +740,11 @@ fn check_rule_line(
                 continue;
             }
             if def.target == Target::Prose && !matches!(r.k, RowKind::Para | RowKind::List) {
+                continue;
+            }
+            if def.target == Target::NonTable
+                && !matches!(r.k, RowKind::Para | RowKind::List | RowKind::Head)
+            {
                 continue;
             }
             let mut t = if def.raw {
@@ -829,7 +845,7 @@ pub fn lint_docs(docs: &[(String, String)]) -> Result<Vec<Hit>, String> {
                     .norm_strip_re
                     .replace_all(&strip_code(s, &rules.code_re), "")
                     .into_owned();
-                if cp(&norm) >= DUP_MIN_CHARS && kind != DocKind::Adr {
+                if cp(&norm) >= DUP_MIN_CHARS {
                     dup_index.entry(norm).or_default().push((file.clone(), b.n));
                 }
             }
@@ -1101,5 +1117,31 @@ mod tests {
         let dup = "这是一段超过二十四个字的完全相同的中文说明语句用来触发跨文件重复检测。";
         let ids = error_ids(&[("docs/a.md", dup), ("docs/b.md", dup)]);
         assert_eq!(ids, vec!["R01", "R01"]);
+
+        // CLI relative `./` and absolute paths classify identically to `walk_md`.
+        assert_eq!(kind_of("./docs/reference/glossary.md"), DocKind::Glossary);
+        assert_eq!(
+            kind_of("/repo/docs/reference/glossary.md"),
+            DocKind::Glossary
+        );
+        assert_eq!(kind_of("./CHANGELOG.md"), DocKind::Changelog);
+        assert_eq!(kind_of("/repo/docs/design/content-bible.md"), DocKind::Data);
+        assert_eq!(
+            kind_of("/repo/docs/design/ui-and-interaction.md"),
+            DocKind::Spec
+        );
+        assert_eq!(kind_of("./docs/design/draft.md"), DocKind::Proposal);
+
+        // P01 checks headings and prose while skipping Markdown tables.
+        let p01_hits: Vec<usize> = lint_docs(&[(
+            "docs/a.md".to_owned(),
+            "# 标题（这是一个超过十六个字的长括号旁白说明）\n| 列 | 说明（这是一个超过十六个字的长括号旁白说明） |\n| --- | --- |\n正文（这是一个超过十六个字的长括号旁白说明）。\n".to_owned(),
+        )])
+        .unwrap()
+        .into_iter()
+        .filter(|h| h.id == "P01")
+        .map(|h| h.line)
+        .collect();
+        assert_eq!(p01_hits, vec![1, 4]);
     }
 }

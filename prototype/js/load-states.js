@@ -1,4 +1,4 @@
-/* SpanBay Prototype — read states of the list modules (design §6).
+/* SpanBay Prototype — read states of the list modules.
  * The "数据状态" control in the prototype bar sets `html[data-ls]`; every list module then shows:
  *   loading  — first read running: nothing in the list or the workspace (no "0 items").
  *   error    — first read failed: workspace placeholder with what/why, Retry and Copy details.

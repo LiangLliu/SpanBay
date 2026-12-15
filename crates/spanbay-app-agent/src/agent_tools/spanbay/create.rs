@@ -158,7 +158,7 @@ fn refuse() -> AppError {
     AppError::validation(PUT_SECRETS_IN_VARIABLES)
 }
 
-/// Refuses a request that carries a secret literal (PRD §6 limits).
+/// Refuses a request that carries a secret literal.
 fn refuse_secret_literals(request: &Request, secrets: &[NamedSecret]) -> Result<(), AppError> {
     for header in request.headers.iter().filter(|header| header.enabled) {
         if super::redact::is_credential_header(&header.key) && !template_only(&header.value) {

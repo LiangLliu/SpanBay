@@ -1,6 +1,6 @@
 /* SpanBay Prototype — Settings › Models & Pricing (Option B In-Place Pages)
    + Unified Searchable Model Picker (Chat / Agent / Subagents / Requests AI / Gateway)
-   Terminology strictly follows docs/reference/glossary.md. */
+   Bilingual terminology kept in lockstep across zh-CN and en. */
 
 window.PD = window.PD || {};
 
@@ -18,7 +18,7 @@ window.PD = window.PD || {};
   const CURRENCIES = ["USD", "CNY", "EUR", "GBP", "JPY"];
   const SYM = { USD: "$", CNY: "¥", EUR: "€", GBP: "£", JPY: "¥" };
 
-  // ── Bilingual I18N (strictly aligned with docs/reference/glossary.md) ─────
+  // ── Bilingual I18N ────────────────────────────────────────────────────────
   const T = {
     zh: {
       groupModels: "模型",
@@ -302,7 +302,7 @@ window.PD = window.PD || {};
     },
   };
 
-  // ── Seed Data (aligned with docs/design/content-bible.md §3.5) ────────────
+  // ── Seed Data ─────────────────────────────────────────────────────────────
   function seedCatalogModels() {
     return [
       {

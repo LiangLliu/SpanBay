@@ -9,7 +9,7 @@ window.PD = window.PD || {};
   const lang = () => CS()?.lang || "zh";
   const bi = (zh, en) => (lang() === "en" ? en : zh);
 
-  // ── Crisp 16px Lucide SVG icons (docs/design.md §4) ──────────────────────
+  // ── Crisp 16px Lucide SVG icons ──────────────────────────────────────────
   const svg = (paths, cls = "ct-ico") =>
     `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
   const ICONS = {
@@ -104,11 +104,14 @@ window.PD = window.PD || {};
     { kind: "file", path: "crates/spanbay-store/src/storage/a/mod.rs", parent: "crates/spanbay-store/src/storage/a/", bytes: 4920 },
     { kind: "file", path: "crates/spanbay-store/src/storage/b/mod.rs", parent: "crates/spanbay-store/src/storage/b/", bytes: 5430 },
     // Direct children of docs/, locales/, logs/
-    { kind: "file", path: "docs/design.md", parent: "docs/", bytes: 35200 },
-    { kind: "file", path: "docs/product.md", parent: "docs/", bytes: 55600 },
-    { kind: "file", path: "docs/architecture.md", parent: "docs/", bytes: 61400 },
+    { kind: "file", path: "docs/overview.md", parent: "docs/", bytes: 13156 },
+    { kind: "folder", path: "docs/architecture/", parent: "docs/", metaZh: "2 个文件", metaEn: "2 files" },
+    { kind: "file", path: "docs/architecture/system-and-crates.md", parent: "docs/architecture/", bytes: 13212 },
+    { kind: "folder", path: "docs/design/", parent: "docs/", metaZh: "2 个文件", metaEn: "2 files" },
+    { kind: "file", path: "docs/design/ui-and-interaction.md", parent: "docs/design/", bytes: 13201 },
     { kind: "folder", path: "docs/reference/", parent: "docs/", metaZh: "1 个文件", metaEn: "1 file" },
     { kind: "file", path: "docs/reference/glossary.md", parent: "docs/reference/", bytes: 19400 },
+
     { kind: "folder", path: "locales/chat/", parent: "locales/", metaZh: "2 个文件", metaEn: "2 files" },
     { kind: "folder", path: "locales/common/", parent: "locales/", metaZh: "2 个文件", metaEn: "2 files" },
     { kind: "file", path: "locales/chat/zh-CN.json", parent: "locales/chat/", bytes: 28600 },

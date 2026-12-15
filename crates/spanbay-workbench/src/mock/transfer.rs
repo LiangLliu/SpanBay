@@ -68,7 +68,7 @@ pub fn export_json(
 /// `X-Api-Key`, `Cookie`, ...) in the proxy request headers and callback headers, and the URL
 /// userinfo (with its `@`) and credential-named query values of the proxy target and callback
 /// URLs. `{{variable}}` references and blank values stay. Returns how many values were left
-/// empty (D-272 applies to mock exports the same way).
+/// empty (the collection export rule applies to mock exports the same way).
 pub fn strip_literal_credentials(servers: &mut [MockServer]) -> usize {
     fn strip(headers: &mut [KeyValue]) -> usize {
         let mut stripped = 0;

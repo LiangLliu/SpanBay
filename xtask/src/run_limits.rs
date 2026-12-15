@@ -1,4 +1,4 @@
-//! Verifies that `docs/product/PRD.md`'s `#### Run limits (normative)` table mirrors
+//! Verifies that `docs/ai/agent-and-boards.md`'s `#### Run limits (normative)` table mirrors
 //! `crates/spanbay-agent/src/agent/limits.rs` constants and keeps its normative anchor sentence.
 
 use std::collections::HashMap;
@@ -7,7 +7,7 @@ use regex::Regex;
 
 use crate::docs::{FailFn, RepoView};
 
-pub const PRD: &str = "docs/product/PRD.md";
+pub const PRD: &str = "docs/ai/agent-and-boards.md";
 pub const LIMITS_RS: &str = "crates/spanbay-agent/src/agent/limits.rs";
 /// First sentence of the paragraph that must immediately follow the table.
 pub const PRD_ANCHOR: &str =

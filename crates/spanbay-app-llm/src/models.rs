@@ -153,8 +153,8 @@ pub(crate) fn provider_not_found(id: &str) -> AppError {
 /// stored rows. Read-only for the rows: it adds, enables and deletes nothing; it updates
 /// the metadata of rows that exist and flags those no key lists any more.
 ///
-/// Relays such as sub2api and new-api bind each key to a group with its own models
-/// (D-258), so every key's list is read and stored as that
+/// Relays such as sub2api and new-api bind each key to a group with its own models,
+/// so every key's list is read and stored as that
 /// key's (`llm_key_models`): with `key_id` that key and every enabled key never read before,
 /// else every enabled key. A key whose list fails keeps its previous one (in
 /// [`ModelDrift::key_failures`]); the refresh fails only when every key fails.

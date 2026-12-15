@@ -1,4 +1,4 @@
-//! What a resume after a restart reads (D-407..D-410): the steers a run had not taken yet
+//! What a resume after a restart reads: the steers a run had not taken yet
 //! (`agent_steers`), the human gates it waited on (`agent_pending_gates`) and the mark that a
 //! tool call started (`agent_tool_calls.started_ms` with its replay class).
 

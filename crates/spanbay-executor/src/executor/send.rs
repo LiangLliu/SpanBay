@@ -91,8 +91,8 @@ pub async fn execute_request_with_scopes(
     scopes: VariableScopes,
     options: ExecutorOptions,
 ) -> Result<ExecutionResult, ExecutionError> {
-    // The total limit spans every attempt, redirect hop, OAuth token fetch and renewal, and the body
-    // (docs/architecture.md §6); a limit too large to add to the clock sets no deadline.
+    // The total limit spans every attempt, redirect hop, OAuth token fetch and renewal, and the
+    // body; a limit too large to add to the clock sets no deadline.
     let deadline = request
         .network_options
         .total_timeout_ms

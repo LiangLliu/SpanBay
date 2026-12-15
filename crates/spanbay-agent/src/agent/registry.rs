@@ -7,7 +7,7 @@
 //! event stream is an [`EventHub`] of 4,096 events or 1 MiB with adjacent text deltas merged (a
 //! merged command output keeps its last 16 KiB), so a late subscriber replays what it missed, and one that asks for events already evicted first
 //! receives [`AgentEvent::Gap`]. Subscribers are counted per chat ([`RunRegistry::watchers`]):
-//! the approval timeout rule (`docs/architecture.md` §11.2, `docs/decisions.md` §5 D-119) asks whether anyone watches the chat.
+//! the approval timeout rule asks whether anyone watches the chat.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

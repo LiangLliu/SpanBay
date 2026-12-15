@@ -1,4 +1,4 @@
-//! The model roles (`ai.agent.role_models`, the registry of D-399).
+//! The model roles (`ai.agent.role_models`).
 //!
 //! What Settings shows for each role (its model or the base role it
 //! follows, whether that model or its fallback chain can be called now, what is untested or

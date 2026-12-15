@@ -1,4 +1,4 @@
-//! The model-role registry (D-399) and the board node function templates (D-400).
+//! The model-role registry and the board node function templates.
 //!
 //! The static tables. A model role names which configured model does a
 //! kind of work (`ai.agent.role_models`): the three base roles each carry a model and a fallback

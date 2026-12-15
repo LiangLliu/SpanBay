@@ -1,4 +1,4 @@
-//! Transcribing attachments the chat's model cannot read (D-399): an image through the `image`
+//! Transcribing attachments the chat's model cannot read: an image through the `image`
 //! role (which follows `vision`), a PDF without a text layer through the `pdf` role (which
 //! follows `vision`), only when the chat's model is known not to read that kind.
 //!

@@ -1,4 +1,4 @@
-//! Unified Todo progress strip docked above the composer (`docs/design.md` §3.3).
+//! Unified Todo progress strip docked above the composer.
 //!
 //! Single speaking location for todos across the entire chat UI (`todo_write` calls are silenced
 //! in the thread stream): one summary bar ("任务 3/7 · 当前：…") with failed-task badge, active

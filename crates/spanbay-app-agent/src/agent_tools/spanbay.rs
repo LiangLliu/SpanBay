@@ -1,6 +1,5 @@
 //! The SpanBay-native agent tools: `send_request`, `get_trace`, `list_requests`, `get_request`,
-//! `list_environments`, `run_probe`, `query_gateway_log` and `create_request` (PRD §5,
-//! `docs/decisions.md` §12 D-84).
+//! `list_environments`, `run_probe`, `query_gateway_log` and `create_request`.
 //!
 //! Adapt the use cases SpanBay already has (the execution pipeline, the
 //! history store, the Test bench, the request log, the workspace store) to the

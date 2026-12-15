@@ -378,7 +378,7 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Handles `CloseOverlay` (`Esc`) in strict top-to-bottom peel order (§4):
+    /// Handles `CloseOverlay` (`Esc`) in strict top-to-bottom peel order:
     /// IME is already consumed by `ime_escape_guarded`; here we peel:
     /// 1. `⌘/` shortcuts overlay,
     /// 2. Command Palette (always BEFORE underlying module modals),

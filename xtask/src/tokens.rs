@@ -20,7 +20,7 @@ use crate::{err_line, out_line};
 
 const NAMED_PALETTES: &[&str] = &["sage", "amber", "graphite"];
 const ALL_PALETTES: &[&str] = &["slate", "sage", "amber", "graphite"];
-const PROTOTYPE_TOKENS_CSS: &str = "docs/design/prototype/styles/tokens.css";
+const PROTOTYPE_TOKENS_CSS: &str = "prototype/styles/tokens.css";
 
 const SURFACES: &[&str] = &[
     "canvas",
@@ -581,7 +581,7 @@ fn write_palette_vars(
     Ok(())
 }
 
-/// Renders the canonical `docs/design/prototype/styles/tokens.css` from resolved tokens.
+/// Renders the canonical `prototype/styles/tokens.css` from resolved tokens.
 fn render_tokens_css(
     variants: &BTreeMap<(String, String), BTreeMap<String, ResolvedToken>>,
 ) -> Result<String, String> {

@@ -1,5 +1,5 @@
-//! Structured tool-call spine rows and `ExploreGroup` trees for [`spanbay_desktop::state::turn_view::AssistantTurnView`]
-//! (`docs/design.md`).
+//! Structured tool-call spine rows and `ExploreGroup` trees for
+//! [`spanbay_desktop::state::turn_view::AssistantTurnView`].
 //!
 //! - Single status glyph on the left of every step row, chevron (`›` / `⌄`) at the right end.
 //! - Consecutive read-only calls render as one expandable `ExploreGroup` (`▸ 已探索 N个文件 · M次搜索`)

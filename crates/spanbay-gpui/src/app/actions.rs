@@ -521,7 +521,7 @@ pub fn bind_app_shortcuts(overrides: &BTreeMap<String, String>, cx: &mut App) {
         }
     }
 
-    // ── Spec §7.1 `gpui-base` built-in conflict patches ──
+    // ── `gpui-base` built-in conflict patches ──
     // 1. Free `cmd-[` / `cmd-]` on macOS inside non-code inputs so `nav.back`/`nav.forward` work
     //    everywhere except code editors (`Input mode=editor` keeps Outdent/Indent).
     if os.is_mac()

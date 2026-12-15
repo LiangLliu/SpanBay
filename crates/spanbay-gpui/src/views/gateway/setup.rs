@@ -1,7 +1,7 @@
 //! Gateway › Client setup tab (`GatewayTab::Setup`) matching the `setup` tab of
-//! `docs/design/prototype/js/data-subtabs.js`: the gateway parameters (address, protocol entry
+//! `prototype/js/data-subtabs.js`: the gateway parameters (address, protocol entry
 //! points, token, model), one segmented switch per client, and copyable blocks the user merges
-//! into the tool's own config by hand. SpanBay never reads or writes those files (D-392).
+//! into the tool's own config by hand. SpanBay never reads or writes those files.
 
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement as _, ParentElement as _, SharedString,

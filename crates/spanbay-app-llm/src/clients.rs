@@ -6,7 +6,7 @@
 //! change refreshes the gateway's token cache at once (a revoked or rotated token gets 401 on
 //! the next request), turns "Serve on local network" off when the last active client goes
 //! and pushes the new gateway status (the active client count). SpanBay never writes a token
-//! into another program's config: the user copies it (D-392).
+//! into another program's config: the user copies it.
 
 use serde::{Deserialize, Serialize};
 

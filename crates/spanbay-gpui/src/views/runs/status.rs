@@ -11,7 +11,7 @@ use spanbay_desktop::core::model::agent::{
 use crate::ui::{StatusShape, Tone, h_row, status_indicator, status_word_color};
 
 /// Shape and word tone of a node state; each of the eight has its own shape except skipped and
-/// cancelled, which share the stopped square (D-395).
+/// cancelled, which share the stopped square.
 #[must_use]
 pub const fn board_task_visual(status: BoardTaskStatus) -> (StatusShape, Tone) {
     match status {
@@ -43,8 +43,8 @@ pub fn board_task_label(status: BoardTaskStatus, cx: &App) -> &'static str {
     }
 }
 
-/// Shape, word tone and localized word of a board state (design §2.2: only warnings and
-/// failures are tinted; done reads in the secondary text color).
+/// Shape, word tone and localized word of a board state (only warnings and failures are tinted;
+/// done reads in the secondary text color).
 #[must_use]
 pub fn board_status_meta(status: BoardStatus, cx: &App) -> (StatusShape, Tone, &'static str) {
     let ch = crate::ui::tr(cx).chat();

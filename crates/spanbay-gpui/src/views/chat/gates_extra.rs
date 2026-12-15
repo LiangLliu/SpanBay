@@ -408,7 +408,7 @@ impl ChatView {
     }
 }
 
-/// The run board a plan builds when approved: its stages and nodes (D-396).
+/// The run board a plan builds when approved: its stages and nodes.
 pub fn board_draft_preview(draft: &BoardDraft, cx: &App) -> Div {
     let p = palette(cx);
     let ch = crate::ui::tr(cx).chat();

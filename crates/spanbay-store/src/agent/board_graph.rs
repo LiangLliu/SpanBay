@@ -1,4 +1,4 @@
-//! The run board (D-394..D-396, D-402): one per chat, its stages, nodes and node dependencies.
+//! The run board: one per chat, its stages, nodes and node dependencies.
 //!
 //! A replacement deletes the chat's board and inserts the new one in the caller's write, so the
 //! foreign keys drop the old stages, nodes and dependencies and unlink their runs
@@ -196,7 +196,7 @@ pub fn load_board(
     }))
 }
 
-/// Applies a confirmed change (D-396) to chat `session_id`'s board and returns it. Finished
+/// Applies a confirmed change to chat `session_id`'s board and returns it. Finished
 /// nodes not listed for rework stay exactly as they are, ids and output included; reworked ones
 /// go back to pending; unfinished ones keep their status and run links; nodes missing from
 /// `patch` are dropped. Blocked marks are recomputed.

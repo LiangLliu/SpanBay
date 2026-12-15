@@ -41,8 +41,7 @@ const OWN: Protocol = Protocol::OpenaiResponses;
 /// The response id a stream toward a client carries until a `Start` event names one.
 const DEFAULT_RESPONSE_ID: &str = "resp_spanbay";
 /// Marks, inside a `pdk1.` envelope, another protocol's encrypted reasoning payload (Anthropic
-/// `redacted_thinking`) as opposed to its signature. Signatures are base64, which has no `:`
-/// (docs/decisions.md D-389).
+/// `redacted_thinking`) as opposed to its signature. Signatures are base64, which has no `:`.
 const REDACTED_MARK: &str = "redacted:";
 
 /// The OpenAI Responses API (`/v1/responses`) codec.

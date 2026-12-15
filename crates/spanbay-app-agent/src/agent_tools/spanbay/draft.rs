@@ -15,7 +15,7 @@ use spanbay_model::{HttpMethod, KeyValue, RequestBody};
 
 use super::common::Tree;
 
-/// Largest request body a tool call may carry (PRD §6).
+/// Largest request body a tool call may carry.
 pub(super) const MAX_BODY: usize = 256 * 1024;
 
 /// The schema of one `{name, value}` row (header or query parameter).

@@ -108,8 +108,7 @@ pub struct ToolTracePresentation {
     pub can_preview_full: bool,
 }
 
-/// How a `submit_plan` call settled, parsed from the first line of its result
-/// (`docs/architecture.md` §11.1).
+/// How a `submit_plan` call settled, parsed from the first line of its result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanOutcome {
     pub kind: PlanOutcomeKind,
@@ -117,8 +116,8 @@ pub struct PlanOutcome {
 }
 
 /// Parses the first line `{"plan":{"outcome":"approved|revise|timed_out","mode":"..."}}` of a
-/// built-in `submit_plan` tool result (`docs/architecture.md` §11.1). MCP results are wrapped in
-/// `<external_data>` envelopes, so inspecting the unstripped first line ignores MCP lookalikes.
+/// built-in `submit_plan` tool result. MCP results are wrapped in `<external_data>`
+/// envelopes, so inspecting the unstripped first line ignores MCP lookalikes.
 #[must_use]
 pub fn plan_outcome(parts: &[HubPart]) -> Option<PlanOutcome> {
     let text = parts.iter().find_map(|part| match part {

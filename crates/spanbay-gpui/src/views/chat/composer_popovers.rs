@@ -188,7 +188,7 @@ pub fn render_perm_popover(
         })
 }
 
-/// The composer's board switch (D-394): auto, build a board, or no board for the next turn.
+/// The composer's board switch: auto, build a board, or no board for the next turn.
 pub fn render_board_mode_popover(view: &ChatView, cx: &mut Context<ChatView>) -> impl IntoElement {
     let ch = crate::ui::tr(cx).chat();
     let mode = view.board_mode;

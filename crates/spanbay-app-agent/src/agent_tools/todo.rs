@@ -1,5 +1,5 @@
 //! The `todo_write` tool: the model's flat task list for one chat (a complex task gets a run board
-//! instead, D-394).
+//! instead).
 //!
 //! Validate a whole replacement list (unique ids, at most one item in
 //! progress), store it on the session (`save_session_todos`) and publish it as `TodosUpdated` on

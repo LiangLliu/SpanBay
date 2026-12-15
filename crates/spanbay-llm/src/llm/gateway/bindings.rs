@@ -7,7 +7,7 @@
 //! target, the client's query without its `key=` gateway token, the upstream answer relayed as it
 //! comes (status, content type, length), the same protocol-shaped errors for an unknown id (404),
 //! a key that is gone (503) and an upstream failure (redacted, 502/504). Follow-ups spend
-//! nothing: no log row, no health record (docs/decisions.md D-388).
+//! nothing: no log row, no health record.
 
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;

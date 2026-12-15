@@ -309,7 +309,7 @@ pub fn llm_probe_apply(
                     .collect();
                 store::insert_models_from_sniff(tx, provider_id, &ghosts, now)?;
                 // The run measured these models before they existed: record it now, merged over
-                // the keys as for a stored model (any pass wins, D-276).
+                // the keys as for a stored model (any pass wins).
                 let measured = measurements(&loaded.results);
                 for merged in merge_measurements(&measured)
                     .into_iter()

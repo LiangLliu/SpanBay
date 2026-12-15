@@ -1,5 +1,5 @@
-//! The run limits table (PRD §6 "Run limits (normative)"): the one place
-//! the numbers that bound a run are written in code.
+//! The normative run limits table: the one place the numbers that bound a run are written in
+//! code.
 //!
 //! Constants. The registry, the process registry, the queue and the
 //! Settings defaults all equal these.
@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(agent.approval_timeout_s, APPROVAL_TIMEOUT_S);
         assert_eq!(agent.compact_threshold_pct, AUTO_COMPACT_PCT);
         assert_eq!(agent.keep_recent_turns, KEEP_RECENT_TURNS);
-        // PRD "Tokens per run | off".
+        // Tokens per run is disabled by default.
         assert_eq!(agent.max_run_tokens, None);
     }
 }

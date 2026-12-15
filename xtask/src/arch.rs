@@ -11,7 +11,7 @@
 //!      `spanbay_core::store`, uses any `tokio` path, or calls `.db()` / `.db_blocking()`.
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
 //!   5. `spanbay-app-state` (the composition root) and `spanbay-app-llm` never depend on the
-//!      request use-cases of `spanbay-app` (decisions.md D-391), nor the root on any use-case crate.
+//!      request use-cases of `spanbay-app`, nor the root on any use-case crate.
 //!   6. Only `spanbay-store` depends on `rusqlite`.
 //!   7. No other crate's product code (outside test files and inline `#[cfg(test)]` modules)
 //!      carries SQL DDL: schema changes belong to `spanbay-store`.
@@ -37,7 +37,7 @@ const MAX_VIEW_LINES: usize = 600;
 /// The one crate that owns SQLite: its driver and every schema statement.
 const STORE_CRATE: &str = "spanbay-store";
 
-/// Use-case crates each crate must not depend on (exact names; decisions.md D-391).
+/// Use-case crates each crate must not depend on (exact names).
 const FORBIDDEN_USE_CASE_DEPS: &[(&str, &[&str])] = &[
     (
         "spanbay-app-state",

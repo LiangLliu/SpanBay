@@ -1,5 +1,5 @@
 //! What each provider key's own model list returned (`llm_key_models`): relays such as sub2api and
-//! new-api bind a key to a group, and the group decides the models and protocols (D-258).
+//! new-api bind a key to a group, and the group decides the models and protocols.
 //!
 //! SQL over `llm_key_models` and the list stamps of `llm_keys`
 //! (`models_listed_at_ms`, `preferred_protocol`). Routing reads it through

@@ -1,7 +1,7 @@
 //! Field classes of the gateway: what becomes of every request field
 //! when the target speaks another protocol.
 //!
-//! The normative table of the PRD ("Field classes") as data, and the two
+//! The normative "Field classes" table as data, and the two
 //! questions the pipeline asks of it. [`refusal`] says before encoding whether the request uses a
 //! feature the table refuses toward other protocols (the router then skips the target), and
 //! [`drops`] says after encoding which fields the target did not carry, as translation notes the

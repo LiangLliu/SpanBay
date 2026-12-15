@@ -508,7 +508,7 @@ pub trait RunHost: Sync {
     fn working_state_summary(&self) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
-    /// Whether a call of tool `name` may run again after the app stopped while it ran (D-408).
+    /// Whether a call of tool `name` may run again after the app stopped while it ran.
     fn replay_class(&self, _name: &str) -> ReplayClass {
         ReplayClass::Pure
     }
@@ -523,12 +523,12 @@ pub trait RunHost: Sync {
     ) -> impl Future<Output = bool> + Send {
         async { true }
     }
-    /// The app is quitting (D-410): a wait for the user and the calls not run yet keep their
+    /// The app is quitting: a wait for the user and the calls not run yet keep their
     /// placeholders and gates for a resume instead of ending.
     fn suspending(&self) -> bool {
         false
     }
-    /// Whether `call_id` suspended while waiting on a human gate during app quit (D-410), so
+    /// Whether `call_id` suspended while waiting on a human gate during app quit, so
     /// its placeholder and kept gate stay for a resume instead of settling as cancelled.
     fn call_suspended(&self, _call_id: &str) -> bool {
         false

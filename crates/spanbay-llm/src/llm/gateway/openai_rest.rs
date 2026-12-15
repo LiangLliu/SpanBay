@@ -11,7 +11,7 @@
 //! the pump so it commits at its first token and gets the usage chunk the gateway meters. A chat
 //! completion stored upstream (`store: true`) is remembered in the `openai` bindings with the key
 //! that made it, so `GET`/`POST`/`DELETE /v1/chat/completions/{id}` and its `/messages` reach
-//! that key; an unknown id answers 404 (`bindings`, docs/architecture.md §8).
+//! that key; an unknown id answers 404 (`bindings`).
 
 use std::time::Duration;
 

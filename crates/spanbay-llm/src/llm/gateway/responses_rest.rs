@@ -11,7 +11,7 @@
 //! go there verbatim (`bindings`); an unknown id answers 404. By-id calls and counts spend
 //! nothing: no log row, no health record. `POST /v1/responses/input_tokens` asks a Responses
 //! target and falls back to SpanBay's estimate. Conversations and the WebSocket mode are refused
-//! by name (`errors::not_served`, docs/architecture.md §8).
+//! by name (`errors::not_served`).
 
 use std::time::Duration;
 

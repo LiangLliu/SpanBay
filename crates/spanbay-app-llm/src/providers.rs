@@ -641,7 +641,7 @@ pub fn llm_key_save_guarded(
         state.llm.keys.clear_cooldown(&saved.id);
         queue_balance_refresh(state, &saved.provider_id);
         // A new key of a relay may sit in another group than the others: until its own list is
-        // read, routing gives it only the models no key lists (D-258), so the read is queued
+        // read, routing gives it only the models no key lists, so the read is queued
         // here rather than left to the page.
         if was_enabled.is_some() || lists_models(state, &saved.provider_id) {
             queue_key_list_refresh(state, &saved.provider_id, &saved.id);
@@ -752,8 +752,8 @@ pub struct ProviderModelView {
     /// stores no `max_output` of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_output: Option<u64>,
-    /// The enabled keys that can call the model, when not every enabled key can (relay groups,
-    /// D-258); empty when none can.
+    /// The enabled keys that can call the model, when not every enabled key can
+    /// (relay groups); empty when none can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_ids: Option<Vec<String>>,
     /// What the model costs here, in three states (C-$1); read-only, set by the list.

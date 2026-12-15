@@ -1,4 +1,4 @@
-//! What an interrupted run left for the user after the app restarted (D-407, D-409): the dock
+//! What an interrupted run left for the user after the app restarted: the dock
 //! row that continues or drops the run, and per-card state/actions for restored gates.
 
 use gpui_kit::{

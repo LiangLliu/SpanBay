@@ -233,7 +233,7 @@ impl Pump {
         };
         // Every break, a clean close without the end marker included, ends with an error frame in
         // the client's protocol after the bytes already forwarded: a client must never take half
-        // an answer for a whole one (docs/architecture.md §8).
+        // an answer for a whole one.
         let encoder = match &mut self.encoder {
             Some(encoder) => encoder,
             None => &mut self.error_encoder,

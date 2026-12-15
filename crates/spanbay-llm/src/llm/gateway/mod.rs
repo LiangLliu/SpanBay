@@ -17,7 +17,7 @@
 //! off and restarts on loopback. Extra allowed hosts need tokens too; the status of a
 //! start says so when the stored settings still turn them off (`startup`).
 //!
-//! The access-control order for every request lives in `handlers` (`docs/architecture.md` §8);
+//! The access-control order for every request lives in `handlers`;
 //! refusals and finished requests become log rows through `logwriter`.
 //!
 //! Every state change is announced as an [`LlmEvent::GatewayStatus`]; stored log rows as batched

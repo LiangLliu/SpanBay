@@ -8,8 +8,7 @@
 //! depends on it without depending on each other's use-cases. Settings use-cases live here
 //! because constructing the state loads them and every use-case crate patches them.
 //!
-//! Nothing in this crate knows about UI toolkits, windows or dialogs. See
-//! `docs/architecture.md` §2–§3.
+//! Nothing in this crate knows about UI toolkits, windows or dialogs.
 
 use std::path::Path;
 use std::sync::{Arc, Weak};

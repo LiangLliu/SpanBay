@@ -158,8 +158,7 @@ pub fn init_logging(dirs: &DataDirs) -> Result<LogGuard, AppError> {
 /// length and flattened to one line. The same redacted line also goes to stderr when no log file
 /// is open (before [`init_logging`], after its guard dropped, when the file cannot be written)
 /// and in debug builds, so a terminal run sees it too. This is the one place that writes to
-/// stderr: `clippy::print_stderr` is denied everywhere else outside tests
-/// (docs/development.md §2.4).
+/// stderr: `clippy::print_stderr` is denied everywhere else outside tests.
 pub fn log_line(level: LogLevel, target: &str, msg: &str) {
     let line = format_line(now_ms(), level, target, msg);
     let mut logger = LOGGER.lock().unwrap_or_else(PoisonError::into_inner);

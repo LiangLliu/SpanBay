@@ -79,8 +79,8 @@ fn error_text(body: &Value) -> String {
         .map_or_else(|| body.to_string(), str::to_owned)
 }
 
-/// The official `error.type` values of the Messages API (docs/architecture.md §8: a client of
-/// this protocol never reads another dialect's error word).
+/// The official `error.type` values of the Messages API (a client of this protocol never reads
+/// another dialect's error word).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ErrorType {
     InvalidRequest,

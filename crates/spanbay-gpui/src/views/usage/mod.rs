@@ -1,6 +1,6 @@
 //! Complete Usage Analytics & Gateway Request Logs module (`NavModule::Usage`).
 //!
-//! Aligned with `docs/design/prototype/index.html:1376-1523`:
+//! Aligned with `prototype/index.html:1376-1523`:
 //! - Two-pane `h_resizable` workspace: left provider-scope sidebar + right `统计` / `调用` workspace
 //! - Live `llm_subscribe` stream + local timezone sync (`llm_usage_set_tz_offset`)
 //! - 9 time-range presets, 4 prototype KPI cards, 5-metric interactive trend chart, 6-dimension

@@ -1,4 +1,4 @@
-//! The run board (D-394..D-396): one per chat, serial stages, a dependency graph of nodes inside
+//! The run board: one per chat, serial stages, a dependency graph of nodes inside
 //! each stage.
 //!
 //! The board's data and its pure rules (structure validation, stage
@@ -73,7 +73,7 @@ pub enum BoardCardGroup {
     Done,
 }
 
-/// The eight states of a node (D-395).
+/// The eight states of a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BoardTaskStatus {
@@ -239,7 +239,7 @@ pub struct BoardTaskDraft {
     pub writes: Vec<String>,
 }
 
-/// A change to a running board (D-396): the whole board as it should be afterwards.
+/// A change to a running board: the whole board as it should be afterwards.
 ///
 /// Stages match the current ones by position and nodes by key. A finished node must stay as it
 /// is, in the same stage, unless it is listed in [`Self::rework`]; an unfinished node may change,
@@ -288,7 +288,7 @@ fn is_node_key(key: &str) -> bool {
         && !key.chars().any(char::is_control)
 }
 
-/// Checks a change (D-396) against chat's current board `current` before it is shown or
+/// Checks a change against chat's current board `current` before it is shown or
 /// applied: the structure rules, and that it keeps every finished (done or skipped) node as it
 /// is in its stage and every done stage unchanged unless they are listed in `rework`; reworked
 /// keys must be finished nodes the change keeps. Cancelled and other unfinished nodes may change,

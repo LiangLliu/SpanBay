@@ -1,4 +1,4 @@
-//! Startup recovery: interrupted runs (judged resumable or not, D-407), incomplete agent
+//! Startup recovery: interrupted runs (judged resumable or not), incomplete agent
 //! file-change journals left behind by a crash.
 
 use std::path::Path;
@@ -23,7 +23,7 @@ pub fn recover_on_start(db: &Db, agent_rt: &AgentRuntime, now_ms: i64) -> Result
     // Full access lasts until the app restarts.
     write(&store, |tx| {
         agent::interrupt_unfinished_agent_runs(tx, now_ms)?;
-        // A board that was running waits for the user's Resume (D-397).
+        // A board that was running waits for the user's Resume.
         agent::mark_interrupted_boards_on_startup(tx, now_ms)?;
         agent::end_full_access(tx)
     })?;

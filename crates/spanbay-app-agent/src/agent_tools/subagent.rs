@@ -456,7 +456,7 @@ async fn delegate(ctx: &ToolContext<'_>, arguments: Value) -> ToolOutput {
     if parent.kind == AgentRunKind::Subagent {
         return ToolOutput::error("A sub-agent cannot start sub-agents.");
     }
-    // Carrying on a sub-agent the app's restart interrupted is no new one (D-407).
+    // Carrying on a sub-agent the app's restart interrupted is no new one.
     let carries_on = match brief.resume.clone() {
         Some(child) => {
             crate::agent_service::interrupted_child(crate::agent_tools::app_state(ctx), &child)

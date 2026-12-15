@@ -174,7 +174,7 @@ fn enum_name<T: serde::Serialize>(value: &T) -> String {
         .unwrap_or_default()
 }
 
-/// What a resumed run's host knows from before the restart (D-407, D-409).
+/// What a resumed run's host knows from before the restart.
 #[derive(Default)]
 pub(super) struct HostResume {
     /// Answers given on kept gates after the restart, by gate id, each with the digest of the
@@ -248,7 +248,7 @@ pub(super) struct ServiceHost {
     expanded_needles_cache: Arc<ExpandedNeedlesCache>,
     /// What a resumed run knows from before the restart; its answers are taken once.
     resume: Mutex<HostResume>,
-    /// Tool calls whose internal human gate stayed open when the app quit (D-410), so the
+    /// Tool calls whose internal human gate stayed open when the app quit, so the
     /// pipeline preserves their placeholder instead of settling them as cancelled.
     suspended_calls: Mutex<HashSet<String>>,
 }
@@ -543,7 +543,7 @@ impl RunHost for ServiceHost {
                 || document.source == spanbay_llm::llm::capabilities::CapabilitySource::Unknown,
         };
         // The chat's own model is known not to read images or PDFs: the image and pdf roles
-        // transcribe them first (D-399).
+        // transcribe them first.
         let mut messages = messages;
         if self.role == Role::Main {
             let spent = super::transcribe::transcribe_unreadable(
@@ -727,7 +727,7 @@ impl RunHost for ServiceHost {
             return Err(AppError::internal("a tool result part was expected"));
         };
         let (message_id, call_id) = (tool_message_id.to_owned(), call_id.clone());
-        // The call's allowance use is stored with its result, so a crash keeps it (D-407).
+        // The call's allowance use is stored with its result, so a crash keeps it.
         let (run_id, counters) = (self.run.run_id.clone(), self.run.counters());
         // A message deleted meanwhile leaves no slot to fill; the result is simply not stored.
         blocking(&self.state, move |state| {
@@ -901,7 +901,7 @@ impl RunHost for ServiceHost {
         {
             next.cost_currency = Some(currency.to_owned());
         }
-        // The run's ledger first, so the counters stored with this call include it (D-407).
+        // The run's ledger first, so the counters stored with this call include it.
         if let Some(currency) = currency {
             self.run.add_cost(currency, cost_micro);
             if let Some(parent) = self

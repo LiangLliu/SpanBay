@@ -117,7 +117,7 @@ pub struct SettingsInputs {
     pub adv_console_msg_kib: Entity<InputState>,
     pub adv_test_results: Entity<InputState>,
 
-    /// Inline validation errors (design §6) keyed by input; such inputs keep the user's draft
+    /// Inline validation errors keyed by input; such inputs keep the user's draft
     /// instead of being re-synced from stored settings.
     pub field_errors: HashMap<EntityId, String>,
 }

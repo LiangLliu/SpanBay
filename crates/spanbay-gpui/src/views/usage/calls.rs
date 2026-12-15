@@ -1,4 +1,4 @@
-//! Usage Call Log (`调用`) view matching `docs/design/prototype/index.html:1493-1521`.
+//! Usage Call Log (`调用`) view matching `prototype/index.html:1493-1521`.
 
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

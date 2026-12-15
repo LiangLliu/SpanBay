@@ -209,7 +209,7 @@ impl Preparer<'_> {
         // Signatures another protocol produced would be refused by this upstream: only those
         // blocks go, the rest of the body (its `cache_control` too) is forwarded as it is. A
         // provider that already refused cache hints this session gets none from a passthrough
-        // either (docs/architecture.md §8).
+        // either.
         let strip_cache = protocol == Protocol::AnthropicMessages
             && cache_refused(self.llm, &target.provider_id)
             && has_cache_control(protocol, &inbound.json);
@@ -262,7 +262,7 @@ impl Preparer<'_> {
             }
         };
         // A streamed Chat passthrough asks for the closing usage chunk the transcoder asks for
-        // too, unless the provider refuses the option (`docs/architecture.md` §8).
+        // too, unless the provider refuses the option.
         let wants_usage = protocol == Protocol::OpenaiChat
             && self.stream
             && target.quirks.stream_usage != Some(false);
@@ -282,7 +282,7 @@ impl Preparer<'_> {
         };
         let changed = rewritten.is_some() || !notes.is_empty();
         // A passthrough that carries cache hints may still be refused them by the upstream; the
-        // hint flag lets the one retry without them (`docs/architecture.md` §8).
+        // hint flag lets the one retry without them.
         let hinted =
             protocol == Protocol::AnthropicMessages && has_cache_control(protocol, &inbound.json);
         Prep::Ready(Prepared {

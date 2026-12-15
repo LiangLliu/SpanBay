@@ -10,7 +10,7 @@
 //! plan that ends the run, asks to end) and shows as running. [`RunControl`] is also how tools
 //! reach the run board and the run's seen hosts.
 //!
-//! Every gate is also stored (`agent_pending_gates`, D-409) while it is open, so it outlives a
+//! Every gate is also stored (`agent_pending_gates`) while it is open, so it outlives a
 //! restart and can be answered then; a quit keeps it open. A resumed run's host holds the
 //! answers given on kept gates since: the gate the run opens again for the same call takes its
 //! answer instead of waiting.

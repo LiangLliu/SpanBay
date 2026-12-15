@@ -272,7 +272,7 @@ impl WorkflowMonitorModal {
             .update(cx, |input, cx| input.set_value("", window, cx));
         let sid = self.session_id.clone();
         let sid_cb = sid.clone();
-        // Retrying on a paused or interrupted board resumes the whole board (D-398).
+        // Retrying on a paused or interrupted board resumes the whole board.
         let resumes = self.boards.open_board().is_some_and(|open| {
             matches!(
                 open.board.status,

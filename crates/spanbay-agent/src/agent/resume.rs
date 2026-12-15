@@ -1,5 +1,4 @@
-//! What a resumed run does first with the calls its interrupted run left without a result
-//! (D-407, D-408).
+//! What a resumed run does first with the calls its interrupted run left without a result.
 //!
 //! A tool turn is stored with a placeholder result per call (`[interrupted before tool
 //! finished]`); the pipeline replaces each when the call ends. A call whose placeholder survived

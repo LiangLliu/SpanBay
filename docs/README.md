@@ -1,49 +1,43 @@
-# SpanBay 文档索引
+# SpanBay 文档中心
 
-按读者的任务找文档。项目是什么、怎么跑，先看 [`../README.md`](../README.md)。
+欢迎查阅 SpanBay 参考文档。若需了解项目概览、平台要求与快速启动命令，请先阅读仓库根目录的 [`README.md`](../README.md)。
 
-## 三个入口
+## 按读者角色进入
 
-- 使用：[`../README.md`](../README.md) 的快速开始，再读 [`product.md`](product.md) 里对应模块的一章。
-- 开发：[`development.md`](development.md) 讲启动和检查，动手前读 [`architecture.md`](architecture.md)。
-- 编码代理：先读 [`../AGENTS.md`](../AGENTS.md)，命令、仓库规则和信任边界都在那里。
+- 使用 SpanBay：先按 [`../README.md`](../README.md) 启动应用，阅读 [`overview.md`](overview.md) 了解工作区与数据模型，再按模块查阅 [`workbench/`](workbench/requests-and-environments.md) 与 [`ai/`](ai/providers-and-gateway.md) 指南。
+- 参与开发与维护：阅读 [`reference/development.md`](reference/development.md) 掌握构建模式与检查矩阵，动手修改代码前先读 [`architecture/system-and-crates.md`](architecture/system-and-crates.md) 与 [`architecture/storage-security-and-sync.md`](architecture/storage-security-and-sync.md)。
+- 编码智能体：从 [`../AGENTS.md`](../AGENTS.md) 开始，其中汇总了工作区依赖图、`xtask` 门禁规则与改动触发命令。
 
-## 想知道什么，读哪份
+## 任务导览表
 
-| 想知道 | 读 |
+| 想要了解的内容 | 对应文档 |
 | --- | --- |
-| 要做到什么、范围、运行限制 | [`product/PRD.md`](product/PRD.md) |
-| 某个模块管什么、何时保存、操作留下什么 | [`product.md`](product.md) |
-| 系统由什么组成、信任边界、失败时保证到哪一步 | [`architecture.md`](architecture.md) |
-| 某个取舍为什么这样、什么时候重议 | [`decisions.md`](decisions.md) |
-| 视觉、状态归属、焦点、危险操作的界面原则 | [`design.md`](design.md) |
-| 11 个模块的离线交互原型 | [`design/prototype/index.html`](design/prototype/index.html) |
-| 怎么启动、改完跑什么、怎么排错 | [`development.md`](development.md) |
-| 发布前人工走查 | [`product/smoke-checklist.md`](product/smoke-checklist.md) |
-| 一个词怎么叫、哪些叫法不用 | [`reference/glossary.md`](reference/glossary.md) |
-| 离线原型与测试夹具用哪些虚构名字 | [`design/content-bible.md`](design/content-bible.md) |
+| 工作区、环境、对话、运行五级范围，保存语义，跨模块交接与性能目标 | [`overview.md`](overview.md) |
+| HTTP/GraphQL/AI 请求、认证、脚本、断言、变量、环境、Cookie、证书与导入导出 | [`workbench/requests-and-environments.md`](workbench/requests-and-environments.md) |
+| 本地 Mock 服务、有向无环图流程、集合运行以及历史与追踪查看 | [`workbench/mock-flows-and-history.md`](workbench/mock-flows-and-history.md) |
+| LLM 服务商、密钥轮换、能力探测、目录定价、本地网关、接入指南与用量日志 | [`ai/providers-and-gateway.md`](ai/providers-and-gateway.md) |
+| 编码智能体、六层权限、MCP、技能、运行看板、崩溃续跑与规范运行限制表 | [`ai/agent-and-boards.md`](ai/agent-and-boards.md) |
+| 四层架构、21 个 crate 依赖图、启停生命周期、流式通道与设置注册表 | [`architecture/system-and-crates.md`](architecture/system-and-crates.md) |
+| SQLite 基线 schema、`.secrets` 保险库、正文缓存、SSRF/代理/脱敏与文件夹同步 | [`architecture/storage-security-and-sync.md`](architecture/storage-security-and-sync.md) |
+| OKLCH 视觉色板、状态形状、焦点与 `Esc` 层级、保存撤销确认与不可信内容渲染 | [`design/ui-and-interaction.md`](design/ui-and-interaction.md) |
+| 覆盖 11 个模块与主题色板的离线交互原型 | [`../prototype/index.html`](../prototype/index.html) |
+| 离线原型与 Rust 测试夹具共用的虚构演示数据契约 | [`design/content-bible.md`](design/content-bible.md) |
+| 编译启动、数据隔离、改动触发矩阵、无头 GPUI 测试、压测、打包与故障排查 | [`reference/development.md`](reference/development.md) |
+| 自动化冒烟脚本契约与发布前 21 项人工走查清单 | [`reference/smoke-checklist.md`](reference/smoke-checklist.md) |
+| 中英文双语界面术语表与文案排版规则 | [`reference/glossary.md`](reference/glossary.md) |
 
-## 每份文档的职责
+## 文档结构说明
 
-- `product/PRD.md`：需求基线，写目标、范围、验收与运行限制。用户可见的限制数值只在这里。
-- `product.md`：按模块写对象、保存语义、模块交接和产品规则。
-- `architecture.md`：机制与信任边界，从 crate 依赖到网关、智能体和退出顺序。
-- `decisions.md`：短 ADR，写约束、选择、理由、代价和重议条件。
-- `design.md`：UX 原则，写视觉语言、状态归属、键盘焦点和不可信内容的显示。
-- `design/prototype/index.html`：11 个模块与色彩主题的离线交互原型，颜色来源统一为 `tokens/tokens.json`。
-- `development.md`：启动、代码定位、改动触发矩阵、冒烟、构建与排障。
-- `product/smoke-checklist.md`：发布构建上的人工场景、动作与期望。
-- `reference/glossary.md`：中英文术语与不用的叫法，界面文案按它取词。
-- `design/content-bible.md`：离线原型与测试夹具共用的虚构数据。
+1. 全局概览（`overview.md`）：定义核心领域模型、五级数据范围、持久化边界、乐观并发、机密掩码、跨模块跳转规则与性能设计目标。
+2. API 工作台（`workbench/`）：涵盖请求定义与执行、脚本沙箱、断言、环境变量、Mock 服务、多步流程、集合运行与历史追踪。
+3. AI 网关与智能体宿主（`ai/`）：涵盖服务商管理、路由与故障转移、跨协议转换、网关安全、智能体对话、运行看板、手动续跑与运行资源限制表。
+4. 系统架构（`architecture/`）：涵盖四层 crate 边界、组合根装配、SQLite 事务与连接池、明文保险库、网络安全守卫与文件夹配置同步。
+5. 界面与交互设计（`design/`）：涵盖视觉语言、组件边界、键盘焦点、确认对话框、离线交互原型与演示数据契约。
+6. 开发与参考（`reference/`）：涵盖维护者操作手册、发布前冒烟清单与双语术语标准。
 
-## 冲突时听谁
+## 事实与契约优先级
 
-- 代码、测试和真实运行输出定义现在是什么；PRD 定义应该做到什么。
-- 两者冲突时先分类：实现缺陷就改代码，文档过期就改文档，需求缺口就改 PRD 或记成待办。现有实现不自动降低验收要求。
-- 截图与离线原型只作视觉和交互参考，行为验证在桌面应用与测试里做。
-
-## 文档契约
-
-- 运行限制表的维护规则见 [`product/PRD.md`](product/PRD.md) §6。
-- `design/content-bible.md` 的虚构故事与样例数据作为设计参考与测试数据契约。
-- 源码注释按章节号引用文档，重排时保留编号。`cargo xtask docs` 对结构与文风均按零误差检查。
+- 代码、自动化测试与实际运行输出决定系统的当前表现；参考文档定义目标行为、架构约束与安全边界。
+- 当实现与文档出现分歧时，先按原因分类：属于实现缺陷的修复代码，属于设计演进的同步更新文档，属于需求缺口的补充规格说明。现有代码行为不会自动降低验收要求。
+- [`../prototype/index.html`](../prototype/index.html) 作为视觉与交互参考，[`design/content-bible.md`](design/content-bible.md) 定义与 `fixtures/` 共享的虚构种子数据。功能验收始终在原生桌面构建与 Rust 测试套件上执行。
+- `cargo xtask docs` 自动校验文档相对链接、标题锚点、反引号仓库路径、Rust 测试函数名、[`ai/agent-and-boards.md`](ai/agent-and-boards.md#run-limits-normative) 中的运行限制表以及中文技术文风。

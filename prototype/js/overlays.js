@@ -49,7 +49,7 @@ window.SpanBayOverlays = (() => {
   }
 
   const closeAllPopovers = () => { const r = popRoot(); if (r) r.innerHTML = ""; };
-  // Dialog focus (design §7): focus moves in on open and is locked inside; a danger dialog focuses
+  // Dialog focus: focus moves in on open and is locked inside; a danger dialog focuses
   // Cancel; closing returns focus to whatever opened it.
   let dialogReturnFocus = null;
   const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';

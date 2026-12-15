@@ -1,4 +1,4 @@
-//! Gateway Overview tab matching `docs/design/prototype/index.html`:
+//! Gateway Overview tab matching `prototype/index.html`:
 //! - 4 operational KPI cards (Requests Today + failover recovery, Success Rate + clickable failed
 //!   drill-down into Traffic, Passthrough vs Transcode, Median Gateway TTFT)
 //! - Clean 4-column Protocol Base URLs table (no floating endpoint chip cloud)

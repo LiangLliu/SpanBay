@@ -262,7 +262,7 @@ impl RequestTabState {
     }
 }
 
-/// Collection / Folder Runner tab hosted inside the Requests module (`docs/product.md §2`).
+/// Collection / Folder Runner tab hosted inside the Requests module.
 #[derive(Debug, Clone)]
 pub struct RunnerTabState {
     pub tab_id: String,

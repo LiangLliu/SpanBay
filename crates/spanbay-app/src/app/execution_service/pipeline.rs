@@ -174,7 +174,7 @@ impl FailureRecorder<'_> {
     }
 }
 
-/// Total time limit of a collection-run or flow request that sets none (`docs/decisions.md` §50).
+/// Total time limit of a collection-run or flow request that sets none.
 pub(crate) const UNATTENDED_TOTAL_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 /// How an execution is recorded: a history row tagged with where it came from (except

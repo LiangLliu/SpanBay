@@ -1,4 +1,4 @@
-//! Resuming a run after the app restarted (D-407..D-410): the stored facts a resume reads.
+//! Resuming a run after the app restarted: the stored facts a resume reads.
 //!
 //! What survives a restart and what a resume decides from: the replay class of a tool call (may
 //! it run again), the persisted human gates (an answer is bound to its gate id), the counters a

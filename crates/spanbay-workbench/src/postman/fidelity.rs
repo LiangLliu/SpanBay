@@ -367,7 +367,7 @@ pub(super) fn merge_behavior(
 }
 
 /// Network options from a (merged) `protocolProfileBehavior`; keys SpanBay has no setting for
-/// are reported once each. The file is untrusted input (docs/architecture.md, trust boundaries):
+/// are reported once each. The file is untrusted input:
 /// a value that would turn off certificate checks or carry `Authorization` across redirects is
 /// reported and not applied, so only the user can weaken a request's transport.
 pub(super) fn network_options_from_behavior(

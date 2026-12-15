@@ -1,5 +1,5 @@
-//! Wire types of the provider sniffer: input, context, report, events and errors
-//! (`docs/decisions.md` §12 L-9). Every wire type derives `Debug, Clone, PartialEq, Serialize,
+//! Wire types of the provider sniffer: input, context, report, events and errors.
+//! Every wire type derives `Debug, Clone, PartialEq, Serialize,
 //! Deserialize`; [`SniffInput`] carries secrets, so its `Debug` prints names and flags only.
 
 mod input;

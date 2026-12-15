@@ -1,28 +1,28 @@
 # SpanBay
 
-SpanBay 是本地优先的桌面 API 工作台，也是 LLM 网关和编码智能体的宿主。
+SpanBay 是本地优先的桌面 API 工作台、LLM 网关与编码智能体宿主。
 
-你可以在一个应用里调试 HTTP 与 GraphQL 请求，起本地 Mock，编排多步流程，回看历史，管理环境变量。它也能接入 LLM 服务商，开本地网关给 Claude Code、Codex 等客户端用并给出可复制的接入配置，或在对话里让智能体读代码、改文件、跑命令。数据只写在本机的 SQLite 与文件里，没有账号、云同步和遥测。
+你可以在同一个原生窗口里调试 HTTP、GraphQL 与 AI 请求，启动本地 Mock 服务，编排多步流程，检索历史并管理环境变量。在 AI 侧，应用支持接入多家 LLM 服务商，开启本地网关连接 Claude Code、Codex 与 Zed，并在对话中驱动智能体读写代码与调度看板。
 
-技术栈：Rust 2024，GPUI + `gpui-kit` 原生 GPU 渲染，不用 WebView、IPC 或 Node.js 运行时。
+全部工作区数据、历史与配置都保存在这台电脑的 SQLite 数据库和本地文件中。应用基于纯 Rust 2024 与 GPUI（`gpui-kit`）原生 GPU 渲染构建，无需账号、云同步、遥测、WebView、IPC 或 Node.js 运行时。
 
-## 平台与获取
+## 平台与构建前提
 
-- 当前版本 0.1.0，从源码构建并可通过 `cargo xtask bundle` 打包。
-- 面向 macOS 13.0 以上与 Linux（X11/Wayland + Vulkan）。Windows 不在 CI 构建或测试范围内。
-- 仅需 Rust 1.100.1（由 `rust-toolchain.toml` 固定，含 clippy 与 rustfmt）。Linux 另需 X11/Wayland/Vulkan/Fontconfig 开发包，见[开发指南](docs/development.md) §1。
+- 当前版本 `0.1.0`，从源码编译并通过 `cargo xtask bundle` 打包。
+- 支持 macOS 13.0 及以上版本，以及基于 X11/Wayland 与 Vulkan 的 Linux。Windows 不在 CI 构建与测试范围内。
+- 工具链仅需 `rust-toolchain.toml` 固定的 Rust `1.100.1`（含 `clippy` 与 `rustfmt`）。Linux 另需安装 X11、Wayland、Vulkan、XKB 与 Fontconfig 开发包，详见[开发指南](docs/reference/development.md)。
 
 ## 快速开始
 
-先选数据放哪。调试构建写独立的 `com.spanbay.desktop.dev` 目录，与发布版数据分开。想要一个用完即弃的空库，把 `SPANBAY_DATA_DIR` 设成新目录：
+调试构建默认写入独立的 `com.spanbay.desktop.dev` 目录，与发布版数据隔离。若要用临时空库启动，可将 `SPANBAY_DATA_DIR` 指向新建的临时目录：
 
 ```bash
-SPANBAY_DATA_DIR="$(mktemp -d)" cargo run --locked -p spanbay-gpui   # 桌面应用，临时空库
+SPANBAY_DATA_DIR="$(mktemp -d)" cargo run --locked -p spanbay-gpui   # 使用临时空库启动桌面端
 ```
 
-窗口打开后，第一步在「请求」里导入 Postman、OpenAPI、HAR 或 cURL，或者新建一个请求点发送。
+窗口打开后，可在「请求」模块导入 Postman、OpenAPI、HAR 或 cURL 集合，或直接新建请求并点击「发送」。
 
-打包当前平台，并对发布构建跑冒烟（脚本自建隔离 HOME）：
+编译发布构建、组装当前平台分发包，并运行自带隔离目录的冒烟脚本：
 
 ```bash
 cargo build --release -p spanbay-gpui --locked
@@ -30,36 +30,33 @@ cargo xtask bundle
 scripts/smoke.sh target/release/spanbay
 ```
 
-## 模块
+## 功能模块
 
-| 模块 | 做什么 |
+| 模块 | 主要职责 |
 | --- | --- |
-| 请求 | HTTP、GraphQL 与 AI API 请求，认证、断言、脚本、代码片段、集合运行 |
-| Mock 服务 | 本地 HTTP 服务器，按规则选响应，记录命中 |
-| 流程 | 多步请求、提取变量、断言、条件与重试 |
-| 历史 | 请求、流程、集合运行、Mock 命中与智能体调用的统一记录 |
-| 环境 | 全局情景、全局变量库、分环境变量与秘密值，生产环境发送前确认 |
-| 对话 | 编码智能体：流式 Markdown、工具审批、MCP、技能 |
-| 运行看板 | 每个复杂对话一张看板：阶段与节点依赖、子智能体进度、节点详情与暂停、停止、重试 |
-| 服务商 | 服务商、密钥、模型、余额与模型测试台 |
-| 本地网关 | 本地转发与备用链、客户端令牌与限额、编码工具接入指南与流量 |
-| 用量与日志 | 调用、失败、token、预估费用与延迟，以及模型调用日志 |
-| 设置 | 通用、外观（4 套色系 8 个明暗变体）、代码与编辑器、快捷键、网络、数据与同步、智能体与模型等 |
+| 请求 | 调试 HTTP、GraphQL 与 AI 请求，管理继承认证、前后置脚本、断言、代码片段与集合运行 |
+| Mock 服务 | 启动本机回环 HTTP/1.1 服务，按 Mockoon 规则匹配响应，渲染模板、转发录制并记录流量 |
+| 流程 | 编排顺序或有向无环图请求步骤，执行条件分支、变量提取、断言校验与失败重试 |
+| 历史 | 统一查询请求、流程、集合运行、Mock 命中与智能体调用的往返记录及实时追踪 |
+| 环境 | 管理全局配置、全局变量库、工作区环境、机密打码、Cookie、TLS 证书与生产发送守卫 |
+| 对话 | 运行编码智能体，提供流式 Markdown、六层工具权限审批、文件改动审查、MCP 与技能 |
+| 运行看板 | 为复杂对话建立多阶段节点依赖图，跟踪子智能体进度、人工确认关卡与单节点控制 |
+| 服务商 | 配置服务商端点、多密钥轮换与冷却、模型能力探测、账户余额与模型测试台 |
+| 本地网关 | 提供本机或局域网 LLM 代理、跨协议转换、备用路由、客户端令牌限额与接入配置片段 |
+| 用量与日志 | 统计调用量、失败拆分、token、预估费用与首字延迟，并提供可筛选的调用日志 |
+| 设置 | 管理通用、外观（4 套色系 8 个明暗变体）、代码与编辑器、快捷键、网络、同步与智能体配置 |
 
-## 限制
+## 安全与使用边界
 
-- 秘密值存在数据库旁的 `<db>.secrets`，是明文 SQLite，Unix 权限 `0600`。带秘密的导出文件同样是明文。
-- 扫描、探测和测试台会向服务商发真实请求，可能产生费用。
-- 网关没有 TLS。打开局域网模式后，令牌在网络上明文传输。
-- macOS 应用未签名与公证，分发包会被 Gatekeeper 拦下。
-- Windows 不在 CI 构建或测试范围内。
+- 秘密值保存在主数据库旁的 `<db>.secrets` 保险库中，文件格式为明文 SQLite，Unix 权限为 `0600`。勾选包含凭据导出的文件同样为明文。
+- 服务商扫描、能力探测与测试台会向上游发送真实网络请求，可能消耗 token 并产生费用。
+- 本地网关使用明文 HTTP 协议。开启局域网模式后，客户端令牌在局域网内以明文传输。
+- 本机打包的 macOS 应用未签名与公证，分发到其他机器时会被 Gatekeeper 拦截。
 
-开发与平台限制见[开发指南](docs/development.md) §6。
+## 文档导航
 
-## 文档
+完整文档目录见 [`docs/README.md`](docs/README.md)。在本仓库工作的编码智能体请先阅读 [`AGENTS.md`](AGENTS.md)。
 
-从 [`docs/README.md`](docs/README.md) 开始。编码代理先读 [`AGENTS.md`](AGENTS.md)。
+## 许可证
 
-## 许可
-
-SpanBay 使用 [MIT](LICENSE)。Rust 第三方依赖许可清单位于 `assets/licenses/rust.txt`。
+SpanBay 采用 [MIT 许可证](LICENSE)。Rust 第三方依赖许可清单位于 `assets/licenses/rust.txt`。

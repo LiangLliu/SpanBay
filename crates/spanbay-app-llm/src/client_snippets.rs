@@ -3,7 +3,7 @@
 //! [`llm_client_snippets`] renders, for one client, the standard
 //! settings that point it at the gateway (address, token, model) as copyable blocks, plus the
 //! files the user merges them into by hand. SpanBay never reads or writes another program's
-//! config (D-392). The answer holds the token *placeholder* only: the one component that holds a
+//! config. The answer holds the token *placeholder* only: the one component that holds a
 //! freshly revealed token splices it in.
 //!
 //! Keys, verified against the vendors' docs (2026-11-07). `GW` is the gateway root without a

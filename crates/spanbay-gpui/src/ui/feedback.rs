@@ -75,7 +75,7 @@ pub fn empty_state_with_actions(
     box_el
 }
 
-/// Page-wide state for a data folder without any workspace (design §6). "Create workspace"
+/// Page-wide state for a data folder without any workspace. "Create workspace"
 /// dispatches [`NewWorkspace`](crate::app::actions::NewWorkspace) from `focus`, a handle tracked
 /// on this element, so it bubbles up to the shell that owns the New Workspace dialog.
 #[must_use]
@@ -255,8 +255,8 @@ pub fn take_toasts(cx: &App) -> Vec<(ToastKind, String)> {
         .unwrap_or_default()
 }
 
-/// Copies `text` to the system clipboard and reports the outcome as a toast (design §6: success
-/// only once the write really completed). Returns whether the write succeeded.
+/// Copies `text` to the system clipboard and reports the outcome as a toast (success only once
+/// the write really completed). Returns whether the write succeeded.
 pub fn copy_with_feedback(text: &str, success: impl Into<String>, cx: &mut App) -> bool {
     let ok = copy_text(text, cx);
     if ok {

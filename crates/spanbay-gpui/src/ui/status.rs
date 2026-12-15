@@ -1,4 +1,4 @@
-//! The one status vocabulary (`docs/design.md` §2.2): every run, tool, sub-agent and todo status
+//! The one status vocabulary: every run, tool, sub-agent and todo status
 //! lands on a [`GraphNodeStatus`] and is drawn through this table as shape, word and word color.
 //! Normal and running words use the secondary text color; only warnings and errors are tinted.
 
@@ -101,7 +101,7 @@ pub fn run_status_meta(
     )
 }
 
-/// Colour of a status word: tinted only for warnings and errors (design §2.2).
+/// Colour of a status word: tinted only for warnings and errors.
 #[must_use]
 pub fn status_word_color(tone: Tone, cx: &App) -> gpui_kit::Hsla {
     let p = palette(cx);

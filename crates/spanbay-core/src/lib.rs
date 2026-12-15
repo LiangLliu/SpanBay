@@ -10,13 +10,12 @@
 //! * every other path re-exports one module of another crate ([`model`] is the whole shared
 //!   vocabulary crate), so `spanbay-desktop` reaches every type through one dependency. [`llm`] is
 //!   the facade of the LLM crates (domain, ops, protocol and the LLM store modules). Each type has
-//!   one path: the module of its defining crate as re-exported here (D-391). [`agent`] joins the
+//!   one path: the module of its defining crate as re-exported here. [`agent`] joins the
 //!   agent harness (`spanbay-agent`) and its pure policy modules (`spanbay-agent-policy`).
 //!
 //! The cross-crate integration tests (`rule_conformance`, `gateway_latency`) live in `tests/`.
-//! See `docs/architecture.md` §2–§3.
 
-// Reached as `app::*` only: one path per item (D-391).
+// Reached as `app::*` only: one path per item.
 mod ai_config_service;
 mod lifecycle;
 pub use lifecycle::{AppLifecycleExt, BootstrapReport};

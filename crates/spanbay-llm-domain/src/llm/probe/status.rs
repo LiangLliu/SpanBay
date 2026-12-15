@@ -13,7 +13,7 @@ use crate::llm::failure::FailureKind;
 /// Longest reason line.
 const MAX_REASON_CHARS: usize = 160;
 
-/// The closed set of cell and result states (D-44). No other status exists.
+/// The closed set of cell and result states. No other status exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProbeStatus {
@@ -138,7 +138,7 @@ impl ProbeStatus {
         }
         let test = ProbeTest::parse(&result.test);
         let status = result.status;
-        // A 429 is never a refusal (D-203): the key or model may well work a moment later.
+        // A 429 is never a refusal: the key or model may well work a moment later.
         if status == Some(429) || kind == Some(FailureKind::RateLimit) {
             return Some(Self::RateLimited);
         }
