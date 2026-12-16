@@ -59,4 +59,4 @@ scripts/smoke.sh target/release/spanbay
 
 ## 许可证
 
-SpanBay 采用 [MIT 许可证](LICENSE)。Rust 第三方依赖许可清单位于 `assets/licenses/rust.txt`。
+SpanBay 采用 [MIT 许可证](LICENSE)。

@@ -35,7 +35,7 @@ flowchart LR
 
 | 层级 | 目录与 Crate | 核心职责与依赖边界 |
 | --- | --- | --- |
-| Layer 0 静态资产 | `tokens/`、`locales/`、`assets/` | 4 套 OKLCH 色板与 8 个明暗变体、14 个领域的双语词表、应用图标与依赖许可清单。 |
+| Layer 0 静态资产 | `tokens/`、`locales/`、`assets/` | 4 套 OKLCH 色板与 8 个明暗变体、14 个领域的双语词表、应用图标。 |
 | Layer 1 业务核心 | `spanbay-core` 及 18 个核心 crate | 领域模型、SQLite、HTTP/Flow/Mock、LLM 网关、智能体与同步，无界面依赖。 |
 | Layer 2 桌面宿主 | `spanbay-desktop` | 运行时、单实例锁、合帧流、OKLCH 主题、i18n 与状态机，禁引 `gpui*`。 |
 | Layer 3 GPUI 壳层 | `spanbay-gpui` | `src/ui/` 封装组件原语，`src/views/` 渲染 11 个模块（单文件 ≤ 600 行）。 |

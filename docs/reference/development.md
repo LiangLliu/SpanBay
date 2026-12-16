@@ -40,7 +40,7 @@ cargo xtask bundle
 
 | 路径或 Crate | 所属层级与核心职责 |
 | --- | --- |
-| `tokens/`、`locales/`、`assets/` | Layer 0：4 套 OKLCH 色系、14 域双语 JSON 词表、应用图标与许可清单。 |
+| `tokens/`、`locales/`、`assets/` | Layer 0：4 套 OKLCH 色系、14 域双语 JSON 词表、应用图标。 |
 | `spanbay-base` | Layer 1：错误码、脱敏契约、取消令牌、`DataDirs`、CA 缓存、SSRF 守卫、代理与日志。 |
 | `spanbay-response` | Layer 1：保留词法的 JSON 格式化、容错 XML/HTML 排版与 JSONPath 求值器。 |
 | `spanbay-attachments` | Layer 1：内容寻址附件存储（CAS）、MIME 嗅探与 64 MiB 上限 PDF 文本提取。 |
@@ -162,7 +162,6 @@ cargo xtask bundle
 
 - macOS 产物位于 `target/release/bundle/SpanBay.app`，图标源文件存放在 `assets/icons/`。
 - Linux 产物位于 `target/release/bundle/spanbay-linux/`，包含可执行文件、`.desktop` 启动器与图标。
-- 依赖许可更新：`Cargo.lock` 变更后运行 `cargo about generate --frozen --fail -o assets/licenses/rust.txt about.hbs` 刷新 `assets/licenses/rust.txt`。
 
 ### 4.2 CI 与发布工作流
 

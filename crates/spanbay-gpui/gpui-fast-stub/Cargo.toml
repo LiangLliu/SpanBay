@@ -1,0 +1,23 @@
+[package]
+name = "gpui-fast"
+version = "0.1.23"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "gpui"
+path = "src/lib.rs"
+
+[features]
+default = []
+font-kit = []
+wayland = []
+x11 = []
+inspector = []
+profiler = []
+test-support = []
+bench-support = []
+headless-renderer = []
+leak-detection = []
+windows-manifest-provided-by-host = []

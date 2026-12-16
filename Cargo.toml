@@ -57,7 +57,7 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 globset = "0.4"
-gpui-kit = { version = "0.13", default-features = false, features = [
+gpui-kit = { version = "1.0.0", default-features = false, features = [
     "gpui-pre",
     "component",
     "assets",
@@ -86,7 +86,7 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 if-addrs = "0.16"
 ignore = "0.4"
-jsonschema = { version = "0.65", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 md-5 = "0.11"
 memchr = "2.8"
 nix = { version = "0.32", default-features = false, features = ["signal"] }
@@ -129,12 +129,17 @@ opt-level = 1
 debug = false
 opt-level = 1
 
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 2
 [profile.dev.package.gpui-base]
 opt-level = 2
 [profile.dev.package.gpui-component]
 opt-level = 2
+
+# `gpui-kit 1.0.0` has an optional `gpui-fast 0.1.23` dependency (never enabled by SpanBay)
+# that requires `icu_properties ^2.4.0`, conflicting with `boa_parser 0.22.0` (`~2.3.0`).
+[patch.crates-io]
+gpui-fast = { path = "crates/spanbay-gpui/gpui-fast-stub" }
 
 [profile.release]
 lto = "thin"

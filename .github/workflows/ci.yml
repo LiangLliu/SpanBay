@@ -71,7 +71,6 @@ jobs:
               - 'rust-toolchain.toml'
               - 'clippy.toml'
               - 'deny.toml'
-              - 'about.*'
               - '.config/nextest.toml'
               - '.cargo/**'
               - 'xtask/**'
@@ -141,7 +140,7 @@ jobs:
         run: cargo test -p xtask --locked
 
   supply-chain:
-    name: Supply-chain & license audit
+    name: Supply-chain audit
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
