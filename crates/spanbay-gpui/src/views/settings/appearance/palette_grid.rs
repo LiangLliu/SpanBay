@@ -1,4 +1,4 @@
-//! 4×1 Eye-Care OKLCH surface palette miniature canvas grid for `Settings › Appearance`.
+//! 5×1 Eye-Care OKLCH surface palette miniature canvas grid for `Settings › Appearance`.
 //!
 //! Each miniature workspace card previews the palette's paper/dark surfaces with its native
 //! OKLCH accent preserved so active accent overrides do not erase palette identities.
@@ -18,7 +18,7 @@ pub(super) fn render_palette_grid(
     cx: &mut Context<SettingsView>,
 ) -> gpui_kit::Div {
     let p = palette(cx);
-    let mut row = h_row().w_full().gap(px(10.0));
+    let mut row = h_row().w_full().gap(px(8.0));
     for pid in PaletteId::ALL {
         let preview = cached_base_palette(pid, is_dark);
         let selected = view.theme_prefs.palette == pid;
@@ -142,10 +142,14 @@ pub(super) fn render_palette_grid(
             div()
                 .id(SharedString::from(format!("pal-swatch-{}", pid.id())))
                 .flex_1()
-                .min_w(px(136.0))
+                .min_w(px(104.0))
                 .p(px(7.0))
                 .rounded(px(9.0))
-                .bg(to_hsla(if selected { p.accent_soft } else { p.pane }))
+                .bg(to_hsla(if selected {
+                    preview.selected_row
+                } else {
+                    p.pane
+                }))
                 .border_2()
                 .border_color(border)
                 .cursor_pointer()
@@ -165,7 +169,11 @@ pub(super) fn render_palette_grid(
                                         div()
                                             .text_xs()
                                             .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .text_color(to_hsla(p.ink))
+                                            .text_color(to_hsla(if selected {
+                                                preview.accent_ink
+                                            } else {
+                                                p.ink
+                                            }))
                                             .child(palette_name(pid, cx)),
                                     )
                                     .child(

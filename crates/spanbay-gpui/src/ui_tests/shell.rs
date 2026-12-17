@@ -84,13 +84,13 @@ fn titlebar_theme_toggle_persists_opposite_effective_mode(cx: &mut TestAppContex
     let (shell, visual) = mount_shell(cx);
     visual.run_until_parked();
     let custom_prefs = ThemePreferences {
-        palette: PaletteId::Amber,
+        palette: PaletteId::Tang,
         accent: AccentChoice::Preset(AccentPreset::Teal),
         syntax_theme: SyntaxThemeId::RosePine,
     };
     visual.update(|window, cx| {
         shell.update(cx, |s, cx| s.set_theme_prefs(custom_prefs, cx));
-        apply_palette(PaletteId::Amber, true, &settings.appearance, cx);
+        apply_palette(PaletteId::Tang, true, &settings.appearance, cx);
         redraw(window, cx);
     });
     let button = test_bounds(visual, "tb-theme")
@@ -510,7 +510,7 @@ fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext)
     let settings = settings_get(rt.state());
 
     let custom_prefs = ThemePreferences {
-        palette: PaletteId::Amber,
+        palette: PaletteId::Tang,
         accent: AccentChoice::Custom(0xE11D48),
         syntax_theme: SyntaxThemeId::RosePine,
     };
@@ -526,17 +526,17 @@ fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext)
             cx,
         );
 
-        let base_amber = spanbay_desktop::theme::resolve_palette(PaletteId::Amber, false);
+        let base_tang = spanbay_desktop::theme::resolve_palette(PaletteId::Tang, false);
         let active = palette(cx);
         assert_ne!(
-            active.accent, base_amber.accent,
+            active.accent, base_tang.accent,
             "custom theme accent must override the base palette accent"
         );
         assert_eq!(syntax_palette(cx).id, SyntaxThemeId::RosePine);
         for syntax_theme in SyntaxThemeId::ALL {
             for dark in [false, true] {
                 let prefs = ThemePreferences {
-                    palette: PaletteId::Slate,
+                    palette: PaletteId::Ming,
                     accent: AccentChoice::Preset(AccentPreset::Emerald),
                     syntax_theme,
                 };
@@ -577,7 +577,7 @@ fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext)
             // Band-1 reset must reset palette & accent while keeping Band-2 syntax theme.
             v.reset_theme_band(window, cx);
             let after_reset = v.take_pending_theme_prefs().expect("pending theme prefs");
-            assert_eq!(after_reset.palette, PaletteId::Slate);
+            assert_eq!(after_reset.palette, PaletteId::Ming);
             assert_eq!(after_reset.accent, AccentChoice::FollowPalette);
             assert_eq!(after_reset.syntax_theme, SyntaxThemeId::TokyoNight);
             v.set_section(SettingsSection::Editor, cx);
@@ -607,10 +607,10 @@ fn appearance_studio_accent_and_syntax_highlight_themes(cx: &mut TestAppContext)
         }
         redraw(window, cx);
 
-        // Verify dark graphite maps status fills to dark fills + white on_status (not dark on_accent).
+        // Verify dark qin maps status fills to dark fills + white on_status (not dark on_accent).
         apply_theme(
             ThemePreferences {
-                palette: PaletteId::Graphite,
+                palette: PaletteId::Qin,
                 ..ThemePreferences::default()
             },
             true,

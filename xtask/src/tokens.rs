@@ -1,5 +1,5 @@
 //! Design token verification (`check-tokens`) and prototype CSS generator (`gen-tokens-css`)
-//! for `tokens/tokens.json` (4 curated eye-care OKLCH palettes × light/dark = 8 variants).
+//! for `tokens/tokens.json` (5 curated eye-care OKLCH palettes × light/dark = 10 variants).
 //!
 //! Shares Björn Ottosson's OKLab/OKLCH and WCAG 2.1 math directly with `spanbay-desktop` via
 //! `#[path]` so build tooling stays lightweight with zero duplicated color math.
@@ -18,8 +18,8 @@ use serde_json::{Map, Value};
 
 use crate::{err_line, out_line};
 
-const NAMED_PALETTES: &[&str] = &["sage", "amber", "graphite"];
-const ALL_PALETTES: &[&str] = &["slate", "sage", "amber", "graphite"];
+const NAMED_PALETTES: &[&str] = &["qin", "han", "tang", "song"];
+const ALL_PALETTES: &[&str] = &["qin", "han", "tang", "song", "ming"];
 const PROTOTYPE_TOKENS_CSS: &str = "prototype/styles/tokens.css";
 
 const SURFACES: &[&str] = &[
@@ -261,7 +261,7 @@ fn load_and_resolve_all(root: &Path) -> Result<(VariantMap, Vec<String>), Vec<St
     for &pal in ALL_PALETTES {
         for (mode, base_obj) in [("light", light_obj), ("dark", dark_obj)] {
             let mut merged = base_obj.clone();
-            if pal != "slate" {
+            if pal != "ming" {
                 let Some(p_obj) = palettes_obj.get(pal).and_then(Value::as_object) else {
                     problems.push(format!("tokens.json missing required palette `{pal}`"));
                     continue;
@@ -422,16 +422,9 @@ fn fmt_focus_ring(map: &BTreeMap<String, ResolvedToken>, is_dark: bool) -> Resul
 
 fn fmt_border_selected(
     map: &BTreeMap<String, ResolvedToken>,
-    is_dark: bool,
+    _is_dark: bool,
 ) -> Result<String, String> {
-    if is_dark {
-        return Ok("rgb(255 255 255 / 0.14)".to_owned());
-    }
-    let [r, g, b] = map
-        .get("ink")
-        .and_then(|t| t.rgb)
-        .ok_or_else(|| "missing solid `ink` for --border-selected".to_owned())?;
-    Ok(format!("rgb({r} {g} {b} / 0.14)"))
+    fmt_css_token(map, "accent-line")
 }
 
 const FULL_CSS_MAPPING: &[(&str, &str)] = &[
@@ -541,6 +534,11 @@ const PALETTE_CSS_MAPPING: &[(&str, &str)] = &[
     ("--accent-soft", "accent-soft"),
     ("--accent-line", "accent-line"),
     ("--on-accent", "on-accent"),
+    ("--ph-dns", "ph-dns"),
+    ("--ph-connect", "ph-connect"),
+    ("--ph-tls", "ph-tls"),
+    ("--ph-wait", "ph-wait"),
+    ("--ph-recv", "ph-recv"),
     ("--tk-key", "tk-key"),
     ("--tk-com", "tk-com"),
 ];
@@ -585,17 +583,17 @@ fn write_palette_vars(
 fn render_tokens_css(
     variants: &BTreeMap<(String, String), BTreeMap<String, ResolvedToken>>,
 ) -> Result<String, String> {
-    let slate_light = variants
-        .get(&("slate".to_owned(), "light".to_owned()))
-        .ok_or_else(|| "missing slate/light".to_owned())?;
-    let slate_dark = variants
-        .get(&("slate".to_owned(), "dark".to_owned()))
-        .ok_or_else(|| "missing slate/dark".to_owned())?;
+    let ming_light = variants
+        .get(&("ming".to_owned(), "light".to_owned()))
+        .ok_or_else(|| "missing ming/light".to_owned())?;
+    let ming_dark = variants
+        .get(&("ming".to_owned(), "dark".to_owned()))
+        .ok_or_else(|| "missing ming/dark".to_owned())?;
 
     let mut out = String::with_capacity(16 * 1024);
     out.push_str(
         "/* SpanBay Design Tokens — Auto-synced from tokens/tokens.json via `cargo xtask gen-tokens-css`.\n\
-         \x20  4 Curated Eye-Care OKLCH Palettes (slate, sage, amber, graphite) x Light & Dark. */\n\n\
+         \x20  5 Curated Eye-Care OKLCH Palettes (qin, han, tang, song, ming) x Light & Dark. */\n\n\
          :root {\n\
          \x20 --font-ui: \"Hanken Grotesk\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", \"Noto Sans SC\", system-ui, -apple-system, sans-serif;\n\
          \x20 --font-mono: \"Geist Mono\", ui-monospace, \"SF Mono\", Menlo, Consolas, \"PingFang SC\", \"Microsoft YaHei UI\", monospace;\n\n\
@@ -621,9 +619,9 @@ fn render_tokens_css(
          \x20 --r-lg: 10px;\n\
          \x20 --r-xl: 14px;\n\
          \x20 --r-full: 999px;\n\n\
-         \x20 /* ── Light Base (slate) ─────────────────────────────────────────── */\n",
+         \x20 /* ── Light Base (ming) ─────────────────────────────────────────── */\n",
     );
-    write_mode_vars(&mut out, slate_light, false)?;
+    write_mode_vars(&mut out, ming_light, false)?;
     out.push_str(
         "  --shadow-card: 0 1px 2px rgb(14 23 34 / 0.045), 0 8px 22px -10px rgb(14 23 34 / 0.14);\n\
          \x20 --shadow-pop: 0 1px 3px rgb(14 23 34 / 0.06), 0 10px 26px -4px rgb(14 23 34 / 0.15);\n\
@@ -639,10 +637,10 @@ fn render_tokens_css(
          \x20 --top-h: 44px;\n\
          \x20 --subbar-h: 32px;\n\
          }\n\n\
-         /* ── Dark Base (slate) ────────────────────────────────────────────── */\n\
+         /* ── Dark Base (ming) ────────────────────────────────────────────── */\n\
          [data-mode=\"dark\"] {\n",
     );
-    write_mode_vars(&mut out, slate_dark, true)?;
+    write_mode_vars(&mut out, ming_dark, true)?;
     out.push_str(
         "  --shadow-card: 0 10px 30px -10px rgb(0 0 0 / 0.52);\n\
          \x20 --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.09), 0 12px 30px -4px rgb(0 0 0 / 0.5);\n\
@@ -650,12 +648,12 @@ fn render_tokens_css(
          \x20 --shadow-window: 0 24px 70px -12px rgb(0 0 0 / 0.65), 0 0 0 1px rgb(255 255 255 / 0.1);\n\
          \x20 --shadow-gate: 0 10px 30px -6px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.1);\n\
          }\n\n\
-         /* ── 4 Curated Eye-Care Palettes (native preview stays immune to :root accent overrides) ── */\n\
-         [data-palette-preview=\"slate\"] {\n",
+         /* ── 5 Curated Eye-Care Palettes (native preview stays immune to :root accent overrides) ── */\n\
+         [data-palette-preview=\"ming\"] {\n",
     );
-    write_palette_vars(&mut out, slate_light, false)?;
-    out.push_str("}\n\n[data-mode=\"dark\"] [data-palette-preview=\"slate\"] {\n");
-    write_palette_vars(&mut out, slate_dark, true)?;
+    write_palette_vars(&mut out, ming_light, false)?;
+    out.push_str("}\n\n[data-mode=\"dark\"] [data-palette-preview=\"ming\"] {\n");
+    write_palette_vars(&mut out, ming_dark, true)?;
     out.push_str("}\n");
 
     for &pal in NAMED_PALETTES {
@@ -789,6 +787,6 @@ mod tests {
     #[test]
     fn tokens_json_passes_gamut_wcag_and_prototype_css_sync_checks() {
         let variants = check_all(&repo_root()).expect("tokens.json must pass all checks");
-        assert_eq!(variants, 8, "4 curated palettes in light and dark = 8");
+        assert_eq!(variants, 10, "5 curated palettes in light and dark = 10");
     }
 }

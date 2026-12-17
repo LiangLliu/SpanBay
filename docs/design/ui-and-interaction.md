@@ -14,7 +14,7 @@ SpanBay 的界面采用冷静、高密度的工程仪表台风格，背景表面
 
 ### 2.1 OKLCH 色板、表面分层与对比度
 
-- 四套护眼色板：`tokens/tokens.json` 定义 `slate`、`sage`、`amber`、`graphite` 四套色系及浅/深变体，支持跟随色板、8 套预设或 `#RRGGBB` 强调色。原型样式由 `cargo xtask gen-tokens-css` 同步，对比度由 `check-tokens` 守卫。
+- 五套朝代护眼色板：`tokens/tokens.json` 定义 `qin`（秦·玄墨）、`han`（汉·简朱）、`tang`（唐·鎏金）、`song`（宋·天青）、`ming`（明·青花）五套色系及浅/深变体。支持跟随色板、8 套预设或 `#RRGGBB` 强调色，原型样式由 `cargo xtask gen-tokens-css` 同步，对比度由 `check-tokens` 守卫。
 - 六级表面与代码高亮：按窗口底、窗格、内容面、次级面、凹陷面、浮层排布，画布使用 `dag_canvas` 与 `process_chrome`。6 套代码高亮经 `crates/spanbay-gpui/src/ui/syntax_theme.rs` 与 `crates/spanbay-gpui/src/ui/code_editor/surface.rs` 即时生效。
 - 对比度与焦点环约束：浅色与深色主题下，正文与可读元信息的 WCAG 对比度均不少于 `4.5:1`，交互控件边界、焦点环、选中竖条与状态图形的对比度均不少于 `3:1`。键盘焦点环统一采用 2 px 的内描边 `accent-mark`，在裁切滚动容器内保持完整可见。
 

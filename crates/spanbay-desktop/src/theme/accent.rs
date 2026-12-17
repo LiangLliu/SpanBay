@@ -198,6 +198,7 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         palette.accent_line = RgbaColor::rgba(accent_ink.r, accent_ink.g, accent_ink.b, 0.44);
         palette.on_accent = white;
         palette.selected_row = RgbaColor::rgb(rr, rg, rb);
+        palette.selected = palette.selected_row;
         palette.bubble_user = RgbaColor::rgb(br, bg_, bb);
         palette.tk_key = accent_ink;
     } else {
@@ -236,6 +237,7 @@ pub fn apply_accent_override(palette: &mut ResolvedPalette, choice: AccentChoice
         palette.accent_line = RgbaColor::rgba(accent.r, accent.g, accent.b, 0.36);
         palette.on_accent = white;
         palette.selected_row = RgbaColor::rgb(rr, rg, rb);
+        palette.selected = palette.selected_row;
         palette.bubble_user = RgbaColor::rgb(br, bg_, bb);
         palette.tk_key = accent_ink;
     }

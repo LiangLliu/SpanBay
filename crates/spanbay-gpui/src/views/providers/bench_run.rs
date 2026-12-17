@@ -170,7 +170,7 @@ mod bench_confirm_tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Ming, false, &settings.appearance, cx);
         });
         let (bench, visual) = cx.add_window_view(|window, cx| {
             let parent = cx.new(|cx| ProvidersView::new(window, cx));

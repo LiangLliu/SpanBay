@@ -3,7 +3,7 @@
 //! Combines three tightly related choices inside one cohesive studio without vertical stacking:
 //! - Left top: 3 visual mini-window cards for System / Light / Dark appearance mode.
 //! - Right top: Theme Accent Color picker (`Follow palette`, 8 OKLCH swatches, custom `#RRGGBB`).
-//! - Bottom: 4×1 Eye-Care OKLCH surface palette canvas cards preserving each palette's native accent.
+//! - Bottom: 5×1 Eye-Care OKLCH surface palette canvas cards preserving each palette's native accent.
 
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -57,7 +57,7 @@ pub(super) fn render_theme_studio(
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(to_hsla(p.ink))
-                        .child(tr_set.appearance_4_eye_care_oklch_palettes()),
+                        .child(tr_set.appearance_eye_care_oklch_palettes()),
                 )
                 .child(meta_pill(tr_set.page_defaults_local_only(), cx)),
         )

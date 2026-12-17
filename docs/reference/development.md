@@ -40,7 +40,7 @@ cargo xtask bundle
 
 | 路径或 Crate | 所属层级与核心职责 |
 | --- | --- |
-| `tokens/`、`locales/`、`assets/` | Layer 0：4 套 OKLCH 色系、14 域双语 JSON 词表、应用图标。 |
+| `tokens/`、`locales/`、`assets/` | Layer 0：5 套 OKLCH 色系、14 域双语 JSON 词表、应用图标。 |
 | `spanbay-base` | Layer 1：错误码、脱敏契约、取消令牌、`DataDirs`、CA 缓存、SSRF 守卫、代理与日志。 |
 | `spanbay-response` | Layer 1：保留词法的 JSON 格式化、容错 XML/HTML 排版与 JSONPath 求值器。 |
 | `spanbay-attachments` | Layer 1：内容寻址附件存储（CAS）、MIME 嗅探与 64 MiB 上限 PDF 文本提取。 |
@@ -72,7 +72,7 @@ cargo xtask bundle
 | --- | --- |
 | `cargo xtask check-arch` | 校验四层依赖方向、`spanbay-store` 独占 SQLite/DDL 与视图 600 行上限。 |
 | `cargo xtask check-i18n` | 校验 `locales/` 下 14 域双语键对齐、占位符、中英间距、零死键与零硬编码。 |
-| `cargo xtask check-tokens` | 校验 `tokens/tokens.json` 结构、OKLCH 色值解析与 8 套主题 WCAG 对比度。 |
+| `cargo xtask check-tokens` | 校验 `tokens/tokens.json` 结构、OKLCH 色值解析与 10 套主题变体 WCAG 对比度。 |
 | `cargo xtask gen-tokens-css` | 从 `tokens/tokens.json` 重新生成离线原型的 `tokens.css`。 |
 | `cargo xtask check-version` | 校验工作区 `Cargo.toml` 与发布元数据的版本号一致性。 |
 | `cargo xtask schema-fingerprint` | 计算主库与保险库基线 DDL 的 32 位指纹（`CURRENT_SCHEMA_VERSION`）。 |
@@ -128,7 +128,7 @@ cargo test --workspace --locked
 ### 3.2 无头桌面与 GPUI 集成测试
 
 - Layer 2 无头测试：`cargo test -p spanbay-desktop --locked` 在无窗口、无 GPU 环境下验证 OKLCH 主题、双语 `Tr`、`0600` 写入、命令面板排序、`CoalescingSink` 合帧与 `ChatThreadState` 状态机。
-- Layer 3 无头 GPUI 测试：`cargo test -p spanbay-gpui --features test-support --locked` 在 `crates/spanbay-gpui/src/ui_tests/` 挂载 `AppShell`，验证 11 个模块、8 套主题与 20 个设置页，`TestBoundsRegistry` 每帧清空旧坐标。
+- Layer 3 无头 GPUI 测试：`cargo test -p spanbay-gpui --features test-support --locked` 在 `crates/spanbay-gpui/src/ui_tests/` 挂载 `AppShell`，验证 11 个模块、10 套主题变体与 20 个设置页，`TestBoundsRegistry` 每帧清空旧坐标。
 - 共享测试辅助：提供 `spanbay_store::test_support` 的 `memory_db` 与 `memory_db_with_workspace`、`spanbay_model::test_support` 的名称往返断言，以及 `spanbay_base::test_support` 的 `MemorySecretStore` 与 `TempDir`。
 
 ### 3.3 跨模块一致性夹具（`fixtures/`）

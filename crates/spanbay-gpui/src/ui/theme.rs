@@ -33,32 +33,35 @@ struct SpanBayPalette {
 
 impl Global for SpanBayPalette {}
 
-static BASE_PALETTES: LazyLock<[ResolvedPalette; 8]> = LazyLock::new(|| {
+static BASE_PALETTES: LazyLock<[ResolvedPalette; 10]> = LazyLock::new(|| {
     [
-        resolve_palette(PaletteId::Slate, false),
-        resolve_palette(PaletteId::Slate, true),
-        resolve_palette(PaletteId::Sage, false),
-        resolve_palette(PaletteId::Sage, true),
-        resolve_palette(PaletteId::Amber, false),
-        resolve_palette(PaletteId::Amber, true),
-        resolve_palette(PaletteId::Graphite, false),
-        resolve_palette(PaletteId::Graphite, true),
+        resolve_palette(PaletteId::Qin, false),
+        resolve_palette(PaletteId::Qin, true),
+        resolve_palette(PaletteId::Han, false),
+        resolve_palette(PaletteId::Han, true),
+        resolve_palette(PaletteId::Tang, false),
+        resolve_palette(PaletteId::Tang, true),
+        resolve_palette(PaletteId::Song, false),
+        resolve_palette(PaletteId::Song, true),
+        resolve_palette(PaletteId::Ming, false),
+        resolve_palette(PaletteId::Ming, true),
     ]
 });
 
 static PRESET_SWATCHES: LazyLock<[[RgbaColor; 2]; 8]> =
     LazyLock::new(|| AccentPreset::ALL.map(|p| [p.swatch_color(false), p.swatch_color(true)]));
 
-/// Returns a pre-resolved static reference to one of the 8 base SpanBay surface palettes
-/// (`4 PaletteId × light/dark`) in $O(1)$ without per-frame JSON `HashMap` lookups.
+/// Returns a pre-resolved static reference to one of the 10 base SpanBay surface palettes
+/// (`5 PaletteId × light/dark`) in $O(1)$ without per-frame JSON `HashMap` lookups.
 #[inline]
 #[must_use]
 pub fn cached_base_palette(palette_id: PaletteId, is_dark: bool) -> &'static ResolvedPalette {
     let idx = match palette_id {
-        PaletteId::Slate => 0,
-        PaletteId::Sage => 2,
-        PaletteId::Amber => 4,
-        PaletteId::Graphite => 6,
+        PaletteId::Qin => 0,
+        PaletteId::Han => 2,
+        PaletteId::Tang => 4,
+        PaletteId::Song => 6,
+        PaletteId::Ming => 8,
     } + usize::from(is_dark);
     &BASE_PALETTES[idx]
 }
@@ -350,7 +353,7 @@ pub fn apply_theme(
         c.tab = to_hsla(resolved.pane);
         c.tab_foreground = to_hsla(resolved.muted);
         c.tab_active = to_hsla(resolved.surface);
-        c.tab_active_foreground = to_hsla(resolved.ink);
+        c.tab_active_foreground = to_hsla(resolved.accent_ink);
 
         // Bare status tokens (`success`/`warning`/`danger`/`info`) serve foreground text/icon/border
         // roles in kit widgets (`Alert`, `Notification`, `Tag::outline`, `Button::*.outline()`,
@@ -472,9 +475,9 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             let appearance = AppearanceSettings::default();
-            apply_palette(PaletteId::Slate, false, &appearance, cx);
+            apply_palette(PaletteId::Ming, false, &appearance, cx);
             let light = cached_syntax_preview(SyntaxThemeId::FollowPalette, cx);
-            apply_palette(PaletteId::Amber, true, &appearance, cx);
+            apply_palette(PaletteId::Tang, true, &appearance, cx);
             let dark = cached_syntax_preview(SyntaxThemeId::FollowPalette, cx);
             assert!(!light.is_dark);
             assert!(dark.is_dark);

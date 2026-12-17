@@ -405,7 +405,7 @@ fn request_defaults_inherit_tab_size_and_raw_body_work_end_to_end(
     .expect("update tab_size");
     // The editor globals must reflect the settings before any editor is constructed.
     let settings = settings_get(rt.state());
-    cx.update(|cx| apply_palette(PaletteId::Slate, false, &settings.appearance, cx));
+    cx.update(|cx| apply_palette(PaletteId::Ming, false, &settings.appearance, cx));
 
     // 2. RequestsView inherits all 6 HTTP defaults and applies editor.tab_size = 4.
     let (req_view, req_vis) = cx.add_window_view(|window, cx| {

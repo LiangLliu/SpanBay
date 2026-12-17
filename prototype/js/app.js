@@ -17,17 +17,18 @@
     envName: "Staging", envTab: "vars", envDirty: false, pendingEnvNav: null,
     selectedProfileId: "corp-vpn", envEditMode: "table",
     usageView: "overview", usageScope: "全部服务商", setPage: "appearance",
-    palette: "slate", accent: "follow", customAccentHex: null, syntaxTheme: "catppuccin",
+    palette: "ming", accent: "follow", customAccentHex: null, syntaxTheme: "catppuccin",
     mode: "light", density: "comfortable", platform: "macos", rail: false, frameless: false,
     prevModule: "requests", navBack: [], navForward: [], zoom: 100,
   };
 
-  const PALETTE_NAMES = { slate: "靛蓝板岩", sage: "青瓷护眼", amber: "暖砂护眼", graphite: "极简石墨" };
+  const PALETTE_NAMES = { qin: "秦 · 玄墨", han: "汉 · 简朱", tang: "唐 · 鎏金", song: "宋 · 天青", ming: "明 · 青花" };
   const normalizePalette = (id) => {
-    if (id === "sage" || id === "emerald") return "sage";
-    if (id === "amber") return "amber";
-    if (id === "graphite") return "graphite";
-    return "slate";
+    if (id === "qin" || id === "graphite") return "qin";
+    if (id === "han" || id === "cinnabar") return "han";
+    if (id === "tang" || id === "amber") return "tang";
+    if (id === "song" || id === "sage" || id === "emerald" || id === "celadon") return "song";
+    return "ming";
   };
   // Exact Rust parity with crates/spanbay-desktop/src/theme/accent.rs
   const ACCENT_PRESETS = [
@@ -43,16 +44,18 @@
   const ACCENT_PRESET_MAP = Object.fromEntries(ACCENT_PRESETS.map((p) => [p.id, p]));
   const NATIVE_PALETTE_HEX = {
     light: {
-      slate:    { accent: "#2255D5", surface: [247, 249, 250], overlay: [253, 253, 254] },
-      sage:     { accent: "#21703E", surface: [245, 250, 246], overlay: [252, 254, 252] },
-      amber:    { accent: "#A4420A", surface: [252, 248, 242], overlay: [255, 253, 250] },
-      graphite: { accent: "#191B1C", surface: [248, 248, 249], overlay: [253, 253, 254] },
+      qin:  { accent: "#14181A", surface: [245, 247, 248], overlay: [252, 253, 254] },
+      han:  { accent: "#A71C3A", surface: [250, 244, 243], overlay: [255, 252, 252] },
+      tang: { accent: "#834E02", surface: [249, 245, 238], overlay: [254, 253, 250] },
+      song: { accent: "#006B66", surface: [240, 248, 247], overlay: [251, 253, 253] },
+      ming: { accent: "#2052D2", surface: [243, 246, 251], overlay: [251, 253, 255] },
     },
     dark: {
-      slate:    { accent: "#3467E1", surface: [31, 37, 44], overlay: [44, 51, 59] },
-      sage:     { accent: "#217E4A", surface: [30, 39, 33], overlay: [42, 54, 46] },
-      amber:    { accent: "#B74F18", surface: [43, 35, 29], overlay: [58, 48, 42] },
-      graphite: { accent: "#E0E1E3", surface: [36, 36, 37], overlay: [50, 50, 51] },
+      qin:  { accent: "#DEE2E5", surface: [29, 32, 34], overlay: [43, 46, 49] },
+      han:  { accent: "#C3374E", surface: [45, 29, 29], overlay: [60, 43, 43] },
+      tang: { accent: "#995E01", surface: [41, 32, 20], overlay: [56, 46, 33] },
+      song: { accent: "#107C77", surface: [19, 38, 36], overlay: [33, 52, 51] },
+      ming: { accent: "#3265E0", surface: [25, 34, 47], overlay: [39, 49, 62] },
     },
   };
 
@@ -226,7 +229,7 @@
       ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : state.mode;
     const isDark = effective === "dark";
-    const nextPalette = state.palette === "slate" ? undefined : state.palette;
+    const nextPalette = state.palette === "ming" ? undefined : state.palette;
     if (root.dataset.mode !== effective || root.dataset.palette !== nextPalette) {
       suppressTransitionsForSwap();
     }
@@ -246,7 +249,7 @@
     });
     document.querySelectorAll("[data-set-syntax]").forEach((el) => el.classList.toggle("active", el.dataset.setSyntax === state.syntaxTheme));
 
-    const baseInfo = NATIVE_PALETTE_HEX[effective][state.palette] || NATIVE_PALETTE_HEX[effective].slate;
+    const baseInfo = NATIVE_PALETTE_HEX[effective][state.palette] || NATIVE_PALETTE_HEX[effective].ming;
     let activeAccentHex = baseInfo.accent;
     let activeAccentInkHex = null;
     if (state.accent !== "follow") {
@@ -1573,7 +1576,7 @@
         break;
       case "reset-theme-band":
         state.mode = "system";
-        state.palette = "slate";
+        state.palette = "ming";
         state.accent = "follow";
         state.customAccentHex = null;
         applyTheme();

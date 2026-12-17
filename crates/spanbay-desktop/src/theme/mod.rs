@@ -1,8 +1,8 @@
 //! UI-framework-agnostic OKLCH design token compiler reading `tokens/tokens.json`.
 //!
-//! Resolves all 4 curated eye-care palettes (`slate`, `sage`, `amber`, `graphite`) in light/dark
-//! modes (8 variants) into concrete [`RgbaColor`] / HSLA values with post-merge alias and alpha
-//! resolution, Björn Ottosson's OKLCH→sRGB gamut mapping (shared with `xtask check-tokens`),
+//! Resolves all 5 curated dynasty eye-care palettes (`qin`, `han`, `tang`, `song`, `ming`) in
+//! light/dark modes (10 variants) into concrete [`RgbaColor`] / HSLA values with post-merge alias
+//! and alpha resolution, Björn Ottosson's OKLCH→sRGB gamut mapping (shared with `xtask check-tokens`),
 //! optional theme accent overrides ([`AccentChoice`]), and light/dark-paired code syntax themes
 //! ([`SyntaxThemeId`]).
 
@@ -36,32 +36,34 @@ pub struct ThemePreferences {
 
 const TOKENS_JSON: &str = include_str!("../../../../tokens/tokens.json");
 
-/// The 4 curated SpanBay eye-care colour palettes.
+/// The 5 curated SpanBay dynasty eye-care colour palettes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PaletteId {
+    Qin,
+    Han,
+    Tang,
+    Song,
     #[default]
-    Slate,
-    Sage,
-    Amber,
-    Graphite,
+    Ming,
 }
 
 impl<'de> Deserialize<'de> for PaletteId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
         let mapped = match raw.to_ascii_lowercase().as_str() {
-            "slate" | "ocean" | "nord" | "violet" => Self::Slate,
-            "sage" | "emerald" => Self::Sage,
-            "amber" => Self::Amber,
-            "graphite" => Self::Graphite,
+            "qin" | "graphite" => Self::Qin,
+            "han" | "cinnabar" => Self::Han,
+            "tang" | "amber" => Self::Tang,
+            "song" | "sage" | "emerald" | "celadon" => Self::Song,
+            "ming" | "slate" | "ocean" | "nord" | "violet" => Self::Ming,
             other => {
                 log_line(
                     LogLevel::Warn,
                     "theme",
-                    &format!("unknown persisted palette `{other}`, falling back to `slate`"),
+                    &format!("unknown persisted palette `{other}`, falling back to `ming`"),
                 );
-                Self::Slate
+                Self::Ming
             }
         };
         Ok(mapped)
@@ -69,15 +71,16 @@ impl<'de> Deserialize<'de> for PaletteId {
 }
 
 impl PaletteId {
-    pub const ALL: [Self; 4] = [Self::Slate, Self::Sage, Self::Amber, Self::Graphite];
+    pub const ALL: [Self; 5] = [Self::Qin, Self::Han, Self::Tang, Self::Song, Self::Ming];
 
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
-            Self::Slate => "slate",
-            Self::Sage => "sage",
-            Self::Amber => "amber",
-            Self::Graphite => "graphite",
+            Self::Qin => "qin",
+            Self::Han => "han",
+            Self::Tang => "tang",
+            Self::Song => "song",
+            Self::Ming => "ming",
         }
     }
 
@@ -85,10 +88,11 @@ impl PaletteId {
     pub const fn label(self, lang: spanbay_core::model::settings::Language) -> &'static str {
         let s = crate::i18n::tr(lang).settings();
         match self {
-            Self::Slate => s.palette_slate_name(),
-            Self::Sage => s.palette_sage_name(),
-            Self::Amber => s.palette_amber_name(),
-            Self::Graphite => s.palette_graphite_name(),
+            Self::Qin => s.palette_qin_name(),
+            Self::Han => s.palette_han_name(),
+            Self::Tang => s.palette_tang_name(),
+            Self::Song => s.palette_song_name(),
+            Self::Ming => s.palette_ming_name(),
         }
     }
 }
@@ -389,7 +393,7 @@ fn parse_embedded_tokens() -> ParsedTokens {
             [(false, "light", base_light), (true, "dark", base_dark)]
         {
             let mut merged = base_opt.cloned().unwrap_or_default();
-            if pid != PaletteId::Slate
+            if pid != PaletteId::Ming
                 && let Some(ov) = palettes_obj
                     .and_then(|p| p.get(pid.id()))
                     .and_then(|e| e.get(mode_key))
@@ -484,19 +488,19 @@ mod tests {
 
     #[test]
     fn resolves_all_8_variants_with_post_merge_alphas_and_wcag_floors() {
-        let slate_l = resolve_palette(PaletteId::Slate, false);
-        let slate_d = resolve_palette(PaletteId::Slate, true);
-        assert!(slate_l.surface.r > 230 && slate_d.surface.r < 60);
+        let ming_l = resolve_palette(PaletteId::Ming, false);
+        let ming_d = resolve_palette(PaletteId::Ming, true);
+        assert!(ming_l.surface.r > 230 && ming_d.surface.r < 60);
 
-        // Post-merge alpha resolution: amber/light `line` must derive from amber's warm `ink`, not slate's.
-        let amber_l = resolve_palette(PaletteId::Amber, false);
+        // Post-merge alpha resolution: tang/light `line` must derive from tang's warm `ink`, not ming's.
+        let tang_l = resolve_palette(PaletteId::Tang, false);
         assert_eq!(
-            (amber_l.line.r, amber_l.line.g, amber_l.line.b),
-            (amber_l.ink.r, amber_l.ink.g, amber_l.ink.b)
+            (tang_l.line.r, tang_l.line.g, tang_l.line.b),
+            (tang_l.ink.r, tang_l.ink.g, tang_l.ink.b)
         );
         assert_ne!(
-            (amber_l.line.r, amber_l.line.g, amber_l.line.b),
-            (slate_l.ink.r, slate_l.ink.g, slate_l.ink.b)
+            (tang_l.line.r, tang_l.line.g, tang_l.line.b),
+            (ming_l.ink.r, ming_l.ink.g, ming_l.ink.b)
         );
 
         for pid in PaletteId::ALL {

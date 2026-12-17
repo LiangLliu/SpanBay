@@ -505,7 +505,7 @@ pub fn doc_tab(
             .border_t_1()
             .border_l_1()
             .border_r_1()
-            .border_color(to_hsla(p.line_strong.composite_over(p.surface)));
+            .border_color(to_hsla(p.accent_line.composite_over(p.surface)));
     } else {
         tab = tab.rounded(px(6.0)).hover(move |s| s.bg(hover_bg));
     }
@@ -545,7 +545,7 @@ pub fn doc_tab(
                 .top(px(0.0))
                 .left(px(8.0))
                 .right(px(8.0))
-                .h(px(2.0))
+                .h(px(2.5))
                 .rounded(px(2.0))
                 .bg(to_hsla(p.accent_mark)),
         );

@@ -364,7 +364,7 @@ impl SettingsView {
         match section {
             SettingsSection::General => self.reset_section(CoreSection::General, cx),
             SettingsSection::Appearance => {
-                self.theme_prefs.palette = PaletteId::Slate;
+                self.theme_prefs.palette = PaletteId::Ming;
                 self.theme_prefs.accent = AccentChoice::FollowPalette;
                 self.sync_accent_hex_input(window, cx);
                 self.pending_theme_prefs.set(Some(self.theme_prefs));

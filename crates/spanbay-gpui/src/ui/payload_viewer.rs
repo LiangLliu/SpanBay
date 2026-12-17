@@ -1127,7 +1127,7 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
             crate::ui::apply_palette(
-                spanbay_desktop::theme::PaletteId::Slate,
+                spanbay_desktop::theme::PaletteId::Ming,
                 false,
                 &rt.state().settings().appearance,
                 cx,
@@ -1182,7 +1182,7 @@ mod tests {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
             crate::ui::apply_palette(
-                spanbay_desktop::theme::PaletteId::Slate,
+                spanbay_desktop::theme::PaletteId::Ming,
                 false,
                 &rt.state().settings().appearance,
                 cx,

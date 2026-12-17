@@ -226,7 +226,7 @@ fn render_nav_item(
             tile = tile
                 .bg(to_hsla(p.selected))
                 .border_1()
-                .border_color(to_hsla(p.line_strong.composite_over(p.selected)))
+                .border_color(to_hsla(p.accent_line.composite_over(p.selected)))
                 .text_color(to_hsla(p.accent_ink))
                 .child(
                     div()
@@ -236,7 +236,7 @@ fn render_nav_item(
                         .bottom(px(7.0))
                         .w(px(2.5))
                         .rounded(px(2.0))
-                        .bg(to_hsla(p.accent)),
+                        .bg(to_hsla(p.accent_mark)),
                 );
         } else {
             let hover_fg = to_hsla(p.ink);

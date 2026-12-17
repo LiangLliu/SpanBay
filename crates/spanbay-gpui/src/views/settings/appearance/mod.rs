@@ -1,7 +1,7 @@
 //! Modular `Settings › Appearance` studio organized into three non-stacked domain bands:
 //! 1. **Theme & Accent Studio** (`theme_studio`): visual light/dark/system mode cards,
 //!    customizable theme accent color (follow palette, 8 OKLCH swatches, or `#RRGGBB` hex),
-//!    and 4 miniature OKLCH eye-care surface palettes.
+//!    and 5 miniature OKLCH dynasty eye-care surface palettes.
 //! 2. **Interface Typography** (`typography_layout`): UI font scale slider paired with a live
 //!    workbench specimen.
 //! 3. **Workspace Layout** (`typography_layout`): 2-column visual domain cards for density and
@@ -56,20 +56,22 @@ impl SettingsView {
 pub(crate) fn palette_name(pid: PaletteId, cx: &gpui_kit::App) -> &'static str {
     let s = crate::ui::tr(cx).settings();
     match pid {
-        PaletteId::Slate => s.palette_slate_name(),
-        PaletteId::Sage => s.palette_sage_name(),
-        PaletteId::Amber => s.palette_amber_name(),
-        PaletteId::Graphite => s.palette_graphite_name(),
+        PaletteId::Qin => s.palette_qin_name(),
+        PaletteId::Han => s.palette_han_name(),
+        PaletteId::Tang => s.palette_tang_name(),
+        PaletteId::Song => s.palette_song_name(),
+        PaletteId::Ming => s.palette_ming_name(),
     }
 }
 
 pub(crate) fn palette_subtitle(pid: PaletteId, cx: &gpui_kit::App) -> &'static str {
     let s = crate::ui::tr(cx).settings();
     match pid {
-        PaletteId::Slate => s.palette_slate_sub(),
-        PaletteId::Sage => s.palette_sage_sub(),
-        PaletteId::Amber => s.palette_amber_sub(),
-        PaletteId::Graphite => s.palette_graphite_sub(),
+        PaletteId::Qin => s.palette_qin_sub(),
+        PaletteId::Han => s.palette_han_sub(),
+        PaletteId::Tang => s.palette_tang_sub(),
+        PaletteId::Song => s.palette_song_sub(),
+        PaletteId::Ming => s.palette_ming_sub(),
     }
 }
 

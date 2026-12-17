@@ -13,7 +13,7 @@
 | 使用场景 | 范围说明 |
 | --- | --- |
 | 离线交互原型 | `prototype/index.html`，纯静态 HTML/CSS/JS，刷新即回到初始种子 |
-| 原型视图参数 | `?module=`、`?set=`、`?chat=`、`?palette=`、`?mode=`、`?lang=` |
+| 原型视图参数 | `?module=`、`?set=`、`?chat=`、`?palette=qin|han|tang|song|ming`、`?mode=`、`?lang=` |
 | 测试夹具与用例 | `fixtures/` 与 `crates/` 中的纯 Rust 单元测试及一致性测试 |
 | 桌面生产环境 | 真实运行数据保存在用户数据目录，与虚构种子完全隔离 |
 

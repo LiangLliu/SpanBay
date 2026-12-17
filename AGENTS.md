@@ -101,7 +101,7 @@ model → response, base     response → (leaf)
 - `cargo xtask check-arch`：校验四层依赖隔离，禁止 `spanbay-store` 以外直接依赖 `rusqlite` 或在产品代码中写 DDL，并确保 `spanbay-agent-policy` 不直接依赖网络、数据库、模型或 Tokio。
 - 视图与安全守卫：`check-arch` 同时检查余额模块统一用 `spanbay_base::secrets` 脱敏，校验 `dynamic_variable_names()` 分支一致，并限制 `crates/spanbay-gpui/src/views/` 单文件 ≤ 600 行且不直接引用 `gpui_kit::component`、`store`、`tokio` 或 `.db()`。
 - `cargo xtask check-i18n`：检查 `locales/` 下 14 个域的中英键集合、占位符、复数格式与中英间距，拦截虚假加密文案与视图硬编码文案。
-- `cargo xtask check-tokens`：校验 `tokens/tokens.json` 中 4 套色系 8 个变体的 OKLCH 色域、WCAG ≥ 4.5 对比度及原型 `tokens.css` 同步状态。
+- `cargo xtask check-tokens`：校验 `tokens/tokens.json` 中 5 套色系 10 个变体的 OKLCH 色域、WCAG ≥ 4.5 对比度及原型 `tokens.css` 同步状态。
 - `cargo xtask docs`：校验文档相对链接、标题锚点、章节引用、反引号仓库路径、Rust 测试函数名、`docs/ai/agent-and-boards.md` 中的规范运行限制表与中文技术写作规范，并拦截源码中的文档章节号引用。
 
 ## 工程与性能准则

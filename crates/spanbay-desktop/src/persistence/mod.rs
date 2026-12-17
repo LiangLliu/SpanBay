@@ -49,7 +49,7 @@ impl Default for UiLocalState {
     fn default() -> Self {
         Self {
             version: 1,
-            palette: PaletteId::Slate,
+            palette: PaletteId::Ming,
             accent: AccentChoice::FollowPalette,
             syntax_theme: SyntaxThemeId::Catppuccin,
             active_module: NavModule::Requests,
@@ -593,7 +593,7 @@ mod tests {
 
         let ui_path = dir.join("ui_state.json");
         let mut ui = UiLocalState {
-            palette: PaletteId::Sage,
+            palette: PaletteId::Song,
             accent: AccentChoice::Custom(0xE11D48),
             syntax_theme: SyntaxThemeId::RosePine,
             active_module: NavModule::Chat,
@@ -685,11 +685,22 @@ mod tests {
         let ui_path = dir.join("ui_state.json");
 
         for (legacy_id, expected) in [
-            ("nord", PaletteId::Slate),
-            ("ocean", PaletteId::Slate),
-            ("violet", PaletteId::Slate),
-            ("emerald", PaletteId::Sage),
-            ("unknown_future_palette", PaletteId::Slate),
+            ("qin", PaletteId::Qin),
+            ("graphite", PaletteId::Qin),
+            ("han", PaletteId::Han),
+            ("cinnabar", PaletteId::Han),
+            ("tang", PaletteId::Tang),
+            ("amber", PaletteId::Tang),
+            ("song", PaletteId::Song),
+            ("sage", PaletteId::Song),
+            ("emerald", PaletteId::Song),
+            ("celadon", PaletteId::Song),
+            ("ming", PaletteId::Ming),
+            ("slate", PaletteId::Ming),
+            ("nord", PaletteId::Ming),
+            ("ocean", PaletteId::Ming),
+            ("violet", PaletteId::Ming),
+            ("unknown_future_palette", PaletteId::Ming),
         ] {
             let raw = format!(
                 r#"{{

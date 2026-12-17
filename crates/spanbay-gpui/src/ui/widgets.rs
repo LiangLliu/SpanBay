@@ -881,7 +881,7 @@ pub fn pill_btn(
     active: bool,
 ) -> Button {
     let mut b = if active {
-        Button::new(id).outline().xsmall().label(label)
+        Button::new(id).info().outline().xsmall().label(label)
     } else {
         Button::new(id).ghost().xsmall().label(label)
     };

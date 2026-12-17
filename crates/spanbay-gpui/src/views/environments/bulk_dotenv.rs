@@ -333,7 +333,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Ming, false, &settings.appearance, cx);
         });
         let (view, visual) =
             cx.add_window_view(|window, cx| EnvironmentsView::new(None, window, cx));
@@ -422,7 +422,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(CoreBridge::new(Arc::clone(&rt)));
-            apply_palette(PaletteId::Slate, false, &settings.appearance, cx);
+            apply_palette(PaletteId::Ming, false, &settings.appearance, cx);
         });
         let (view, visual) = cx.add_window_view(|window, cx| {
             EnvironmentsView::new(Some("ws-env-1".into()), window, cx)

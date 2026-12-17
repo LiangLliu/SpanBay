@@ -478,7 +478,7 @@ impl SettingsView {
     /// Resets only Band 1 (Appearance Mode, Surface Palette, and Theme Accent), leaving Code
     /// Syntax Theme, Typography, and Workspace Layout untouched.
     pub fn reset_theme_band(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.theme_prefs.palette = PaletteId::Slate;
+        self.theme_prefs.palette = PaletteId::Ming;
         self.theme_prefs.accent = AccentChoice::FollowPalette;
         self.sync_accent_hex_input(window, cx);
         self.pending_theme_prefs.set(Some(self.theme_prefs));

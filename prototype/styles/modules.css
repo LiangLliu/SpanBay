@@ -23,9 +23,9 @@
 .doc-tab:hover { background: var(--bg-hover); color: var(--ink-1); }
 .doc-tab.active {
   background: var(--bg-surface); color: var(--ink-1); font-weight: 600;
-  border-color: var(--border-subtle); box-shadow: 0 1px 2px var(--border-subtle);
+  border-color: var(--accent-line); box-shadow: 0 1px 2px var(--border-subtle);
 }
-.doc-tab.active::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--accent-mark); pointer-events: none; }
+.doc-tab.active::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2.5px; background: var(--accent-mark); pointer-events: none; }
 .doc-tab-x { opacity: 0; font-size: 13px; color: var(--ink-4); padding: 0 2px; border-radius: 3px; }
 .doc-tab:hover .doc-tab-x, .doc-tab.active .doc-tab-x { opacity: 1; }
 .doc-tab-x:hover { background: var(--bg-hover); color: var(--ink-1); }
@@ -548,8 +548,8 @@
 .perm-ix { width: 20px; height: 20px; border-radius: 50%; background: var(--bg-sunken); color: var(--ink-2); font-size: 11px; font-weight: 600; display: grid; place-items: center; }
 .set-nav-badge { margin-left: auto; font-size: 10.5px; color: var(--warn); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 
-/* 4x1 desktop grid mirroring crates/spanbay-gpui/src/views/settings/appearance/palette_grid.rs */
-.palette-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+/* 5x1 desktop grid mirroring crates/spanbay-gpui/src/views/settings/appearance/palette_grid.rs */
+.palette-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .palette-card {
   padding: 6px; border-radius: var(--r-lg); border: 1px solid var(--border-default);
   background: var(--bg-surface); display: flex; flex-direction: column; align-items: stretch; gap: 8px; transition: border-color 100ms, background 100ms, box-shadow 100ms;

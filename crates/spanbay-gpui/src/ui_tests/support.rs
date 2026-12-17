@@ -49,7 +49,7 @@ const POLL_BUDGET: Duration = Duration::from_secs(10);
 /// Pause between polls, so Tokio threads get to run.
 const TICK: Duration = Duration::from_millis(10);
 
-/// Binds `rt` to the GPUI bridge with the Slate palette (`dark` picks the variant).
+/// Binds `rt` to the GPUI bridge with the Ming palette (`dark` picks the variant).
 pub(super) fn bind_runtime(cx: &mut TestAppContext, rt: &Arc<DesktopRuntime>, dark: bool) {
     // Real Tokio tasks wake GPUI foreground futures from Tokio threads: opt into parking mode.
     cx.background_executor.allow_parking();
@@ -57,7 +57,7 @@ pub(super) fn bind_runtime(cx: &mut TestAppContext, rt: &Arc<DesktopRuntime>, da
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(CoreBridge::new(Arc::clone(rt)));
-        apply_palette(PaletteId::Slate, dark, &settings.appearance, cx);
+        apply_palette(PaletteId::Ming, dark, &settings.appearance, cx);
     });
 }
 

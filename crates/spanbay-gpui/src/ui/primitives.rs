@@ -963,7 +963,7 @@ pub fn list_row(
     let py_px = if compact { 4.5 } else { 6.0 };
     let hover_bg = to_hsla(p.hover.composite_over(p.pane));
     let active_bg = to_hsla(p.selected);
-    let active_border = to_hsla(p.line_strong.composite_over(p.selected));
+    let active_border = to_hsla(p.accent_line.composite_over(p.selected));
     let row = div()
         .id(id)
         .relative()

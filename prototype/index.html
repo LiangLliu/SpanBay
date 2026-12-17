@@ -26,10 +26,11 @@
     <div class="proto-group">
       <span class="proto-label">色彩主题</span>
       <div class="proto-swatches">
-        <button class="proto-swatch active" data-set-palette="slate"><span class="swatch-dot" data-palette-preview="slate"></span>靛蓝板岩</button>
-        <button class="proto-swatch" data-set-palette="sage"><span class="swatch-dot" data-palette-preview="sage"></span>青瓷护眼</button>
-        <button class="proto-swatch" data-set-palette="amber"><span class="swatch-dot" data-palette-preview="amber"></span>暖砂护眼</button>
-        <button class="proto-swatch" data-set-palette="graphite"><span class="swatch-dot" data-palette-preview="graphite"></span>极简石墨</button>
+        <button class="proto-swatch" data-set-palette="qin"><span class="swatch-dot" data-palette-preview="qin"></span>秦 · 玄墨</button>
+        <button class="proto-swatch" data-set-palette="han"><span class="swatch-dot" data-palette-preview="han"></span>汉 · 简朱</button>
+        <button class="proto-swatch" data-set-palette="tang"><span class="swatch-dot" data-palette-preview="tang"></span>唐 · 鎏金</button>
+        <button class="proto-swatch" data-set-palette="song"><span class="swatch-dot" data-palette-preview="song"></span>宋 · 天青</button>
+        <button class="proto-swatch active" data-set-palette="ming"><span class="swatch-dot" data-palette-preview="ming"></span>明 · 青花</button>
       </div>
     </div>
 
@@ -1688,52 +1689,63 @@ STRIPE_API_TOKEN=sk_test_demo_8821</textarea>
                       <div class="app-studio-divider"></div>
 
                       <div class="row-between">
-                        <span class="set-row-label">护眼基底色板（4 套 OKLCH 低眩光色系） <span class="set-meta-pill">仅这台电脑</span></span>
-                        <span class="row-center" style="gap:6px"><span class="dot" style="background:var(--accent)"></span><span id="palette-active-label" class="fs-xs text-muted fw-600">靛蓝板岩</span></span>
+                        <span class="set-row-label">东方朝代护眼色板（5 套 OKLCH 器物色系） <span class="set-meta-pill">仅这台电脑</span></span>
+                        <span class="row-center" style="gap:6px"><span class="dot" style="background:var(--accent)"></span><span id="palette-active-label" class="fs-xs text-muted fw-600">明 · 青花</span></span>
                       </div>
                       <div class="palette-cards">
-                        <button class="palette-card active" data-set-palette="slate">
-                          <span class="palette-mini" data-palette-preview="slate" aria-hidden="true">
+                        <button class="palette-card" data-set-palette="qin">
+                          <span class="palette-mini" data-palette-preview="qin" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
                             <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
                             <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
                           </span>
                           <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="slate"></span><span class="palette-name">靛蓝板岩</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">精密冷灰默认</span>
+                            <span class="palette-title"><span class="palette-dot" data-palette-preview="qin"></span><span class="palette-name">秦 · 玄墨</span><span class="palette-check">✓</span></span>
+                            <span class="palette-sub">玄漆冷灰 · 极简无彩</span>
                           </span>
                         </button>
-                        <button class="palette-card" data-set-palette="sage">
-                          <span class="palette-mini" data-palette-preview="sage" aria-hidden="true">
+                        <button class="palette-card" data-set-palette="han">
+                          <span class="palette-mini" data-palette-preview="han" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
                             <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
                             <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
                           </span>
                           <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="sage"></span><span class="palette-name">青瓷护眼</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">柔和豆沙绿护眼</span>
+                            <span class="palette-title"><span class="palette-dot" data-palette-preview="han"></span><span class="palette-name">汉 · 简朱</span><span class="palette-check">✓</span></span>
+                            <span class="palette-sub">简帛丹漆 · 温润护眼</span>
                           </span>
                         </button>
-                        <button class="palette-card" data-set-palette="amber">
-                          <span class="palette-mini" data-palette-preview="amber" aria-hidden="true">
+                        <button class="palette-card" data-set-palette="tang">
+                          <span class="palette-mini" data-palette-preview="tang" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
                             <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
                             <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
                           </span>
                           <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="amber"></span><span class="palette-name">暖砂护眼</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">滤蓝光暖纸阅读</span>
+                            <span class="palette-title"><span class="palette-dot" data-palette-preview="tang"></span><span class="palette-name">唐 · 鎏金</span><span class="palette-check">✓</span></span>
+                            <span class="palette-sub">敦煌麻纸 · 滤蓝光阅读</span>
                           </span>
                         </button>
-                        <button class="palette-card" data-set-palette="graphite">
-                          <span class="palette-mini" data-palette-preview="graphite" aria-hidden="true">
+                        <button class="palette-card" data-set-palette="song">
+                          <span class="palette-mini" data-palette-preview="song" aria-hidden="true">
                             <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
                             <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
                             <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
                           </span>
                           <span class="palette-meta">
-                            <span class="palette-title"><span class="palette-dot" data-palette-preview="graphite"></span><span class="palette-name">极简石墨</span><span class="palette-check">✓</span></span>
-                            <span class="palette-sub">零色偏纯灰</span>
+                            <span class="palette-title"><span class="palette-dot" data-palette-preview="song"></span><span class="palette-name">宋 · 天青</span><span class="palette-check">✓</span></span>
+                            <span class="palette-sub">汝窑青瓷 · 低蓝光雅韵</span>
+                          </span>
+                        </button>
+                        <button class="palette-card active" data-set-palette="ming">
+                          <span class="palette-mini" data-palette-preview="ming" aria-hidden="true">
+                            <span class="palette-mini-rail"><span class="palette-mini-nav"></span><span class="palette-mini-nav palette-mini-nav-dim"></span></span>
+                            <span class="palette-mini-pane"><span class="palette-mini-active"></span><span class="palette-mini-bar"></span><span class="palette-mini-bar palette-mini-bar-dim"></span></span>
+                            <span class="palette-mini-work"><span class="palette-mini-head"><span class="palette-mini-title"></span><span class="palette-mini-cta"></span></span><span class="palette-mini-line"></span><span class="palette-mini-line palette-mini-line-short"></span></span>
+                          </span>
+                          <span class="palette-meta">
+                            <span class="palette-title"><span class="palette-dot" data-palette-preview="ming"></span><span class="palette-name">明 · 青花</span><span class="palette-check">✓</span></span>
+                            <span class="palette-sub">宣纸青花 · 默认专注</span>
                           </span>
                         </button>
                       </div>
