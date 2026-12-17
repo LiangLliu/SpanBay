@@ -368,6 +368,9 @@ async fn attempt<B: ChatBackend, H: RunHost>(
             other => other,
         };
         collector.push(event);
+        if collector.has_error() {
+            break;
+        }
         let now = host.clock().now();
         if (boundary || now.saturating_duration_since(last_save) >= PARTIAL_SAVE_INTERVAL)
             && let Some(parts) = collector.take_dirty_partial()

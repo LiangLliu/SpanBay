@@ -202,6 +202,17 @@ impl AgentRuntime {
         self.window_focused.load(Ordering::Relaxed)
     }
 
+    /// Whether `session_id` has an active run of its own or a live running board.
+    pub fn has_active_chat_or_board_work(&self, session_id: &str) -> bool {
+        self.runs.active_for_session(session_id).is_some()
+            || self
+                .boards
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(session_id)
+                .is_some_and(|live| !live.root.cancel.is_cancelled())
+    }
+
     /// Cancels an active run for `session_id`, clears runtime state, kills session background
     /// processes and soft-deletes the session row inside the caller's `tx`.
     ///

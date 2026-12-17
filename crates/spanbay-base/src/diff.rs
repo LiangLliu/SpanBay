@@ -55,10 +55,7 @@ pub fn unified_diff_capped(path: &str, old: Option<&str>, new: &str, cap: Option
                 if let Some(limit) = cap
                     && out.len() > limit
                 {
-                    let mut end = limit.min(out.len());
-                    while !out.is_char_boundary(end) {
-                        end -= 1;
-                    }
+                    let end = out.floor_char_boundary(limit.min(out.len()));
                     out.truncate(end);
                     out.push_str("\n… diff truncated …\n");
                     return out;
@@ -69,10 +66,23 @@ pub fn unified_diff_capped(path: &str, old: Option<&str>, new: &str, cap: Option
     out
 }
 
-/// Unified diff of two texts with 3 lines of context; empty when equal.
+/// Levenshtein distance over characters (names are short).
 #[must_use]
-pub fn unified_diff_text(path: &str, before: &str, after: &str) -> String {
-    unified_diff_capped(path, Some(before), after, None)
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let next = (diagonal + usize::from(ca != *cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            diagonal = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
 }
 
 /// How many lines `new` adds to and removes from `old` (`None`: the file did not exist).

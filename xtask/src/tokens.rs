@@ -4,7 +4,10 @@
 //! Shares Björn Ottosson's OKLab/OKLCH and WCAG 2.1 math directly with `spanbay-desktop` via
 //! `#[path]` so build tooling stays lightweight with zero duplicated color math.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "shared math module defines helpers used only by spanbay-desktop"
+)]
 #[path = "../../crates/spanbay-desktop/src/theme/math.rs"]
 mod math;
 

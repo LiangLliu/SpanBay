@@ -7,7 +7,6 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use regex::Regex;
-use sha1::{Digest, Sha1};
 
 use crate::markdown::is_fence;
 use crate::{err_line, out_line};
@@ -231,8 +230,6 @@ fn add_hit(
     msg: String,
     text: &str,
 ) {
-    // Keep deterministic hash logic available if ever needed for reporting.
-    let _ = Sha1::digest(text.trim().as_bytes());
     hits.push(Hit {
         file: file.to_owned(),
         line,

@@ -207,16 +207,6 @@ pub fn is_valid_json(text: &str) -> bool {
     parse_document(text).is_some()
 }
 
-/// Formats raw body bytes for `format` using the default 2-space indentation.
-#[must_use]
-pub fn format_response_bytes(
-    body: &[u8],
-    format: ResponseBodyFormat,
-    max_bytes: usize,
-) -> FormattedBodyDto {
-    format_response_bytes_with_indent(body, format, max_bytes, INDENT)
-}
-
 /// Formats raw body bytes for `format` using a custom `indent` unit (e.g. `"    "` or `"\t"`).
 #[must_use]
 pub fn format_response_bytes_with_indent(

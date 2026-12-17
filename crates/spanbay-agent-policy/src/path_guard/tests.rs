@@ -145,6 +145,29 @@ fn the_data_root_and_credential_directories_are_always_denied() {
     assert!(guard.resolve(&workspace, "ok.txt", false).is_ok());
 }
 
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn case_mismatched_workspace_prefix_is_reanchored_to_canonical_workspace() {
+    let dir = TempDir::new("fs");
+    let ws = dir.path().join("MixedCaseWs");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    fs::write(ws.join("sub/file.txt"), "ok").unwrap();
+    let canonical_ws = canonical_workspace(&ws).unwrap();
+    let lower_candidate = canonical_ws
+        .parent()
+        .unwrap()
+        .join("mixedcasews/sub/file.txt");
+    let guard = PathGuard::new(None, None);
+    let resolved = guard
+        .resolve_with_requested(&canonical_ws, lower_candidate.to_str().unwrap(), false)
+        .unwrap();
+    assert!(resolved.requested.starts_with(&canonical_ws));
+    assert_eq!(
+        relative_display(&canonical_ws, &resolved.requested),
+        "sub/file.txt"
+    );
+}
+
 #[test]
 fn a_workspace_that_is_a_protected_directory_is_denied() {
     let dir = TempDir::new("fs");

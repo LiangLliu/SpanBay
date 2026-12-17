@@ -144,10 +144,22 @@ impl CatalogSettingsView {
         set_input(&self.inp_max_output, c_draft.max_output, window, cx);
     }
 
+    fn is_bare_in_use_query(&self) -> bool {
+        self.state.scope == ModelsScope::InUse
+            && self.state.page_index == 0
+            && self.state.catalog_search.committed_query.is_empty()
+            && self.state.publisher.is_none()
+            && self.state.kind.is_none()
+            && self.state.pricing_filter.is_none()
+            && !self.state.distributor_entries
+    }
+
     pub fn reload_all(&mut self, cx: &mut Context<Self>) {
         self.reload_seq = self.reload_seq.wrapping_add(1);
         self.load_status(cx);
-        self.load_in_use_count(cx);
+        if !self.is_bare_in_use_query() {
+            self.load_in_use_count(cx);
+        }
         self.load_unlisted(cx);
         self.load_page(cx);
         self.reload_detail_if_sub(cx);

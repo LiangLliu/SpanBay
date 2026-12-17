@@ -50,7 +50,23 @@ pub fn responsive_sheet_width(base_width_px: f32, vp_w: f32) -> f32 {
 /// - Clicking outside the dialog card triggers `on_close`.
 /// - Card width and max height scale proportionally with viewport size (so fullscreen layouts keep
 ///   balanced proportions while smaller windows remain unclipped).
-#[allow(clippy::too_many_arguments)]
+struct ModalDialogSpec<'a> {
+    id: SharedString,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    tone: Option<Tone>,
+    initial: DialogFocus,
+    fixed_width: bool,
+    width_px: f32,
+    body: AnyElement,
+    footer: AnyElement,
+    focus: Option<&'a FocusHandle>,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "modal dialog builder takes id, title, width, body/footer slots, window, and close callback"
+)]
 #[must_use]
 pub fn modal_dialog(
     id: impl Into<SharedString>,
@@ -78,7 +94,10 @@ pub fn modal_dialog(
 
 /// Renders a full-window modal dialog tracking `focus` on its backdrop so callers can detect
 /// whether focus remained inside any modal control (input, close icon, or footer buttons).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tracked modal dialog builder takes id, title, focus policy, width, body/footer slots, focus handle, window, and close callback"
+)]
 #[must_use]
 pub fn modal_dialog_tracked(
     id: impl Into<SharedString>,
@@ -93,16 +112,18 @@ pub fn modal_dialog_tracked(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     toned_modal_dialog_inner(
-        id.into(),
-        title.into(),
-        None,
-        None,
-        initial,
-        false,
-        width_px,
-        body,
-        footer,
-        Some(focus),
+        ModalDialogSpec {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            tone: None,
+            initial,
+            fixed_width: false,
+            width_px,
+            body,
+            footer,
+            focus: Some(focus),
+        },
         window,
         cx,
         on_close,
@@ -110,7 +131,10 @@ pub fn modal_dialog_tracked(
 }
 
 /// Renders a full-window modal dialog with a subtitle while tracking `focus` on its backdrop.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "subtitle modal dialog builder takes id, title, subtitle, width, body/footer slots, focus handle, window, and close callback"
+)]
 #[must_use]
 pub fn modal_dialog_with_subtitle_tracked(
     id: impl Into<SharedString>,
@@ -125,16 +149,18 @@ pub fn modal_dialog_with_subtitle_tracked(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     toned_modal_dialog_inner(
-        id.into(),
-        title.into(),
-        Some(subtitle.into()),
-        None,
-        DialogFocus::Primary,
-        true,
-        width_px,
-        body,
-        footer,
-        Some(focus),
+        ModalDialogSpec {
+            id: id.into(),
+            title: title.into(),
+            subtitle: Some(subtitle.into()),
+            tone: None,
+            initial: DialogFocus::Primary,
+            fixed_width: true,
+            width_px,
+            body,
+            footer,
+            focus: Some(focus),
+        },
         window,
         cx,
         on_close,
@@ -215,7 +241,10 @@ fn dialog_title_dot(tone: Tone, cx: &App) -> Option<AnyElement> {
 /// Renders a centered modal dialog with an optional semantic 3px top accent stripe and title
 /// status indicator (`.dialog-box.warn` / `.dialog-box.danger`). `initial` is chosen by whether
 /// the action is risky, not by the tone.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "toned modal dialog builder takes id, title, tone, focus policy, width, body/footer slots, window, and close callback"
+)]
 #[must_use]
 pub fn toned_modal_dialog(
     id: impl Into<SharedString>,
@@ -230,38 +259,42 @@ pub fn toned_modal_dialog(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
     toned_modal_dialog_inner(
-        id.into(),
-        title.into(),
-        None,
-        tone,
-        initial,
-        false,
-        width_px,
-        body,
-        footer,
-        None,
+        ModalDialogSpec {
+            id: id.into(),
+            title: title.into(),
+            subtitle: None,
+            tone,
+            initial,
+            fixed_width: false,
+            width_px,
+            body,
+            footer,
+            focus: None,
+        },
         window,
         cx,
         on_close,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn toned_modal_dialog_inner(
-    id_s: SharedString,
-    title: SharedString,
-    subtitle: Option<SharedString>,
-    tone: Option<Tone>,
-    initial: DialogFocus,
-    fixed_width: bool,
-    width_px: f32,
-    body: AnyElement,
-    footer: AnyElement,
-    focus: Option<&FocusHandle>,
+    spec: ModalDialogSpec<'_>,
     window: &Window,
     cx: &App,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
+    let ModalDialogSpec {
+        id: id_s,
+        title,
+        subtitle,
+        tone,
+        initial,
+        fixed_width,
+        width_px,
+        body,
+        footer,
+        focus,
+    } = spec;
     let p = palette(cx);
     let vp = window.viewport_size();
     let (resp_w, max_card_h) =
@@ -660,7 +693,10 @@ fn focus_into(container: &FocusHandle, first: bool, window: &mut Window, cx: &mu
 }
 
 /// MCP confirmation card with borderless rounded fills and a clipped 3px accent stripe.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "MCP modal dialog builder takes id, title, tone, width, body/footer slots, window, and close callback"
+)]
 #[must_use]
 pub fn mcp_modal_dialog(
     id: impl Into<SharedString>,
@@ -833,7 +869,10 @@ fn viewport_modal_bounds(width_ratio: f32, height_ratio: f32, vp_w: f32, vp_h: f
 /// window (used for the 90% Workflow Monitor modal), with custom header/body/footer slots.
 ///
 /// Clicking the outer scrim backdrop invokes `on_close`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "viewport modal builder takes id, width/height ratios, header/body/footer slots, window, and close callback"
+)]
 #[must_use]
 pub fn viewport_modal(
     id: impl Into<SharedString>,

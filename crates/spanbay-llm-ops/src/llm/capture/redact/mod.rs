@@ -302,12 +302,13 @@ fn compact_json_len(value: &Value) -> usize {
 /// Redacts `raw` for storage: headers (R1), URL (R2), bodies, frames and the hub request (R3-R9
 /// and the exact-value `needles`). Returns the exchange (whose `redacted_count` is also the second
 /// element) so the writer can log the count.
+#[cfg(test)]
 #[must_use]
 pub fn redact_exchange(raw: RawExchange, needles: &[String]) -> (CapturedExchange, u32) {
     redact_exchange_hiding(raw, needles, &[])
 }
 
-/// [`redact_exchange`] that also masks the value of every header named in `hidden` (the provider's
+/// Redacts `raw` for storage and also masks the value of every header named in `hidden` (the provider's
 /// extra header names), whatever its length: a value under the needle floor cannot be a needle.
 #[must_use]
 pub fn redact_exchange_hiding(

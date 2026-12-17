@@ -5,15 +5,7 @@
 window.PD = window.PD || {};
 
 (() => {
-  const byId = (id) => document.getElementById(id);
-  const ov = () => window.PD.Overlays;
-  const esc = (s) =>
-    String(s ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+  const { byId, ov, esc } = window.PD;
 
   const CURRENCIES = ["USD", "CNY", "EUR", "GBP", "JPY"];
   const SYM = { USD: "$", CNY: "¥", EUR: "€", GBP: "£", JPY: "¥" };

@@ -223,7 +223,10 @@ pub fn render_load_state_card(
 }
 
 /// Searchable, keyboard-navigable, provider-grouped model picker popover with optional clear row.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "model picker popover builder takes popover/button ids, label, active ref, clear option, loader, state entity, and callback"
+)]
 pub fn model_picker_popover(
     pop_id: impl Into<SharedString>,
     btn_id: impl Into<SharedString>,
@@ -352,7 +355,10 @@ pub fn render_fallback_chain(
 }
 
 /// Inline warning/danger row confirmation strip shared across MCP, Skills, and Rules tables.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "confirmation strip builder takes id prefix, danger flag, title, body, confirm label, and cancel/confirm callbacks"
+)]
 pub(super) fn confirm_strip(
     id_prefix: impl Into<SharedString>,
     danger: bool,

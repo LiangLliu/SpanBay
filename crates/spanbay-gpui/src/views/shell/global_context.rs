@@ -43,7 +43,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.proxy_test_result = None;
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| global_profile_activate(state, profile_id, false),
             move |this, res, cx| match res {

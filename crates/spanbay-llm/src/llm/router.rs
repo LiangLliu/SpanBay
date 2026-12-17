@@ -354,23 +354,7 @@ fn wall_ms() -> i64 {
         })
 }
 
-/// Levenshtein distance over chars (names are short).
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let next = (diagonal + usize::from(ca != *cb))
-                .min(row[j] + 1)
-                .min(row[j + 1] + 1);
-            diagonal = row[j + 1];
-            row[j + 1] = next;
-        }
-    }
-    row[b.len()]
-}
+use spanbay_base::diff::edit_distance;
 
 /// A provider with more enabled models than this lists its direct ids in `GET /v1/models` only
 /// when its `list_in_models` switch is on.

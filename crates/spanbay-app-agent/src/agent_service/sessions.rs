@@ -558,7 +558,7 @@ pub fn agent_session_update(
     if workspace_dir
         .as_ref()
         .is_some_and(|dir| *dir != session.workspace_dir)
-        && state.agent.runs.active_for_session(session_id).is_some()
+        && has_active_chat_or_board_work(state, session_id)
     {
         return Err(AppError::conflict(
             "Stop this chat's run before changing its folder",
@@ -722,6 +722,9 @@ pub fn agent_session_bind_spanbay(
     // The idle check and the write are one transaction: a run cannot start in between.
     write(&store, |tx| -> Result<_, AppError> {
         ensure_idle(state, tx, session_id)?;
+        if has_active_chat_or_board_work(state, session_id) {
+            return Err(AppError::conflict("this chat is already answering"));
+        }
         Ok(agent::set_session_spanbay_binding(
             tx,
             session_id,
@@ -732,6 +735,25 @@ pub fn agent_session_bind_spanbay(
         )?)
     })?;
     live_session(&store, session_id)
+}
+
+/// Whether `chat_session_id` has an active run of its own or an active board.
+pub(super) fn has_active_chat_or_board_work(state: &AppState, chat_session_id: &str) -> bool {
+    if state.agent.has_active_chat_or_board_work(chat_session_id) {
+        return true;
+    }
+    state
+        .db()
+        .conn()
+        .ok()
+        .and_then(|conn| agent::load_board(&conn, chat_session_id).ok().flatten())
+        .is_some_and(|board| {
+            matches!(
+                board.status,
+                spanbay_model::agent::board::BoardStatus::Running
+                    | spanbay_model::agent::board::BoardStatus::Attention
+            )
+        })
 }
 
 /// Refuses while the chat answers. A run registers in memory before its row exists, so both

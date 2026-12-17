@@ -199,7 +199,10 @@ impl McpSettingsView {
         self.validate_json_live(cx);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "KV row constructor takes key, value, server view, key/value placeholders, and window"
+    )]
     fn make_kv_row(
         &mut self,
         key: &str,

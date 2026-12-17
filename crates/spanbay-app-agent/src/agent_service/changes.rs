@@ -312,12 +312,31 @@ fn undo_in_chat(
     requested: &[FileChange],
     force: bool,
 ) -> Result<Vec<FileChange>, AppError> {
-    if state.agent.runs.active_for_session(chat).is_some() {
+    if super::sessions::has_active_chat_or_board_work(state, chat)
+        || requested.iter().any(|row| {
+            state
+                .agent
+                .runs
+                .active_for_session(&row.session_id)
+                .is_some()
+        })
+    {
         return Err(AppError::conflict(
             "Stop this chat's run before undoing its changes",
         ));
     }
     let journal = agent::list_chat_file_changes(&*state.db().conn()?, chat)?;
+    if journal.iter().any(|row| {
+        state
+            .agent
+            .runs
+            .active_for_session(&row.session_id)
+            .is_some()
+    }) {
+        return Err(AppError::conflict(
+            "Stop this chat's run before undoing its changes",
+        ));
+    }
     let undoable = |row: &FileChange| {
         matches!(
             row.status,
@@ -389,6 +408,10 @@ fn undo_one(state: &AppState, row: &FileChange, force: bool) -> Result<FileChang
         .folder
         .as_deref()
         .ok_or_else(|| unknown_folder(&row.path))?;
+    let folder_lock = state.agent.write_locks.lock_for(Path::new(workspace));
+    let _write_guard = folder_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before = row
         .before_sha256
         .as_deref()
@@ -433,7 +456,13 @@ pub fn agent_change_revert_hunk(
         ));
     }
     let chat = chat_of(state, &row.session_id)?;
-    if state.agent.runs.active_for_session(&chat).is_some() {
+    if state
+        .agent
+        .runs
+        .active_for_session(&row.session_id)
+        .is_some()
+        || super::sessions::has_active_chat_or_board_work(state, &chat)
+    {
         return Err(AppError::conflict(
             "Stop this chat's run before reverting its changes",
         ));

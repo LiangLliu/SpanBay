@@ -142,6 +142,7 @@ impl VariableScopes {
     }
 
     /// Resolves a trimmed key from the narrowest enabled scope that defines it.
+    #[cfg(test)]
     pub fn resolve_variable(&self, key: &str) -> Result<String, VariableResolutionError> {
         let key = key.trim();
 

@@ -6,9 +6,8 @@
 window.PD = window.PD || {};
 
 (() => {
-  const byId = (id) => document.getElementById(id);
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const toast = (msg, tone) => window.SpanBayOverlays?.toast(msg, tone ? { tone } : undefined);
+  const { byId, esc, ov } = window.PD;
+  const toast = (msg, tone) => ov()?.toast(msg, tone ? { tone } : undefined);
 
   const I18N = {
     zh: {

@@ -5,14 +5,7 @@
 window.PD = window.PD || {};
 
 (() => {
-  const esc = (s) => String(s ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-
-  const byId = (id) => document.getElementById(id);
-  const ov = () => window.SpanBayOverlays;
+  const { esc, byId, ov } = window.PD;
 
   const PLUG_SVG = `<svg class="icon" style="width:17px;height:17px" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>`;
   const SEARCH_SVG = `<svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;

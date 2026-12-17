@@ -1,6 +1,7 @@
 //! Review panel state management, unified diff hunk parser, and density/review actions on
 //! [`ChatView`].
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, ListAlignment, ListState, SharedString, px};
@@ -382,9 +383,11 @@ impl ChatView {
 
     pub(super) fn grouped_review_files(&self) -> Vec<GroupedFileChange> {
         let rows = self.scoped_changes();
-        let mut groups: Vec<GroupedFileChange> = Vec::new();
+        let mut groups: Vec<GroupedFileChange> = Vec::with_capacity(rows.len());
+        let mut index_by_path: HashMap<&str, usize> = HashMap::with_capacity(rows.len());
         for fc in rows {
-            if let Some(g) = groups.iter_mut().find(|g| g.path == fc.path) {
+            if let Some(&idx) = index_by_path.get(fc.path.as_str()) {
+                let g = &mut groups[idx];
                 g.kind = fc.kind;
                 if fc.status != FileChangeStatus::Undone {
                     g.added = g.added.saturating_add(fc.added);
@@ -395,6 +398,7 @@ impl ChatView {
                 g.status = merge_file_status(g.status, fc.status);
             } else {
                 let active = fc.status != FileChangeStatus::Undone;
+                index_by_path.insert(fc.path.as_str(), groups.len());
                 groups.push(GroupedFileChange {
                     path: fc.path.clone(),
                     kind: fc.kind,
@@ -415,24 +419,28 @@ impl ChatView {
     }
 
     #[must_use]
-    pub fn can_revert_hunk_in_current_view(&self, path: &str) -> bool {
-        let groups = self.grouped_review_files();
-        let Some(selected) = groups.iter().find(|g| g.path == path) else {
-            return false;
-        };
+    pub(super) fn can_revert_hunk_for_group(&self, selected: &GroupedFileChange) -> bool {
         let target_id = self
             .review_selected_change_id
-            .clone()
-            .filter(|id| selected.change_ids.contains(id))
-            .or_else(|| selected.active_ids.first().cloned());
+            .as_deref()
+            .filter(|id| selected.change_ids.iter().any(|c| c == id))
+            .or_else(|| selected.active_ids.first().map(String::as_str));
         let is_latest_active =
-            target_id.is_some() && target_id == selected.active_ids.first().cloned();
+            target_id.is_some() && target_id == selected.active_ids.first().map(String::as_str);
         let indices_match_core =
             self.review_diff_mode == ReviewDiffMode::PerEdit || selected.active_ids.len() == 1;
         selected.status == FileChangeStatus::Pending
             && !selected.is_deleted
             && is_latest_active
             && indices_match_core
+    }
+
+    #[must_use]
+    pub fn can_revert_hunk_in_current_view(&self, path: &str) -> bool {
+        self.grouped_review_files()
+            .iter()
+            .find(|g| g.path == path)
+            .is_some_and(|selected| self.can_revert_hunk_for_group(selected))
     }
 
     pub(super) fn ensure_review_selection_and_load(&mut self, cx: &mut Context<Self>) {

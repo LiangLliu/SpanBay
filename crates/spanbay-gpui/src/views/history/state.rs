@@ -10,7 +10,7 @@ use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::models_settings::SearchDebounceState;
 
 use crate::ui::{InputState, PayloadViewer, Tone};
-use gpui_kit::{Context, Entity, Subscription, Task};
+use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task};
 
 /// Detail inspector sub-tabs for a selected history entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +139,7 @@ pub struct HistoryView {
     pub(super) page_task: Option<Task<()>>,
     pub(super) detail_task: Option<Task<()>>,
     pub(super) children_task: Option<Task<()>>,
+    pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
     pub(super) pending_tasks: crate::bridge::TaskBag,
 }

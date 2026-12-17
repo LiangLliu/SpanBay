@@ -92,7 +92,7 @@ impl SettingsView {
         self.ca_testing = true;
         self.ca_test_result = None;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |_| network_ca_test(&path),
             |this, res, cx| {

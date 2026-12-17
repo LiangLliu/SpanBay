@@ -210,12 +210,10 @@ impl Tree {
         workspace_id: &WorkspaceId,
     ) -> Result<Self, AppError> {
         let collections = workspace::list_collections(connection, workspace_id.as_str())?;
-        let mut folders = HashMap::new();
-        for collection in &collections {
-            for folder in workspace::list_folders(connection, workspace_id, &collection.id)? {
-                folders.insert(folder.id.as_str().to_owned(), folder);
-            }
-        }
+        let folders = workspace::list_workspace_folders(connection, workspace_id)?
+            .into_iter()
+            .map(|folder| (folder.id.as_str().to_owned(), folder))
+            .collect();
         Ok(Self {
             collections,
             folders,

@@ -68,7 +68,10 @@ pub struct SniffProviderSheet {
 }
 
 impl SniffProviderSheet {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "sniff wizard constructor takes parent entity, presets, optional resniff target, initial fields, and window"
+    )]
     pub fn new(
         parent: Entity<ProvidersView>,
         presets: Vec<ProviderPreset>,

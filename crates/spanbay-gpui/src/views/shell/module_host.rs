@@ -39,6 +39,22 @@ pub struct ModuleHost {
     _subscriptions: Vec<Subscription>,
 }
 
+macro_rules! dispatch_module {
+    ($self:ident, $module:expr, $cx:expr, $( $variant:ident . $field:ident => |$view:ident, $inner_cx:ident| $body:expr ),+ $(,)?) => {
+        match $module {
+            $(
+                NavModule::$variant => $self
+                    .$field
+                    .as_ref()
+                    .is_some_and(|ent| ent.update($cx, |$view, $inner_cx| $body)),
+            )+
+            _ => false,
+        }
+    };
+}
+
+pub(super) use dispatch_module;
+
 fn cell_has<T>(cell: &Cell<Option<T>>) -> bool {
     let val = cell.take();
     let has = val.is_some();
@@ -315,59 +331,21 @@ impl ModuleHost {
 
     /// Refreshes lightweight catalogs when navigating back into a mounted module.
     pub fn on_enter_module<V: 'static>(&mut self, module: NavModule, cx: &mut Context<V>) {
-        match module {
-            NavModule::Chat => {
-                if let Some(v) = &self.chat {
-                    v.update(cx, |c, cx| c.refresh_catalog(cx));
-                }
-            }
-            NavModule::Runs => {
-                if let Some(v) = &self.runs {
-                    v.update(cx, |r, cx| r.reload_all(cx));
-                }
-            }
-            NavModule::Requests => {
-                if let Some(v) = &self.requests {
-                    v.update(cx, |r, cx| r.refresh_catalog(cx));
-                }
-            }
-            NavModule::Mock => {
-                if let Some(v) = &self.mock {
-                    v.update(cx, |m, cx| m.refresh_catalog(cx));
-                }
-            }
-            NavModule::Flows => {
-                if let Some(v) = &self.flows {
-                    v.update(cx, |f, cx| f.refresh_catalog(cx));
-                }
-            }
-            NavModule::History => {
-                if let Some(v) = &self.history {
-                    v.update(cx, |h, cx| h.refresh_catalog(cx));
-                }
-            }
-            NavModule::Environments => {
-                if let Some(v) = &self.environments {
-                    v.update(cx, |e, cx| e.refresh_catalog(cx));
-                }
-            }
-            NavModule::Providers => {
-                if let Some(v) = &self.providers {
-                    v.update(cx, |p, cx| p.reload_all(cx));
-                }
-            }
-            NavModule::Gateway => {
-                if let Some(v) = &self.gateway {
-                    v.update(cx, |g, cx| g.reload_all(cx));
-                }
-            }
-            NavModule::Usage => {
-                if let Some(v) = &self.usage {
-                    v.update(cx, |u, cx| u.reload_all(cx));
-                }
-            }
-            NavModule::Settings => {}
-        }
+        let _ = dispatch_module!(
+            self,
+            module,
+            cx,
+            Chat.chat => |c, cx| { c.refresh_catalog(cx); true },
+            Runs.runs => |r, cx| { r.reload_all(cx); true },
+            Requests.requests => |r, cx| { r.refresh_catalog(cx); true },
+            Mock.mock => |m, cx| { m.refresh_catalog(cx); true },
+            Flows.flows => |f, cx| { f.refresh_catalog(cx); true },
+            History.history => |h, cx| { h.refresh_catalog(cx); true },
+            Environments.environments => |e, cx| { e.refresh_catalog(cx); true },
+            Providers.providers => |p, cx| { p.reload_all(cx); true },
+            Gateway.gateway => |g, cx| { g.reload_all(cx); true },
+            Usage.usage => |u, cx| { u.reload_all(cx); true },
+        );
     }
 
     /// Opens an external request draft (from History replay or Mock route test) inside Requests.
@@ -451,49 +429,21 @@ impl ModuleHost {
         module: NavModule,
         cx: &mut Context<V>,
     ) -> bool {
-        match module {
-            NavModule::Requests => self
-                .requests
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |r, cx| r.dismiss_modal_if_open(cx))),
-            NavModule::Mock => self
-                .mock
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |m, cx| m.dismiss_modal_if_open(cx))),
-            NavModule::Flows => self
-                .flows
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |f, cx| f.dismiss_modal_if_open(cx))),
-            NavModule::History => self
-                .history
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |h, cx| h.dismiss_modal_if_open(cx))),
-            NavModule::Environments => self
-                .environments
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |e, cx| e.dismiss_modal_if_open(cx))),
-            NavModule::Chat => self
-                .chat
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |c, cx| c.dismiss_modal_if_open(cx))),
-            NavModule::Runs => false,
-            NavModule::Providers => self
-                .providers
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |p, cx| p.dismiss_modal_if_open(cx))),
-            NavModule::Gateway => self
-                .gateway
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |g, cx| g.dismiss_modal_if_open(cx))),
-            NavModule::Usage => self
-                .usage
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |u, cx| u.dismiss_modal_if_open(cx))),
-            NavModule::Settings => self
-                .settings
-                .as_ref()
-                .is_some_and(|v| v.update(cx, |s, cx| s.dismiss_modal_if_open(cx))),
-        }
+        dispatch_module!(
+            self,
+            module,
+            cx,
+            Requests.requests => |r, cx| r.dismiss_modal_if_open(cx),
+            Mock.mock => |m, cx| m.dismiss_modal_if_open(cx),
+            Flows.flows => |f, cx| f.dismiss_modal_if_open(cx),
+            History.history => |h, cx| h.dismiss_modal_if_open(cx),
+            Environments.environments => |e, cx| e.dismiss_modal_if_open(cx),
+            Chat.chat => |c, cx| c.dismiss_modal_if_open(cx),
+            Providers.providers => |p, cx| p.dismiss_modal_if_open(cx),
+            Gateway.gateway => |g, cx| g.dismiss_modal_if_open(cx),
+            Usage.usage => |u, cx| u.dismiss_modal_if_open(cx),
+            Settings.settings => |s, cx| s.dismiss_modal_if_open(cx),
+        )
     }
 
     /// Hands an object from Requests/History/Usage/Gateway to a Chat draft as a context chip (no
@@ -530,7 +480,10 @@ impl ModuleHost {
     }
 
     /// Lazily mounts (if first visit) and returns the active module element.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "active module renderer takes module id, workspace/environment bindings, settings section, theme prefs, and window"
+    )]
     pub fn render_active<V: 'static>(
         &mut self,
         module: NavModule,

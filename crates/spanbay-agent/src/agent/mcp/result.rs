@@ -161,10 +161,7 @@ fn cap(mut text: String, budget: &mut usize) -> String {
         *budget -= text.len();
         return text;
     }
-    let mut end = *budget;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(*budget);
     text.truncate(end);
     text.push_str(TRUNCATED);
     *budget = 0;

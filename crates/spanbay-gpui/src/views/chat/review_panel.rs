@@ -342,7 +342,7 @@ fn render_diff_body(
         .first()
         .or_else(|| selected.change_ids.first())
         .cloned();
-    let can_revert_hunk = view.can_revert_hunk_in_current_view(&selected.path);
+    let can_revert_hunk = view.can_revert_hunk_for_group(selected);
 
     let mut container = v_col()
         .id("chat-rv-diff-scroll")
@@ -502,7 +502,7 @@ fn render_diff_body(
                             .text_right()
                             .text_size(px((code_px - 1.0).max(9.0)))
                             .text_color(to_hsla(p.faint))
-                            .child(format!("+ {ln}"))
+                            .child(ln.to_string())
                     }))
                     .child(
                         div()

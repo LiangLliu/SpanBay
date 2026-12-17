@@ -75,7 +75,6 @@ pub fn render_sealed_reasoning_row(key: &str, cx: &gpui_kit::App) -> impl IntoEl
 
 /// Borderless single-line collapsible reasoning row (`● 思考了 6s ›` / `◜ 思考中… 3s ›`)
 /// expanding into a left-bordered Markdown block without heavy card chrome or truncated previews.
-#[allow(clippy::too_many_arguments)]
 pub fn render_reasoning_block(
     key: String,
     open: bool,

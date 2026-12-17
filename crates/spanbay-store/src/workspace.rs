@@ -43,8 +43,6 @@ pub use global_profiles::{
     set_active_global_profile, sync_global_profile_stamps, sync_stamp_global_profile,
 };
 pub(crate) use hierarchy::row_id_exists;
-#[cfg(any(test, feature = "test-support"))]
-pub use hierarchy::workspace_tree;
 pub use hierarchy::{
     collection_workspace_id, delete_collection, delete_folder, delete_workspace,
     folder_request_links, get_collection, get_folder, get_workspace, import_ids_occupied,

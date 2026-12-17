@@ -1435,7 +1435,7 @@ fn local_only_and_unsafe_settings_and_mcp_trust_stay_local_on_export_and_import(
         );
     }
     let after_mcp = &mcp_servers(&a)[0];
-    assert!(after_mcp.enabled && after_mcp.trusted);
+    assert!(after_mcp.enabled && !after_mcp.trusted);
     let after = settings_get(&a);
     assert_eq!(
         (after.ai.gateway.max_retries, after.network.timeout_ms),

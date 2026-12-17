@@ -6,7 +6,7 @@
 //! accept loop on its own small tokio runtime (so UI work can never starve it) and stops it:
 //! gracefully ([`GatewayManager::stop`]: the listener closes at once, in-flight requests finish
 //! for at most 10 s, the rest are aborted and logged `canceled`), or at once
-//! ([`GatewayManager::stop_now`]); on app quit the drain is 3 s ([`GatewayManager::shutdown`]).
+//! (`GatewayManager::stop_now`); on app quit the drain is 3 s ([`GatewayManager::shutdown`]).
 //! Request handling lives in `handlers` and `chat`, streaming in `pump`.
 //!
 //! Settings are read per request (`LlmRuntime::settings`). A port or `serve_lan` change needs a
@@ -580,6 +580,7 @@ impl GatewayManager {
 
     /// Stops the gateway without waiting for in-flight requests ("Stop now"). Called while
     /// another thread is draining, it makes that drain end at once. Blocks briefly.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn stop_now(&self, llm: &LlmRuntime) -> GatewayStatus {
         self.stop_with(llm, None, None)
     }

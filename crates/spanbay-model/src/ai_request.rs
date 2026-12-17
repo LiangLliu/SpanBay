@@ -435,7 +435,7 @@ pub fn plain_http_headers(headers: &[KeyValue], protocol: Protocol, secret: &str
 /// To AI API mode the request keeps its HTTP fields as they are and uses its `ai` settings, or
 /// [`AiRequestConfig::default`] when it has none; applying the protocol preset to empty fields
 /// is left to the frontend. To HTTP mode a provider request becomes plain HTTP
-/// ([`to_http_mode`]) and `ai` is cleared.
+/// (`to_http_mode`) and `ai` is cleared.
 #[must_use]
 pub fn switch_mode(mut request: Request, to: RequestMode, resolved_url: Option<&str>) -> Request {
     match (request.mode, to) {
@@ -457,7 +457,7 @@ pub fn switch_mode(mut request: Request, to: RequestMode, resolved_url: Option<&
 /// refuses until the user replaces it with real authentication. Protected headers the user set
 /// are dropped. A custom-target request already is a complete HTTP request.
 #[must_use]
-pub fn to_http_mode(mut request: Request, resolved_url: Option<&str>) -> Request {
+fn to_http_mode(mut request: Request, resolved_url: Option<&str>) -> Request {
     if let Some(ai) = request.ai.take()
         && let AiTarget::Provider { .. } = ai.target
     {
@@ -471,21 +471,107 @@ pub fn to_http_mode(mut request: Request, resolved_url: Option<&str>) -> Request
     request
 }
 
+fn holds_placeholder(text: &str) -> bool {
+    text.contains(PROVIDER_KEY_PLACEHOLDER) || text.contains("{{provider_key}}")
+}
+
+fn pairs_hold_placeholder(pairs: &[KeyValue]) -> bool {
+    pairs.iter().any(|pair| {
+        holds_placeholder(&pair.key)
+            || holds_placeholder(&pair.value)
+            || pair.description.as_deref().is_some_and(holds_placeholder)
+    })
+}
+
+fn auth_holds_placeholder(auth: &AuthConfig) -> bool {
+    match auth {
+        AuthConfig::Inherit | AuthConfig::None => false,
+        AuthConfig::Bearer { token_ref } => holds_placeholder(token_ref),
+        AuthConfig::Basic {
+            username,
+            password_ref,
+        } => holds_placeholder(username) || holds_placeholder(password_ref),
+        AuthConfig::ApiKey {
+            key,
+            value_ref,
+            location: _,
+        } => holds_placeholder(key) || holds_placeholder(value_ref),
+        AuthConfig::OAuth2 {
+            access_token_url,
+            client_id,
+            client_secret_ref,
+            username,
+            password_ref,
+            scope,
+            authorization_url,
+            extra_params,
+            ..
+        } => {
+            holds_placeholder(access_token_url)
+                || holds_placeholder(client_id)
+                || holds_placeholder(client_secret_ref)
+                || holds_placeholder(username)
+                || holds_placeholder(password_ref)
+                || holds_placeholder(scope)
+                || holds_placeholder(authorization_url)
+                || pairs_hold_placeholder(extra_params)
+        }
+        AuthConfig::Digest {
+            username,
+            password_ref,
+        } => holds_placeholder(username) || password_ref.as_deref().is_some_and(holds_placeholder),
+        AuthConfig::AwsSignatureV4 {
+            access_key,
+            secret_key_ref,
+            region,
+            service,
+            session_token_ref,
+        } => {
+            holds_placeholder(access_key)
+                || secret_key_ref.as_deref().is_some_and(holds_placeholder)
+                || holds_placeholder(region)
+                || holds_placeholder(service)
+                || session_token_ref.as_deref().is_some_and(holds_placeholder)
+        }
+    }
+}
+
+fn body_holds_placeholder(body: &RequestBody) -> bool {
+    match body {
+        RequestBody::None => false,
+        RequestBody::RawText { content, .. } | RequestBody::Json { content } => {
+            holds_placeholder(content)
+        }
+        RequestBody::FormUrlEncoded { fields } => pairs_hold_placeholder(fields),
+        RequestBody::Multipart { parts } => parts.iter().any(|part| {
+            holds_placeholder(&part.key)
+                || holds_placeholder(&part.value)
+                || part.file_path.as_deref().is_some_and(holds_placeholder)
+        }),
+        RequestBody::Graphql {
+            query,
+            variables_json,
+            operation_name,
+        } => {
+            holds_placeholder(query)
+                || variables_json.as_deref().is_some_and(holds_placeholder)
+                || operation_name.as_deref().is_some_and(holds_placeholder)
+        }
+        RequestBody::Binary {
+            file_path,
+            content_type,
+        } => holds_placeholder(file_path) || content_type.as_deref().is_some_and(holds_placeholder),
+    }
+}
+
 /// Refuses a request that still holds a provider-key placeholder: nothing may be sent until the
 /// user adds authentication.
 pub fn ensure_sendable(request: &Request) -> Result<(), AppError> {
-    let holds_placeholder =
-        |text: &str| text.contains(PROVIDER_KEY_PLACEHOLDER) || text.contains("{{provider_key}}");
-    let in_pairs = |pairs: &[KeyValue]| {
-        pairs
-            .iter()
-            .any(|pair| holds_placeholder(&pair.key) || holds_placeholder(&pair.value))
-    };
-    let structured = serde_json::to_string(&(&request.auth, &request.body)).unwrap_or_default();
     if holds_placeholder(&request.url)
-        || in_pairs(&request.headers)
-        || in_pairs(&request.query_params)
-        || holds_placeholder(&structured)
+        || pairs_hold_placeholder(&request.headers)
+        || pairs_hold_placeholder(&request.query_params)
+        || auth_holds_placeholder(&request.auth)
+        || body_holds_placeholder(&request.body)
     {
         return Err(AppError::validation(format!(
             "Add authentication before sending: the request still contains {PROVIDER_KEY_PLACEHOLDER} \

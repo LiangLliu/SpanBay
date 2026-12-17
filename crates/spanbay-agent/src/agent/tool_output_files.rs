@@ -84,14 +84,9 @@ pub fn head_with_marker(text: &str, cap: usize, handle: &str, total: u64) -> Str
         let usable = body_cap.saturating_sub(OMITTED_RESERVE);
         let head_budget = (usable * 7) / 10;
         let tail_budget = usable.saturating_sub(head_budget);
-        let mut head_end = head_budget.min(text.len());
-        while !text.is_char_boundary(head_end) {
-            head_end -= 1;
-        }
-        let mut tail_start = text.len().saturating_sub(tail_budget).max(head_end);
-        while tail_start < text.len() && !text.is_char_boundary(tail_start) {
-            tail_start += 1;
-        }
+        let head_end = text.floor_char_boundary(head_budget.min(text.len()));
+        let tail_start =
+            text.ceil_char_boundary(text.len().saturating_sub(tail_budget).max(head_end));
         if tail_start > head_end && tail_start < text.len() {
             let omitted = tail_start - head_end;
             let shown = u64::try_from(head_end).unwrap_or(u64::MAX);
@@ -103,10 +98,7 @@ pub fn head_with_marker(text: &str, cap: usize, handle: &str, total: u64) -> Str
             );
         }
     }
-    let mut end = body_cap;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(body_cap);
     let shown = u64::try_from(end).unwrap_or(u64::MAX);
     format!(
         "{}\n{}",
@@ -142,12 +134,11 @@ pub fn write_spill(
     if !valid_call_id(call_id) {
         return Err(invalid());
     }
-    let mut end = usize::try_from(caps.file)
-        .unwrap_or(usize::MAX)
-        .min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(
+        usize::try_from(caps.file)
+            .unwrap_or(usize::MAX)
+            .min(text.len()),
+    );
     let body = &text.as_bytes()[..end];
     let size = body.len() as u64;
     spanbay_base::platform::create_private_dir_all(&dir)?;

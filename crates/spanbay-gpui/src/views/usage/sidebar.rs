@@ -8,8 +8,8 @@ use spanbay_desktop::core::llm::status::ProviderStatus;
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
-    ScrollableElement as _, StatusShape, UiIcon, empty_inline, h_row, list_row, master_pane,
-    palette, pane_footer, pane_header, section_heading, status_indicator, to_hsla, v_col,
+    ScrollableElement as _, StatusShape, empty_inline, h_row, list_row, master_pane, palette,
+    pane_footer, pane_header, section_heading, status_indicator, to_hsla, v_col,
 };
 
 use super::state::{UsageView, fmt_compact};
@@ -161,8 +161,6 @@ pub fn render_sidebar(view: &UsageView, cx: &mut Context<UsageView>) -> AnyEleme
         None,
         cx,
     );
-    let _ = UiIcon::Usage;
-
     let scroll = div()
         .id("usage-scope-scroll")
         .size_full()

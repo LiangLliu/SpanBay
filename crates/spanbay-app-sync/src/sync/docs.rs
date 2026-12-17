@@ -601,9 +601,17 @@ pub(crate) fn collect_local(
                 .map(|id| id.as_str().to_owned());
             requests_by_collection.entry(key).or_default().push(request);
         }
+        let mut folders_by_collection: BTreeMap<String, Vec<Folder>> = BTreeMap::new();
+        for folder in workspace::list_workspace_folders(store, &workspace.id).map_err(storage)? {
+            folders_by_collection
+                .entry(folder.collection_id.as_str().to_owned())
+                .or_default()
+                .push(folder);
+        }
         for collection in workspace::list_collections(store, wid).map_err(storage)? {
-            let mut folders =
-                workspace::list_folders(store, &workspace.id, &collection.id).map_err(storage)?;
+            let mut folders = folders_by_collection
+                .remove(collection.id.as_str())
+                .unwrap_or_default();
             by_position(&mut folders, |folder| {
                 (folder.position, folder.id.as_str().to_owned())
             });

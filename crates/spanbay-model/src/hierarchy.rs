@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::ai_request::RequestMode;
-use crate::models::{AuthConfig, Collection, Folder, FolderId, HttpMethod, ProtocolKind, Request};
+use crate::models::{AuthConfig, Collection, Folder, FolderId, HttpMethod, Request};
 
 /// Folder ancestry for a request, ordered outermost first (root → leaf).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,49 +92,6 @@ pub fn effective_auth(
     }
 }
 
-/// How many characters of a request URL a [`RequestSummary`] keeps.
-pub const URL_SUMMARY_MAX_CHARS: usize = 256;
-
-/// A collection in the tree: no variables, auth or scripts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CollectionSummary {
-    pub id: String,
-    pub name: String,
-    pub position: i64,
-}
-
-/// A folder in the tree: no auth or scripts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FolderSummary {
-    pub id: String,
-    pub collection_id: String,
-    /// The folder it is nested in; `None` at the collection root.
-    pub parent_folder_id: Option<String>,
-    pub name: String,
-    pub position: i64,
-}
-
-/// A request in the tree: no headers, body, auth or scripts, and a cut URL.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RequestSummary {
-    pub id: String,
-    /// The collection the request is in; `None` for a loose request.
-    pub collection_id: Option<String>,
-    /// The folder the request is in; `None` at the collection root.
-    pub folder_id: Option<String>,
-    pub name: String,
-    pub protocol: ProtocolKind,
-    pub method: HttpMethod,
-    pub mode: RequestMode,
-    /// The first [`URL_SUMMARY_MAX_CHARS`] characters of the URL.
-    pub url: String,
-    pub position: i64,
-    /// When the agent last created or changed the request, until the user sends it from the UI:
-    /// the tree's "changed by the agent" badge.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_touched_ms: Option<i64>,
-}
-
 /// The fields the Requests sidebar needs, including the complete searchable URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidebarRequest {
@@ -164,17 +121,6 @@ impl From<&Request> for SidebarRequest {
             agent_touched_ms: request.agent_touched_ms,
         }
     }
-}
-
-/// The collections, folders and requests of one workspace as summaries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkspaceTree {
-    /// Collections by position.
-    pub collections: Vec<CollectionSummary>,
-    /// Every folder of every collection by position.
-    pub folders: Vec<FolderSummary>,
-    /// Every request (also loose ones) by position.
-    pub requests: Vec<RequestSummary>,
 }
 
 #[cfg(test)]

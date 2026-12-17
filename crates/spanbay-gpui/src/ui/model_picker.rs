@@ -827,7 +827,10 @@ fn render_special_row(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "model row renderer takes id, item, selection/highlight flags, localized capability labels, and click handler"
+)]
 fn render_model_row(
     id: SharedString,
     item: &ModelPickerItem,

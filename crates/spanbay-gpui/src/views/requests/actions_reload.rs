@@ -62,7 +62,14 @@ impl RequestsView {
             cx,
             move |state| {
                 let settings = settings_get(state);
-                let cols = collection_list(state, workspace_id.clone()).unwrap_or_default();
+                let cols = collection_list(state, workspace_id.clone()).unwrap_or_else(|e| {
+                    log_line(
+                        LogLevel::Warn,
+                        "requests",
+                        &format!("collection list failed: {e}"),
+                    );
+                    Vec::new()
+                });
                 let folders = workspace_folder_list(state, &workspace_id).unwrap_or_else(|e| {
                     log_line(
                         LogLevel::Warn,
@@ -79,7 +86,14 @@ impl RequestsView {
                     );
                     Vec::new()
                 });
-                let envs = environment_list(state, workspace_id.clone()).unwrap_or_default();
+                let envs = environment_list(state, workspace_id.clone()).unwrap_or_else(|e| {
+                    log_line(
+                        LogLevel::Warn,
+                        "requests",
+                        &format!("environment list failed: {e}"),
+                    );
+                    Vec::new()
+                });
                 let skip_session = first_restore && !settings.general.restore_session;
                 let restored = if restore_tabs {
                     tab_session_load(state, &workspace_id)
@@ -112,7 +126,14 @@ impl RequestsView {
                     });
                 let resolved =
                     environment_resolved_list(state, workspace_id, eff_env.clone(), active_col)
-                        .unwrap_or_default();
+                        .unwrap_or_else(|e| {
+                            log_line(
+                                LogLevel::Warn,
+                                "requests",
+                                &format!("resolved environment list failed: {e}"),
+                            );
+                            Vec::new()
+                        });
                 (
                     settings, cols, folders, reqs, envs, eff_env, resolved, restored, first,
                 )

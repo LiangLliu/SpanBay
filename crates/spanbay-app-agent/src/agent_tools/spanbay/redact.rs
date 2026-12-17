@@ -154,10 +154,7 @@ fn cap_text(mut text: String, cap: usize) -> String {
     if text.len() <= cap {
         return text;
     }
-    let mut cut = cap;
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
+    let cut = text.floor_char_boundary(cap);
     let omitted = text.len() - cut;
     text.truncate(cut);
     text.push_str(&format!("\n[truncated: {omitted} bytes omitted]"));

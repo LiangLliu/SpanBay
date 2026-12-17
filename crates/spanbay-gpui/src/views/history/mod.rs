@@ -84,6 +84,7 @@ impl HistoryView {
             page_task: None,
             detail_task: None,
             children_task: None,
+            focus_handle: cx.focus_handle(),
             _subscriptions: vec![sub],
             pending_tasks: crate::bridge::TaskBag::default(),
         };
@@ -178,8 +179,7 @@ impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
         if self.workspace_id.is_none() {
-            // shortcut: a per-frame handle only anchors the dispatch; store one if History needs focus.
-            return no_workspace_state(&cx.focus_handle(), cx).into_any_element();
+            return no_workspace_state(&self.focus_handle, cx).into_any_element();
         }
         if let Some(entry) = self.active_entry() {
             let len = entry.response_body_preview.len();

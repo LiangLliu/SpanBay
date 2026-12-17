@@ -34,7 +34,7 @@ impl McpSettingsView {
         cx.notify();
         let can_restart = sv.server.enabled && !matches!(sv.status, McpServerStatus::NeedsReview);
         let server_clone = sv.server.clone();
-        self.run_async(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
                 if can_restart {
@@ -96,7 +96,7 @@ impl McpSettingsView {
                 (!denied).then(|| short.to_owned())
             })
             .collect();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_mcp_tool_review(state, &server_id, &enabled_tools),
             |this, res, cx| match res {
@@ -124,7 +124,7 @@ impl McpSettingsView {
         cx: &mut Context<Self>,
     ) {
         let action = (!enabled).then_some(PermissionAction::Block);
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_tool_policy_set(state, &policy_key, action),
             |this, res, cx| match res {
@@ -148,7 +148,7 @@ impl McpSettingsView {
 
     pub(super) fn refresh_logs(&mut self, server_id: String, cx: &mut Context<Self>) {
         let sid = server_id.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_mcp_server_log(state, &server_id),
             move |this, res, cx| {
@@ -184,7 +184,7 @@ impl McpSettingsView {
         self.modal = None;
         self.testing_id = None;
         self.test_error = None;
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_mcp_server_delete(state, &server_id),
             |this, res, cx| match res {

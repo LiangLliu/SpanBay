@@ -88,10 +88,7 @@ fn keep_output_tail(text: &mut String) {
     if text.len() <= FOLDED_OUTPUT_TAIL + FOLDED_OUTPUT_MARK.len() {
         return;
     }
-    let mut cut = text.len() - FOLDED_OUTPUT_TAIL;
-    while !text.is_char_boundary(cut) {
-        cut += 1;
-    }
+    let cut = text.ceil_char_boundary(text.len() - FOLDED_OUTPUT_TAIL);
     text.replace_range(..cut, FOLDED_OUTPUT_MARK);
 }
 
@@ -1297,6 +1294,7 @@ impl RunRegistry {
     /// Drops the subscriptions whose consumer is known to be gone and wakes whoever counts
     /// watchers: the shell calls this when a view is closed or reset, since the old view's
     /// sinks have not been emitted to yet and would otherwise still count as watching.
+    #[cfg(test)]
     pub fn reap_gone(&self) {
         Self::prune(&mut self.state(), Instant::now());
     }

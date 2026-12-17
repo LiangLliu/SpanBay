@@ -199,6 +199,7 @@ impl FlowsView {
             past_runs_task: None,
             flow_stream_task: None,
             flow_run_task: None,
+            focus_handle: cx.focus_handle(),
             _subscriptions: subs,
             pending_tasks: crate::bridge::TaskBag::default(),
         };
@@ -290,8 +291,7 @@ impl Render for FlowsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
         if self.workspace_id.is_none() {
-            // shortcut: a per-frame handle only anchors the dispatch; store one if Flows needs focus.
-            return no_workspace_state(&cx.focus_handle(), cx).into_any_element();
+            return no_workspace_state(&self.focus_handle, cx).into_any_element();
         }
         if self.pending_sync {
             self.sync_inputs(window, cx);

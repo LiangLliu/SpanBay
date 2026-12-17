@@ -1,7 +1,7 @@
 //! Skill scanning, folder management, import, enable/disable, and removal actions for
 //! `AgentSettingsView`.
 
-use gpui_kit::{Context, PathPromptOptions, SharedString};
+use gpui_kit::Context;
 
 use spanbay_desktop::core::app::{
     agent_skill_entries, agent_skill_import, agent_skill_remove, agent_skill_set_enabled,
@@ -13,7 +13,7 @@ use crate::ui::Tone;
 
 impl AgentSettingsView {
     pub(super) fn rescan_skills(&mut self, cx: &mut Context<Self>) {
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             |state| agent_skill_entries(state, None),
             move |this, res, cx| match res {
@@ -40,29 +40,10 @@ impl AgentSettingsView {
     }
 
     pub(super) fn pick_and_add_skill_dir(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(SharedString::from(
-                crate::ui::tr(cx).settings().skills_add_title(),
-            )),
+        let title = crate::ui::tr(cx).settings().skills_add_title().to_owned();
+        crate::ui::prompt_pick_folder(cx, Some(title), |this, dir, cx| {
+            this.add_skill_dir(dir.to_string_lossy().into_owned(), cx);
         });
-        let id = self.pending_tasks.alloc_id();
-        let task = cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let path_str = dir.to_string_lossy().into_owned();
-                let _ = weak.update(cx, |this, cx| {
-                    this.add_skill_dir(path_str, cx);
-                });
-            }
-            let _ = weak.update(cx, |this, _| {
-                this.pending_tasks.complete(id);
-            });
-        });
-        self.pending_tasks.insert(id, task);
     }
 
     pub(super) fn add_skill_dir(&mut self, path_str: String, cx: &mut Context<Self>) {
@@ -107,7 +88,7 @@ impl AgentSettingsView {
     pub(super) fn reveal_folder(&mut self, path: String, cx: &mut Context<Self>) {
         let expanded = spanbay_desktop::core::platform::expand_home(&path);
         let abs = expanded.to_string_lossy().into_owned();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| reveal_path(state, &abs),
             |this, res, cx| {
@@ -120,53 +101,36 @@ impl AgentSettingsView {
     }
 
     pub(super) fn pick_and_import_skill(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(SharedString::from(
-                crate::ui::tr(cx)
-                    .settings()
-                    .actions_records_choose_a_folder_containing_skill(),
-            )),
+        let title = crate::ui::tr(cx)
+            .settings()
+            .actions_records_choose_a_folder_containing_skill()
+            .to_owned();
+        crate::ui::prompt_pick_folder(cx, Some(title), |this, dir, cx| {
+            let path_str = dir.to_string_lossy().into_owned();
+            this.pending_tasks.spawn_blocking(
+                cx,
+                move |state| agent_skill_import(state, &path_str),
+                move |this, res, cx| match res {
+                    Ok(sk) => {
+                        this.flash = Some((
+                            Tone::Success,
+                            crate::ui::tr(cx)
+                                .settings()
+                                .actions_records_imported_skill(sk.name),
+                        ));
+                        this.reload_all(cx);
+                    }
+                    Err(err) => {
+                        this.flash = Some((Tone::Danger, err.message().to_owned()));
+                        cx.notify();
+                    }
+                },
+            );
         });
-        let id = self.pending_tasks.alloc_id();
-        let task = cx.spawn(async move |weak, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(dir) = paths.into_iter().next()
-            {
-                let path_str = dir.to_string_lossy().into_owned();
-                let _ = weak.update(cx, |this, cx| {
-                    this.run_blocking(
-                        cx,
-                        move |state| agent_skill_import(state, &path_str),
-                        move |this, res, cx| match res {
-                            Ok(sk) => {
-                                this.flash = Some((
-                                    Tone::Success,
-                                    crate::ui::tr(cx)
-                                        .settings()
-                                        .actions_records_imported_skill(sk.name),
-                                ));
-                                this.reload_all(cx);
-                            }
-                            Err(err) => {
-                                this.flash = Some((Tone::Danger, err.message().to_owned()));
-                                cx.notify();
-                            }
-                        },
-                    );
-                });
-            }
-            let _ = weak.update(cx, |this, _| {
-                this.pending_tasks.complete(id);
-            });
-        });
-        self.pending_tasks.insert(id, task);
     }
 
     pub(super) fn toggle_skill(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_skill_set_enabled(state, &name, enabled, None),
             |this, res, cx| match res {
@@ -181,7 +145,7 @@ impl AgentSettingsView {
 
     pub(super) fn remove_imported_skill(&mut self, name: String, cx: &mut Context<Self>) {
         let label = name.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_skill_remove(state, &name),
             move |this, res, cx| match res {

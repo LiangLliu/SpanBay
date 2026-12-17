@@ -269,7 +269,10 @@ fn tune_lightness_for_contrast(
     RgbaColor::rgb(r, g, b)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "contrast tuner takes OKLCH components, three background surfaces, target ratio, and direction"
+)]
 fn tune_lightness_for_three_bgs(
     start_l: f64,
     c: f64,

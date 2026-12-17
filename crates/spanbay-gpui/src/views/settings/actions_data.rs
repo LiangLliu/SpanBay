@@ -20,24 +20,6 @@ use super::SettingsView;
 use super::state_inputs::{SettingsModal, format_bytes};
 
 impl SettingsView {
-    pub(super) fn run_blocking<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        self.pending_tasks.spawn_blocking(cx, work, done);
-    }
-
-    pub(super) fn run_async<T: Send + 'static, Fut: Future<Output = T> + Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        self.pending_tasks.spawn_async(cx, work, done);
-    }
-
     /// Refreshes storage usage, sync status/risk, and chat/usage retention previews.
     pub fn refresh_data_and_sync(&mut self, cx: &mut Context<Self>) {
         self.storage_loading = true;
@@ -114,29 +96,30 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(cx, llm_usage_prune_now, |this, res, cx| {
-            this.data_busy = false;
-            match res {
-                Ok(rows) => {
-                    let s = crate::ui::tr(cx).settings();
-                    let msg = if rows > 0 {
-                        s.page_usage_pruned_rows(rows)
-                    } else {
-                        s.page_usage_nothing_to_prune().to_owned()
-                    };
-                    this.set_flash(Tone::Success, msg, cx);
-                    this.refresh_data_and_sync(cx);
+        self.pending_tasks
+            .spawn_blocking(cx, llm_usage_prune_now, |this, res, cx| {
+                this.data_busy = false;
+                match res {
+                    Ok(rows) => {
+                        let s = crate::ui::tr(cx).settings();
+                        let msg = if rows > 0 {
+                            s.page_usage_pruned_rows(rows)
+                        } else {
+                            s.page_usage_nothing_to_prune().to_owned()
+                        };
+                        this.set_flash(Tone::Success, msg, cx);
+                        this.refresh_data_and_sync(cx);
+                    }
+                    Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
                 }
-                Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
-            }
-        });
+            });
     }
 
     pub fn reveal_data_dir(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.data_dir_path.clone() else {
             return;
         };
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| reveal_path(state, &path),
             |this, res, cx| {
@@ -174,7 +157,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| data_backup(state, &dest),
             move |this, res, cx| {
@@ -210,27 +193,28 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(cx, data_compact, move |this, res, cx| {
-            this.data_busy = false;
-            match res {
-                Ok(dto) => {
-                    let saved = dto.before_bytes.saturating_sub(dto.after_bytes);
-                    this.set_flash(
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_data_database_compacted_reclaimed(
-                                format_bytes(dto.before_bytes),
-                                format_bytes(dto.after_bytes),
-                                format_bytes(saved),
-                            ),
-                        cx,
-                    );
-                    this.refresh_data_and_sync(cx);
+        self.pending_tasks
+            .spawn_blocking(cx, data_compact, move |this, res, cx| {
+                this.data_busy = false;
+                match res {
+                    Ok(dto) => {
+                        let saved = dto.before_bytes.saturating_sub(dto.after_bytes);
+                        this.set_flash(
+                            Tone::Success,
+                            crate::ui::tr(cx)
+                                .settings()
+                                .actions_data_database_compacted_reclaimed(
+                                    format_bytes(dto.before_bytes),
+                                    format_bytes(dto.after_bytes),
+                                    format_bytes(saved),
+                                ),
+                            cx,
+                        );
+                        this.refresh_data_and_sync(cx);
+                    }
+                    Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
                 }
-                Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
-            }
-        });
+            });
     }
 
     pub fn preview_clear_attachments(
@@ -243,7 +227,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 clear_attachments(
@@ -278,7 +262,7 @@ impl SettingsView {
         self.modal = None;
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 clear_attachments(
@@ -324,7 +308,7 @@ impl SettingsView {
         self.modal = None;
         self.data_busy = true;
         cx.notify();
-        self.run_async(
+        self.pending_tasks.spawn_async(
             cx,
             |state| async move { data_clear_captured_bodies(&state).await },
             move |this, res, cx| {
@@ -382,7 +366,7 @@ impl SettingsView {
         }
         self.data_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| chat_retention_apply(state, days, time::now_ms()),
             move |this, res, cx| {

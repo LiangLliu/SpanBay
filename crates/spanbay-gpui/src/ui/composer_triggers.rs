@@ -705,7 +705,10 @@ pub fn trigger_empty_state(title: SharedString, subtitle: SharedString, cx: &App
 
 /// Anchored deferred popup container positioned flush above `composer_bounds` with matching width,
 /// overlaying any dock tray above the composer card.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "trigger popup frame takes composer bounds, tray flag, scroll handle, header bars, rows, hints, and dismiss handler"
+)]
 pub fn trigger_popup_frame(
     composer_bounds: Bounds<Pixels>,
     has_dock_tray: bool,

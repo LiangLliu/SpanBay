@@ -76,6 +76,11 @@ pub(crate) fn app_proxy(state: &AppState) -> Option<String> {
 /// reviewed and its current configuration becomes the baseline. Such a server is never started.
 pub(crate) fn server_needs_review(state: &AppState, server: &AgentMcpServer) -> bool {
     let fingerprint = config_fingerprint(&server.transport);
+    if let Ok(conn) = state.db().conn()
+        && let Ok(Some(baseline)) = agent::mcp_review_baseline(&conn, &server.id)
+    {
+        return baseline != fingerprint;
+    }
     match state
         .db()
         .write(|tx| -> Result<bool, spanbay_store::StorageError> {
@@ -193,7 +198,11 @@ pub(crate) fn policy_key_of(state: &AppState, function: &str) -> String {
 
 /// What the UI shows for `server`: switched off, changed since the user last saved it, missing a
 /// stored token, or what the manager knows about its connection.
-fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
+fn server_status(
+    state: &AppState,
+    server: &AgentMcpServer,
+    global_scopes: Option<&spanbay_model::variables::VariableScopes>,
+) -> McpServerStatus {
     if !server.enabled {
         return McpServerStatus::Disabled;
     }
@@ -201,12 +210,11 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
         return McpServerStatus::NeedsReview;
     }
     // A placeholder without a stored secret or unresolved global var reports NeedsAuth.
-    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
     match resolve_transport_with_globals(
         state.secrets().as_ref(),
         &server.id,
         &server.transport,
-        global_scopes.as_ref(),
+        global_scopes,
     ) {
         Ok(_) => state.agent.mcp.status(&server.id),
         Err(AppError::Validation { .. }) => McpServerStatus::NeedsAuth,
@@ -220,20 +228,25 @@ fn server_status(state: &AppState, server: &AgentMcpServer) -> McpServerStatus {
 /// only as `{{secret:…}}` placeholders.
 pub fn agent_mcp_server_list(state: &AppState) -> Result<Vec<AgentMcpServerView>, AppError> {
     let servers = agent::list_agent_mcp_servers(&*state.db().conn()?)?;
+    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
     Ok(servers
         .into_iter()
-        .map(|server| view_of(state, server))
+        .map(|server| view_of(state, server, global_scopes.as_ref()))
         .collect())
 }
 
-fn view_of(state: &AppState, server: AgentMcpServer) -> AgentMcpServerView {
+fn view_of(
+    state: &AppState,
+    server: AgentMcpServer,
+    global_scopes: Option<&spanbay_model::variables::VariableScopes>,
+) -> AgentMcpServerView {
     let counts = state.agent.mcp.tool_counts(&server);
     let (trust, drifted) = trust_of(state, &server);
     let needs_restart = state.agent.mcp.needs_restart(&server.id);
     let secret_hints =
         transport_secret_hints(state.secrets().as_ref(), &server.id, &server.transport);
     AgentMcpServerView {
-        status: server_status(state, &server),
+        status: server_status(state, &server, global_scopes),
         tool_count: counts.0,
         read_only_count: counts.1,
         trust_state: Some(trust),
@@ -281,7 +294,8 @@ pub fn agent_mcp_tool_review(
     state
         .db()
         .write(|tx| agent::pin_mcp_tools(tx, server_id, &pins))?;
-    Ok(view_of(state, server))
+    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
+    Ok(view_of(state, server, global_scopes.as_ref()))
 }
 
 /// The confirmation a stdio server needs before it starts with a command the user has not
@@ -466,6 +480,9 @@ pub fn agent_mcp_server_save_from_sync(
     let needs_review = previous
         .as_ref()
         .is_none_or(|prev| config_fingerprint(&prev.transport) != new_fp);
+    if needs_review {
+        server.trusted = false;
+    }
     let review_fp = needs_review.then_some(agent::MCP_REVIEW_PENDING);
     state.db().write(|tx| -> Result<(), AppError> {
         // Re-checked in the write: another save may have taken the name since the first check.
@@ -567,7 +584,8 @@ pub async fn agent_mcp_server_restart(
         .find(|server| server.id == server_id)
         .ok_or_else(|| AppError::not_found(format!("MCP server {server_id} not found")))?;
     let proxy = app_proxy(state);
-    match server_status(state, &server) {
+    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
+    match server_status(state, &server, global_scopes.as_ref()) {
         McpServerStatus::Disabled => {
             return Err(AppError::validation("the MCP server is switched off"));
         }
@@ -594,7 +612,7 @@ pub async fn agent_mcp_server_restart(
     let counts = state.agent.mcp.tool_counts(&server);
     Ok(McpServerStatusDto {
         server_id: server.id.clone(),
-        status: server_status(state, &server),
+        status: server_status(state, &server, global_scopes.as_ref()),
         tool_count: counts.0,
         read_only_count: counts.1,
     })

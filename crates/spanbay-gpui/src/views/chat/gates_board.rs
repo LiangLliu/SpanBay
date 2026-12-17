@@ -34,12 +34,10 @@ impl ChatView {
         run_id: String,
         call_id: String,
         choice: u8,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // The card has no free-text answer; a stale one would turn the answer into "Other".
-        self.question_other_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
         self.question_other_inputs.remove(&call_id);
         self.question_draft_choices
             .insert(call_id.clone(), vec![choice]);

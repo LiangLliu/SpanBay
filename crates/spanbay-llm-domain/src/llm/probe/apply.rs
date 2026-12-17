@@ -526,6 +526,7 @@ pub fn plan_undo(report: &ApplyReport, current: &[CurrentModel]) -> UndoPlan {
 
 /// Whether "Undo last apply" is still offered: within 24 hours of the apply and until the next
 /// apply.
+#[cfg(test)]
 #[must_use]
 pub const fn undo_available(applied_at_ms: i64, now_ms: i64, newer_apply_exists: bool) -> bool {
     !newer_apply_exists && now_ms.saturating_sub(applied_at_ms) < UNDO_WINDOW_MS

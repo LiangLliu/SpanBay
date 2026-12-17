@@ -1,7 +1,7 @@
 //! State container, view modes, modals, and input synchronization for the unified ProcessView
 //! `FlowsView` workbench (`NavModule::Flows`).
 
-use gpui_kit::{Context, Entity, Subscription, Task, Window};
+use gpui_kit::{Context, Entity, FocusHandle, Subscription, Task, Window};
 use spanbay_desktop::core::app::{EnvironmentDto, FlowListEntryDto};
 use spanbay_desktop::core::model::Request;
 use spanbay_desktop::core::model::items::{
@@ -202,6 +202,7 @@ pub struct FlowsView {
     pub(super) past_runs_task: Option<Task<()>>,
     pub(super) flow_stream_task: Option<Task<()>>,
     pub(super) flow_run_task: Option<Task<()>>,
+    pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
     pub(super) pending_tasks: crate::bridge::TaskBag,
 }

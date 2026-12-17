@@ -58,6 +58,7 @@ const PAYLOAD_BLOCK_CACHE_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Clone, PartialEq, Eq)]
 struct PayloadBlockCacheKey {
     raw_len: usize,
+    raw_hash: u64,
     content_type: Option<String>,
     format_override: Option<ResponseBodyFormat>,
     language_override: Option<CodeLanguage>,
@@ -82,13 +83,21 @@ thread_local! {
         RefCell::new(Vec::with_capacity(PAYLOAD_BLOCK_CACHE_CAPACITY));
 }
 
+fn hash_raw_payload(raw: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(raw, &mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
 fn make_payload_block_key(
     raw: &str,
+    raw_hash: u64,
     opts: &PayloadBlockOptions<'_>,
     indent_unit: String,
 ) -> PayloadBlockCacheKey {
     PayloadBlockCacheKey {
         raw_len: raw.len(),
+        raw_hash,
         content_type: opts.content_type.map(str::to_owned),
         format_override: opts.format_override,
         language_override: opts.language_override,
@@ -115,10 +124,12 @@ fn resolve_payload_block_cached(
     opts: &PayloadBlockOptions<'_>,
     indent_unit: String,
 ) -> PayloadBlockCached {
+    let raw_hash = hash_raw_payload(raw);
     if let Some(hit) = PAYLOAD_BLOCK_CACHE.with(|cache| {
         let mut list = cache.borrow_mut();
         if let Some(pos) = list.iter().position(|(k, value)| {
             k.raw_len == raw.len()
+                && k.raw_hash == raw_hash
                 && k.content_type.as_deref() == opts.content_type
                 && k.format_override == opts.format_override
                 && k.language_override == opts.language_override
@@ -137,7 +148,7 @@ fn resolve_payload_block_cached(
     }) {
         return hit;
     }
-    let key = make_payload_block_key(raw, opts, indent_unit);
+    let key = make_payload_block_key(raw, raw_hash, opts, indent_unit);
 
     let fmt = key
         .format_override
@@ -411,7 +422,10 @@ pub fn payload_block(
 /// Shared compact format picker + Pretty/Raw + Soft Wrap toolbar cluster reused by both
 /// [`PayloadViewer`] and `RequestsView` HTTP response pane so every full viewer shares the exact
 /// same visual grammar.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "format toolbar cluster takes id prefix, current format, pretty/wrap flags, and three callbacks"
+)]
 #[must_use]
 pub fn payload_format_picker(
     id_prefix: &'static str,

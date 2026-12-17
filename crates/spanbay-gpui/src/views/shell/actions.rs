@@ -67,24 +67,6 @@ impl ModuleHost {
 }
 
 impl AppShell {
-    pub(crate) fn run_blocking<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&spanbay_desktop::core::app::AppState) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        self.pending_tasks.spawn_blocking(cx, work, done);
-    }
-
-    pub(crate) fn run_async<T: Send + 'static, Fut: Future<Output = T> + Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(spanbay_desktop::core::app::AppState) -> Fut + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        self.pending_tasks.spawn_async(cx, work, done);
-    }
-
     pub fn open_gateway_tab(
         &mut self,
         tab: GatewayTab,
@@ -129,7 +111,11 @@ impl AppShell {
         self.new_workspace_sub = None;
         self.refresh_running_work(cx);
         self.persist_local(cx);
-        self.run_blocking(cx, move |state| workspace_touch(state, id), |_, _, _| {});
+        self.pending_tasks.spawn_blocking(
+            cx,
+            move |state| workspace_touch(state, id),
+            |_, _, _| {},
+        );
         cx.notify();
     }
     pub fn toggle_theme_mode(&mut self, cx: &mut Context<Self>) {
@@ -149,7 +135,7 @@ impl AppShell {
                 SettingsTheme::System => "system",
             }
         });
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update(state, CoreSettingsSection::Appearance, &patch),
             |this, res, cx| match res {
@@ -172,7 +158,7 @@ impl AppShell {
             Language::En => "zh-CN",
         };
         let patch = serde_json::json!({ "language": next });
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update(state, CoreSettingsSection::General, &patch),
             |this, res, cx| match res {
@@ -268,7 +254,7 @@ impl AppShell {
             return true;
         }
         let id = format!("ws-{}", spanbay_desktop::core::time::now_ms());
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| workspace_create(state, id, name),
             |this, res, cx| match res {
@@ -309,7 +295,7 @@ impl AppShell {
             sh.proxy_toast_custom()
         };
         let patch = serde_json::json!({ "proxy_url": url });
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update(state, CoreSettingsSection::Network, &patch),
             move |this, res, cx| match res {
@@ -351,7 +337,7 @@ impl AppShell {
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
-        self.run_async(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { network_proxy_test(&state, &target_url).await },
             |this, res, cx| {

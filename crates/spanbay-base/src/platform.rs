@@ -495,10 +495,8 @@ pub fn home_dir() -> Result<PathBuf, AppError> {
 /// Expands a leading `~` using `HOME` (or `USERPROFILE`); other paths are returned unchanged.
 #[must_use]
 pub fn expand_home(dir: &str) -> PathBuf {
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok();
-    expand_home_with(dir, home.as_deref())
+    let home = home_dir().ok();
+    expand_home_with(dir, home.as_deref().and_then(Path::to_str))
 }
 
 /// Expands a leading `~` in `dir` against an explicit `home` directory.

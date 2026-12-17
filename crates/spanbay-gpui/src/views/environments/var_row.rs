@@ -15,7 +15,6 @@ use crate::ui::{
 
 use super::state::{EditableVarRow, EnvModal, EnvironmentsView, VarEditTarget};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_var_row(
     view: &EnvironmentsView,
     target: VarEditTarget,

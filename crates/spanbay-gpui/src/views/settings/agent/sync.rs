@@ -3,8 +3,8 @@
 
 use spanbay_desktop::core::app::AgentToolEntry;
 use spanbay_desktop::core::app::{
-    AppState, agent_folder_trust_list, agent_permission_rule_views_all, agent_roles_get,
-    agent_skill_entries, agent_tool_entries, agent_workspace_info, ai_config_get, settings_get,
+    agent_folder_trust_list, agent_permission_rule_views_all, agent_roles_get, agent_skill_entries,
+    agent_tool_entries, agent_workspace_info, ai_config_get, settings_get,
 };
 use spanbay_desktop::core::model::agent::tools::ToolClass;
 
@@ -69,33 +69,6 @@ impl AgentSettingsView {
             || !self.env_pass_input.read(cx).value().trim().is_empty()
             || !self.tavily_key_input.read(cx).value().trim().is_empty()
             || !self.brave_key_input.read(cx).value().trim().is_empty()
-    }
-
-    pub(super) fn run_blocking<T, Work, Done>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: Work,
-        on_done: Done,
-    ) where
-        T: Send + 'static,
-        Work: FnOnce(&AppState) -> T + Send + 'static,
-        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    {
-        self.pending_tasks.spawn_blocking(cx, work, on_done);
-    }
-
-    pub(super) fn run_async<F, T, Build, Done>(
-        &mut self,
-        cx: &mut Context<Self>,
-        build: Build,
-        on_done: Done,
-    ) where
-        T: Send + 'static,
-        F: Future<Output = T> + Send + 'static,
-        Build: FnOnce(AppState) -> F,
-        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    {
-        self.pending_tasks.spawn_async(cx, build, on_done);
     }
 
     /// Reloads the aggregated AI snapshot, roles, tools, trusted folders, rules, and skills.

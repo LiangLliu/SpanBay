@@ -616,10 +616,7 @@ fn the_agent_marker_reads_back_on_the_request_and_its_tree_summary_and_survives_
                 .unwrap()
                 .unwrap()
                 .agent_touched_ms,
-            workspace::workspace_tree(store, &workspace)
-                .unwrap()
-                .requests[0]
-                .agent_touched_ms,
+            workspace::list_request_sidebar_rows(store, &workspace).unwrap()[0].agent_touched_ms,
         )
     };
     assert_eq!(read(&store), (None, None));
@@ -773,15 +770,6 @@ fn sidebar_rows_keep_full_urls_and_follow_saves_and_moves() {
     assert_eq!(
         workspace::list_request_sidebar_rows(&store, &workspace.id).unwrap(),
         vec![spanbay_model::SidebarRequest::from(&request)]
-    );
-    assert_eq!(
-        workspace::workspace_tree(&store, &workspace.id)
-            .unwrap()
-            .requests[0]
-            .url
-            .chars()
-            .count(),
-        256
     );
 
     request.name = "After".to_owned();

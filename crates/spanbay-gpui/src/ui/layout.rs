@@ -7,7 +7,6 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use super::icons::UiIcon;
 use super::primitives::{h_row, number_input_box, number_input_box_disabled, v_col};
 use super::theme::{is_compact, palette, to_hsla, ui_px};
 use super::widgets::{StatusShape, status_indicator};
@@ -471,7 +470,10 @@ pub fn subtab_strip(tabs: impl IntoElement, right: Option<AnyElement>, cx: &App)
 
 /// Sleek document workbench tab integrated cleanly with the surface below (`active` merges into
 /// `--surface` with a crisp 2px top accent bar; `dirty` renders a subtle accent dot).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "document tab builder takes id, active/dirty flags, prefix badge, title, close button, and click handler"
+)]
 pub fn doc_tab(
     id: impl Into<ElementId>,
     active: bool,
@@ -551,6 +553,5 @@ pub fn doc_tab(
         );
     }
 
-    let _ = UiIcon::Close;
     tab
 }

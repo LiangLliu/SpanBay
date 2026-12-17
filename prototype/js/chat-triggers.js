@@ -4,7 +4,7 @@
 window.PD = window.PD || {};
 
 (() => {
-  const esc = window.PD.esc;
+  const { esc } = window.PD;
   const CS = () => window.PD.CS;
   const lang = () => CS()?.lang || "zh";
   const bi = (zh, en) => (lang() === "en" ? en : zh);

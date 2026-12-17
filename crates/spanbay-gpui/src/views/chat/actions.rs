@@ -215,7 +215,10 @@ impl ChatView {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "run dispatcher takes session id, text, attachment ids, skills, contexts, composer backup, and plan toggle"
+    )]
     pub(super) fn dispatch_run(
         &mut self,
         sid: String,
@@ -542,14 +545,10 @@ impl ChatView {
                     return;
                 }
                 match res {
-                    Ok(true) => {
-                        this.last_approval_notice = Some(notice);
-                        this.thread
-                            .pending_approvals
-                            .retain(|a| !(a.run_id == rid_done && a.call_id == cid_done));
-                        this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                    }
-                    Ok(false) => {
+                    Ok(answered) => {
+                        if answered {
+                            this.last_approval_notice = Some(notice);
+                        }
                         this.thread
                             .pending_approvals
                             .retain(|a| !(a.run_id == rid_done && a.call_id == cid_done));

@@ -214,9 +214,17 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     let token = collection_delete(&state, "ws1".into(), "col_a".into()).unwrap();
 
     // Everything below went, the secret left the store, only the loose request is left.
-    let tree = workspace::workspace_tree(&state.db().conn().unwrap(), &ws1()).unwrap();
-    assert!(tree.collections.is_empty() && tree.folders.is_empty());
-    assert_eq!(tree.requests.len(), 1);
+    let counts = |state: &AppState| {
+        let conn = state.db().conn().unwrap();
+        (
+            workspace::list_collections(&conn, "ws1").unwrap().len(),
+            workspace::list_workspace_folders(&conn, &ws1())
+                .unwrap()
+                .len(),
+            workspace::list_requests(&conn, "ws1").unwrap().len(),
+        )
+    };
+    assert_eq!(counts(&state), (0, 0, 1));
     assert_eq!(
         secret_rows(&state),
         0,
@@ -227,15 +235,7 @@ fn a_deleted_collection_restores_with_folders_requests_and_secret_values() {
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(report.restored[0], "col_a");
     assert_eq!(report.restored.len(), 1 + 3 + 4);
-    let tree = workspace::workspace_tree(&state.db().conn().unwrap(), &ws1()).unwrap();
-    assert_eq!(
-        (
-            tree.collections.len(),
-            tree.folders.len(),
-            tree.requests.len()
-        ),
-        (1, 3, 5)
-    );
+    assert_eq!(counts(&state), (1, 3, 5));
     assert_eq!(
         folder_of(&state, "req_in_child").as_deref(),
         Some("fld_child")

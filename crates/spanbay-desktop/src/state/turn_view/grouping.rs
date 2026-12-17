@@ -95,8 +95,23 @@ impl TurnSideIndex {
     }
 }
 
+pub(super) struct TurnBuildInputs<'a> {
+    pub thread: &'a ChatThreadState,
+    pub audit_tool_calls: &'a [AgentToolCallRecord],
+    pub persisted_changes: &'a [FileChange],
+    pub side: &'a TurnSideIndex,
+    pub thinking_durations: &'a HashMap<String, u64>,
+    pub session_ws_id: Option<&'a str>,
+    pub run_active: bool,
+}
+
+struct TurnSliceMaps<'a> {
+    saved_call_ids: &'a HashSet<&'a str>,
+    live_calls_map: &'a HashMap<&'a str, &'a LiveToolCall>,
+    live_changes_map: &'a HashMap<&'a str, &'a super::super::chat_reducer::LiveFileChange>,
+}
+
 /// Builds the full list of [`ThreadTurnEntry`] items from a [`ChatThreadState`] and its persisted side tables.
-#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn build_thread_turn_entries(
     thread: &ChatThreadState,
@@ -107,64 +122,30 @@ pub fn build_thread_turn_entries(
     run_active: bool,
     density: TranscriptDensity,
 ) -> Vec<ThreadTurnEntry> {
-    let mut entries = build_thread_turn_entries_range(
+    let side = TurnSideIndex::build(audit_tool_calls, persisted_changes);
+    let inputs = TurnBuildInputs {
         thread,
-        0..thread.messages.len(),
-        true,
         audit_tool_calls,
         persisted_changes,
+        side: &side,
         thinking_durations,
         session_ws_id,
         run_active,
-        density,
-    );
+    };
+    let mut entries =
+        build_thread_turn_entries_range_indexed(&inputs, 0..thread.messages.len(), true, density);
     finalize_latest_turn_collapse(&mut entries, density);
     entries
 }
 
-/// Builds [`ThreadTurnEntry`] items for `msg_range` (`0..last_boundary` for cached older turns,
-/// or `last_boundary..messages.len()` for the active tail turn).
-#[allow(clippy::too_many_arguments)]
-#[must_use]
-pub fn build_thread_turn_entries_range(
-    thread: &ChatThreadState,
-    msg_range: std::ops::Range<usize>,
-    include_tail_live: bool,
-    audit_tool_calls: &[AgentToolCallRecord],
-    persisted_changes: &[FileChange],
-    thinking_durations: &HashMap<String, u64>,
-    session_ws_id: Option<&str>,
-    run_active: bool,
-    density: TranscriptDensity,
-) -> Vec<ThreadTurnEntry> {
-    let side = TurnSideIndex::build(audit_tool_calls, persisted_changes);
-    build_thread_turn_entries_range_indexed(
-        thread,
-        msg_range,
-        include_tail_live,
-        audit_tool_calls,
-        persisted_changes,
-        &side,
-        thinking_durations,
-        session_ws_id,
-        run_active,
-        density,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_thread_turn_entries_range_indexed(
-    thread: &ChatThreadState,
+    inputs: &TurnBuildInputs<'_>,
     msg_range: std::ops::Range<usize>,
     include_tail_live: bool,
-    audit_tool_calls: &[AgentToolCallRecord],
-    persisted_changes: &[FileChange],
-    side: &TurnSideIndex,
-    thinking_durations: &HashMap<String, u64>,
-    session_ws_id: Option<&str>,
-    run_active: bool,
     density: TranscriptDensity,
 ) -> Vec<ThreadTurnEntry> {
+    let thread = inputs.thread;
+    let run_active = inputs.run_active;
     let messages = &thread.messages;
     let range_start = msg_range.start.min(messages.len());
     let range_end = msg_range.end.min(messages.len());
@@ -217,6 +198,11 @@ pub(super) fn build_thread_turn_entries_range_indexed(
                 .tool_calls
                 .iter()
                 .any(|c| !saved_call_ids.contains(c.call_id.as_str())));
+    let maps = TurnSliceMaps {
+        saved_call_ids: &saved_call_ids,
+        live_calls_map: &live_calls_map,
+        live_changes_map: &live_changes_map,
+    };
     let mut entries: Vec<ThreadTurnEntry> = Vec::new();
     let mut i = range_start;
 
@@ -252,21 +238,13 @@ pub(super) fn build_thread_turn_entries_range_indexed(
 
                 if has_assistant_or_summary || attach_live {
                     let mut turn = build_single_assistant_turn(
-                        thread,
+                        inputs,
+                        &maps,
                         &messages[span_start..span_end],
                         span_start,
                         user_msg_id,
                         user_seq,
                         attach_live,
-                        &saved_call_ids,
-                        &live_calls_map,
-                        &live_changes_map,
-                        audit_tool_calls,
-                        persisted_changes,
-                        side,
-                        thinking_durations,
-                        session_ws_id,
-                        run_active,
                     );
                     turn.auto_collapsed = compute_auto_collapsed(&turn, false, density);
                     entries.push(ThreadTurnEntry::AssistantTurn(Arc::new(turn)));
@@ -281,21 +259,13 @@ pub(super) fn build_thread_turn_entries_range_indexed(
                 let attach_live =
                     include_tail_live && span_end == messages.len() && has_unsaved_live;
                 let mut turn = build_single_assistant_turn(
-                    thread,
+                    inputs,
+                    &maps,
                     &messages[span_start..span_end],
                     span_start,
                     None,
                     None,
                     attach_live,
-                    &saved_call_ids,
-                    &live_calls_map,
-                    &live_changes_map,
-                    audit_tool_calls,
-                    persisted_changes,
-                    side,
-                    thinking_durations,
-                    session_ws_id,
-                    run_active,
                 );
                 turn.auto_collapsed = compute_auto_collapsed(&turn, false, density);
                 entries.push(ThreadTurnEntry::AssistantTurn(Arc::new(turn)));
@@ -308,23 +278,8 @@ pub(super) fn build_thread_turn_entries_range_indexed(
         .rev()
         .any(|e| matches!(e, ThreadTurnEntry::AssistantTurn(t) if t.is_live));
     if has_unsaved_live && !already_attached_live {
-        let mut turn = build_single_assistant_turn(
-            thread,
-            &[],
-            messages.len(),
-            None,
-            None,
-            true,
-            &saved_call_ids,
-            &live_calls_map,
-            &live_changes_map,
-            audit_tool_calls,
-            persisted_changes,
-            side,
-            thinking_durations,
-            session_ws_id,
-            run_active,
-        );
+        let mut turn =
+            build_single_assistant_turn(inputs, &maps, &[], messages.len(), None, None, true);
         turn.auto_collapsed = compute_auto_collapsed(&turn, true, density);
         entries.push(ThreadTurnEntry::AssistantTurn(Arc::new(turn)));
     }
@@ -362,24 +317,24 @@ pub(super) fn finalize_latest_turn_collapse(
         last_turn.auto_collapsed = compute_auto_collapsed(last_turn, true, density);
     }
 }
-#[allow(clippy::too_many_arguments)]
 fn build_single_assistant_turn(
-    thread: &ChatThreadState,
+    inputs: &TurnBuildInputs<'_>,
+    maps: &TurnSliceMaps<'_>,
     slice: &[AgentMessage],
     slice_offset: usize,
     user_message_id: Option<String>,
     user_seq: Option<i64>,
     attach_live: bool,
-    saved_call_ids: &HashSet<&str>,
-    live_calls_map: &HashMap<&str, &LiveToolCall>,
-    live_changes_map: &HashMap<&str, &super::super::chat_reducer::LiveFileChange>,
-    audit_tool_calls: &[AgentToolCallRecord],
-    persisted_changes: &[FileChange],
-    side: &TurnSideIndex,
-    thinking_durations: &HashMap<String, u64>,
-    session_ws_id: Option<&str>,
-    run_active: bool,
 ) -> AssistantTurnView {
+    let thread = inputs.thread;
+    let audit_tool_calls = inputs.audit_tool_calls;
+    let persisted_changes = inputs.persisted_changes;
+    let side = inputs.side;
+    let thinking_durations = inputs.thinking_durations;
+    let session_ws_id = inputs.session_ws_id;
+    let run_active = inputs.run_active;
+    let saved_call_ids = maps.saved_call_ids;
+    let live_changes_map = maps.live_changes_map;
     let mut tool_results: HashMap<&str, (&[HubPart], bool)> = HashMap::new();
     for msg in slice {
         for part in &msg.parts {
@@ -597,15 +552,12 @@ fn build_single_assistant_turn(
                     }
                     if name == "task" {
                         step_task_calls.push(build_saved_task_call(
-                            thread,
+                            inputs,
+                            maps,
+                            &tool_results,
                             call_id,
                             name,
                             args,
-                            &tool_results,
-                            live_calls_map,
-                            audit_tool_calls,
-                            side,
-                            run_active,
                         ));
                         totals.visible_tool_count += 1;
                         continue;
@@ -642,20 +594,8 @@ fn build_single_assistant_turn(
                         continue;
                     }
 
-                    let item = build_saved_tool_item(
-                        thread,
-                        call_id,
-                        name,
-                        args,
-                        &tool_results,
-                        live_calls_map,
-                        live_changes_map,
-                        audit_tool_calls,
-                        persisted_changes,
-                        side,
-                        session_ws_id,
-                        run_active,
-                    );
+                    let item =
+                        build_saved_tool_item(inputs, maps, &tool_results, call_id, name, args);
                     if name == "todo_write" && !item.status.is_terminal_error() {
                         totals.hidden_todo_count += 1;
                         continue;
@@ -849,21 +789,22 @@ fn build_single_assistant_turn(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_saved_tool_item(
-    thread: &ChatThreadState,
+    inputs: &TurnBuildInputs<'_>,
+    maps: &TurnSliceMaps<'_>,
+    tool_results: &HashMap<&str, (&[HubPart], bool)>,
     call_id: &str,
     name: &str,
     args: &str,
-    tool_results: &HashMap<&str, (&[HubPart], bool)>,
-    live_calls_map: &HashMap<&str, &LiveToolCall>,
-    live_changes_map: &HashMap<&str, &super::super::chat_reducer::LiveFileChange>,
-    audit_tool_calls: &[AgentToolCallRecord],
-    persisted_changes: &[FileChange],
-    side: &TurnSideIndex,
-    session_ws_id: Option<&str>,
-    run_active: bool,
 ) -> TurnToolCallItem {
+    let thread = inputs.thread;
+    let audit_tool_calls = inputs.audit_tool_calls;
+    let persisted_changes = inputs.persisted_changes;
+    let side = inputs.side;
+    let session_ws_id = inputs.session_ws_id;
+    let run_active = inputs.run_active;
+    let live_calls_map = maps.live_calls_map;
+    let live_changes_map = maps.live_changes_map;
     let audit = side.audit(audit_tool_calls, call_id);
     let live_meta = thread.live_tool_meta.get(call_id);
     let result = tool_results.get(call_id).copied();
@@ -1036,18 +977,19 @@ fn build_live_tool_item(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_saved_task_call(
-    thread: &ChatThreadState,
+    inputs: &TurnBuildInputs<'_>,
+    maps: &TurnSliceMaps<'_>,
+    tool_results: &HashMap<&str, (&[HubPart], bool)>,
     call_id: &str,
     name: &str,
     args: &str,
-    tool_results: &HashMap<&str, (&[HubPart], bool)>,
-    live_calls_map: &HashMap<&str, &LiveToolCall>,
-    audit_tool_calls: &[AgentToolCallRecord],
-    side: &TurnSideIndex,
-    run_active: bool,
 ) -> LiveToolCall {
+    let thread = inputs.thread;
+    let audit_tool_calls = inputs.audit_tool_calls;
+    let side = inputs.side;
+    let run_active = inputs.run_active;
+    let live_calls_map = maps.live_calls_map;
     if let Some(live) = live_calls_map.get(call_id).copied() {
         return live.clone();
     }

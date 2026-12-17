@@ -68,7 +68,10 @@ impl CommandPaletteView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "palette opener takes language, workspaces, attention items, dynamic items, frecency map, shortcut overrides, OS, query, and window"
+    )]
     pub fn open(
         &mut self,
         lang: Language,
@@ -106,7 +109,10 @@ impl CommandPaletteView {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dynamic palette refresh takes language, workspaces, attention items, dynamic items, shortcut overrides, and OS"
+    )]
     pub fn update_dynamic(
         &mut self,
         lang: Language,

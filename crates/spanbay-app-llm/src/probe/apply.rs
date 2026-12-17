@@ -121,12 +121,15 @@ fn unapplied_evidence(
         );
     }
     let mut docs: HashMap<String, RunDoc> = HashMap::new();
-    for run_id in results.iter().filter_map(|result| result.run_id.as_ref()) {
-        if docs.contains_key(run_id) {
-            continue;
-        }
+    let mut run_ids: Vec<&str> = results
+        .iter()
+        .filter_map(|result| result.run_id.as_deref())
+        .collect();
+    run_ids.sort_unstable();
+    run_ids.dedup();
+    for run_id in run_ids {
         if let Some(run) = store::get_probe_run(connection, run_id)? {
-            docs.insert(run_id.clone(), RunDoc::of(&run));
+            docs.insert(run_id.to_owned(), RunDoc::of(&run));
         }
     }
     Ok((results, docs))
@@ -178,13 +181,17 @@ fn load(connection: &Connection, run_id: &str) -> Result<Loaded, AppError> {
         })
         .collect();
     // Which of this provider's models stand in for which primaries (the "Fallback of" note).
+    let providers: HashMap<String, String> = store::list_providers(connection)?
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
     let mut by_model: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut chains: Vec<_> = store::list_fallbacks(connection)?.into_iter().collect();
     chains.sort();
     for (primary, chain) in chains {
         for fallback in chain.iter().filter(|f| f.provider_id == provider_id) {
-            let name = match store::get_provider(connection, &primary.provider_id)? {
-                Some(owner) => format!("{}/{}", owner.name, primary.model),
+            let name = match providers.get(&primary.provider_id) {
+                Some(owner) => format!("{owner}/{}", primary.model),
                 None => primary.id_form(),
             };
             let names = by_model.entry(fallback.model.clone()).or_default();

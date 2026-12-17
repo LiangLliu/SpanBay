@@ -60,22 +60,13 @@ impl Db {
                 // attachment GC would find no reference to them in the fresh database and delete
                 // them, leaving the moved copy with dangling attachments and undo journal.
                 let attachments = DataDirs::for_database(path).attachments;
-                let moved = set_aside(path, &[attachments], &backup_stamp()?)?;
+                let moved = set_aside(path, &[attachments], &spanbay_base::time::utc_stamp())?;
                 let db = Self::open(path)?;
                 Ok((db, Some(SetAsideDatabase { version, moved })))
             }
             Err(error) => Err(error),
         }
     }
-}
-
-/// UTC time as `YYYYMMDD-HHMMSS`, from SQLite's clock so no time crate is needed.
-fn backup_stamp() -> Result<String, StorageError> {
-    Ok(Connection::open_in_memory()?.query_row(
-        "SELECT strftime('%Y%m%d-%H%M%S', 'now')",
-        [],
-        |row| row.get(0),
-    )?)
 }
 
 /// `file` with `suffix` appended to its name.

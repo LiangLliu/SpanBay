@@ -138,13 +138,13 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Ensures secondary question cards (`ix > 0`) each have their own [`InputState`] entity and
+    /// Ensures every open question card has its own [`InputState`] entity and
     /// `PressEnter` / `Change` subscription so multiple open question cards never share one input.
     pub(super) fn sync_question_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.question_other_inputs.is_empty() {
             let gates = &self.thread.open_gates;
             self.question_other_inputs.retain(|cid, _| {
-                gates.iter().skip(1).any(|(_, g)| {
+                gates.iter().any(|(_, g)| {
                     g.call_id == *cid && matches!(g.body, HumanGateBody::Question { .. })
                 })
             });
@@ -154,7 +154,6 @@ impl ChatView {
             .thread
             .open_gates
             .iter()
-            .skip(1)
             .filter_map(|(run_id, g)| match g.body {
                 HumanGateBody::Question { multi, .. }
                     if !self.question_other_inputs.contains_key(&g.call_id) =>
@@ -292,10 +291,14 @@ pub fn render_human_gate(
                             return;
                         }
                         let in_other = this
-                            .question_other_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window);
+                            .question_other_inputs
+                            .get(&c_skip_act)
+                            .is_some_and(|q| q.input.read(cx).focus_handle(cx).is_focused(window))
+                            || this
+                                .question_other_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .is_focused(window);
                         if in_other {
                             window.focus(&this.gate_focus, cx);
                             cx.notify();
@@ -331,13 +334,11 @@ pub fn render_human_gate(
                             .child(SharedString::from(question.clone())),
                     )
                     .child(opts_row)
-                    .child(text_input(if first {
-                        &view.question_other_input
-                    } else {
+                    .child(text_input(
                         view.question_other_inputs
                             .get(&gate.call_id)
-                            .map_or(&view.question_other_input, |q| &q.input)
-                    }))
+                            .map_or(&view.question_other_input, |q| &q.input),
+                    ))
                     .child(
                         h_row()
                             .w_full()

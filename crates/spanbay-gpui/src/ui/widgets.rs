@@ -532,7 +532,10 @@ pub fn select_pill_with_dot(
 
 /// Unified single-select dropdown (`select_pill` trigger + `--overlay` popover with `menu_option`
 /// items and trailing check mark), matching prototype `.select-pill` + `.popover`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dropdown builder takes id prefix, label, highlight flag, menu width, options, current value, and callback"
+)]
 #[must_use]
 pub fn select_dropdown<T: Clone + PartialEq + 'static>(
     id_prefix: impl Into<SharedString>,
@@ -558,7 +561,10 @@ pub fn select_dropdown<T: Clone + PartialEq + 'static>(
 }
 
 /// Lazy variant of [`select_dropdown`] that builds `options` only while the dropdown popover is open.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lazy dropdown builder takes id prefix, label, highlight flag, menu width, options loader, current value, and callback"
+)]
 #[must_use]
 pub fn select_dropdown_lazy<T: Clone + PartialEq + 'static>(
     id_prefix: impl Into<SharedString>,
@@ -621,7 +627,10 @@ pub fn select_dropdown_lazy<T: Clone + PartialEq + 'static>(
 
 /// Unified single-select dropdown with optional semantic color dots on the trigger and rows
 /// (used for environment pickers, status pickers, etc.).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "dot dropdown builder takes id prefix, trigger dot, label, highlight flag, menu width, options, current value, and callback"
+)]
 #[must_use]
 pub fn select_dropdown_with_dot<T: Clone + PartialEq + 'static>(
     id_prefix: impl Into<SharedString>,

@@ -443,6 +443,7 @@ impl LlmClient {
     /// [`LlmClient::stream_typed`] with `request` adapted to each attempt's target before it is
     /// sent ([`shape_for`]); a target known not to read images is tried, without them, after every
     /// target that reads them.
+    #[cfg(test)]
     pub fn stream_reshaped(
         &self,
         target: ChatTarget,
@@ -461,8 +462,9 @@ impl LlmClient {
         )
     }
 
-    /// Zero-copy [`Self::stream_reshaped`] taking a shared `Arc<HubRequest>` and an optional
-    /// predicate skipping the clone when the attempt's target needs no reshaping.
+    /// [`LlmClient::stream_typed`] with `request` adapted to each attempt's target before it is
+    /// sent ([`shape_for`]), taking a shared `Arc<HubRequest>` and an optional predicate skipping
+    /// the clone when the attempt's target needs no reshaping.
     pub fn stream_reshaped_arc(
         &self,
         target: ChatTarget,

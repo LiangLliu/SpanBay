@@ -978,8 +978,12 @@ fn chat_gate_card_keys_win_in_the_full_shell(cx: &mut TestAppContext) {
     // Esc inside question_other_input blurs to gate_focus without skipping.
     visual.update(|window, cx| {
         chat.update(cx, |v, cx| {
-            v.question_other_input
-                .update(cx, |i, cx| i.focus(window, cx));
+            let inp = v
+                .question_other_inputs
+                .get("c-q-w3")
+                .map_or(&v.question_other_input, |q| &q.input)
+                .clone();
+            inp.update(cx, |i, cx| i.focus(window, cx));
         });
         redraw(window, cx);
     });

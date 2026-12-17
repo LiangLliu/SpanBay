@@ -40,7 +40,7 @@ impl AppShell {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| workspace_rename(state, id, name),
             |this, res, cx| match res {
@@ -82,7 +82,7 @@ impl AppShell {
             return;
         };
         self.close_module_popovers(cx);
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| -> Result<WorkspaceDelete, AppError> {
                 let (requests, mocks) = workspace_item_counts(state, &id)?;
@@ -139,7 +139,7 @@ impl AppShell {
             .requests
             .as_ref()
             .map(|r| r.update(cx, |r, _| r.retire_tab_session(&id)));
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 let _guard = session_lock
@@ -204,12 +204,13 @@ impl AppShell {
     }
 
     fn reload_workspaces(&mut self, cx: &mut Context<Self>) {
-        self.run_blocking(cx, workspace_list, |this, res, cx| {
-            if let Ok(list) = res {
-                this.state.workspaces = list;
-                cx.notify();
-            }
-        });
+        self.pending_tasks
+            .spawn_blocking(cx, workspace_list, |this, res, cx| {
+                if let Ok(list) = res {
+                    this.state.workspaces = list;
+                    cx.notify();
+                }
+            });
     }
 }
 

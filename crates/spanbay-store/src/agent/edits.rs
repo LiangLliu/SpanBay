@@ -61,11 +61,9 @@ pub fn edit_user_message(
         meta,
         now,
     );
-    insert_last(tx, &message)?;
+    let seq = insert_last(tx, &message)?;
     touch_session(tx, session_id, now)?;
-    load_message(tx, session_id, &message.id)?
-        .ok_or_else(|| invalid_data("the edited message vanished"))
-        .map(Some)
+    Ok(Some(AgentMessage { seq, ..message }))
 }
 
 /// Retry: finds the user message that opened the turn `message_id` belongs to (the message itself

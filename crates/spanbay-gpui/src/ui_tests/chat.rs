@@ -623,25 +623,25 @@ fn chat_prototype_interactions_scope_viewer_and_gate_keys(cx: &mut TestAppContex
     //     without skipping the question; a second Esc on the card skips the question.
     visual.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.question_other_input
-                .update(cx, |inp, cx| inp.focus(window, cx));
-            assert!(
-                v.question_other_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window)
-            );
+            let inp = v
+                .question_other_inputs
+                .get("c-q-1")
+                .map_or(&v.question_other_input, |q| &q.input)
+                .clone();
+            inp.update(cx, |inp, cx| inp.focus(window, cx));
+            assert!(inp.read(cx).focus_handle(cx).is_focused(window));
         });
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     visual.update(|window, cx| {
         let v = view.read(cx);
+        let inp = v
+            .question_other_inputs
+            .get("c-q-1")
+            .map_or(&v.question_other_input, |q| &q.input);
         assert!(
-            !v.question_other_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window),
+            !inp.read(cx).focus_handle(cx).is_focused(window),
             "Esc inside question other input must leave the field"
         );
         assert!(

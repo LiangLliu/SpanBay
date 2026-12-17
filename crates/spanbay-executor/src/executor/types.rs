@@ -736,10 +736,7 @@ pub(super) fn truncate_message(value: &str, limit: usize) -> String {
     if value.len() <= limit {
         value.to_owned()
     } else {
-        let mut end = limit;
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = value.floor_char_boundary(limit);
         format!("{}…", &value[..end])
     }
 }

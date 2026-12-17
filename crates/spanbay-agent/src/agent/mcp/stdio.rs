@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -430,6 +432,7 @@ fn spawn_error(command: &str, vars: &[(OsString, OsString)], error: &std::io::Er
     ))
 }
 
+#[cfg(test)]
 fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
@@ -449,6 +452,7 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// Resolves `command` against `search_path` (or directly when `command` contains a path separator).
+#[cfg(test)]
 pub(super) fn find_executable(
     command: &str,
     search_path: Option<&OsStr>,
@@ -493,6 +497,7 @@ pub(super) fn find_executable(
 ///
 /// # Errors
 /// [`AppError::Validation`] if `command` is empty; [`AppError::Io`] if not found or not executable.
+#[cfg(test)]
 pub fn check_stdio_executable(
     command: &str,
     env: &BTreeMap<String, String>,

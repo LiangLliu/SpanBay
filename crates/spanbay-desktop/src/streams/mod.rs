@@ -376,7 +376,10 @@ fn is_delta_event(event: &AgentEvent) -> bool {
 }
 
 /// Appends `next` to `prev` when both continue the same fragment stream of the same run.
-#[allow(clippy::result_large_err)]
+#[expect(
+    clippy::result_large_err,
+    reason = "returns the unmerged AgentEnvelope by value so callers avoid heap reallocation"
+)]
 pub fn merge_agent_delta(
     prev: &mut AgentEnvelope,
     next: AgentEnvelope,
@@ -407,7 +410,10 @@ pub fn merge_agent_delta(
     }
 }
 
-#[allow(clippy::result_large_err)]
+#[expect(
+    clippy::result_large_err,
+    reason = "returns the unmerged AgentEvent by value so callers avoid heap reallocation"
+)]
 fn merge_event(prev: &mut AgentEvent, next: AgentEvent) -> Result<(), AgentEvent> {
     match (prev, next) {
         (AgentEvent::TextDelta { text: a }, AgentEvent::TextDelta { text: b })

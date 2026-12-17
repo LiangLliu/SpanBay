@@ -670,26 +670,7 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// Component-wise prefix check: ASCII case-insensitive on macOS and Windows.
-fn path_starts_with(path: &Path, prefix: &Path) -> bool {
-    #[cfg(any(target_os = "macos", windows))]
-    {
-        let mut p = path.components();
-        for pre in prefix.components() {
-            let Some(cur) = p.next() else {
-                return false;
-            };
-            if !cur.as_os_str().eq_ignore_ascii_case(pre.as_os_str()) {
-                return false;
-            }
-        }
-        true
-    }
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        path.starts_with(prefix)
-    }
-}
+use crate::path_guard::path_starts_with;
 
 fn path_eq(a: &Path, b: &Path) -> bool {
     path_starts_with(a, b) && path_starts_with(b, a)

@@ -60,10 +60,7 @@ pub(super) fn initial_value(bucket: &MockDataBucket) -> Value {
 /// `text` cut to at most `max` bytes on a character boundary.
 fn cut(mut text: String, max: usize) -> String {
     if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = text.floor_char_boundary(max);
         text.truncate(end);
     }
     text

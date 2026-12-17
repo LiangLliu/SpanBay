@@ -5,7 +5,7 @@
 //! queue or writer thread (the gateway owns them), no UI.
 //!
 //! Data flow: the request path copies bytes with [`bound_body`] / [`FrameRecorder`] (the caps
-//! plus a copy margin) into a [`RawExchange`]; the log-writer thread runs [`redact_exchange`]
+//! plus a copy margin) into a [`RawExchange`]; the log-writer thread runs [`redact_exchange_hiding`]
 //! (redact the full text, elide base64, cut to the caps; never on the request path) and
 //! [`redact_row_texts`] for the row's own text, and the store writes the result. One redaction
 //! table (R1-R10) serves all of it: the text rules live in `spanbay_base::secrets`, the
@@ -34,7 +34,9 @@ pub use diagnostics::{
 pub use model::{RawExchange, RowFacts};
 // Named by the tests through the module.
 pub use policy::{CaptureSource, LogOutcome, should_capture};
-pub use redact::{redact_exchange, redact_exchange_hiding, redact_row_texts, redact_text};
+#[cfg(test)]
+pub use redact::redact_exchange;
+pub use redact::{redact_exchange_hiding, redact_row_texts, redact_text};
 pub use replay::{
     ApiClientDraft, ApiClientTarget, ReplayBlock, open_in_api_client, replay_eligibility,
 };

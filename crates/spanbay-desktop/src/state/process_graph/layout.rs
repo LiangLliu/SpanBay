@@ -1148,7 +1148,10 @@ fn compute_node_ports(
     (ports, default_in, default_out)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "edge router takes placed nodes, index map, policy, lane/port flags, bounds, and serpentine state"
+)]
 fn route_edges(
     specs: &[ProcessEdgeSpec],
     placed: &mut [PositionedProcessNode],

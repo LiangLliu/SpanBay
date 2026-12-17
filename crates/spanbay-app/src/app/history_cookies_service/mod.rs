@@ -374,25 +374,6 @@ pub fn cookie_jar_update_value(
     flagged_or_not_found(updated, &id, &workspace_id)
 }
 
-/// Validates a cookie `SameSite` value and normalizes its capitalization.
-fn normalize_cookie_same_site(value: Option<String>) -> Result<Option<String>, AppError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let trimmed = value.trim();
-
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-
-    match trimmed {
-        "Lax" | "Strict" | "None" => Ok(Some(trimmed.to_owned())),
-        _ => Err(AppError::validation(format!(
-            "invalid cookie SameSite value: {trimmed}"
-        ))),
-    }
-}
-
 /// Updates a cookie's `Secure`, `HttpOnly` and `SameSite` flags; unknown or foreign ids are
 /// `NotFound`.
 pub fn cookie_jar_update_flags(
@@ -405,7 +386,7 @@ pub fn cookie_jar_update_flags(
 ) -> Result<CookieJarEntry, AppError> {
     let workspace = WorkspaceId::new(&workspace_id)?;
     let cookie_jar_entry_id = CookieJarEntryId::new(&id)?;
-    let same_site = normalize_cookie_same_site(same_site)?;
+    let same_site = spanbay_model::models::normalize_cookie_same_site(same_site)?;
     let updated_at = cookie_jar_timestamp();
     let updated = state.db().write(|tx| {
         workspace::update_cookie_jar_entry_flags(
@@ -545,11 +526,13 @@ pub fn cookie_jar_delete_expired(
 /// Fresh unique history entry id for an execution of `request_id`.
 #[must_use]
 pub(crate) fn execution_history_id(request_id: &RequestId) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    format!("hist_{}_{}", request_id.as_str(), nanos)
+    let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("hist_{}_{nanos}_{sequence}", request_id.as_str())
 }
 
 /// Fresh run id shared by the history rows (and flow-run record) of one collection run or flow

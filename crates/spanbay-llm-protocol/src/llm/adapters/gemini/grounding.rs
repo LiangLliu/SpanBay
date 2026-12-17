@@ -30,10 +30,7 @@ pub(super) struct Grounding {
 /// The UTF-16 offset of byte `byte` of `text`; a byte inside a character counts from its start
 /// and a byte past the end is the end.
 pub(super) fn utf16_at_byte(text: &str, byte: u32) -> u32 {
-    let mut end = usize::try_from(byte).unwrap_or(usize::MAX).min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(usize::try_from(byte).unwrap_or(usize::MAX));
     crate::llm::adapters::utf16_len(&text[..end])
 }
 

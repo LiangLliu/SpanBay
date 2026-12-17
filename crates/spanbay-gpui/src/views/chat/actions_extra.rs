@@ -204,24 +204,17 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         let sid_check = self.thread.session_id.clone();
-        let is_first = self
-            .thread
-            .open_gates
-            .first()
-            .is_some_and(|(_, g)| g.call_id == call_id);
         let choices = self
             .question_draft_choices
             .get(&call_id)
             .cloned()
             .unwrap_or_default();
-        let other_raw = if is_first {
-            self.question_other_input.read(cx).value().trim().to_owned()
-        } else {
-            self.question_other_inputs
-                .get(&call_id)
-                .map(|q| q.input.read(cx).value().trim().to_owned())
-                .unwrap_or_default()
-        };
+        let other_raw = self
+            .question_other_inputs
+            .get(&call_id)
+            .map(|q| q.input.read(cx).value().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.question_other_input.read(cx).value().trim().to_owned());
         let other = (!other_raw.is_empty()).then_some(other_raw);
         let answer = if skipped {
             AgentQuestionAnswer {
@@ -259,9 +252,8 @@ impl ChatView {
                 match res {
                     Ok(_) => {
                         this.question_draft_choices.remove(&cid_check);
-                        this.question_other_inputs.remove(&cid_check);
-                        if is_first {
-                            // The shared field is cleared on the next render (it needs the window).
+                        if this.question_other_inputs.remove(&cid_check).is_none() {
+                            // The fallback field is cleared on the next render (it needs the window).
                             this.tasks.question_reset = true;
                         }
                         this.thread

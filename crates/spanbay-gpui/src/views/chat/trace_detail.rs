@@ -72,7 +72,10 @@ pub(super) fn render_coded_error_action(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "trace detail card takes call id, tool name, verb, presentation, tone, spill flag, workspace state, and file change link"
+)]
 pub(super) fn render_trace_detail(
     call_id: &str,
     tool_name: &str,
@@ -183,8 +186,9 @@ pub(super) fn render_trace_detail(
                 )
                 .icon(icon_xs(UiIcon::FileDiff))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = &fc_id;
-                    this.open_review(Some(fc_path.clone()), cx);
+                    this.review_selected_path = Some(fc_path.clone());
+                    this.review_selected_change_id = Some(fc_id.clone());
+                    this.open_review(None, cx);
                 })),
             );
         }

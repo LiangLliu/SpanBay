@@ -20,7 +20,7 @@ impl SettingsView {
         if path.is_empty() {
             return;
         }
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| reveal_path(state, &path),
             |this, res, cx| {
@@ -81,7 +81,7 @@ impl SettingsView {
             return;
         }
         let dir_clone = dir.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| inspect_sync_folder(state, &dir_clone),
             move |this, res, cx| {
@@ -119,22 +119,23 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        self.run_blocking(cx, remove_secrets_from_folder, move |this, res, cx| {
-            this.sync_busy = false;
-            match res {
-                Ok(n) => {
-                    this.set_flash(
-                        Tone::Success,
-                        crate::ui::tr(cx)
-                            .settings()
-                            .actions_sync_replaced_secrets_with_placeholders_in(n),
-                        cx,
-                    );
-                    this.refresh_data_and_sync(cx);
+        self.pending_tasks
+            .spawn_blocking(cx, remove_secrets_from_folder, move |this, res, cx| {
+                this.sync_busy = false;
+                match res {
+                    Ok(n) => {
+                        this.set_flash(
+                            Tone::Success,
+                            crate::ui::tr(cx)
+                                .settings()
+                                .actions_sync_replaced_secrets_with_placeholders_in(n),
+                            cx,
+                        );
+                        this.refresh_data_and_sync(cx);
+                    }
+                    Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
                 }
-                Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
-            }
-        });
+            });
     }
 
     pub fn export_sync_now(&mut self, cx: &mut Context<Self>) {
@@ -143,7 +144,7 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             |state| sync_export(state, None),
             move |this, res, cx| {
@@ -182,7 +183,7 @@ impl SettingsView {
         }
         self.sync_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             |state| sync_preview(state, None),
             |this, res, cx| {
@@ -218,7 +219,7 @@ impl SettingsView {
         };
         self.sync_busy = true;
         cx.notify();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| sync_import(state, None, &opts),
             move |this, res, cx| {

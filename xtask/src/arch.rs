@@ -809,7 +809,7 @@ fn prod_code(state: &AppState) {
 
 #[cfg(all(test, feature = "test-support"))]
 // test module comment
-#[allow(dead_code)]
+#[expect(dead_code, reason = "test fixture")]
 mod ui_tests {
     fn allowed_in_test_mod(state: &AppState) {
         let _ = state.db();

@@ -340,7 +340,10 @@ pub(super) fn render_permissions(
         .child(sec_rules)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "chip list row builder takes label, description, meta, items, input entity, error, id prefix, button label, and add/remove callbacks"
+)]
 fn render_chip_list_row(
     label: &str,
     desc: &str,

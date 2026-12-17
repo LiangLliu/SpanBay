@@ -185,11 +185,7 @@ pub(super) fn cut_text(text: &str, cap: usize) -> &str {
     if text.len() <= cap {
         return text;
     }
-    let mut end = cap;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(cap)]
 }
 
 /// Collects the frames of one stream: the caps plus the copy margin the writer needs to redact a

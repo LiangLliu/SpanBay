@@ -83,11 +83,18 @@ pub(super) fn touch_session(tx: &Tx<'_>, session_id: &str, at_ms: i64) -> Result
     Ok(())
 }
 
-/// `(partial, session_id)` of the stored message `id`, `None` when there is none.
-fn row_state(connection: &Connection, id: &str) -> Result<Option<(bool, String)>, StorageError> {
+/// `(partial, session_id, seq, created_at_ms)` of the stored message `id`, `None` when there is none.
+fn row_state(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<(bool, String, i64, i64)>, StorageError> {
     Ok(connection
-        .prepare_cached("SELECT partial, session_id FROM agent_messages WHERE id = ?1")?
-        .query_row(params![id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .prepare_cached(
+            "SELECT partial, session_id, seq, created_at_ms FROM agent_messages WHERE id = ?1",
+        )?
+        .query_row(params![id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
         .optional()?)
 }
 
@@ -103,7 +110,7 @@ pub(super) fn link_part_attachments(
 }
 
 /// Inserts `message` as the last message of its session (`seq` one past the largest).
-pub(super) fn insert_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), StorageError> {
+pub(super) fn insert_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<i64, StorageError> {
     let seq = next_seq(tx, &message.session_id)?;
     tx.prepare_cached(
         "
@@ -134,7 +141,8 @@ pub(super) fn insert_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), Sto
         message.partial,
         serde_json::to_string(&message.meta)?,
     ])?;
-    link_part_attachments(tx, &message.id, &message.parts)
+    link_part_attachments(tx, &message.id, &message.parts)?;
+    Ok(seq)
 }
 
 /// Finishes the unfinished row of `message.id` in place: it keeps its `seq` and takes everything
@@ -176,9 +184,10 @@ fn finish_partial_in_place(tx: &Tx<'_>, message: &AgentMessage) -> Result<(), St
 /// `message.partial` still says so.
 fn store_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<AgentMessage, StorageError> {
     let session_id = &message.session_id;
-    match row_state(tx, &message.id)? {
-        Some((true, owner)) if owner == *session_id => {
+    let (seq, created_at_ms) = match row_state(tx, &message.id)? {
+        Some((true, owner, seq, created_at_ms)) if owner == *session_id => {
             finish_partial_in_place(tx, message)?;
+            (seq, created_at_ms)
         }
         Some(_) => {
             return Err(invalid_data(format!(
@@ -188,12 +197,17 @@ fn store_last(tx: &Tx<'_>, message: &AgentMessage) -> Result<AgentMessage, Stora
         }
         None => {
             require_session(tx, session_id)?;
-            insert_last(tx, message)?;
+            let seq = insert_last(tx, message)?;
+            (seq, message.created_at_ms)
         }
-    }
+    };
     touch_session(tx, session_id, message.created_at_ms)?;
-    load_message(tx, session_id, &message.id)?
-        .ok_or_else(|| invalid_data(format!("message {} vanished", message.id)))
+    Ok(AgentMessage {
+        seq,
+        created_at_ms,
+        attachments: Vec::new(),
+        ..message.clone()
+    })
 }
 
 /// Inserts or updates an unfinished (`partial`) assistant message row inside an active
@@ -206,7 +220,7 @@ fn upsert_partial_assistant_on(
     parts: Vec<HubPart>,
 ) -> Result<(), StorageError> {
     match row_state(tx, message_id)? {
-        Some((true, owner)) if owner == session_id => {
+        Some((true, owner, _, _)) if owner == session_id => {
             tx.prepare_cached("UPDATE agent_messages SET parts_json = ?2 WHERE id = ?1")?
                 .execute(params![message_id, serde_json::to_string(&parts)?])?;
             link_part_attachments(tx, message_id, &parts)?;
@@ -229,7 +243,7 @@ fn upsert_partial_assistant_on(
                 )
             };
             require_session(tx, session_id)?;
-            insert_last(tx, &message)?;
+            let _ = insert_last(tx, &message)?;
             touch_session(tx, session_id, message.created_at_ms)?;
             Ok(())
         }

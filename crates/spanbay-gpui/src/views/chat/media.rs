@@ -226,7 +226,10 @@ fn viewer_thumb(
 }
 
 /// In-app lightbox viewer for an attachment or inline MCP image (Fit / Actual size / Open in system app).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "image viewer modal takes cache key, title, metadata, dimensions, zoom mode, source, window, and close callback"
+)]
 pub(super) fn render_image_viewer_modal(
     view: &ChatView,
     key: &str,

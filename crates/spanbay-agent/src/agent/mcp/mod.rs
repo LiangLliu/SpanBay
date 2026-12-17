@@ -45,7 +45,9 @@ use stdio::StdioTransport;
 
 pub use credentials::config_fingerprint;
 pub(crate) use http::is_auth_rejection;
-pub use stdio::{BASE_ENV, LogSink, check_stdio_executable};
+#[cfg(test)]
+pub use stdio::check_stdio_executable;
+pub use stdio::{BASE_ENV, LogSink};
 
 #[cfg(test)]
 pub use adapter::mcp_server_prefix;
@@ -238,16 +240,7 @@ pub enum McpTrustState {
 }
 
 /// What `agent_mcp_server_restart` returns: the status of one configured server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct McpServerStatusDto {
-    pub server_id: String,
-    /// Its status now.
-    pub status: McpServerStatus,
-    /// Tools in the cached `tools/list`; `None` when nothing is cached.
-    pub tool_count: Option<usize>,
-    /// How many of those tools count as read-only (their server is trusted and marks them so).
-    pub read_only_count: Option<usize>,
-}
+pub type McpServerStatusDto = McpStatusEvent;
 
 /// Locks `mutex`, ignoring poisoning (the guarded data stays consistent in this module).
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -850,10 +843,7 @@ fn parse_tool(value: &Value) -> Result<McpTool, String> {
         .unwrap_or_default();
     let mut description = sanitize_untrusted(raw).into_owned();
     if description.len() > MAX_TOOL_DESCRIPTION_BYTES {
-        let mut end = MAX_TOOL_DESCRIPTION_BYTES;
-        while !description.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = description.floor_char_boundary(MAX_TOOL_DESCRIPTION_BYTES);
         description.truncate(end);
         description.push('…');
     }

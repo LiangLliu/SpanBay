@@ -25,10 +25,7 @@ pub fn render_calls(view: &UsageView, cx: &mut Context<UsageView>) -> AnyElement
     let p = palette(cx);
     let rows = &view.logs;
 
-    let cq_labels: Vec<&str> = CallsQuickFilter::ALL
-        .iter()
-        .map(|q| q.label(view.lang))
-        .collect();
+    let cq_labels = CallsQuickFilter::ALL.map(|q| q.label(view.lang));
     let cq_active = CallsQuickFilter::ALL
         .iter()
         .position(|q| *q == view.calls_quick)

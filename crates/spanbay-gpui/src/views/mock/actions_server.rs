@@ -202,7 +202,10 @@ impl MockView {
 }
 
 /// Danger confirmation for deleting a running server or one with an unsaved draft; Cancel first.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "delete confirmation dialog builder takes view, server id/name, running/dirty flags, window, and close callback"
+)]
 pub(super) fn render_confirm_delete(
     view: &MockView,
     id: String,

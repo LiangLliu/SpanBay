@@ -44,7 +44,7 @@ pub struct RowFacts {
 }
 
 /// What the request path hands to the log writer: bounded, not yet redacted. Redaction happens in
-/// [`super::redact_exchange`] on the writer thread. `Debug` shows header names, sizes and counts,
+/// [`super::redact_exchange_hiding`] on the writer thread. `Debug` shows header names, sizes and counts,
 /// never a header value, body, frame, URL, note or the hub request.
 #[derive(Clone, PartialEq)]
 pub struct RawExchange {

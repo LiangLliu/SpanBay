@@ -106,6 +106,7 @@ pub fn should_compact(used_tokens: u64, limit_tokens: Option<u64>, threshold_pct
 /// How many messages at the end of `messages` make up the last `turns` user turns: from the
 /// `turns`-th most recent User message to the end (everything when there are fewer turns). Pass
 /// it as `keep_last` to [`compact_history_at_with_options`] so the newest turns stay verbatim.
+#[cfg(test)]
 #[must_use]
 pub fn messages_in_last_turns(messages: &[HubMessage], turns: usize) -> usize {
     let roles: Vec<HubRole> = messages.iter().map(|message| message.role).collect();
@@ -353,10 +354,7 @@ fn spilled_total(text: &str) -> Option<u64> {
 }
 
 fn pruned_text(text: &str, call_id: &str, kept: bool) -> String {
-    let mut end = PRUNE_PREVIEW_BYTES.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(PRUNE_PREVIEW_BYTES.min(text.len()));
     let head = &text[..end];
     let total = if kept {
         Some(text.len() as u64)
@@ -486,14 +484,8 @@ pub fn shorten_text(text: &str, max_bytes: usize) -> String {
     }
     let marker = |omitted: usize| format!("\n…[{omitted} bytes omitted]…\n");
     let room = max_bytes.saturating_sub(marker(text.len()).len());
-    let mut head = room / 2;
-    while !text.is_char_boundary(head) {
-        head -= 1;
-    }
-    let mut tail = text.len() - (room - room / 2);
-    while !text.is_char_boundary(tail) {
-        tail += 1;
-    }
+    let head = text.floor_char_boundary(room / 2);
+    let tail = text.ceil_char_boundary(text.len() - (room - room / 2));
     format!("{}{}{}", &text[..head], marker(tail - head), &text[tail..])
 }
 

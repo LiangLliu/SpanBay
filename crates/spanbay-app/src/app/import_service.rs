@@ -413,13 +413,13 @@ pub(super) fn parse_environment(
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| AppError::validation("Postman environment is missing values"))?;
 
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis());
+    let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut environment = Environment::new(
-        format!(
-            "env_import_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |duration| duration.as_millis())
-        ),
+        format!("env_import_{millis}_{sequence}"),
         workspace_id.as_str(),
         name,
     )?;

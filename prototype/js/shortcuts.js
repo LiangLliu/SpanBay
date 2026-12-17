@@ -10,6 +10,7 @@ window.PD = window.PD || {};
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;"));
   const byId = (window.PD.byId = (id) => document.getElementById(id));
+  window.PD.ov = () => window.SpanBayOverlays;
 
   const GROUPS = [
     { id: "global", zh: "全局与窗口", en: "Global & Window", ctx: "SpanBay" },

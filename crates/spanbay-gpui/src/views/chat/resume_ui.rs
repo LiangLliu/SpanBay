@@ -230,6 +230,7 @@ impl ChatView {
 
     /// Continue (`resume`) or drop the interrupted run `run_id`.
     fn settle_interrupted(&mut self, run_id: String, resume: bool, cx: &mut Context<Self>) {
+        let sid_check = self.thread.session_id.clone();
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
@@ -240,6 +241,9 @@ impl ChatView {
                 }
             },
             move |this, res, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
                 match res {
                     Ok(true) => {}
                     Ok(false) => {
@@ -263,11 +267,15 @@ impl ChatView {
         answer: RestoredAnswer,
         cx: &mut Context<Self>,
     ) {
+        let sid_check = self.thread.session_id.clone();
         let is_plan_approve = matches!(answer, RestoredAnswer::PlanApprove { .. });
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move { agent_gate_answer(&state, &run_id, &gate_id, answer).await },
             move |this, res, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
                 match res {
                     Ok(true) if is_plan_approve => {
                         this.plan_mode = false;
@@ -302,10 +310,14 @@ impl ChatView {
         if sid.is_empty() {
             return;
         }
+        let sid_check = sid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_board_node_confirm(state, &sid, &gate_id, confirm),
             move |this, answered, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
                 let ch = crate::ui::tr(cx).chat();
                 this.status_msg = Some(if answered {
                     let msg = if confirm {

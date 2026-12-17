@@ -96,7 +96,10 @@ pub struct SettingsView {
     pub(crate) catalog_view: Option<Entity<catalog::CatalogSettingsView>>,
     pub(super) search_input: Entity<InputState>,
     last_accent_hex_sync: Option<(PaletteId, AccentChoice, bool)>,
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "caches light/dark resolved palette pair keyed by (PaletteId, AccentChoice)"
+    )]
     mode_preview_cache: RefCell<
         Option<(
             (PaletteId, AccentChoice),

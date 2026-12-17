@@ -9,7 +9,7 @@
   const cmdModal = byId("cmd-modal");
   const cmdInput = byId("cmd-input");
 
-  const ov = () => window.SpanBayOverlays;
+  const ov = window.PD.ov;
   const { SETTINGS_PAGES, MOCK_BRANCHES, SSE_FRAMES, FLOW_STEPS, ENV_EXTRA_VIEWS, buildSubtabs } = window.PD;
 
   const state = {

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use spanbay_agent_policy::path_guard::{PathGuard, canonical_workspace, resolve_workspace_path};
+use spanbay_agent_policy::path_guard::{PathGuard, canonical_workspace};
 use spanbay_llm::llm::hub::{HubDocumentSource, HubImage, HubPart};
 use spanbay_model::agent::tools::FileChangeKind;
 use spanbay_model::settings::Settings;
@@ -146,10 +146,12 @@ fn user_driven_refusals_carry_no_tool_code_line() {
     assert!(matches!(undo, AppError::Validation { .. }));
     assert!(!undo.message().starts_with('{'), "{undo:?}");
     assert!(undo.message().contains("outside the workspace"), "{undo:?}");
-    let diff = resolve_workspace_path(&workspace, "link/new.txt", true).unwrap_err();
+    let canonical = canonical_workspace(&workspace).unwrap();
+    let diff = PathGuard::for_process(None)
+        .resolve_plain(&canonical, "link/new.txt", true)
+        .unwrap_err();
     assert!(!diff.message().starts_with('{'), "{diff:?}");
     // the tool path keeps its code line
-    let canonical = canonical_workspace(&workspace).unwrap();
     let tool = PathGuard::for_process(None)
         .resolve(&canonical, "link/new.txt", true)
         .unwrap_err();

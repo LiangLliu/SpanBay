@@ -405,7 +405,7 @@ fn normalize_imported_cookie(
         validate_cookie_domain_is_registrable(&domain)?;
     }
     let path = normalize_imported_cookie_path(&cookie.path)?;
-    let same_site = normalize_imported_same_site(cookie.same_site)?;
+    let same_site = normalize_cookie_same_site(cookie.same_site)?;
     let created_at = validate_id("cookie timestamp", &cookie.created_at)?;
     let updated_at = validate_id("cookie timestamp", &cookie.updated_at)?;
     let id = CookieJarEntryId::new(format!(
@@ -463,7 +463,8 @@ fn normalize_imported_cookie_path(path: &str) -> Result<String, WorkspaceError> 
     }
 }
 
-fn normalize_imported_same_site(
+/// Validates a cookie `SameSite` value and normalizes its capitalization.
+pub fn normalize_cookie_same_site(
     same_site: Option<String>,
 ) -> Result<Option<String>, WorkspaceError> {
     let Some(same_site) = same_site else {
@@ -475,8 +476,10 @@ fn normalize_imported_same_site(
         return Ok(None);
     }
 
-    match same_site {
-        "Lax" | "Strict" | "None" => Ok(Some(same_site.into())),
+    match same_site.to_ascii_lowercase().as_str() {
+        "lax" => Ok(Some("Lax".to_owned())),
+        "strict" => Ok(Some("Strict".to_owned())),
+        "none" => Ok(Some("None".to_owned())),
         _ => Err(WorkspaceError::InvalidCookieSameSite {
             same_site: same_site.into(),
         }),
@@ -544,7 +547,6 @@ pub fn parse_cookie_date(text: &str) -> Option<SystemTime> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let text = text.trim();
     if let Ok(at) = httpdate::parse_http_date(text) {
         return Some(at);
@@ -559,25 +561,30 @@ pub fn parse_cookie_date(text: &str) -> Option<SystemTime> {
         .ok()
         .filter(|day| (1..=31).contains(day))?;
     let month_text = parts.next()?.get(..3)?;
-    let month = MONTHS
-        .iter()
-        .find(|month| month.eq_ignore_ascii_case(month_text))?;
-    let year = match parts.next()?.parse::<u32>().ok()? {
+    let month = u32::try_from(
+        MONTHS
+            .iter()
+            .position(|month| month.eq_ignore_ascii_case(month_text))?
+            + 1,
+    )
+    .ok()?;
+    let year = match parts.next()?.parse::<i32>().ok()? {
         year @ 0..=69 => year + 2000,
         year @ 70..=99 => year + 1900,
-        year => year,
+        year @ 100..=9999 => year,
+        _ => return None,
     };
-    let time = parts.next()?;
+    let time_text = parts.next().filter(|t| t.len() == 8)?;
     if parts.next().is_some() {
         return None;
     }
+    let date = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
+    let time = chrono::NaiveTime::parse_from_str(time_text, "%H:%M:%S").ok()?;
     if year < 1970 {
         return Some(UNIX_EPOCH);
     }
-    // `httpdate` checks the weekday against the date, so the one that matches is found.
-    WEEKDAYS.iter().find_map(|weekday| {
-        httpdate::parse_http_date(&format!("{weekday}, {day:02} {month} {year:04} {time} GMT")).ok()
-    })
+    let secs = u64::try_from(date.and_time(time).and_utc().timestamp()).ok()?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 pub fn effective_cookie_domain(

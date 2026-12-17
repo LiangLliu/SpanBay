@@ -27,9 +27,7 @@ use super::run_status::GraphNodeStatus;
 use super::tool_trace::ToolTracePresentation;
 
 pub use explore::{is_readonly_explore_tool, is_search_explore_tool};
-pub use grouping::{
-    build_thread_turn_entries, build_thread_turn_entries_range, compute_saved_call_status,
-};
+pub use grouping::{build_thread_turn_entries, compute_saved_call_status};
 pub use metrics::{extract_inline_thinking_text, extract_message_reasoning_parts};
 
 /// Transcript density mode (`⌃O` / header menu).
@@ -323,7 +321,10 @@ impl TurnViewCache {
 
     /// Returns the cached [`ThreadTurnEntry`] slice if `(thread.version, turn_inputs_version, run_active, density)`
     /// matches, or incrementally rebuilds only the tail turn when older turns are unchanged.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "cache lookup takes thread state, version counters, side tables, workspace id, and density"
+    )]
     pub fn get_or_build(
         &mut self,
         thread: &ChatThreadState,
@@ -363,6 +364,16 @@ impl TurnViewCache {
             .rposition(spanbay_core::model::agent::AgentMessage::is_turn_boundary)
             .unwrap_or(0);
 
+        let inputs = grouping::TurnBuildInputs {
+            thread,
+            audit_tool_calls,
+            persisted_changes,
+            side: &self.side_index,
+            thinking_durations,
+            session_ws_id,
+            run_active,
+        };
+
         let built = if last_boundary_idx > 0 {
             let pkey = PrefixCacheKey {
                 session_id: thread.session_id.clone(),
@@ -373,29 +384,17 @@ impl TurnViewCache {
             };
             if self.prefix_key.as_ref() != Some(&pkey) {
                 self.prefix_entries = grouping::build_thread_turn_entries_range_indexed(
-                    thread,
+                    &inputs,
                     0..last_boundary_idx,
                     false,
-                    audit_tool_calls,
-                    persisted_changes,
-                    &self.side_index,
-                    thinking_durations,
-                    session_ws_id,
-                    run_active,
                     density,
                 );
                 self.prefix_key = Some(pkey);
             }
             let mut tail = grouping::build_thread_turn_entries_range_indexed(
-                thread,
+                &inputs,
                 last_boundary_idx..thread.messages.len(),
                 true,
-                audit_tool_calls,
-                persisted_changes,
-                &self.side_index,
-                thinking_durations,
-                session_ws_id,
-                run_active,
                 density,
             );
             let mut combined = Vec::with_capacity(self.prefix_entries.len() + tail.len());
@@ -407,15 +406,9 @@ impl TurnViewCache {
             self.prefix_key = None;
             self.prefix_entries.clear();
             let mut entries = grouping::build_thread_turn_entries_range_indexed(
-                thread,
+                &inputs,
                 0..thread.messages.len(),
                 true,
-                audit_tool_calls,
-                persisted_changes,
-                &self.side_index,
-                thinking_durations,
-                session_ws_id,
-                run_active,
                 density,
             );
             grouping::finalize_latest_turn_collapse(&mut entries, density);

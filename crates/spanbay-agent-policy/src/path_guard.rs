@@ -60,9 +60,8 @@ impl PathGuard {
             .any(|denied| path_starts_with(path, denied))
     }
 
-    /// Resolves `candidate` against the workspace like [`resolve_workspace_path`], additionally
-    /// denying this guard's directories. `workspace` must already be canonical (see
-    /// [`canonical_workspace`]).
+    /// Resolves `candidate` against the workspace, additionally denying this guard's directories.
+    /// `workspace` must already be canonical (see [`canonical_workspace`]).
     ///
     /// # Errors
     /// [`AppError::Validation`] for a NUL byte, an escape from the workspace, a denied location, a
@@ -268,7 +267,8 @@ pub fn check_workspace(
 ///
 /// # Errors
 /// [`AppError::Validation`] naming the offending path.
-pub fn resolve_workspace_path(
+#[cfg(test)]
+pub(super) fn resolve_workspace_path(
     workspace_dir: &Path,
     candidate: &str,
     for_write: bool,
@@ -310,7 +310,7 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, PathBuf, b
                 }
                 // If `..` popped `requested` above `base` across a deep in-workspace symlink while
                 // `resolved` is still inside `base`, re-anchor `requested` to `resolved`.
-                if !path_starts_with(&requested, base) && path_starts_with(&resolved, base) {
+                if !requested.starts_with(base) && path_starts_with(&resolved, base) {
                     requested = resolved.clone();
                 }
             }
@@ -326,9 +326,9 @@ fn resolve_lenient(base: &Path, candidate: &Path) -> Result<(PathBuf, PathBuf, b
                         resolved = real;
                         // Re-anchor an absolute path entered via a symlinked ancestor of the
                         // workspace (e.g. `/var/...` -> `/private/var/...` or a link into a subdir)
-                        // once `resolved` enters `base`, without stripping aliases inside `base`.
-                        if !path_starts_with(&requested, base) && path_starts_with(&resolved, base)
-                        {
+                        // or with case-mismatched prefix components once `resolved` enters `base`,
+                        // without stripping aliases inside `base`.
+                        if !requested.starts_with(base) && path_starts_with(&resolved, base) {
                             requested = resolved.clone();
                         }
                     }

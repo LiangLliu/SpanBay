@@ -68,7 +68,7 @@ impl SettingsView {
         patch: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update(state, section, &patch),
             move |this, res, cx| {
@@ -112,7 +112,7 @@ impl SettingsView {
             self.routing_ui.field_errors.clear();
             self.last_save_error = false;
         }
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_reset_section(state, section, keys),
             move |this, res, cx| match res {
@@ -142,47 +142,49 @@ impl SettingsView {
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.routing_ui.field_errors.clear();
         self.last_save_error = false;
-        self.run_blocking(cx, settings_reset_all, move |this, res, cx| match res {
-            Ok(_) => {
-                this.can_undo_reset_all = true;
-                this.routing_ui.field_errors.clear();
-                this.last_save_error = false;
-                let latest = settings_get(runtime(cx).state());
-                this.apply_updated_settings(latest, cx);
-                this.set_flash(
-                    Tone::Success,
-                    crate::ui::tr(cx)
-                        .settings()
-                        .actions_core_all_settings_restored_to_defaults(),
-                    cx,
-                );
-            }
-            Err(err) => {
-                this.set_flash(Tone::Danger, err.message().to_owned(), cx);
-            }
-        });
-    }
-
-    pub fn undo_last_reset(&mut self, cx: &mut Context<Self>) {
-        self.run_blocking(cx, settings_undo_last_reset, move |this, res, cx| {
-            this.can_undo_reset_all = false;
-            match res {
+        self.pending_tasks
+            .spawn_blocking(cx, settings_reset_all, move |this, res, cx| match res {
                 Ok(_) => {
+                    this.can_undo_reset_all = true;
+                    this.routing_ui.field_errors.clear();
+                    this.last_save_error = false;
                     let latest = settings_get(runtime(cx).state());
                     this.apply_updated_settings(latest, cx);
                     this.set_flash(
                         Tone::Success,
                         crate::ui::tr(cx)
                             .settings()
-                            .actions_core_undid_last_reset_all(),
+                            .actions_core_all_settings_restored_to_defaults(),
                         cx,
                     );
                 }
                 Err(err) => {
-                    this.set_flash(Tone::Warning, err.message().to_owned(), cx);
+                    this.set_flash(Tone::Danger, err.message().to_owned(), cx);
                 }
-            }
-        });
+            });
+    }
+
+    pub fn undo_last_reset(&mut self, cx: &mut Context<Self>) {
+        self.pending_tasks
+            .spawn_blocking(cx, settings_undo_last_reset, move |this, res, cx| {
+                this.can_undo_reset_all = false;
+                match res {
+                    Ok(_) => {
+                        let latest = settings_get(runtime(cx).state());
+                        this.apply_updated_settings(latest, cx);
+                        this.set_flash(
+                            Tone::Success,
+                            crate::ui::tr(cx)
+                                .settings()
+                                .actions_core_undid_last_reset_all(),
+                            cx,
+                        );
+                    }
+                    Err(err) => {
+                        this.set_flash(Tone::Warning, err.message().to_owned(), cx);
+                    }
+                }
+            });
     }
 
     // Numeric commits
@@ -421,7 +423,7 @@ impl SettingsView {
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
-        self.run_async(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { network_proxy_test(&state, &target_url).await },
             |this, res, cx| {

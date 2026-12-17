@@ -112,21 +112,14 @@ pub fn plan_answer(outcome: GateOutcome) -> String {
 /// The tool result when the run was cancelled while the plan waited.
 const PLAN_CANCELLED_RESULT: &str = "Cancelled while the plan waited for the user.";
 
-#[derive(Debug, Deserialize)]
-struct Args {
-    plan: String,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    board: Option<Value>,
-}
-
 /// Parsed and validated `submit_plan` arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ParsedPlan {
     pub plan: String,
+    #[serde(default)]
     pub title: Option<String>,
     /// The run board the approved plan builds (`origin` plan); `None` for a simple plan.
+    #[serde(skip)]
     pub board: Option<BoardDraft>,
 }
 
@@ -135,9 +128,9 @@ pub struct ParsedPlan {
 /// # Errors
 /// [`AppError::Validation`] for empty or oversized fields and a draft that breaks a board rule.
 pub fn parse(arguments: &Value) -> Result<ParsedPlan, AppError> {
-    let args: Args = serde_json::from_value(arguments.clone())
+    let mut parsed: ParsedPlan = serde_json::from_value(arguments.clone())
         .map_err(|error| AppError::validation(format!("Invalid arguments: {error}")))?;
-    let plan = args.plan.trim();
+    let plan = parsed.plan.trim();
     if plan.is_empty() {
         return Err(AppError::validation("plan is empty"));
     }
@@ -146,11 +139,13 @@ pub fn parse(arguments: &Value) -> Result<ParsedPlan, AppError> {
             "plan is longer than {MAX_PLAN_BYTES} bytes"
         )));
     }
-    let title = args
+    parsed.plan = plan.to_owned();
+    parsed.title = parsed
         .title
         .map(|title| title.trim().to_owned())
         .filter(|title| !title.is_empty());
-    if title
+    if parsed
+        .title
         .as_ref()
         .is_some_and(|title| title.chars().count() > MAX_TITLE_CHARS)
     {
@@ -158,15 +153,12 @@ pub fn parse(arguments: &Value) -> Result<ParsedPlan, AppError> {
             "title is longer than {MAX_TITLE_CHARS} characters"
         )));
     }
-    let board = args
-        .board
-        .map(|board| parse_draft(&board, BoardOrigin::Plan))
+    parsed.board = arguments
+        .get("board")
+        .filter(|value| !value.is_null())
+        .map(|board| parse_draft(board, BoardOrigin::Plan))
         .transpose()?;
-    Ok(ParsedPlan {
-        plan: plan.to_owned(),
-        title,
-        board,
-    })
+    Ok(parsed)
 }
 
 /// Top-level list items of `markdown` (`1.`, `-`, `*` at the start of a line): its steps.

@@ -57,7 +57,11 @@ pub fn llm_probe_export(
             Some(id) => store::get_provider(connection, id)?.map(|provider| provider.name),
             None => None,
         };
-        let mut hints: BTreeMap<String, String> = BTreeMap::new();
+        let mut hints: BTreeMap<String, String> =
+            store::list_keys(connection, row.provider_id.as_deref())?
+                .into_iter()
+                .map(|key| (key.id, key.secret_hint))
+                .collect();
         for result in &results {
             if !hints.contains_key(&result.key_id) {
                 let hint = store::get_key(connection, &result.key_id)?

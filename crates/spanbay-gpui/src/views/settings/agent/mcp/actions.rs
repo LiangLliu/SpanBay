@@ -30,33 +30,6 @@ enum BatchStep {
 }
 
 impl McpSettingsView {
-    pub(super) fn run_blocking<T, Work, Done>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: Work,
-        done: Done,
-    ) where
-        T: Send + 'static,
-        Work: FnOnce(&AppState) -> T + Send + 'static,
-        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    {
-        self.pending_tasks.spawn_blocking(cx, work, done);
-    }
-
-    pub(super) fn run_async<T, Fut, Work, Done>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: Work,
-        done: Done,
-    ) where
-        T: Send + 'static,
-        Fut: Future<Output = T> + Send + 'static,
-        Work: FnOnce(AppState) -> Fut + Send + 'static,
-        Done: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    {
-        self.pending_tasks.spawn_async(cx, work, done);
-    }
-
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_gen = self.reload_gen.wrapping_add(1);
         let reload_gen = self.reload_gen;
@@ -225,7 +198,7 @@ impl McpSettingsView {
         self.saving = true;
         cx.notify();
         let work_entries = entries.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
                 for (idx, entry) in work_entries.into_iter().enumerate().skip(start_index) {
@@ -359,7 +332,7 @@ impl McpSettingsView {
         cx: &mut Context<Self>,
     ) {
         let srv_retry = server.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_mcp_server_save(state, server, confirmed),
             move |this, res, cx| match res {

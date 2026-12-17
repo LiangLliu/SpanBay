@@ -74,7 +74,25 @@ pub fn chat_retention_apply(
     let candidates = workspace::retention_candidates(&*db.conn()?, retention_cutoff(now_ms, days))?;
     let mut deleted = 0;
     for id in candidates {
-        if agent_rt.runs.active_for_session(&id).is_some() {
+        if agent_rt.has_active_chat_or_board_work(&id) {
+            continue;
+        }
+        if db
+            .conn()
+            .ok()
+            .and_then(|conn| {
+                let active_run = agent::has_active_agent_run(&conn, &id).ok()?;
+                let active_board = agent::load_board(&conn, &id).ok()?.is_some_and(|board| {
+                    matches!(
+                        board.status,
+                        spanbay_model::agent::board::BoardStatus::Running
+                            | spanbay_model::agent::board::BoardStatus::Attention
+                    )
+                });
+                Some(active_run || active_board)
+            })
+            .unwrap_or(true)
+        {
             continue;
         }
         match db.write(|tx| agent_rt.cancel_and_soft_delete(tx, &id, now_ms)) {

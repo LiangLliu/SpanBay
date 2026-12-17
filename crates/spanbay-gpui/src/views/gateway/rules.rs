@@ -18,7 +18,6 @@ use super::{GatewayHandoff, GatewayView};
 pub fn render_rules_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gpui_kit::Div {
     let p = palette(cx);
     let pr = crate::ui::tr(cx).providers();
-    let cm = crate::ui::tr(cx).common();
 
     let ent_add_items = cx.entity().clone();
     let mut add_cfg = ModelPickerConfig::new_lazy("gw-rule-add-pop", move |cx| {
@@ -238,7 +237,6 @@ pub fn render_rules_tab(view: &GatewayView, cx: &mut Context<GatewayView>) -> gp
         root = root.child(render_route_preview_card(preview, cx));
     }
 
-    let _ = cm;
     root
 }
 

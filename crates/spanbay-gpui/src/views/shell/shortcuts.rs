@@ -168,35 +168,55 @@ impl AppShell {
             // Requests workbench scoped actions
             .on_action(cx.listener(|this, _: &FocusUrl, w, cx| {
                 if this.state.active_module != NavModule::Requests
-                    || !this.modules.requests_focus_url(w, cx)
+                    || !this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .is_some_and(|v| v.update(cx, |r, cx| r.handle_focus_url_shortcut(w, cx)))
                 {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| {
                 if this.state.active_module != NavModule::Requests
-                    || !this.modules.requests_toggle_console(cx)
+                    || !this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .is_some_and(|v| v.update(cx, |r, cx| r.handle_toggle_console(cx)))
                 {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, w, cx| {
                 if this.state.active_module != NavModule::Requests
-                    || !this.modules.requests_new_tab(w, cx)
+                    || !this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .is_some_and(|v| v.update(cx, |r, cx| r.handle_new_tab_shortcut(w, cx)))
                 {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &CloseTab, w, cx| {
                 if this.state.active_module != NavModule::Requests
-                    || !this.modules.requests_close_tab(w, cx)
+                    || !this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .is_some_and(|v| v.update(cx, |r, cx| r.handle_close_tab_shortcut(w, cx)))
                 {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &CopyAsCurl, _, cx| {
                 if this.state.active_module == NavModule::Requests
-                    && let Some(msg) = this.modules.requests_copy_curl(cx)
+                    && let Some(msg) = this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .and_then(|v| v.update(cx, |r, cx| r.handle_copy_curl_shortcut(cx)))
                 {
                     this.push_toast_auto(ToastKind::Success, msg, None, cx);
                 } else {
@@ -205,36 +225,49 @@ impl AppShell {
             }))
             .on_action(cx.listener(|this, _: &SaveAs, w, cx| {
                 if this.state.active_module != NavModule::Requests
-                    || !this.modules.requests_save_as(w, cx)
+                    || !this
+                        .modules
+                        .requests
+                        .as_ref()
+                        .is_some_and(|v| v.update(cx, |r, cx| r.handle_save_as_shortcut(w, cx)))
                 {
                     cx.propagate();
                 }
             }))
             // Chat module actions (fallback when shell chrome holds focus outside ChatView)
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| {
-                if this.state.active_module != NavModule::Chat
-                    || !this.modules.chat_focus_composer(w, cx)
+                if this.state.active_module == NavModule::Chat
+                    && let Some(v) = &this.modules.chat
                 {
+                    v.update(cx, |c, cx| c.handle_focus_composer_shortcut(w, cx));
+                } else {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &CycleChatMode, _, cx| {
-                if this.state.active_module != NavModule::Chat || !this.modules.chat_cycle_mode(cx)
+                if this.state.active_module == NavModule::Chat
+                    && let Some(v) = &this.modules.chat
                 {
+                    v.update(cx, |c, cx| c.cycle_chat_mode(cx));
+                } else {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleReviewPanel, _, cx| {
-                if this.state.active_module != NavModule::Chat
-                    || !this.modules.chat_toggle_review(cx)
+                if this.state.active_module == NavModule::Chat
+                    && let Some(v) = &this.modules.chat
                 {
+                    v.update(cx, |c, cx| c.toggle_review(cx));
+                } else {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &CycleTranscriptDensity, _, cx| {
-                if this.state.active_module != NavModule::Chat
-                    || !this.modules.chat_cycle_density(cx)
+                if this.state.active_module == NavModule::Chat
+                    && let Some(v) = &this.modules.chat
                 {
+                    v.update(cx, |c, cx| c.cycle_density(cx));
+                } else {
                     cx.propagate();
                 }
             }))
@@ -337,11 +370,14 @@ impl AppShell {
             "ui_font_size": ui_font_size,
             "mono_font_size": mono_font_size,
         });
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_update(state, CoreSettingsSection::Appearance, &patch),
-            |this, res, cx| {
-                if let Ok(settings) = res {
+            move |this, res, cx| {
+                if let Ok(settings) = res
+                    && this.state.settings.appearance.ui_font_size == ui_font_size
+                    && this.state.settings.appearance.mono_font_size == mono_font_size
+                {
                     this.state.settings = settings;
                     this.reapply_theme(cx);
                     cx.notify();

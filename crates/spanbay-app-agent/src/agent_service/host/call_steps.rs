@@ -55,10 +55,7 @@ pub(super) fn live_output_share(before: usize, text: String) -> Option<String> {
     if text.len() <= room {
         return Some(text);
     }
-    let mut cut = room;
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
+    let cut = text.floor_char_boundary(room);
     Some(format!("{}{LIVE_OUTPUT_CUT}", &text[..cut]))
 }
 

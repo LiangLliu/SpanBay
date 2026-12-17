@@ -49,7 +49,7 @@ impl AgentSettingsView {
         };
         let win_h = window.window_handle();
         let expected = val.clone();
-        self.run_blocking(
+        self.pending_tasks.spawn_blocking(
             cx,
             move |state| settings_secret_set(state, secret, &val),
             move |this, res, cx| match res {
@@ -122,7 +122,7 @@ impl AgentSettingsView {
 
     fn run_search_test_now(&mut self, cx: &mut Context<Self>) {
         let backend: SearchBackend = self.settings.ai.search.backend;
-        self.run_async(
+        self.pending_tasks.spawn_async(
             cx,
             move |state| async move { ai_search_test(&state, backend).await },
             |this, res, cx| {

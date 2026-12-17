@@ -134,7 +134,10 @@ impl ImportExportModal {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "import/export modal opener takes workspace id/name, active environment, initial tab, preselected collection, and window"
+    )]
     pub fn open(
         &mut self,
         workspace_id: Option<String>,

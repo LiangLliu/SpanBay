@@ -1,4 +1,17 @@
 /* SpanBay Prototype — Unified Overlay Engine (Dialogs, Wizards, Drawers, Popovers, Toasts) */
+window.PD = window.PD || {};
+window.PD.esc =
+  window.PD.esc ||
+  ((s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;"));
+window.PD.byId = window.PD.byId || ((id) => document.getElementById(id));
+window.PD.ov = window.PD.ov || (() => window.SpanBayOverlays);
+
 window.SpanBayOverlays = (() => {
   const byId = window.PD.byId;
   const dialogRoot = () => byId("dialog-root");

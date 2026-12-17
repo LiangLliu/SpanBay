@@ -17,8 +17,6 @@ pub use folders::{
     save_folder,
 };
 pub use import::{import_ids_occupied, save_imported_collection};
-#[cfg(any(test, feature = "test-support"))]
-pub use tree::workspace_tree;
 pub use tree::{folder_request_links, list_request_sidebar_rows, relink_request_folder};
 
 use rusqlite::{Connection, OptionalExtension, params};

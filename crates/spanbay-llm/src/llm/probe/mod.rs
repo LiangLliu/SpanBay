@@ -229,6 +229,7 @@ fn user_request(model: &str, prompt: impl Into<String>, max_tokens: u32) -> HubR
 
 /// Runs one test with the default timeouts ([`CheckTimeouts::default`]). Never fails: every
 /// problem is part of the returned result.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn run_test(
     runtime: &LlmRuntime,
     target: &Target,

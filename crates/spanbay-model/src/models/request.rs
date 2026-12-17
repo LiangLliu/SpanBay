@@ -84,10 +84,9 @@ impl RequestExample {
         if self.body.len() <= MAX_REQUEST_EXAMPLE_BODY_BYTES {
             return (self, false);
         }
-        let mut end = MAX_REQUEST_EXAMPLE_BODY_BYTES;
-        while !self.body.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = self
+            .body
+            .floor_char_boundary(MAX_REQUEST_EXAMPLE_BODY_BYTES);
         self.body.truncate(end);
         (self, true)
     }

@@ -4,9 +4,8 @@
 (() => {
   const CS = window.PD.CS;
   const { t, banner, frag } = CS;
-  const esc = window.PD.esc;
+  const { esc, ov } = window.PD;
   const $ = (s, r = document) => r.querySelector(s);
-  const ov = () => window.SpanBayOverlays;
   const mod = $('.module-view[data-module="chat"]');
   if (!mod) return;
 

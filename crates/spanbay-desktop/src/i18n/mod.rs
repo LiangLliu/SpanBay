@@ -11,7 +11,6 @@ use std::sync::LazyLock;
 
 use spanbay_core::model::settings::{Language, LanguagePreference};
 
-#[allow(dead_code, clippy::too_many_arguments)]
 mod generated {
     include!(concat!(env!("OUT_DIR"), "/i18n_generated.rs"));
 }

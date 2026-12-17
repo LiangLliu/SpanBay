@@ -327,15 +327,20 @@ impl RequestsView {
                     cx,
                     move |state| collection_save(state, input),
                     move |this, res, cx| {
-                        if res.is_ok() {
-                            this.active_modal = None;
-                            let msg = tr(cx).requests().act_renamed(&trimmed);
-                            crate::ui::push_toast(
-                                spanbay_desktop::state::ToastKind::Success,
-                                msg,
-                                cx,
-                            );
-                            this.reload_workspace_no_window(ws_reload, cx);
+                        match res {
+                            Ok(_) => {
+                                this.active_modal = None;
+                                let msg = tr(cx).requests().act_renamed(&trimmed);
+                                crate::ui::push_toast(
+                                    spanbay_desktop::state::ToastKind::Success,
+                                    msg,
+                                    cx,
+                                );
+                                this.reload_workspace_no_window(ws_reload, cx);
+                            }
+                            Err(err) => {
+                                this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                            }
                         }
                         cx.notify();
                     },
@@ -360,15 +365,20 @@ impl RequestsView {
                     cx,
                     move |state| folder_save(state, input),
                     move |this, res, cx| {
-                        if res.is_ok() {
-                            this.active_modal = None;
-                            let msg = tr(cx).requests().act_renamed(&trimmed);
-                            crate::ui::push_toast(
-                                spanbay_desktop::state::ToastKind::Success,
-                                msg,
-                                cx,
-                            );
-                            this.reload_workspace_no_window(ws_reload, cx);
+                        match res {
+                            Ok(_) => {
+                                this.active_modal = None;
+                                let msg = tr(cx).requests().act_renamed(&trimmed);
+                                crate::ui::push_toast(
+                                    spanbay_desktop::state::ToastKind::Success,
+                                    msg,
+                                    cx,
+                                );
+                                this.reload_workspace_no_window(ws_reload, cx);
+                            }
+                            Err(err) => {
+                                this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                            }
                         }
                         cx.notify();
                     },

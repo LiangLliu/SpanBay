@@ -30,6 +30,64 @@ fn cb_preset_index(thresh: u8, win: u32, open: u32, max: u32) -> usize {
     }
 }
 
+fn timeout_preset_control(
+    (id_prefix, field_key): (&'static str, &'static str),
+    presets: &[u32],
+    current_secs: u32,
+    custom_open: bool,
+    input: &gpui_kit::Entity<crate::ui::InputState>,
+    set_custom_open: fn(&mut SettingsView, bool),
+    cx: &mut Context<SettingsView>,
+) -> gpui_kit::Div {
+    let s = crate::ui::tr(cx).settings();
+    let show_custom = custom_open || !presets.contains(&current_secs);
+    let selected = (!show_custom).then_some(current_secs);
+    let label = selected.map_or_else(
+        || SharedString::from(s.page_routing_custom()),
+        |v| SharedString::from(s.page_routing_sec_s(v)),
+    );
+    let mut opts: Vec<(SharedString, Option<u32>)> = presets
+        .iter()
+        .copied()
+        .map(|v| (SharedString::from(s.page_routing_sec_s(v)), Some(v)))
+        .collect();
+    opts.push((SharedString::from(s.page_routing_custom()), None));
+    let ent = cx.entity().clone();
+    let err_key = format!("gateway.{field_key}");
+    h_row()
+        .gap(px(8.0))
+        .child(select_dropdown(
+            id_prefix,
+            label,
+            false,
+            132.0,
+            opts,
+            selected,
+            move |pick, _, cx| {
+                let err_key = err_key.clone();
+                ent.update(cx, move |this, cx| {
+                    this.routing_ui.field_errors.remove(err_key.as_str());
+                    match pick {
+                        Some(secs) => {
+                            set_custom_open(this, false);
+                            this.patch_section(
+                                CoreSection::Ai,
+                                serde_json::json!({ "gateway": { field_key: secs } }),
+                                cx,
+                            );
+                        }
+                        None => {
+                            set_custom_open(this, true);
+                            cx.notify();
+                        }
+                    }
+                });
+            },
+            cx,
+        ))
+        .children(show_custom.then(|| number_field(input, Some("s"), 92.0, cx)))
+}
+
 pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gpui_kit::Div {
     let p = palette(cx);
     let gw = &view.settings.ai.gateway;
@@ -96,103 +154,24 @@ pub fn render_routing(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
             )
         }));
 
-    let fb_is_preset = FIRST_BYTE_PRESETS.contains(&gw.first_byte_timeout_s);
-    let show_fb_custom = view.routing_ui.fb_custom_open || !fb_is_preset;
-    let fb_selected = (!show_fb_custom).then_some(gw.first_byte_timeout_s);
-    let fb_label = fb_selected.map_or_else(
-        || SharedString::from(s.page_routing_custom()),
-        |v| SharedString::from(s.page_routing_sec_s(v)),
+    let fb_ctrl = timeout_preset_control(
+        ("route-fb-timeout", "first_byte_timeout_s"),
+        &FIRST_BYTE_PRESETS,
+        gw.first_byte_timeout_s,
+        view.routing_ui.fb_custom_open,
+        &view.inputs.gw_first_byte_s,
+        |this, open| this.routing_ui.fb_custom_open = open,
+        cx,
     );
-    let mut fb_opts: Vec<(SharedString, Option<u32>)> = FIRST_BYTE_PRESETS
-        .into_iter()
-        .map(|v| (SharedString::from(s.page_routing_sec_s(v)), Some(v)))
-        .collect();
-    fb_opts.push((SharedString::from(s.page_routing_custom()), None));
-    let ent_fb = cx.entity().clone();
-    let fb_ctrl = h_row()
-        .gap(px(8.0))
-        .child(select_dropdown(
-            "route-fb-timeout",
-            fb_label,
-            false,
-            132.0,
-            fb_opts,
-            fb_selected,
-            move |pick, _, cx| {
-                ent_fb.update(cx, |this, cx| {
-                    this.routing_ui
-                        .field_errors
-                        .remove("gateway.first_byte_timeout_s");
-                    match pick {
-                        Some(secs) => {
-                            this.routing_ui.fb_custom_open = false;
-                            this.patch_section(
-                                CoreSection::Ai,
-                                serde_json::json!({ "gateway": { "first_byte_timeout_s": secs } }),
-                                cx,
-                            );
-                        }
-                        None => {
-                            this.routing_ui.fb_custom_open = true;
-                            cx.notify();
-                        }
-                    }
-                });
-            },
-            cx,
-        ))
-        .children(
-            show_fb_custom.then(|| number_field(&view.inputs.gw_first_byte_s, Some("s"), 92.0, cx)),
-        );
-
-    let idle_is_preset = IDLE_PRESETS.contains(&gw.idle_timeout_s);
-    let show_idle_custom = view.routing_ui.idle_custom_open || !idle_is_preset;
-    let idle_selected = (!show_idle_custom).then_some(gw.idle_timeout_s);
-    let idle_label = idle_selected.map_or_else(
-        || SharedString::from(s.page_routing_custom()),
-        |v| SharedString::from(s.page_routing_sec_s(v)),
+    let idle_ctrl = timeout_preset_control(
+        ("route-idle-timeout", "idle_timeout_s"),
+        &IDLE_PRESETS,
+        gw.idle_timeout_s,
+        view.routing_ui.idle_custom_open,
+        &view.inputs.gw_idle_s,
+        |this, open| this.routing_ui.idle_custom_open = open,
+        cx,
     );
-    let mut idle_opts: Vec<(SharedString, Option<u32>)> = IDLE_PRESETS
-        .into_iter()
-        .map(|v| (SharedString::from(s.page_routing_sec_s(v)), Some(v)))
-        .collect();
-    idle_opts.push((SharedString::from(s.page_routing_custom()), None));
-    let ent_idle = cx.entity().clone();
-    let idle_ctrl = h_row()
-        .gap(px(8.0))
-        .child(select_dropdown(
-            "route-idle-timeout",
-            idle_label,
-            false,
-            132.0,
-            idle_opts,
-            idle_selected,
-            move |pick, _, cx| {
-                ent_idle.update(cx, |this, cx| {
-                    this.routing_ui
-                        .field_errors
-                        .remove("gateway.idle_timeout_s");
-                    match pick {
-                        Some(secs) => {
-                            this.routing_ui.idle_custom_open = false;
-                            this.patch_section(
-                                CoreSection::Ai,
-                                serde_json::json!({ "gateway": { "idle_timeout_s": secs } }),
-                                cx,
-                            );
-                        }
-                        None => {
-                            this.routing_ui.idle_custom_open = true;
-                            cx.notify();
-                        }
-                    }
-                });
-            },
-            cx,
-        ))
-        .children(
-            show_idle_custom.then(|| number_field(&view.inputs.gw_idle_s, Some("s"), 92.0, cx)),
-        );
 
     let retry_sec = v_col()
         .w_full()
