@@ -485,3 +485,63 @@ pub(super) fn load_session_extras(state: &AppState, session: &AgentSession) -> S
         skills: agent_skill_list(state, dir).unwrap_or_default(),
     }
 }
+
+/// Maximum entries retained in `ChatView::media_cache`.
+pub const MAX_MEDIA_CACHE_ENTRIES: usize = 128;
+
+/// Type alias for cached decoded image textures in `ChatView::media_cache`.
+pub type CachedMedia = Arc<gpui_kit::Image>;
+
+/// Bounded LRU cache of decoded image textures (`None` while fetching or when bytes do not decode).
+#[derive(Default)]
+pub struct MediaCache {
+    entries: std::collections::HashMap<String, (Option<CachedMedia>, u64)>,
+    clock: u64,
+}
+
+impl MediaCache {
+    pub fn get(&mut self, key: &str) -> Option<Option<CachedMedia>> {
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
+        let (media, last_used) = self.entries.get_mut(key)?;
+        *last_used = tick;
+        Some(media.clone())
+    }
+
+    pub fn insert(&mut self, key: String, media: Option<CachedMedia>) {
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
+        if let Some((slot, last_used)) = self.entries.get_mut(&key) {
+            *slot = media;
+            *last_used = tick;
+            return;
+        }
+        if self.entries.len() >= MAX_MEDIA_CACHE_ENTRIES
+            && let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest_key);
+        }
+        self.entries.insert(key, (media, tick));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.clock = 0;
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+}

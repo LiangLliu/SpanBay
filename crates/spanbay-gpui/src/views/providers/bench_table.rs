@@ -56,6 +56,9 @@ pub(super) fn render_bench(view: &BenchView, cx: &mut Context<BenchView>) -> Div
         view.selected_provider_id.clone(),
         move |pid, _, cx| {
             ent_p.update(cx, |this, cx| {
+                if this.selected_provider_id != pid {
+                    this.reset_provider_run_state(cx);
+                }
                 this.selected_provider_id = pid;
                 this.selected_key_id = None;
                 this.selected_models.clear();

@@ -16,7 +16,9 @@ use spanbay_model::Environment;
 use spanbay_model::models::{CallChainTrace, PhaseTiming, RedirectHopTrace};
 use spanbay_model::{AuthConfig, HttpMethod, ProtocolKind, Request, VariableScopes};
 
-use crate::executor::auth::{apply_aws_signature, is_authorization_header, retry_with_digest_auth};
+use crate::executor::auth::{
+    apply_aws_signature, digest_challenge_header, is_authorization_header,
+};
 use crate::executor::body::{
     BodyKind, apply_graphql_body, apply_http_rest_body, payload_sha256, sent_body_preview,
 };
@@ -122,18 +124,33 @@ async fn execute_http_rest_request(
     deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
     execute_with_retries(request, options, deadline, || {
-        execute_http_rest_request_once(request, scopes, options, deadline)
+        execute_request_with_body_kind(request, scopes, options, BodyKind::HttpRest, deadline)
     })
     .await
 }
 
-async fn execute_http_rest_request_once(
+async fn execute_graphql_request(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<ExecutionResult, ExecutionError> {
-    let kind = BodyKind::HttpRest;
+    execute_with_retries(request, options, deadline, || async {
+        if request.method != HttpMethod::Post {
+            return Err(ExecutionError::UnsupportedGraphqlMethod);
+        }
+        execute_request_with_body_kind(request, scopes, options, BodyKind::Graphql, deadline).await
+    })
+    .await
+}
+
+async fn execute_request_with_body_kind(
+    request: &Request,
+    scopes: &VariableScopes,
+    options: &ExecutorOptions,
+    kind: BodyKind,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<ExecutionResult, ExecutionError> {
     let Some(token) =
         within_deadline(request, deadline, oauth2_token(request, scopes, options)).await?
     else {
@@ -162,57 +179,7 @@ async fn send_once(
         BodyKind::Graphql => Method::POST,
     };
     let url = request_url(request, scopes)?;
-    let result = send_with_redirects(
-        request,
-        scopes,
-        options,
-        method.clone(),
-        url,
-        body_kind,
-        deadline,
-    )
-    .await?;
-    retry_with_digest_auth(
-        request, scopes, options, method, body_kind, result, deadline,
-    )
-    .await
-}
-
-async fn execute_graphql_request(
-    request: &Request,
-    scopes: &VariableScopes,
-    options: &ExecutorOptions,
-    deadline: Option<tokio::time::Instant>,
-) -> Result<ExecutionResult, ExecutionError> {
-    execute_with_retries(request, options, deadline, || {
-        execute_graphql_request_once(request, scopes, options, deadline)
-    })
-    .await
-}
-
-async fn execute_graphql_request_once(
-    request: &Request,
-    scopes: &VariableScopes,
-    options: &ExecutorOptions,
-    deadline: Option<tokio::time::Instant>,
-) -> Result<ExecutionResult, ExecutionError> {
-    if request.method != HttpMethod::Post {
-        return Err(ExecutionError::UnsupportedGraphqlMethod);
-    }
-
-    let kind = BodyKind::Graphql;
-    let Some(token) =
-        within_deadline(request, deadline, oauth2_token(request, scopes, options)).await?
-    else {
-        return send_once(request, scopes, options, kind, deadline).await;
-    };
-    let result = send_once(&token.apply(request), scopes, options, kind, deadline).await?;
-    if result.status_code == 401
-        && let Some(fresh) = within_deadline(request, deadline, token.renewed(options)).await?
-    {
-        return send_once(&fresh.apply(request), scopes, options, kind, deadline).await;
-    }
-    Ok(result)
+    send_with_redirects(request, scopes, options, method, url, body_kind, deadline).await
 }
 
 /// Names of the `sent` headers that no enabled editor row set (body Content-Type, auth, jar
@@ -282,11 +249,20 @@ pub(super) async fn send_with_redirects(
     let mut hop_started = Instant::now();
     let mut redirect_hops = Vec::new();
     let secret_values = scopes.secret_values();
+    let mut active_request = std::borrow::Cow::Borrowed(request);
+    let mut digest_retried = false;
 
     loop {
         options.check_cancelled()?;
         let (mut builder, content_type_header, has_explicit_cookie_header, mut sent_headers) =
-            build_request_builder(&client, request, scopes, &url, method.clone(), policy)?;
+            build_request_builder(
+                &client,
+                &active_request,
+                scopes,
+                &url,
+                method.clone(),
+                policy,
+            )?;
 
         let use_jar_cookies = request.network_options.send_cookies
             && (!has_explicit_cookie_header || policy.strip_cookies);
@@ -306,7 +282,7 @@ pub(super) async fn send_with_redirects(
                 BodyKind::HttpRest => {
                     apply_http_rest_body(
                         builder,
-                        request,
+                        &active_request,
                         scopes,
                         content_type_header.as_deref(),
                         &mut sent_headers,
@@ -315,7 +291,7 @@ pub(super) async fn send_with_redirects(
                 }
                 BodyKind::Graphql => apply_graphql_body(
                     builder,
-                    request,
+                    &active_request,
                     scopes,
                     content_type_header.as_deref(),
                     &mut sent_headers,
@@ -329,12 +305,12 @@ pub(super) async fn send_with_redirects(
         // A cross-origin redirect without `follow_auth_header` must not sign at all,
         // otherwise AWS credentials would leak to the redirect target.
         let (builder, sent_headers) = if !policy.strip_authorization
-            && matches!(request.auth, AuthConfig::AwsSignatureV4 { .. })
+            && matches!(active_request.auth, AuthConfig::AwsSignatureV4 { .. })
         {
             let payload_hash = payload_sha256(sent_body.as_ref()).await?;
             apply_aws_signature(
                 builder,
-                request,
+                &active_request,
                 scopes,
                 &url,
                 &method,
@@ -345,7 +321,7 @@ pub(super) async fn send_with_redirects(
             (builder, sent_headers)
         };
 
-        let implicit_headers = implicit_header_names(request, scopes, &sent_headers);
+        let implicit_headers = implicit_header_names(&active_request, scopes, &sent_headers);
         let (sent_body_text, sent_body_size_bytes, sent_body_truncated) =
             sent_body_preview(sent_body, &secret_values);
         let sent_request = SentRequest {
@@ -460,6 +436,7 @@ pub(super) async fn send_with_redirects(
                 method = Method::GET;
                 include_body = false;
             }
+            active_request = std::borrow::Cow::Borrowed(request);
             url = next_url;
             hop_count += 1;
             hop_started = Instant::now();
@@ -473,6 +450,31 @@ pub(super) async fn send_with_redirects(
                 &options.auxiliary,
             )
             .await?;
+            continue;
+        }
+
+        if status.as_u16() == 401
+            && !digest_retried
+            && !policy.strip_authorization
+            && let Some(authorization) =
+                digest_challenge_header(request, scopes, &response_headers, &method, &url)?
+        {
+            digest_retried = true;
+            let mut retry = request.clone();
+            retry.auth = AuthConfig::None;
+            // The authenticated retry replaces any explicit Authorization header instead
+            // of sending two competing header lines.
+            retry
+                .headers
+                .retain(|header| !header.key.eq_ignore_ascii_case("authorization"));
+            retry.headers.push(spanbay_model::KeyValue {
+                key: "Authorization".to_owned(),
+                value: authorization,
+                enabled: true,
+                description: None,
+            });
+            active_request = std::borrow::Cow::Owned(retry);
+            hop_started = Instant::now();
             continue;
         }
 

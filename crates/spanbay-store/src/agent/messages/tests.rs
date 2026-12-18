@@ -97,6 +97,27 @@ fn partial_rows_model_history_compaction_and_turn_paging() {
         ))
         .is_err()
     );
+
+    // A second compaction summary supersedes the first and preserves messages after its covered seq.
+    write(&store, |tx| {
+        agent::append_agent_message(tx, &message("s", "u3", "q3", 12))
+    })
+    .unwrap();
+    let sum2 = write(&store, |tx| {
+        agent::append_compaction_summary(
+            tx,
+            "s",
+            None,
+            vec![HubPart::text("gist2")],
+            "a2",
+            AgentMessageMeta::default(),
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        ids(&agent::list_model_history(&store, "s").unwrap()),
+        [sum2.id.as_str(), "u3"]
+    );
 }
 
 #[test]

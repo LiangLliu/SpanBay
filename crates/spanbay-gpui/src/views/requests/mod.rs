@@ -188,6 +188,7 @@ pub struct RequestsView {
     pub status_msg: Option<(Tone, String)>,
     pub(crate) pending_handoff: Cell<Option<RequestsHandoff>>,
     pub(super) pending_hydrate: bool,
+    pub(super) pending_name_hydrate: bool,
     pub(super) pending_net_hydrate: bool,
     pub(super) hydrating: bool,
     pub(super) script_compat_cache: [Option<Vec<spanbay_desktop::core::app::ScriptCompatIssue>>; 2],
@@ -375,11 +376,24 @@ impl Render for RequestsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.pending_hydrate {
             self.pending_hydrate = false;
+            self.pending_name_hydrate = false;
             self.pending_net_hydrate = false;
             self.hydrate_active_tab(window, cx);
-        } else if self.pending_net_hydrate {
-            self.pending_net_hydrate = false;
-            self.hydrate_network_inputs(window, cx);
+        } else {
+            if self.pending_name_hydrate {
+                self.pending_name_hydrate = false;
+                if let Some(OpenTab::Request(tab)) = self.active_tab() {
+                    let name = tab.draft.name.clone();
+                    self.hydrating = true;
+                    self.name_input
+                        .update(cx, |i, cx| i.set_value(name, window, cx));
+                    self.hydrating = false;
+                }
+            }
+            if self.pending_net_hydrate {
+                self.pending_net_hydrate = false;
+                self.hydrate_network_inputs(window, cx);
+            }
         }
         if self.active_modal.is_none()
             && !self.new_menu_open

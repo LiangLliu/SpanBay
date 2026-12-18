@@ -183,8 +183,8 @@ impl Pump {
                 // frame. No prefix of a split error frame has been sent yet.
                 let mut out = Vec::from(&chunk.raw[..raw_range.start]);
                 for event in &chunk.events[event_range] {
-                    out.extend(self.error_encoder.push(event));
                     if matches!(event, HubEvent::Error { .. }) {
+                        out.extend(self.error_encoder.push(event));
                         break;
                     }
                 }

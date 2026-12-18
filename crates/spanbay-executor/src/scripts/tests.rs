@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use serde_json::{Value, json};
 
 use super::bridge::script_http_request;
@@ -371,6 +373,7 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
     let raw = script_http_request(
         &json!({ "url": format!("http://{address}/big") }),
         None,
+        Instant::now() + Duration::from_secs(30),
         &ScriptLimits::default(),
         &mut Vec::new(),
     )
@@ -390,10 +393,21 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
         script_http_request(
             &json!({ "url": "http://169.254.169.254/latest/meta-data/" }),
             None,
+            Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
             &mut Vec::new()
         )
         .is_err_and(|e| e.contains("refusing to connect"))
+    );
+    assert!(
+        script_http_request(
+            &json!({ "url": "file:///etc/passwd" }),
+            None,
+            Instant::now() + Duration::from_secs(30),
+            &ScriptLimits::default(),
+            &mut Vec::new()
+        )
+        .is_err_and(|e| e.contains("http:// or https://"))
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -409,6 +423,7 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
         script_http_request(
             &json!({ "url": format!("http://{address}/go") }),
             None,
+            Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
             &mut Vec::new()
         )
@@ -419,8 +434,9 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
     let (address, server) = serve_once();
     assert!(
         script_http_request(
-            &json!({ "url": format!("http://{address}/x") }),
+            &json!({ "url": format!("{address}/x") }),
             None,
+            Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
             &mut Vec::new()
         )
@@ -539,6 +555,7 @@ fn output_caps_wall_clock_timeout_and_cancellation_paths_hold() {
         script_http_request(
             &json!({ "url": format!("http://{address}/never") }),
             Some(&pre_cancel),
+            Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
             &mut Vec::new()
         ),
@@ -613,6 +630,7 @@ fn output_caps_wall_clock_timeout_and_cancellation_paths_hold() {
     let stall_res = script_http_request(
         &json!({ "url": format!("http://{address}/stall") }),
         Some(&cancel),
+        Instant::now() + Duration::from_secs(30),
         &ScriptLimits::default(),
         &mut Vec::new(),
     );
@@ -620,6 +638,27 @@ fn output_caps_wall_clock_timeout_and_cancellation_paths_hold() {
     canceller.join().unwrap();
     server.join().unwrap();
     assert_eq!(stall_res, Err(CANCELLED_MESSAGE.to_owned()));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (release_dl, hold_dl) = std::sync::mpsc::channel::<()>();
+    let server_dl = std::thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        let _ = hold_dl.recv();
+    });
+    let deadline_res = script_http_request(
+        &json!({ "url": format!("http://{address}/deadline") }),
+        None,
+        Instant::now() + Duration::from_millis(60),
+        &ScriptLimits::default(),
+        &mut Vec::new(),
+    );
+    drop(release_dl);
+    server_dl.join().unwrap();
+    assert_eq!(
+        deadline_res,
+        Err("Script timed out while waiting for pm.sendRequest".to_owned())
+    );
 }
 
 /// Every `pm.expect` matcher and both modifiers, once passing and once failing. A failure must

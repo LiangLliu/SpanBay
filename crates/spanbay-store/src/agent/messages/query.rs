@@ -3,18 +3,21 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Params, params};
+use rusqlite::{Connection, OptionalExtension, Params, params};
 
 use spanbay_model::agent::{AgentMessage, AgentMessageWindow, AgentRole};
 
-use super::BOUNDARY_SQL;
 use crate::StorageError;
 use crate::agent::invalid;
 
 /// Column list of [`RawMessage`]; every query aliases `agent_messages` as `m`.
-const MESSAGE_COLUMNS: &str = "m.id, m.session_id, m.seq, m.role, m.parts_json, \
-    m.usage_json, m.model, m.error, m.created_at_ms, m.run_id, m.cost_micro_usd, \
-    m.partial, m.meta_json, m.cost_currency";
+macro_rules! message_columns {
+    () => {
+        "m.id, m.session_id, m.seq, m.role, m.parts_json, \
+         m.usage_json, m.model, m.error, m.created_at_ms, m.run_id, m.cost_micro_usd, \
+         m.partial, m.meta_json, m.cost_currency"
+    };
+}
 
 /// `(seq, id)` of every message of a chat, oldest first.
 type SeqIds = Vec<(i64, String)>;
@@ -101,8 +104,10 @@ pub(in crate::agent) fn load_message(
 ) -> Result<Option<AgentMessage>, StorageError> {
     Ok(query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m WHERE m.id = ?1 AND m.session_id = ?2"
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m WHERE m.id = ?1 AND m.session_id = ?2"
         ),
         params![message_id, session_id],
     )?
@@ -119,8 +124,10 @@ fn seq_range(
 ) -> Result<Vec<AgentMessage>, StorageError> {
     query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m
              WHERE m.session_id = ?1 AND m.seq >= ?2 AND (?3 IS NULL OR m.seq < ?3)
              ORDER BY m.seq"
         ),
@@ -144,8 +151,10 @@ pub fn list_agent_messages(
 ) -> Result<Vec<AgentMessage>, StorageError> {
     query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m WHERE m.session_id = ?1
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m WHERE m.session_id = ?1
              ORDER BY m.seq"
         ),
         params![session_id],
@@ -162,8 +171,10 @@ pub fn list_run_messages_with_prompt(
 ) -> Result<Vec<AgentMessage>, StorageError> {
     let mut msgs = query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m
              WHERE m.run_id = ?1
              ORDER BY m.seq"
         ),
@@ -176,8 +187,10 @@ pub fn list_run_messages_with_prompt(
     let prompt = if let Some(seq) = first_asst_seq {
         query_messages(
             connection,
-            &format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+            concat!(
+                "SELECT ",
+                message_columns!(),
+                " FROM agent_messages m
                  WHERE m.session_id = ?1 AND m.role = 'user' AND m.seq < ?2
                  ORDER BY m.seq DESC LIMIT 1"
             ),
@@ -190,8 +203,10 @@ pub fn list_run_messages_with_prompt(
     .or_else(|| {
         query_messages(
             connection,
-            &format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+            concat!(
+                "SELECT ",
+                message_columns!(),
+                " FROM agent_messages m
                  WHERE m.session_id = ?1 AND m.role = 'user' AND m.created_at_ms <= ?2
                  ORDER BY m.seq DESC LIMIT 1"
             ),
@@ -218,8 +233,10 @@ pub fn list_runs_messages(
     }
     let rows = query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m
              WHERE m.run_id IN (SELECT value FROM json_each(?1))
              ORDER BY m.run_id, m.seq"
         ),
@@ -245,8 +262,10 @@ pub fn list_sessions_user_messages(
     }
     let rows = query_messages(
         connection,
-        &format!(
-            "SELECT {MESSAGE_COLUMNS} FROM agent_messages m
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m
              WHERE m.session_id IN (SELECT value FROM json_each(?1))
                AND m.role = 'user'
              ORDER BY m.session_id, m.seq"
@@ -271,9 +290,10 @@ pub fn list_messages_page(
     before_seq: Option<i64>,
     limit_turns: u32,
 ) -> Result<(Vec<AgentMessage>, bool), StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT m.seq, {BOUNDARY_SQL}
-         FROM agent_messages m
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT m.seq, ",
+        boundary_sql!(),
+        " FROM agent_messages m
          WHERE m.session_id = ?1 AND (?2 IS NULL OR m.seq < ?2)
          ORDER BY m.seq"
     ))?;
@@ -304,8 +324,10 @@ fn turn_starts(
     connection: &Connection,
     session_id: &str,
 ) -> Result<(Vec<i64>, SeqIds), StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT m.seq, {BOUNDARY_SQL}, m.id
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT m.seq, ",
+        boundary_sql!(),
+        ", m.id
          FROM agent_messages m WHERE m.session_id = ?1
          ORDER BY m.seq"
     ))?;
@@ -394,20 +416,55 @@ pub fn list_model_history(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Vec<AgentMessage>, StorageError> {
-    let path = list_agent_messages(connection, session_id)?;
-    let Some(summary) = path.iter().rfind(|m| m.role == AgentRole::Summary).cloned() else {
-        return Ok(path);
+    let summary = connection
+        .prepare_cached(concat!(
+            "SELECT m.compacted_through_seq, ",
+            message_columns!(),
+            " FROM agent_messages m
+             WHERE m.session_id = ?1 AND m.role = 'summary'
+             ORDER BY m.seq DESC
+             LIMIT 1"
+        ))?
+        .query_row(params![session_id], |row| {
+            Ok((
+                row.get::<_, Option<i64>>(0)?,
+                RawMessage {
+                    id: row.get(1)?,
+                    session_id: row.get(2)?,
+                    seq: row.get(3)?,
+                    role: row.get(4)?,
+                    parts_json: row.get(5)?,
+                    usage_json: row.get(6)?,
+                    model: row.get(7)?,
+                    error: row.get(8)?,
+                    created_at_ms: row.get(9)?,
+                    run_id: row.get(10)?,
+                    cost_micro_usd: row.get(11)?,
+                    partial: row.get(12)?,
+                    meta_json: row.get(13)?,
+                    cost_currency: row.get(14)?,
+                },
+            ))
+        })
+        .optional()?;
+    let Some((compacted_through_seq, raw_summary)) = summary else {
+        return list_agent_messages(connection, session_id);
     };
-    let covered: Option<i64> = connection.query_row(
-        "SELECT compacted_through_seq FROM agent_messages WHERE id = ?1",
-        params![summary.id],
-        |row| row.get(0),
+    let summary = raw_summary.into_domain()?;
+    let covered = compacted_through_seq.unwrap_or(summary.seq);
+    let tail = query_messages(
+        connection,
+        concat!(
+            "SELECT ",
+            message_columns!(),
+            " FROM agent_messages m
+             WHERE m.session_id = ?1 AND m.seq > ?2 AND m.role <> 'summary'
+             ORDER BY m.seq ASC"
+        ),
+        params![session_id, covered],
     )?;
-    let covered = covered.unwrap_or(summary.seq);
-    let mut history = vec![summary];
-    history.extend(
-        path.into_iter()
-            .filter(|m| m.seq > covered && m.role != AgentRole::Summary),
-    );
+    let mut history = Vec::with_capacity(1 + tail.len());
+    history.push(summary);
+    history.extend(tail);
     Ok(history)
 }

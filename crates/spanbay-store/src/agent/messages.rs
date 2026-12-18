@@ -31,9 +31,7 @@ pub(super) use query::load_message;
 
 /// The predicate of a turn boundary on an `agent_messages` row aliased `m`: a user message that
 /// is a new instruction, not a summary, a steer or a message the app wrote.
-pub(super) const BOUNDARY_SQL: &str = "(m.role = 'user'
-    AND COALESCE(json_extract(m.meta_json, '$.steered'), 0) = 0
-    AND COALESCE(json_extract(m.meta_json, '$.system'), 0) = 0)";
+pub(super) const BOUNDARY_SQL: &str = boundary_sql!();
 
 /// A new finished message with no usage, model, error, cost or attachments. `seq` is a
 /// placeholder: the insert assigns the stored value.
@@ -447,11 +445,10 @@ pub fn append_compaction_summary(
     meta: AgentMessageMeta,
 ) -> Result<AgentMessage, StorageError> {
     let Some(through_seq) = tx
-        .query_row(
-            "SELECT seq FROM agent_messages WHERE id = ?1 AND session_id = ?2",
-            params![compacted_through, session_id],
-            |row| row.get::<_, i64>(0),
-        )
+        .prepare_cached("SELECT seq FROM agent_messages WHERE id = ?1 AND session_id = ?2")?
+        .query_row(params![compacted_through, session_id], |row| {
+            row.get::<_, i64>(0)
+        })
         .optional()?
     else {
         return Err(invalid_data(format!(
@@ -470,9 +467,7 @@ pub fn append_compaction_summary(
             now_ms(),
         ),
     )?;
-    tx.execute(
-        "UPDATE agent_messages SET compacted_through_seq = ?2 WHERE id = ?1",
-        params![summary.id, through_seq],
-    )?;
+    tx.prepare_cached("UPDATE agent_messages SET compacted_through_seq = ?2 WHERE id = ?1")?
+        .execute(params![summary.id, through_seq])?;
     Ok(summary)
 }

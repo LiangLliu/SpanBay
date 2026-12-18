@@ -315,30 +315,28 @@ pub fn delete_captures(connection: &Connection) -> Result<u64, StorageError> {
 /// Deletes the oldest [`DELETE_BATCH_ROWS`] captures and clears `has_capture` on their rows.
 /// Returns the bytes they held, `None` when no capture is left.
 fn delete_capture_batch(tx: &Tx<'_>) -> Result<Option<i64>, StorageError> {
-    let last: Option<i64> = tx.query_row(
-        "SELECT MAX(request_log_id) FROM (
+    let last: Option<i64> = tx
+        .prepare_cached(
+            "SELECT MAX(request_log_id) FROM (
                  SELECT request_log_id FROM llm_debug_captures
                  ORDER BY request_log_id LIMIT ?1)",
-        params![DELETE_BATCH_ROWS],
-        |row| row.get(0),
-    )?;
+        )?
+        .query_row(params![DELETE_BATCH_ROWS], |row| row.get(0))?;
     let Some(last) = last else {
         return Ok(None);
     };
-    let batch: i64 = tx.query_row(
-        "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures
+    let batch: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures
              WHERE request_log_id <= ?1",
-        params![last],
-        |row| row.get(0),
-    )?;
-    tx.execute(
-        "DELETE FROM llm_debug_captures WHERE request_log_id <= ?1",
-        params![last],
-    )?;
-    tx.execute(
+        )?
+        .query_row(params![last], |row| row.get(0))?;
+    tx.prepare_cached("DELETE FROM llm_debug_captures WHERE request_log_id <= ?1")?
+        .execute(params![last])?;
+    tx.prepare_cached(
         "UPDATE llm_request_log SET has_capture = 0 WHERE has_capture = 1 AND id <= ?1",
-        params![last],
-    )?;
+    )?
+    .execute(params![last])?;
     Ok(Some(batch))
 }
 
@@ -348,19 +346,15 @@ fn delete_capture_batch(tx: &Tx<'_>) -> Result<Option<i64>, StorageError> {
 /// # Errors
 /// [`StorageError::Sqlite`] on SQLite failure (nothing is deleted).
 pub fn delete_capture(tx: &Tx<'_>, log_id: i64) -> Result<u64, StorageError> {
-    let freed: i64 = tx.query_row(
-        "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures WHERE request_log_id = ?1",
-        params![log_id],
-        |row| row.get(0),
-    )?;
-    tx.execute(
-        "DELETE FROM llm_debug_captures WHERE request_log_id = ?1",
-        params![log_id],
-    )?;
-    tx.execute(
-        "UPDATE llm_request_log SET has_capture = 0 WHERE id = ?1",
-        params![log_id],
-    )?;
+    let freed: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(SUM(bytes_total), 0) FROM llm_debug_captures WHERE request_log_id = ?1",
+        )?
+        .query_row(params![log_id], |row| row.get(0))?;
+    tx.prepare_cached("DELETE FROM llm_debug_captures WHERE request_log_id = ?1")?
+        .execute(params![log_id])?;
+    tx.prepare_cached("UPDATE llm_request_log SET has_capture = 0 WHERE id = ?1")?
+        .execute(params![log_id])?;
     Ok(to_u64(freed))
 }
 

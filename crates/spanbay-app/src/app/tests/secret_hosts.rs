@@ -383,6 +383,10 @@ async fn declared_hosts_sources_validation_and_agent_provenance() {
         "x.example:99999",
         "",
         "-x.example",
+        "x.example-",
+        "[not-an-ipv6]:80",
+        "[1:2:3]:80",
+        "x.example:+80",
         "x.example:",
     ] {
         assert!(matches!(

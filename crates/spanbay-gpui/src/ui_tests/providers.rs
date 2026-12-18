@@ -627,3 +627,327 @@ fn add_provider_sniff_modal_dialog_lifecycle(cx: &mut TestAppContext) {
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn gateway_restart_failure_surfaces_bench_provider_switch_isolates_and_sniff_emits_single_toast(
+    cx: &mut TestAppContext,
+) {
+    use spanbay_desktop::core::app::{SaveProviderKeyInput, llm_key_save_guarded};
+    use spanbay_desktop::core::llm::capabilities::ModelCapabilities;
+    use spanbay_desktop::core::llm::probe::ProbeTest;
+    use spanbay_desktop::core::llm::sniff::{
+        BalanceFinding, EvidenceRefs, IdentityLabel, KeyCheck, KeyCheckStatus, KeyEvidence,
+        ModelKind, RouteVerdict, SniffReport, SniffedEndpoint, SniffedModel,
+    };
+    use spanbay_desktop::core::llm::wire::{AuthStyle, EndpointUrlMode, GatewayFamily, Protocol};
+    use spanbay_desktop::core::time;
+
+    use crate::ui::{Tone, take_toasts};
+    use crate::views::gateway::GatewayView;
+    use crate::views::providers::ProvidersView;
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let rt = open_disk_runtime(cx, &temp.path().join("spanbay.sqlite3"));
+
+    // 1. GatewayView: `patch_gateway_setting(..., true, cx)` surfaces restart failure when port bind fails.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind occupied port");
+    let occupied_port = listener.local_addr().expect("local addr").port();
+
+    let (gw_view, gw_vis) = cx.add_window_view(GatewayView::new);
+    assert!(wait_for(gw_vis, |cx| gw_view.read(cx).overview.is_some()));
+    gw_vis.update(|_, cx| {
+        gw_view.update(cx, |v, cx| {
+            if let Some(ov) = &mut v.overview {
+                ov.status.running = true;
+            }
+            v.patch_gateway_setting(serde_json::json!({ "port": occupied_port }), true, cx);
+        });
+    });
+    assert!(
+        wait_for(gw_vis, |cx| {
+            matches!(
+                &gw_view.read(cx).status_msg,
+                Some((Tone::Danger, msg)) if !msg.is_empty()
+            )
+        }),
+        "gateway restart failure during patch_gateway_setting must surface as Tone::Danger status_msg"
+    );
+    drop(listener);
+
+    // 2. BenchView: switching provider cancels in-flight probe token, clears state, and isolates
+    //    against stale callbacks even when switching A -> B -> A.
+    let prov_a = seed_openai_provider(
+        &rt,
+        "Bench Prov A",
+        "custom",
+        "https://bench-a.example.com",
+        AuthStyle::Bearer,
+    );
+    let prov_b = seed_openai_provider(
+        &rt,
+        "Bench Prov B",
+        "custom",
+        "https://bench-b.example.com",
+        AuthStyle::Bearer,
+    );
+    let key_a = llm_key_save_guarded(
+        rt.state(),
+        SaveProviderKeyInput {
+            id: String::new(),
+            provider_id: prov_a.id.clone(),
+            name: "default".into(),
+            secret: Some("sk-test-a-12345678".into()),
+            enabled: true,
+            position: 0,
+            api_user_id: None,
+            management_token: None,
+            notes: None,
+            group_name: None,
+            protocols: None,
+        },
+        None,
+    )
+    .expect("key a");
+
+    let (prov_view, prov_vis) = cx.add_window_view(ProvidersView::new);
+    prov_vis.update(|window, cx| {
+        prov_view.update(cx, |v, cx| {
+            v.open_bench(Some(prov_a.id.clone()), vec!["gpt-4o".into()], window, cx);
+        });
+    });
+    let bench = prov_vis.read(|cx| prov_view.read(cx).bench_view.clone().expect("bench"));
+    assert!(wait_for(prov_vis, |cx| {
+        let b = bench.read(cx);
+        b.reload_task.is_none() && b.estimate_task.is_none()
+    }));
+
+    let guard = rt
+        .state()
+        .cancellations
+        .register(Some("probe-manual-a"))
+        .expect("register probe token");
+    prov_vis.update(|_, cx| {
+        bench.update(cx, |b, cx| {
+            b.running = true;
+            b.cancel_token = Some("probe-manual-a".into());
+            b.run_id = Some("run-old-a".into());
+            b.progress_done = 2;
+            b.progress_total = 5;
+            b.cells.insert(
+                ("gpt-4o".into(), "chat".into()),
+                spanbay_desktop::core::app::ProbeCellDto {
+                    provider_id: prov_a.id.clone(),
+                    key_id: key_a.id.clone(),
+                    model_id: "gpt-4o".into(),
+                    test: ProbeTest::Chat,
+                    status: spanbay_desktop::core::llm::probe::ProbeStatus::Ready,
+                    reason: String::new(),
+                    skip: None,
+                    result: None,
+                },
+            );
+            let gen_before = b.run_generation;
+            b.focus_provider(Some(prov_b.id.clone()), Vec::new(), cx);
+            assert!(b.run_generation > gen_before);
+            assert!(!b.running);
+            assert!(b.cancel_token.is_none());
+            assert!(b.cells.is_empty());
+            assert!(b.run_id.is_none());
+            assert_eq!((b.progress_done, b.progress_total), (0, 0));
+            // Switch back to A: run_generation advances again so any old A callback cannot match.
+            let gen_b = b.run_generation;
+            b.focus_provider(Some(prov_a.id.clone()), Vec::new(), cx);
+            assert!(b.run_generation > gen_b);
+        });
+    });
+    assert!(
+        guard.token().is_cancelled(),
+        "switching bench provider must cancel the active probe cancellation token"
+    );
+
+    // 3. SniffProviderSheet (#10b): creating a provider from sniff and applying a resniff each
+    //    push exactly ONE toast with the appropriate create vs resniff message.
+    let mk_report = |report_id: &str, root_url: &str, is_resniff: bool| SniffReport {
+        report_id: report_id.to_owned(),
+        typed_url: root_url.to_owned(),
+        root_url: root_url.to_owned(),
+        family: GatewayFamily::Official,
+        brand_name: Some("SniffHost".to_owned()),
+        version: None,
+        confidence_score: 100,
+        confirmed: true,
+        label: IdentityLabel::Confirmed,
+        runner_up: None,
+        quota_per_unit: None,
+        display_in_currency: None,
+        quota_is_remaining: false,
+        endpoints: vec![SniffedEndpoint {
+            protocol: Protocol::OpenaiChat,
+            path_prefix: "/v1".to_owned(),
+            url_mode: EndpointUrlMode::Standard,
+            full_request_url_preview: format!("{root_url}/v1/chat/completions"),
+            auth: AuthStyle::Bearer,
+            supported: true,
+            route: RouteVerdict::Works,
+            http_status: Some(200),
+            latency_ms: Some(15),
+            is_default: true,
+            probe_method: "POST".to_owned(),
+            probe_path_template: "/v1/chat/completions".to_owned(),
+            sdk_base_url: format!("{root_url}/v1"),
+            mount_candidates_tried: vec!["/v1".to_owned()],
+            evidence_ids: Vec::new(),
+            lenient_2xx: false,
+            rate_limited: false,
+        }],
+        models_endpoint: Some("/v1/models".to_owned()),
+        models_mount: Some("/v1".to_owned()),
+        models: vec![SniffedModel {
+            id: "gpt-4o-mini".to_owned(),
+            display_name: None,
+            owned_by: None,
+            kind: ModelKind::Chat,
+            context_window: None,
+            max_output: None,
+            capabilities: ModelCapabilities::default(),
+            declared_endpoint_types: Vec::new(),
+            reasoning_options: Vec::new(),
+            modalities: Vec::new(),
+            input_cost_per_mtok: None,
+            output_cost_per_mtok: None,
+            price_declared: false,
+            default_enabled: true,
+        }],
+        models_enabled: 1,
+        models_disabled: 0,
+        key_status: KeyCheckStatus::Accepted,
+        key_check: KeyCheck {
+            connectivity_ok: true,
+            protocol: Some(Protocol::OpenaiChat),
+            http_status: Some(200),
+            latency_ms: Some(15),
+        },
+        needs_key_confirmation: false,
+        tokens_spent_unknown: false,
+        key_evidence: KeyEvidence::default(),
+        balance: None,
+        balance_adapter: None,
+        balance_finding: BalanceFinding::NoEndpoint,
+        suggested_preset_id: None,
+        warnings: Vec::new(),
+        evidence: Vec::new(),
+        evidence_refs: EvidenceRefs::default(),
+        requests_used: 1,
+        verify_requests_used: 0,
+        created_at_ms: time::now_ms(),
+        elapsed_ms: 15,
+        tokens_spent: 0,
+        suggested_url: None,
+        skipped: Vec::new(),
+        phases: Vec::new(),
+        models_curl: String::new(),
+        is_resniff,
+    };
+
+    // 3a. Create from sniff -> exactly 1 toast (`prov_sniff_sheet_actions_added_provider`).
+    let rep_create = mk_report("rep-create-10b", "https://sniff-new.example.com", false);
+    rt.state()
+        .llm
+        .services
+        .sniff_cache
+        .insert(rep_create.clone(), time::now_ms());
+    prov_vis.update(|window, cx| {
+        let _ = take_toasts(cx);
+        prov_view.update(cx, |v, cx| {
+            v.open_sniff_sheet(
+                None,
+                Some("https://sniff-new.example.com".into()),
+                None,
+                window,
+                cx,
+            );
+        });
+        let modal = prov_view.read(cx).sniff_modal.clone().expect("sniff modal");
+        modal.update(cx, |m, cx| {
+            m.name_input
+                .update(cx, |i, cx| i.set_value("Sniffed Relay", window, cx));
+            m.checked_protocols.insert(Protocol::OpenaiChat);
+            m.primary_protocol = Some(Protocol::OpenaiChat);
+            m.checked_models.insert("gpt-4o-mini".into());
+            m.report = Some(rep_create);
+            m.save_from_sniff(false, cx);
+        });
+    });
+    assert!(wait_for(prov_vis, |cx| prov_view
+        .read(cx)
+        .sniff_modal
+        .is_none()));
+    let created_id = prov_vis.update(|_, cx| {
+        let toasts = take_toasts(cx);
+        let expected_added = crate::ui::tr(cx)
+            .providers()
+            .prov_sniff_sheet_actions_added_provider("Sniffed Relay");
+        assert_eq!(
+            toasts.len(),
+            1,
+            "create from sniff must emit exactly 1 toast, got: {toasts:?}"
+        );
+        assert_eq!(toasts[0].1, expected_added);
+        match &prov_view.read(cx).selection {
+            crate::views::providers::LeftSelection::Provider(id) => id.clone(),
+            other => panic!("expected created provider selected, got {other:?}"),
+        }
+    });
+
+    // 3b. Resniff existing provider -> exactly 1 toast (`prov_sniff_sheet_actions_saved_provider`).
+    let rep_resniff = mk_report("rep-resniff-10b", "https://sniff-new.example.com", true);
+    rt.state()
+        .llm
+        .services
+        .sniff_cache
+        .insert(rep_resniff.clone(), time::now_ms());
+    prov_vis.update(|window, cx| {
+        let _ = take_toasts(cx);
+        prov_view.update(cx, |v, cx| {
+            v.open_sniff_sheet(
+                Some(created_id.clone()),
+                Some("https://sniff-new.example.com".into()),
+                None,
+                window,
+                cx,
+            );
+        });
+        let modal = prov_view
+            .read(cx)
+            .sniff_modal
+            .clone()
+            .expect("resniff modal");
+        modal.update(cx, |m, cx| {
+            m.name_input
+                .update(cx, |i, cx| i.set_value("Sniffed Relay", window, cx));
+            m.checked_protocols.insert(Protocol::OpenaiChat);
+            m.primary_protocol = Some(Protocol::OpenaiChat);
+            m.checked_models.insert("gpt-4o-mini".into());
+            m.report = Some(rep_resniff);
+            m.save_from_sniff(false, cx);
+        });
+    });
+    assert!(wait_for(prov_vis, |cx| prov_view
+        .read(cx)
+        .sniff_modal
+        .is_none()));
+    prov_vis.update(|_, cx| {
+        let toasts = take_toasts(cx);
+        let expected_saved = crate::ui::tr(cx)
+            .providers()
+            .prov_sniff_sheet_actions_saved_provider("Sniffed Relay");
+        assert_eq!(
+            toasts.len(),
+            1,
+            "resniff save must emit exactly 1 toast, got: {toasts:?}"
+        );
+        assert_eq!(toasts[0].1, expected_saved);
+    });
+
+    rt.shutdown_blocking();
+}

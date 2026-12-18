@@ -402,7 +402,33 @@ impl RequestsView {
                     move |this, res, cx| {
                         match res {
                             Ok(Some(saved)) => {
+                                if this.active_req().is_some_and(|t| {
+                                    t.saved_request_id.as_deref() == Some(saved.id.as_str())
+                                }) {
+                                    this.snapshot_active_tab(cx);
+                                }
                                 this.upsert_sidebar_request(&saved);
+                                for tab_entry in &mut this.tabs {
+                                    if let OpenTab::Request(tab) = tab_entry
+                                        && tab.saved_request_id.as_deref()
+                                            == Some(saved.id.as_str())
+                                    {
+                                        tab.revision = saved.revision.clone();
+                                        tab.draft.name.clone_from(&saved.name);
+                                        tab.draft.revision = saved.revision.clone();
+                                        if let Some(snap) = &mut tab.saved_snapshot {
+                                            snap.name.clone_from(&saved.name);
+                                            snap.revision = saved.revision.clone();
+                                        }
+                                        tab.recompute_dirty();
+                                        if this.active_tab_id.as_deref()
+                                            == Some(tab.tab_id.as_str())
+                                        {
+                                            this.pending_name_hydrate = true;
+                                        }
+                                    }
+                                }
+                                this.persist_tab_session(cx);
                                 this.active_modal = None;
                                 let msg = tr(cx).requests().act_renamed(&trimmed);
                                 crate::ui::push_toast(

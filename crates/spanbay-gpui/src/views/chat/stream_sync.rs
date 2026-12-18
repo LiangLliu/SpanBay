@@ -387,6 +387,10 @@ impl ChatView {
             self.plan_revising = false;
             self.last_approval_notice = None;
             self.latest_session_run_id = Some(run_id);
+            if self.review_open && self.review_scope == super::types::ReviewScope::Turn {
+                self.review_undo_precheck = false;
+                self.ensure_review_selection_and_load(cx);
+            }
             self.run_started_at.get_or_insert_with(Instant::now);
             self.thinking_started_at = None;
             self.thinking_ended_at = None;

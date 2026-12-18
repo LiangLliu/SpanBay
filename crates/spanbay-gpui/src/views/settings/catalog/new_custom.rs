@@ -10,7 +10,7 @@ use crate::ui::{
 
 use super::CatalogSettingsView;
 use super::detail::labeled_input;
-use super::detail_unlisted::render_currency_dropdown;
+use super::detail_pricing::render_currency_picker;
 
 pub fn render_new_custom_route(
     view: &CatalogSettingsView,
@@ -63,7 +63,15 @@ pub fn render_new_custom_route(
         PricingMode::Custom => h_row()
             .gap(px(8.0))
             .flex_wrap()
-            .child(render_currency_dropdown(view, cx))
+            .child(render_currency_picker(
+                "cat-new-curr",
+                &view.pricing_draft.currency,
+                |this, code, cx| {
+                    this.pricing_draft.currency = code;
+                    cx.notify();
+                },
+                cx,
+            ))
             .child(labeled_input(
                 s.drawer_forms_input(),
                 &view.inp_price_in,
@@ -92,7 +100,15 @@ pub fn render_new_custom_route(
         PricingMode::Fixed => h_row()
             .gap(px(8.0))
             .flex_wrap()
-            .child(render_currency_dropdown(view, cx))
+            .child(render_currency_picker(
+                "cat-new-curr-fixed",
+                &view.pricing_draft.currency,
+                |this, code, cx| {
+                    this.pricing_draft.currency = code;
+                    cx.notify();
+                },
+                cx,
+            ))
             .child(labeled_input(
                 s.drawer_forms_price_per_successful_call(),
                 &view.inp_price_per_call,

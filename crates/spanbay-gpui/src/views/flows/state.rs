@@ -354,8 +354,68 @@ impl FlowsView {
         cx.notify();
     }
 
+    pub(super) fn on_flow_input_changed(
+        &mut self,
+        inp: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) {
+        let val = inp.read(cx).value().to_string();
+        if inp == &self.flow_name_input {
+            if !val.trim().is_empty()
+                && let Some(flow) = self.draft.as_mut()
+            {
+                flow.name = val;
+            }
+        } else if inp == &self.flow_desc_input {
+            if let Some(flow) = self.draft.as_mut() {
+                flow.description = val;
+            }
+        } else if inp == &self.step_name_input {
+            if !val.trim().is_empty()
+                && let Some(step) = self.selected_step_mut()
+            {
+                step.name = val;
+            }
+        } else if inp == &self.step_url_input {
+            if let Some(step) = self.selected_step_mut() {
+                step.url_override = (!val.trim().is_empty()).then_some(val);
+            }
+        } else if inp == &self.step_delay_input {
+            if let (Ok(d), Some(step)) = (val.trim().parse::<u64>(), self.selected_step_mut()) {
+                step.delay_ms = d;
+            }
+        } else if inp == &self.step_timeout_input {
+            if let Some(step) = self.selected_step_mut() {
+                step.timeout_ms = val.trim().parse::<u64>().ok().filter(|v| *v > 0);
+            }
+        } else if inp == &self.step_cond_input {
+            if let Some(step) = self.selected_step_mut() {
+                step.condition_expression = val;
+            }
+        } else if inp == &self.step_retries_input {
+            if let (Ok(r), Some(step)) = (val.trim().parse::<u8>(), self.selected_step_mut()) {
+                step.retries = r.min(5);
+            }
+        } else if inp == &self.step_retry_wait_input
+            && let (Ok(w), Some(step)) = (val.trim().parse::<u64>(), self.selected_step_mut())
+        {
+            step.retry_wait_ms = w.min(60_000);
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
+    pub(super) fn on_step_body_changed(&mut self, cx: &mut Context<Self>) {
+        let body = self.step_body_editor.read(cx).value().to_string();
+        if let Some(step) = self.selected_step_mut() {
+            step.body_override = (!body.is_empty()).then_some(body);
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
     pub fn snapshot_inputs(&mut self, cx: &Context<Self>) {
-        if self.syncing {
+        if self.syncing || self.pending_sync {
             return;
         }
         let flow_name = self.flow_name_input.read(cx).value().to_string();
@@ -373,6 +433,7 @@ impl FlowsView {
         let Some(flow) = self.draft.as_mut() else {
             return;
         };
+        let before = flow.clone();
         if !flow_name.trim().is_empty() {
             flow.name = flow_name;
         }
@@ -397,6 +458,9 @@ impl FlowsView {
             if let Ok(w) = step_retry_wait.trim().parse::<u64>() {
                 step.retry_wait_ms = w.min(60_000);
             }
+        }
+        if *flow != before {
+            self.dirty = true;
         }
     }
 
@@ -478,30 +542,6 @@ impl FlowsView {
             return false;
         }
         self.cancel_run(cx);
-        true
-    }
-
-    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.draft.is_none() {
-            return false;
-        }
-        self.save_flow(cx);
-        true
-    }
-
-    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.workspace_id.is_none() {
-            return false;
-        }
-        self.open_create_flow_modal(window, cx);
-        true
-    }
-
-    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.draft.is_none() {
-            return false;
-        }
-        self.duplicate_selected(cx);
         true
     }
 

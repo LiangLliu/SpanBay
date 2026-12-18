@@ -53,18 +53,19 @@ pub struct BenchView {
     pub(super) probe_options_error: Option<String>,
     pub(super) selected_models: BTreeSet<String>,
     /// `(model_id, test_name) -> ProbeCellDto` for the active or loaded run.
-    pub(super) cells: BTreeMap<(String, String), ProbeCellDto>,
+    pub(crate) cells: BTreeMap<(String, String), ProbeCellDto>,
     pub(super) estimate: Option<ProbeEstimateDto>,
-    pub(super) estimate_task: Option<Task<()>>,
-    pub(super) reload_task: Option<Task<()>>,
+    pub(crate) estimate_task: Option<Task<()>>,
+    pub(crate) reload_task: Option<Task<()>>,
     pub(super) estimate_generation: u64,
+    pub(crate) run_generation: u64,
     pub(super) pending_cost_confirm: Option<Option<String>>,
     pub(super) pending_apply_preview: Option<ProbeApplyPreviewDto>,
-    pub(super) running: bool,
-    pub(super) cancel_token: Option<String>,
-    pub(super) run_id: Option<String>,
-    pub(super) progress_done: u32,
-    pub(super) progress_total: u32,
+    pub(crate) running: bool,
+    pub(crate) cancel_token: Option<String>,
+    pub(crate) run_id: Option<String>,
+    pub(crate) progress_done: u32,
+    pub(crate) progress_total: u32,
     pub(super) last_summary: Option<ProbeSummary>,
     pub(super) last_apply_id: Option<String>,
     pub(super) selected_cell: Option<(String, String)>,
@@ -127,6 +128,7 @@ impl BenchView {
             estimate_task: None,
             reload_task: None,
             estimate_generation: 0,
+            run_generation: 0,
             pending_cost_confirm: None,
             pending_apply_preview: None,
             running: false,
@@ -146,6 +148,23 @@ impl BenchView {
         view
     }
 
+    pub(super) fn reset_provider_run_state(&mut self, cx: &mut Context<Self>) {
+        self.run_generation = self.run_generation.wrapping_add(1);
+        if self.running {
+            self.stop_run(cx);
+            self.running = false;
+            self.cancel_token = None;
+            self._stream_task = None;
+        }
+        self.cells.clear();
+        self.selected_cell = None;
+        self.run_id = None;
+        self.progress_done = 0;
+        self.progress_total = 0;
+        self.last_summary = None;
+        self.pending_apply_preview = None;
+    }
+
     pub fn focus_provider(
         &mut self,
         provider_id: Option<String>,
@@ -153,6 +172,9 @@ impl BenchView {
         cx: &mut Context<Self>,
     ) {
         if let Some(pid) = provider_id {
+            if self.selected_provider_id.as_deref() != Some(pid.as_str()) {
+                self.reset_provider_run_state(cx);
+            }
             self.selected_provider_id = Some(pid);
             self.selected_key_id = None;
             self.bench_page = 0;

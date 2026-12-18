@@ -10,6 +10,7 @@ use super::model::OpenTab;
 impl RequestsView {
     /// Hydrates only the widgets used by the active tab, borrowing its data until setters copy it.
     pub fn hydrate_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_name_hydrate = false;
         self.hydrating = true;
         match self.active_tab() {
             Some(OpenTab::Request(tab)) => {

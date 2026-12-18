@@ -19,24 +19,7 @@ use url::Url;
 /// in the HTTP client with an opaque builder error, so default to `http://`
 /// unless the value already carries a `scheme://` prefix.
 pub fn with_default_scheme(value: &str) -> String {
-    let value = value.trim();
-    if value.is_empty() {
-        return value.to_owned();
-    }
-    if let Some(rest) = value.strip_prefix("//") {
-        return format!("http://{rest}");
-    }
-    if let Some((scheme, rest)) = value.split_once(':')
-        && rest.starts_with("//")
-        && !scheme.is_empty()
-        && scheme.starts_with(|first: char| first.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    {
-        return value.to_owned();
-    }
-    format!("http://{value}")
+    spanbay_base::url_encode::with_default_scheme(value)
 }
 
 /// Resolves the request URL: default scheme, path variables and query parameters.

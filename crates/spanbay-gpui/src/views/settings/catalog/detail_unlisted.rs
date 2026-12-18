@@ -4,19 +4,19 @@ use gpui_kit::{
     App, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use spanbay_desktop::core::model::model_catalog::{PricingMode, SUPPORTED_CURRENCIES};
+use spanbay_desktop::core::model::model_catalog::PricingMode;
 use spanbay_desktop::state::models_settings::{format_effective_price, format_effective_source};
 
 use crate::ui::{
     DialogFocus, Disableable as _, Tone, UiIcon, btn_danger, btn_ghost, btn_primary, btn_secondary,
     card, checkbox, h_row, icon_xs, inline_tag, mono_font_family, palette, search_input,
-    section_heading, select_dropdown, tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog,
-    v_col,
+    section_heading, tab_bar_segmented, tab_item, to_hsla, toned_modal_dialog, v_col,
 };
 
 use super::CatalogSettingsView;
 use super::UnlistedDirectTab;
 use super::detail::labeled_input;
+use super::detail_pricing::render_currency_picker;
 
 pub fn render_unlisted_detail_route(
     view: &CatalogSettingsView,
@@ -269,7 +269,15 @@ fn render_direct_card(
             let mut price_fields = h_row()
                 .gap(px(8.0))
                 .flex_wrap()
-                .child(render_currency_dropdown(view, cx));
+                .child(render_currency_picker(
+                    "cat-unl-curr",
+                    &view.pricing_draft.currency,
+                    |this, code, cx| {
+                        this.pricing_draft.currency = code;
+                        cx.notify();
+                    },
+                    cx,
+                ));
             if view.pricing_draft.mode == PricingMode::Fixed {
                 price_fields = price_fields.child(labeled_input(
                     s.drawer_forms_price_per_successful_call(),
@@ -349,33 +357,6 @@ fn render_direct_card(
         .gap(px(12.0))
         .child(tab_seg)
         .child(body)
-}
-
-pub(super) fn render_currency_dropdown(
-    view: &CatalogSettingsView,
-    cx: &mut Context<CatalogSettingsView>,
-) -> impl IntoElement {
-    let ent = cx.entity().clone();
-    let cur = view.pricing_draft.currency.clone();
-    let opts: Vec<(SharedString, String)> = SUPPORTED_CURRENCIES
-        .iter()
-        .map(|c| (SharedString::from(*c), (*c).to_owned()))
-        .collect();
-    select_dropdown(
-        "cat-unl-curr",
-        cur.clone(),
-        false,
-        110.0,
-        opts,
-        cur,
-        move |code, _, cx| {
-            ent.update(cx, |this, cx| {
-                this.pricing_draft.currency = code;
-                cx.notify();
-            });
-        },
-        cx,
-    )
 }
 
 pub fn render_delete_modal(

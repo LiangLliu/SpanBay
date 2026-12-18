@@ -97,18 +97,16 @@ impl FlowsView {
             &step_retries_input,
             &step_retry_wait_input,
         ] {
-            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
+            subs.push(cx.subscribe(inp, |this, inp, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
-                    this.dirty = true;
-                    cx.notify();
+                    this.on_flow_input_changed(&inp, cx);
                 }
             }));
         }
         subs.push(
             cx.subscribe(&step_body_editor, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
-                    this.dirty = true;
-                    cx.notify();
+                    this.on_step_body_changed(cx);
                 }
             }),
         );

@@ -202,6 +202,9 @@ impl ChatView {
     pub fn set_review_scope(&mut self, scope: ReviewScope, cx: &mut Context<Self>) {
         if self.review_scope != scope {
             self.review_scope = scope;
+            if self.grouped_review_files().is_empty() {
+                self.review_undo_precheck = false;
+            }
             self.ensure_review_selection_and_load(cx);
             cx.notify();
         }
@@ -224,6 +227,10 @@ impl ChatView {
     }
 
     pub fn open_undo_precheck(&mut self, cx: &mut Context<Self>) {
+        if self.grouped_review_files().is_empty() {
+            self.review_undo_precheck = false;
+            return;
+        }
         if !self.review_open {
             self.open_review(None, cx);
         }
@@ -360,23 +367,37 @@ impl ChatView {
 
     pub(super) fn scoped_changes(&self) -> Vec<&FileChange> {
         if self.review_scope == ReviewScope::Turn {
+            if (self.is_submitting() || self.pending_user_text.is_some()) && !self.is_run_active() {
+                return Vec::new();
+            }
             let turn_run_id = self
                 .thread
                 .active_run
                 .as_ref()
                 .map(|r| r.run_id.as_str())
                 .or(self.latest_session_run_id.as_deref())
-                .or_else(|| self.persisted_changes.first().map(|c| c.run_id.as_str()));
-            if let Some(rid) = turn_run_id {
-                let turn_rows: Vec<&FileChange> = self
-                    .persisted_changes
-                    .iter()
-                    .filter(|c| c.run_id == rid)
-                    .collect();
-                if !turn_rows.is_empty() {
-                    return turn_rows;
-                }
-            }
+                .or_else(|| {
+                    self.thread
+                        .messages
+                        .iter()
+                        .rev()
+                        .find_map(|m| m.run_id.as_deref())
+                })
+                .or_else(|| {
+                    self.thread
+                        .messages
+                        .is_empty()
+                        .then(|| self.persisted_changes.first().map(|c| c.run_id.as_str()))
+                        .flatten()
+                });
+            let Some(rid) = turn_run_id else {
+                return Vec::new();
+            };
+            return self
+                .persisted_changes
+                .iter()
+                .filter(|c| c.run_id == rid)
+                .collect();
         }
         self.persisted_changes.iter().collect()
     }

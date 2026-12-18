@@ -920,11 +920,16 @@ impl UpstreamStream {
                     }
                 }
                 self.ended |= events.iter().any(is_terminal);
+                let has_error = events
+                    .iter()
+                    .any(|event| matches!(event, HubEvent::Error { .. }));
                 match self.decoder.finish() {
                     Ok(mut decoded) => {
-                        // A finish the decoder makes up at the close means the upstream never
-                        // sent its end: the answer is incomplete, never a full one.
-                        if !self.ended && decoded.iter().any(is_finish) {
+                        if has_error {
+                            decoded.retain(|event| !is_finish(event));
+                        } else if !self.ended && decoded.iter().any(is_finish) {
+                            // A finish the decoder makes up at the close means the upstream never
+                            // sent its end: the answer is incomplete, never a full one.
                             decoded.retain(|event| !is_finish(event));
                             self.pending = Some(AttemptError::Stream {
                                 message: "the upstream stream closed without its end marker; the answer is incomplete".to_owned(),
@@ -936,12 +941,12 @@ impl UpstreamStream {
                     Err(error) => return Some(Err(bad_body(&error))),
                 }
                 let raw = Bytes::from(std::mem::take(&mut self.raw_carry));
-                let error_frames = if self.lenient
-                    && events
+                let error_frames = if self.lenient {
+                    events
                         .iter()
-                        .any(|event| matches!(event, HubEvent::Error { .. }))
-                {
-                    vec![(0..raw.len(), 0..events.len())]
+                        .position(|event| matches!(event, HubEvent::Error { .. }))
+                        .map(|idx| vec![(0..raw.len(), idx..events.len())])
+                        .unwrap_or_default()
                 } else {
                     Vec::new()
                 };

@@ -755,3 +755,288 @@ fn flow_graph_step_click_and_drag_discrimination(cx: &mut TestAppContext) {
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn history_workspace_switch_clears_query_and_concurrent_saves_preserve_edits_and_revisions(
+    cx: &mut TestAppContext,
+) {
+    use spanbay_desktop::core::app::{
+        SaveGlobalProfileInput, flow_new, flow_save, global_profile_save, history_restore_many,
+    };
+    use spanbay_desktop::core::model::{
+        EnvColor, ExecutionHistoryEntry, ProfileProxyMode, Request,
+    };
+
+    use crate::views::environments::EnvironmentsView;
+    use crate::views::flows::FlowsView;
+    use crate::views::history::HistoryView;
+
+    let rt = open_runtime(cx);
+    workspace_create(rt.state(), "ws-9-a".into(), "WS 9 A".into()).expect("ws a");
+    workspace_create(rt.state(), "ws-9-b".into(), "WS 9 B".into()).expect("ws b");
+
+    // 1. History workspace switch clears old search query both in filter and search_input.
+    for (ws, hid, url) in [
+        ("ws-9-a", "h-9-a", "https://api.example.com/alpha-only"),
+        ("ws-9-b", "h-9-b", "https://api.example.com/beta-row"),
+    ] {
+        let req = Request::new("req-h9", ws, "Hist Req", url).expect("req");
+        let entry = ExecutionHistoryEntry::from_success(
+            hid,
+            &req,
+            None,
+            200,
+            "OK",
+            url,
+            10,
+            "{}",
+            5,
+            1,
+            "1700000000000",
+        )
+        .expect("entry");
+        history_restore_many(rt.state(), vec![entry]).expect("seed history");
+    }
+
+    let (hist_view, hist_vis) =
+        cx.add_window_view(|window, cx| HistoryView::new(Some("ws-9-a".into()), window, cx));
+    assert!(wait_for(hist_vis, &|cx| hist_view.read(cx).entries.len() == 1));
+    hist_vis.update(|window, cx| {
+        hist_view.update(cx, |v, cx| {
+            v.search_input
+                .update(cx, |i, cx| i.set_value("alpha-only", window, cx));
+            v.on_search_edited(true, cx);
+        });
+    });
+    assert!(wait_for(hist_vis, &|cx| {
+        hist_view.read(cx).filter.query == "alpha-only" && hist_view.read(cx).entries.len() == 1
+    }));
+
+    hist_vis.update(|window, cx| {
+        hist_view.update(cx, |v, cx| v.set_workspace(Some("ws-9-b".into()), cx));
+        redraw(window, cx);
+    });
+    assert!(
+        wait_for(hist_vis, &|cx| {
+            let v = hist_view.read(cx);
+            v.filter.query.is_empty()
+                && v.search_input.read(cx).value().is_empty()
+                && v.entries.len() == 1
+                && v.entries[0].id.as_str() == "h-9-b"
+        }),
+        "switching history workspace must clear old search query and load ws-9-b entries"
+    );
+
+    // 2. FlowsView: typing or switching target while `save_flow` is in flight preserves edits and revision.
+    let mut flow_a = flow_new(rt.state(), "ws-9-a").expect("flow a");
+    flow_a.name = "Flow A1".into();
+    let flow_a = flow_save(rt.state(), flow_a).expect("save flow a");
+    let mut flow_b = flow_new(rt.state(), "ws-9-a").expect("flow b");
+    flow_b.name = "Flow B1".into();
+    let flow_b = flow_save(rt.state(), flow_b).expect("save flow b");
+
+    let (flow_view, flow_vis) =
+        cx.add_window_view(|window, cx| FlowsView::new(Some("ws-9-a".into()), window, cx));
+    assert!(wait_for(flow_vis, &|cx| flow_view.read(cx).entries.len() == 2));
+
+    // 2a. User types a new flow name while save_flow is in flight on the same flow.
+    let rev_a0 = flow_a.updated_at_ms;
+    flow_vis.update(|window, cx| {
+        flow_view.update(cx, |v, cx| {
+            v.select_flow(flow_a.id.clone(), cx);
+            v.sync_inputs(window, cx);
+            v.flow_name_input
+                .update(cx, |i, cx| i.set_value("Flow A2", window, cx));
+            v.save_flow(cx);
+            // User types again while save_flow is in flight:
+            v.flow_name_input
+                .update(cx, |i, cx| i.set_value("Flow A3 InFlight", window, cx));
+        });
+    });
+    assert!(
+        wait_for(flow_vis, &|cx| {
+            let v = flow_view.read(cx);
+            v.entries
+                .iter()
+                .any(|e| e.flow.id == flow_a.id && e.flow.name == "Flow A2")
+                && v.draft.as_ref().is_some_and(|d| {
+                    d.id == flow_a.id && d.name == "Flow A3 InFlight" && d.updated_at_ms >= rev_a0
+                })
+                && v.dirty
+        }),
+        "in-flight flow edit must preserve typed name, stay dirty, and advance revision"
+    );
+    // Saving the preserved in-flight edit succeeds with the updated revision.
+    flow_vis.update(|_, cx| {
+        flow_view.update(cx, |v, cx| v.save_flow(cx));
+    });
+    assert!(wait_for(flow_vis, &|cx| {
+        let v = flow_view.read(cx);
+        !v.dirty
+            && v.draft
+                .as_ref()
+                .is_some_and(|d| d.name == "Flow A3 InFlight")
+    }));
+
+    // 2b. User switches to Flow B and edits it while Flow A's save is in flight.
+    flow_vis.update(|window, cx| {
+        flow_view.update(cx, |v, cx| {
+            v.flow_name_input
+                .update(cx, |i, cx| i.set_value("Flow A4 Saved", window, cx));
+            v.save_flow(cx);
+            v.select_flow(flow_b.id.clone(), cx);
+            v.sync_inputs(window, cx);
+            v.flow_name_input
+                .update(cx, |i, cx| i.set_value("Flow B2 Edited", window, cx));
+        });
+    });
+    assert!(
+        wait_for(flow_vis, &|cx| {
+            let v = flow_view.read(cx);
+            v.selected_flow_id.as_deref() == Some(flow_b.id.as_str())
+                && v.draft
+                    .as_ref()
+                    .is_some_and(|d| d.id == flow_b.id && d.name == "Flow B2 Edited")
+                && v.dirty
+                && v.entries
+                    .iter()
+                    .any(|e| e.flow.id == flow_a.id && e.flow.name == "Flow A4 Saved")
+        }),
+        "switching flow while save in flight must preserve target flow edits and update saved entry"
+    );
+
+    // 3. EnvironmentsView: env, workspace globals, global profile, and app globals save in-flight preservation.
+    let env_a = seed_environment(&rt, "env-9-a", "ws-9-a", "Env A", Some(EnvColor::Green));
+    let env_b = seed_environment(&rt, "env-9-b", "ws-9-a", "Env B", Some(EnvColor::Blue));
+    let prof_a = global_profile_save(
+        rt.state(),
+        SaveGlobalProfileInput {
+            id: String::new(),
+            name: "Prof A".into(),
+            color: EnvColor::Teal,
+            is_active: false,
+            proxy_mode: ProfileProxyMode::Inherit,
+            proxy_url: String::new(),
+            no_proxy: None,
+            ca_bundle_path: None,
+            verify_tls: None,
+            variables: Vec::new(),
+            position: 0,
+            base_revision: None,
+            confirm_host_change: false,
+        },
+    )
+    .expect("seed prof a");
+
+    let (env_view, env_vis) =
+        cx.add_window_view(|window, cx| EnvironmentsView::new(Some("ws-9-a".into()), window, cx));
+    env_vis.update(|_, cx| env_view.update(cx, |v, cx| v.reload_global_context(cx)));
+    assert!(wait_for(env_vis, &|cx| {
+        let v = env_view.read(cx);
+        v.environments.len() == 2 && !v.global_profiles.is_empty() && v.globals_dto.is_some()
+    }));
+
+    // 3a. Environment in-flight edit on same env preserves new edit + advances revision.
+    let env_a_rev0 = env_a.revision.clone();
+    env_vis.update(|window, cx| {
+        env_view.update(cx, |v, cx| {
+            v.select_env(env_a.id.clone(), cx);
+            v.sync_inputs(window, cx);
+            v.env_draft_vars.push(var_row("K1", "V1", false));
+            v.save_env(cx);
+            // Type a new env name and add K2 while save_env is in flight:
+            v.env_name_input
+                .update(cx, |i, cx| i.set_value("Env A InFlight", window, cx));
+            v.env_draft_vars.push(var_row("K2", "V2", false));
+        });
+    });
+    assert!(
+        wait_for(env_vis, &|cx| {
+            let v = env_view.read(cx);
+            v.env_draft_revision.as_deref() != Some(env_a_rev0.as_str())
+                && v.env_dirty
+                && v.env_draft_name == "Env A InFlight"
+                && v.env_draft_vars.len() == 2
+        }),
+        "in-flight env edit must preserve K2 and name while updating env_draft_revision"
+    );
+    // Switching to Env B while Env A's second save is in flight preserves Env B's draft.
+    env_vis.update(|window, cx| {
+        env_view.update(cx, |v, cx| {
+            v.save_env(cx);
+            v.select_env(env_b.id.clone(), cx);
+            v.sync_inputs(window, cx);
+            v.env_name_input
+                .update(cx, |i, cx| i.set_value("Env B Edited", window, cx));
+        });
+    });
+    assert!(wait_for(env_vis, &|cx| {
+        let v = env_view.read(cx);
+        v.selected_env_id.as_deref() == Some(env_b.id.as_str())
+            && v.env_draft_name == "Env B Edited"
+            && v.env_dirty
+            && v.environments
+                .iter()
+                .any(|e| e.id == env_a.id && e.name == "Env A InFlight" && e.variables.len() == 2)
+    }));
+
+    // 3b. Workspace globals, Global profile, and App globals in-flight edits preserve draft + advance revision.
+    let globals_rev0 = env_vis.read(|cx| {
+        env_view
+            .read(cx)
+            .globals_dto
+            .as_ref()
+            .unwrap()
+            .revision
+            .clone()
+    });
+    let prof_rev0 = prof_a.revision.clone();
+    let app_globals_rev0 = env_vis.read(|cx| {
+        env_view
+            .read(cx)
+            .app_globals_dto
+            .as_ref()
+            .unwrap()
+            .revision
+            .clone()
+    });
+    env_vis.update(|window, cx| {
+        env_view.update(cx, |v, cx| {
+            v.globals_draft.push(var_row("G1", "1", false));
+            v.save_globals(cx);
+            v.globals_draft.push(var_row("G2", "2", false));
+
+            v.select_profile(prof_a.id.clone(), cx);
+            v.sync_inputs(window, cx);
+            v.profile_draft_vars.push(var_row("P1", "1", false));
+            v.save_profile(false, cx);
+            v.profile_name_input
+                .update(cx, |i, cx| i.set_value("Prof A InFlight", window, cx));
+
+            v.app_globals_draft.push(var_row("AG1", "1", false));
+            v.save_app_globals(false, cx);
+            v.app_globals_draft.push(var_row("AG2", "2", false));
+        });
+    });
+    assert!(
+        wait_for(env_vis, &|cx| {
+            let v = env_view.read(cx);
+            v.globals_dto
+                .as_ref()
+                .is_some_and(|g| g.revision != globals_rev0)
+                && v.globals_dirty
+                && v.globals_draft.len() == 2
+                && v.profile_draft_revision.as_deref() != Some(prof_rev0.as_str())
+                && v.profile_dirty
+                && v.profile_draft_name == "Prof A InFlight"
+                && v.app_globals_dto
+                    .as_ref()
+                    .is_some_and(|g| g.revision != app_globals_rev0)
+                && v.app_globals_dirty
+                && v.app_globals_draft.len() == 2
+        }),
+        "in-flight globals/profile/app_globals edits must preserve drafts, stay dirty, and advance revisions"
+    );
+
+    rt.shutdown_blocking();
+}

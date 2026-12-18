@@ -127,6 +127,7 @@ pub struct HistoryView {
     pub body_viewer: Entity<PayloadViewer>,
     /// Id and preview length the body viewer shows; compared without allocating every frame.
     pub body_viewer_sig: Option<(String, usize)>,
+    pub(super) pending_search_clear: bool,
 
     // Undo & overlays
     pub last_undo: Option<(UndoToken, usize)>,

@@ -334,6 +334,35 @@ async fn lenient_event_error_frames_never_pass_through_unmarked() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn eof_error_frame_after_complete_frame_preserves_preceding_bytes_and_isolates_error_range() {
+    let chunk_bytes = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
+        "event: error\ndata: plain eof error secret"
+    );
+    let raw = stream::iter(vec![Ok(Bytes::from(chunk_bytes))]).boxed();
+    let mut stream = UpstreamStream::over(raw, Protocol::AnthropicMessages, secs(30), None)
+        .unwrap()
+        .lenient();
+    let first = stream.next_chunk().await.unwrap().unwrap();
+    assert!(
+        !first.raw.is_empty(),
+        "complete first frame bytes are preserved"
+    );
+    assert!(first.error_frames.is_empty());
+
+    let eof = stream.next_chunk().await.unwrap().unwrap();
+    assert_eq!(eof.error_frames.len(), 1);
+    let (_, event_range) = &eof.error_frames[0];
+    assert!(
+        eof.events[event_range.clone()]
+            .iter()
+            .all(|e| matches!(e, HubEvent::Error { .. })),
+        "EOF error_frames event_range must start at the Error event: {:?}",
+        eof.events
+    );
+}
+
 /// Yields each `(delay, text)` after its delay, then ends cleanly (EOF).
 fn timed_body(steps: Vec<(Duration, String)>) -> Raw {
     stream::unfold(steps.into_iter(), |mut steps| async move {

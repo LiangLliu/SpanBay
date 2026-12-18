@@ -210,9 +210,8 @@ impl Preparer<'_> {
         // blocks go, the rest of the body (its `cache_control` too) is forwarded as it is. A
         // provider that already refused cache hints this session gets none from a passthrough
         // either.
-        let strip_cache = protocol == Protocol::AnthropicMessages
-            && cache_refused(self.llm, &target.provider_id)
-            && has_cache_control(protocol, &inbound.json);
+        let has_cache = has_cache_control(protocol, &inbound.json);
+        let strip_cache = has_cache && cache_refused(self.llm, &target.provider_id);
         let rewritten = (inbound.tagged || strip_cache).then(|| {
             let mut json = inbound.json.clone();
             if inbound.tagged {
@@ -283,8 +282,7 @@ impl Preparer<'_> {
         let changed = rewritten.is_some() || !notes.is_empty();
         // A passthrough that carries cache hints may still be refused them by the upstream; the
         // hint flag lets the one retry without them.
-        let hinted =
-            protocol == Protocol::AnthropicMessages && has_cache_control(protocol, &inbound.json);
+        let hinted = has_cache && !strip_cache;
         Prep::Ready(Prepared {
             protocol,
             bounded: (self.capture && changed).then(|| bound_body(&body)),

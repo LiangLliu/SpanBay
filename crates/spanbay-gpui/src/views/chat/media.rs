@@ -33,11 +33,7 @@ const MAX_DECODE_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 /// Maximum single-edge dimension in pixels for an image decoded into the UI texture cache.
 const MAX_IMAGE_EDGE_PX: u32 = 8192;
-/// Maximum entries retained in `ChatView::media_cache`.
-const MAX_MEDIA_CACHE_ENTRIES: usize = 128;
-
-/// Type alias for cached decoded image textures in `ChatView::media_cache`.
-pub type CachedMedia = Arc<Image>;
+pub use super::types::{CachedMedia, MAX_MEDIA_CACHE_ENTRIES, MediaCache};
 
 fn image_from(bytes: Vec<u8>, media_type_hint: &str) -> Option<Arc<Image>> {
     if bytes.is_empty() || bytes.len() > MAX_DECODE_IMAGE_BYTES {
@@ -86,8 +82,8 @@ impl ChatView {
         fetch: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Image>> {
-        if let Some(hit) = self.media_cache.borrow().get(key) {
-            return hit.clone();
+        if let Some(hit) = self.media_cache.borrow_mut().get(key) {
+            return hit;
         }
         let decoded = decode();
         if decoded.is_none()
@@ -99,22 +95,15 @@ impl ChatView {
                 move |state| agent_attachment_get_bytes(state, &attachment_id),
                 move |this, res, cx| {
                     let image = res.ok().and_then(|bytes| image_from(bytes, &media_type));
-                    let mut cache = this.media_cache.borrow_mut();
-                    if cache.len() >= MAX_MEDIA_CACHE_ENTRIES && !cache.contains_key(&key_done) {
-                        cache.clear();
-                    }
-                    cache.insert(key_done, image);
-                    drop(cache);
+                    this.media_cache.borrow_mut().insert(key_done, image);
                     cx.notify();
                 },
             )
             .detach();
         }
-        let mut cache = self.media_cache.borrow_mut();
-        if cache.len() >= MAX_MEDIA_CACHE_ENTRIES && !cache.contains_key(key) {
-            cache.clear();
-        }
-        cache.insert(key.to_owned(), decoded.clone());
+        self.media_cache
+            .borrow_mut()
+            .insert(key.to_owned(), decoded.clone());
         decoded
     }
 
@@ -249,12 +238,11 @@ pub(super) fn render_image_viewer_modal(
             .cached_image(key, || None, Some((att_id.clone(), String::new())), cx)
             .or_else(|| {
                 view.media_cache
-                    .borrow()
+                    .borrow_mut()
                     .get(&format!("att-thumb-{att_id}"))
-                    .cloned()
                     .flatten()
             }),
-        _ => view.media_cache.borrow().get(key).cloned().flatten(),
+        _ => view.media_cache.borrow_mut().get(key).flatten(),
     };
     let on_close_x = on_close.clone();
     let header = h_row()
@@ -572,12 +560,40 @@ fn source_row(cx: &mut Context<ChatView>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::url_host;
+    use super::{MAX_MEDIA_CACHE_ENTRIES, MediaCache, url_host};
 
     #[test]
     fn host_of_urls() {
         assert_eq!(url_host("https://docs.rs/gpui?x=1"), "docs.rs");
         assert_eq!(url_host("http://a.b:8080/x"), "a.b:8080");
         assert_eq!(url_host("example.com"), "example.com");
+    }
+
+    #[test]
+    fn media_cache_eviction_keeps_recently_visible_entries() {
+        let mut cache = MediaCache::default();
+        for i in 0..MAX_MEDIA_CACHE_ENTRIES {
+            cache.insert(format!("img-{i}"), None);
+        }
+        assert_eq!(cache.len(), MAX_MEDIA_CACHE_ENTRIES);
+
+        // Touch the earliest entries as currently visible in the viewport.
+        for visible in ["img-0", "img-1", "img-2"] {
+            assert!(cache.get(visible).is_some());
+        }
+
+        // Inserting new entries past the cap must evict the least-recently-used (`img-3`, `img-4`)
+        // and keep the recently-visible `img-0..=2`.
+        cache.insert("img-new-a".to_owned(), None);
+        cache.insert("img-new-b".to_owned(), None);
+        assert_eq!(cache.len(), MAX_MEDIA_CACHE_ENTRIES);
+        for visible in ["img-0", "img-1", "img-2", "img-new-a", "img-new-b"] {
+            assert!(
+                cache.contains_key(visible),
+                "expected recently visible `{visible}` to stay cached"
+            );
+        }
+        assert!(!cache.contains_key("img-3"));
+        assert!(!cache.contains_key("img-4"));
     }
 }

@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use spanbay_llm::llm::ai_run::{AiRunStatus, CostNoteCode};
-use spanbay_llm::llm::gateway::tests::{Fake, Reply};
+use spanbay_llm::llm::gateway::tests::{Fake, Reply, free_port};
 use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
 use spanbay_llm::llm::usage::PriceSource;
 use spanbay_llm::llm::wire::Protocol;
@@ -217,10 +217,7 @@ async fn one_history_entry_per_run_with_the_ai_shape() {
 
 #[tokio::test]
 async fn a_failed_call_without_an_answer_is_a_failure_entry() {
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = free_port();
     let fx = Fx::new();
     let provider = fx.chat_provider("Relay", port);
     fx.provider_request(

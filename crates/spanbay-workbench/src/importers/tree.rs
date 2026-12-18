@@ -95,6 +95,37 @@ pub(super) fn method_or_get(raw: &str, warnings: &mut Vec<String>, label: &str) 
     })
 }
 
+/// Rewrites template placeholders bounded by `(open, close)` into `{{name}}` when `map_inner`
+/// returns `Some(name)`; leaves the original span untouched when `map_inner` returns `None`.
+pub(super) fn convert_templates<'a>(
+    value: &'a str,
+    open: &str,
+    close: &str,
+    map_inner: impl Fn(&'a str) -> Option<&'a str>,
+) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find(open) {
+        let after_open = start + open.len();
+        let Some(length) = rest[after_open..].find(close) else {
+            break;
+        };
+        let end = after_open + length + close.len();
+        out.push_str(&rest[..start]);
+        match map_inner(rest[after_open..after_open + length].trim()) {
+            Some(name) => {
+                out.push_str("{{");
+                out.push_str(name);
+                out.push_str("}}");
+            }
+            None => out.push_str(&rest[start..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `value[key]` as a string; numbers and booleans as text, anything else empty.
 pub(super) fn text(value: &Value, key: &str) -> String {
     match value.get(key) {

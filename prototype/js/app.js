@@ -124,8 +124,9 @@
       const mark = tuneL(0.745, Math.min(cMain * 0.80, 0.155), hue, [overlayRgb], 4.5, true);
       const soft = oklchToRgb(0.305, Math.min(cMain * 0.36, 0.068), hue);
       const ink = tuneL(0.835, Math.min(cMain * 0.58, 0.115), hue, [surfRgb, overlayRgb, soft], 4.5, true);
-      const selRow = oklchToRgb(0.326, Math.min(cMain * 0.16, 0.028), hue);
-      const bubble = oklchToRgb(0.300, Math.min(cMain * 0.16, 0.028), hue);
+      const [surfL] = rgbToOklch(surfRgb);
+      const selRow = oklchToRgb(Math.min(0.42, surfL + 0.064), Math.min(cMain * 0.16, 0.028), hue);
+      const bubble = oklchToRgb(Math.min(0.40, surfL + 0.038), Math.min(cMain * 0.16, 0.028), hue);
       return {
         accent: rgbToHex(accent), hover: rgbToHex(hover), mark: rgbToHex(mark),
         ink: rgbToHex(ink), soft: rgbToHex(soft),

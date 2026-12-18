@@ -11,6 +11,47 @@ use crate::llm::{
 
 // A full queue costs log rows, never the usage behind them.
 #[test]
+fn submit_after_runtime_drop_does_not_underflow_queued_capture_bytes() {
+    let h = super::super::tests::Harness::build(|_| {});
+    let mut queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 16).unwrap();
+    queue.llm = std::sync::Weak::new();
+    let mut job = LogJob::from_entry(RequestLogEntry {
+        ts_ms: now_ms(),
+        source: "gateway".into(),
+        status: 200,
+        outcome: "success".into(),
+        ..RequestLogEntry::default()
+    });
+    job.raw = Some(crate::llm::capture::RawExchange {
+        request_log_id: 0,
+        ts_ms: now_ms(),
+        client_protocol: crate::llm::wire::Protocol::OpenaiChat,
+        client_req_headers: Vec::new(),
+        client_req_body: None,
+        hub_request: None,
+        upstream_url: "https://example.test/v1/chat/completions".into(),
+        upstream_req_headers: vec![("x-test".into(), "value".into())],
+        upstream_req_body: None,
+        upstream_status: Some(200),
+        upstream_resp_headers: Vec::new(),
+        upstream_resp_body: None,
+        client_resp_headers: Vec::new(),
+        client_resp_body: None,
+        upstream_frames: None,
+        client_frames: None,
+        translation_notes: Vec::new(),
+        timing: Default::default(),
+    });
+    queue.submit(job);
+    assert_eq!(
+        queue
+            .queued_capture_bytes
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+}
+
+#[test]
 fn a_full_queue_loses_rows_but_never_their_usage() {
     let h = super::super::tests::Harness::build(|_| {});
     let queue = LogQueue::spawn(Arc::clone(&h.llm), Arc::default(), 1).unwrap();

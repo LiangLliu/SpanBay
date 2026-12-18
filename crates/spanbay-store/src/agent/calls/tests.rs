@@ -317,6 +317,14 @@ fn run_scoped_queries_return_only_that_runs_calls_and_changes_in_order() {
     assert_eq!(chain_calls, ["c3", "c2", "c1"]);
     assert!(agent::list_run_tool_calls(&store, &[]).unwrap().is_empty());
 
+    let rowid_calls: Vec<String> = agent::list_runs_tool_calls(&store, &["r1".into(), "r2".into()])
+        .unwrap()
+        .into_iter()
+        .map(|call| call.call_id)
+        .collect();
+    assert_eq!(rowid_calls, ["c1", "c2", "c3"]);
+    assert!(agent::list_runs_tool_calls(&store, &[]).unwrap().is_empty());
+
     let at = |session: &str, id: &str, run: &str, status, created_at_ms| FileChange {
         created_at_ms,
         ..change(session, id, run, status)

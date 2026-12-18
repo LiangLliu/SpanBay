@@ -18,11 +18,13 @@ use spanbay_model::wire::GatewayFamily;
 /// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
 pub fn set_provider_sniff(tx: &Tx<'_>, id: &str, sniff: &SniffPersist) -> Result<(), StorageError> {
     let evidence = &sniff.evidence[..sniff.evidence.len().min(MAX_SNIFF_EVIDENCE)];
-    let updated = tx.execute(
-        "UPDATE llm_providers SET gateway_family = ?2, quota_per_unit = ?3, \
+    let updated = tx
+        .prepare_cached(
+            "UPDATE llm_providers SET gateway_family = ?2, quota_per_unit = ?3, \
                  display_in_currency = ?4, sniff_evidence_json = ?5, sniff_summary_json = ?6, \
                  needs_resniff = 0 WHERE id = ?1",
-        params![
+        )?
+        .execute(params![
             id,
             enum_text(&sniff.family)?,
             sniff
@@ -31,8 +33,7 @@ pub fn set_provider_sniff(tx: &Tx<'_>, id: &str, sniff: &SniffPersist) -> Result
             sniff.display_in_currency.map(flag),
             json_text(&evidence)?,
             json_text(&sniff.summary)?,
-        ],
-    )?;
+        ])?;
     ensure_provider_updated(updated, id)
 }
 
@@ -45,10 +46,9 @@ pub fn set_gateway_family(
     id: &str,
     family: GatewayFamily,
 ) -> Result<(), StorageError> {
-    let updated = tx.execute(
-        "UPDATE llm_providers SET gateway_family = ?2 WHERE id = ?1",
-        params![id, enum_text(&family)?],
-    )?;
+    let updated = tx
+        .prepare_cached("UPDATE llm_providers SET gateway_family = ?2 WHERE id = ?1")?
+        .execute(params![id, enum_text(&family)?])?;
     ensure_provider_updated(updated, id)
 }
 
@@ -61,10 +61,9 @@ pub(crate) fn set_model_drift(
     id: &str,
     drift: &ModelDrift,
 ) -> Result<(), StorageError> {
-    let updated = tx.execute(
-        "UPDATE llm_providers SET model_drift_json = ?2 WHERE id = ?1",
-        params![id, json_text(drift)?],
-    )?;
+    let updated = tx
+        .prepare_cached("UPDATE llm_providers SET model_drift_json = ?2 WHERE id = ?1")?
+        .execute(params![id, json_text(drift)?])?;
     ensure_provider_updated(updated, id)
 }
 
@@ -73,10 +72,9 @@ pub(crate) fn set_model_drift(
 /// # Errors
 /// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
 pub(crate) fn clear_model_drift(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
-    let updated = tx.execute(
-        "UPDATE llm_providers SET model_drift_json = NULL WHERE id = ?1",
-        params![id],
-    )?;
+    let updated = tx
+        .prepare_cached("UPDATE llm_providers SET model_drift_json = NULL WHERE id = ?1")?
+        .execute(params![id])?;
     ensure_provider_updated(updated, id)
 }
 
@@ -90,10 +88,9 @@ pub(crate) fn set_needs_resniff(
     id: &str,
     needs_resniff: bool,
 ) -> Result<(), StorageError> {
-    let updated = tx.execute(
-        "UPDATE llm_providers SET needs_resniff = ?2 WHERE id = ?1",
-        params![id, flag(needs_resniff)],
-    )?;
+    let updated = tx
+        .prepare_cached("UPDATE llm_providers SET needs_resniff = ?2 WHERE id = ?1")?
+        .execute(params![id, flag(needs_resniff)])?;
     ensure_provider_updated(updated, id)
 }
 
@@ -105,9 +102,8 @@ pub fn overwrite_provider_base_url_for_test(
     id: &str,
     base_url: &str,
 ) -> Result<(), StorageError> {
-    let updated = tx.execute(
-        "UPDATE llm_providers SET base_url = ?2 WHERE id = ?1",
-        params![id, base_url],
-    )?;
+    let updated = tx
+        .prepare_cached("UPDATE llm_providers SET base_url = ?2 WHERE id = ?1")?
+        .execute(params![id, base_url])?;
     ensure_provider_updated(updated, id)
 }

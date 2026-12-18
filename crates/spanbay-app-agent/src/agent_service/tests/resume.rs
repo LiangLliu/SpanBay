@@ -2255,3 +2255,104 @@ async fn resumed_board_node_handoff_facts_include_pre_restart_changes() {
     assert!(brief.contains("a.txt (create +1 -0)"), "{brief}");
     assert!(brief.contains("b.txt (create +1 -0)"), "{brief}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_at_a_subagents_restored_cost_gate_dismisses_the_parent_main_run_too() {
+    let handler = |_: usize, request: &Recorded| {
+        if is_subagent(request) {
+            if has_tool_result(request) {
+                text_answer("child done")
+            } else {
+                super::upstream::Reply::Sse(vec![
+                    spanbay_app::test_upstream::sse(&json!({
+                        "id": "chatcmpl-1",
+                        "object": "chat.completion.chunk",
+                        "created": 1,
+                        "model": "fake-model-1",
+                        "choices": [{
+                            "index": 0,
+                            "delta": {
+                                "role": "assistant",
+                                "tool_calls": [{
+                                    "index": 0,
+                                    "id": "child_r",
+                                    "type": "function",
+                                    "function": {"name": "read_file", "arguments": r#"{"path":"note.txt"}"#}
+                                }]
+                            },
+                            "finish_reason": "tool_calls"
+                        }],
+                        "usage": {"prompt_tokens": 600, "completion_tokens": 600, "total_tokens": 1200}
+                    })),
+                    "data: [DONE]\n\n".to_owned(),
+                ])
+            }
+        } else if has_tool_result(request) {
+            text_answer("parent done")
+        } else {
+            call_answer(
+                "parent_task",
+                "task",
+                &json!({
+                    "description": "Expensive child",
+                    "prompt": "do work",
+                    "kind": "general"
+                })
+                .to_string(),
+            )
+        }
+    };
+    let world = world(handler);
+    let ws = TempDir::new("sub-cost-dismiss");
+    fs::write(ws.path().join("note.txt"), "hi").unwrap();
+    settings_update(
+        &world.state,
+        SettingsSection::Ai,
+        &json!({"agent": {"max_run_tokens": 1000}}),
+    )
+    .unwrap();
+    let session = chat(&world, ToolApproval::AutoAll, Some(ws.path()));
+    let parent_started = agent_run_start(&world.state, input(&session, "delegate"))
+        .await
+        .unwrap();
+    wait_until("subagent cost pause", || {
+        world.state.agent.runs.active_runs().iter().any(|r| {
+            r.kind == AgentRunKind::Subagent
+                && world
+                    .state
+                    .agent
+                    .gates
+                    .open_gate(&r.run_id, GateKind::Cost)
+                    .is_some()
+        })
+    })
+    .await;
+    agent_work_stop(&world.state).await;
+    restart(&world);
+
+    let kept = agent_gates_restored(&world.state, Some(&session.id)).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].kind, PendingGateKind::Cost);
+    let child_run_id = kept[0].run_id.clone();
+    assert_ne!(child_run_id, parent_started.run_id);
+
+    assert!(
+        agent_gate_answer(
+            &world.state,
+            &child_run_id,
+            &kept[0].gate_id,
+            RestoredAnswer::Cost { proceed: false },
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        resume_state(&world, &child_run_id),
+        Some(ResumeState::Dismissed)
+    );
+    assert_eq!(
+        resume_state(&world, &parent_started.run_id),
+        Some(ResumeState::Dismissed),
+        "dismissing a sub-agent cost gate must also dismiss its owning Main run"
+    );
+}

@@ -176,83 +176,218 @@ fn is_mod_decl(trimmed: &str) -> bool {
         .is_some_and(|(_, tail)| tail.trim_start().starts_with("mod "))
 }
 
-/// Returns the 0-based line index where the trailing inline test module begins: a column-0
-/// `#[cfg(test)]` / `#[cfg(all(test, ...))]` attribute on a column-0 `mod name {` whose body runs
-/// to the end of the file (every later line indented, then one closing `}`). An external
-/// `mod name;` or a test block followed by more items exempts nothing, so production code after
-/// it is still counted and scanned.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanMode {
+    Code,
+    BlockComment(usize),
+    String { escaped: bool },
+    RawString { hashes: usize },
+}
+
+fn scan_line_braces(
+    line: &str,
+    mode: &mut ScanMode,
+    brace_depth: &mut usize,
+    saw_open_brace: &mut bool,
+    saw_semi_before_brace: &mut bool,
+) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match *mode {
+            ScanMode::BlockComment(depth) => {
+                if bytes[i..].starts_with(b"/*") {
+                    *mode = ScanMode::BlockComment(depth + 1);
+                    i += 2;
+                } else if bytes[i..].starts_with(b"*/") {
+                    *mode = if depth == 1 {
+                        ScanMode::Code
+                    } else {
+                        ScanMode::BlockComment(depth - 1)
+                    };
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            ScanMode::String { escaped } => {
+                if escaped {
+                    *mode = ScanMode::String { escaped: false };
+                } else if bytes[i] == b'\\' {
+                    *mode = ScanMode::String { escaped: true };
+                } else if bytes[i] == b'"' {
+                    *mode = ScanMode::Code;
+                }
+                i += 1;
+            }
+            ScanMode::RawString { hashes } => {
+                if bytes[i] == b'"'
+                    && bytes[i + 1..].iter().take_while(|&&b| b == b'#').count() >= hashes
+                {
+                    *mode = ScanMode::Code;
+                    i += 1 + hashes;
+                } else {
+                    i += 1;
+                }
+            }
+            ScanMode::Code => {
+                if bytes[i..].starts_with(b"//") {
+                    break;
+                }
+                if bytes[i..].starts_with(b"/*") {
+                    *mode = ScanMode::BlockComment(1);
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'r' {
+                    let prev_ok = i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')
+                        || ((bytes[i - 1] == b'b' || bytes[i - 1] == b'c')
+                            && (i == 1
+                                || !(bytes[i - 2].is_ascii_alphanumeric()
+                                    || bytes[i - 2] == b'_')));
+                    if prev_ok {
+                        let hashes = bytes[i + 1..].iter().take_while(|&&b| b == b'#').count();
+                        if bytes.get(i + 1 + hashes) == Some(&b'"') {
+                            *mode = ScanMode::RawString { hashes };
+                            i += 2 + hashes;
+                            continue;
+                        }
+                    }
+                }
+                if bytes[i] == b'"' {
+                    *mode = ScanMode::String { escaped: false };
+                    i += 1;
+                    continue;
+                }
+                if bytes[i] == b'\'' {
+                    if bytes.get(i + 1) == Some(&b'\\') {
+                        if let Some(end) = bytes[i + 2..].iter().position(|&b| b == b'\'') {
+                            i += 3 + end;
+                            continue;
+                        }
+                    } else if bytes.get(i + 2) == Some(&b'\'') {
+                        i += 3;
+                        continue;
+                    }
+                }
+                if bytes[i] == b'{' {
+                    *brace_depth += 1;
+                    *saw_open_brace = true;
+                } else if bytes[i] == b'}' {
+                    *brace_depth = brace_depth.saturating_sub(1);
+                } else if bytes[i] == b';' && !*saw_open_brace {
+                    *saw_semi_before_brace = true;
+                }
+                i += 1;
+            }
+        }
+    }
+}
+
+/// 0-based inclusive line ranges of inline `#[cfg(test)]` / `#[cfg(all(..., test, ...))]`
+/// `mod name { ... }` blocks, ignoring braces inside strings, raw strings, char literals and
+/// comments. External `mod name;` declarations and non-module items are not included.
+fn test_module_ranges(content: &str) -> Vec<std::ops::RangeInclusive<usize>> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut ranges = Vec::new();
+    let mut mode = ScanMode::Code;
+    let mut depth = 0usize;
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let trimmed = lines[idx].trim();
+        if mode == ScanMode::Code && depth == 0 && is_test_only_cfg(trimmed) {
+            let mut cursor = idx + 1;
+            let mut in_attr = false;
+            while cursor < lines.len() {
+                let next = lines[cursor].trim();
+                if in_attr {
+                    if next.ends_with(']') {
+                        in_attr = false;
+                    }
+                    cursor += 1;
+                    continue;
+                }
+                if next.is_empty() || next.starts_with("//") {
+                    cursor += 1;
+                    continue;
+                }
+                if next.starts_with("#[") {
+                    if !next.ends_with(']') {
+                        in_attr = true;
+                    }
+                    cursor += 1;
+                    continue;
+                }
+                if is_mod_decl(next) {
+                    let mut mod_mode = ScanMode::Code;
+                    let mut mod_depth = 0usize;
+                    let mut saw_open = false;
+                    let mut saw_semi = false;
+                    let mut scan_ix = cursor;
+                    while scan_ix < lines.len() {
+                        scan_line_braces(
+                            lines[scan_ix],
+                            &mut mod_mode,
+                            &mut mod_depth,
+                            &mut saw_open,
+                            &mut saw_semi,
+                        );
+                        if saw_semi && !saw_open {
+                            break;
+                        }
+                        if saw_open && mod_depth == 0 {
+                            ranges.push(idx..=scan_ix);
+                            idx = scan_ix + 1;
+                            break;
+                        }
+                        scan_ix += 1;
+                    }
+                    if ranges.last().is_some_and(|r| *r.end() + 1 == idx) {
+                        break;
+                    }
+                }
+                break;
+            }
+            if ranges.last().is_some_and(|r| *r.end() + 1 == idx) {
+                continue;
+            }
+        }
+        let (mut saw_open, mut saw_semi) = (false, false);
+        scan_line_braces(
+            lines[idx],
+            &mut mode,
+            &mut depth,
+            &mut saw_open,
+            &mut saw_semi,
+        );
+        idx += 1;
+    }
+    ranges
+}
+
+/// Returns the 0-based line index where the trailing inline test module(s) begin, or `None` if
+/// production code appears after the last test module.
 fn test_module_start_line(content: &str) -> Option<usize> {
     let lines: Vec<&str> = content.lines().collect();
-    let last_code = lines.iter().rposition(|line| !line.trim().is_empty())?;
-    for (idx, line) in lines.iter().enumerate() {
-        if line.starts_with(char::is_whitespace) || !is_test_only_cfg(line.trim()) {
-            continue;
-        }
-        let mut cursor = idx + 1;
-        let mut in_attr = false;
-        while cursor < lines.len() {
-            let next = lines[cursor].trim();
-            if in_attr {
-                if next.ends_with(']') {
-                    in_attr = false;
-                }
-                cursor += 1;
-                continue;
-            }
-            if next.is_empty() || next.starts_with("//") {
-                cursor += 1;
-                continue;
-            }
-            if next.starts_with("#[") {
-                if !next.ends_with(']') {
-                    in_attr = true;
-                }
-                cursor += 1;
-                continue;
-            }
-            if is_mod_decl(next) {
-                let decl = lines[cursor];
-                if !decl.starts_with(char::is_whitespace)
-                    && decl.trim_end().ends_with('{')
-                    && cursor < last_code
-                    && runs_to_end_of_file(&lines[cursor + 1..=last_code])
-                {
-                    return Some(idx);
-                }
-            }
-            break;
+    let ranges = test_module_ranges(content);
+    let last_code = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty() && !l.trim().starts_with("//"))?;
+    if !ranges.iter().any(|r| r.contains(&last_code)) {
+        return None;
+    }
+    for (i, r) in ranges.iter().enumerate() {
+        let start = *r.start();
+        let all_trailing_in_tests = (start..=last_code).all(|ln| {
+            let t = lines[ln].trim();
+            t.is_empty() || t.starts_with("//") || ranges[i..].iter().any(|rng| rng.contains(&ln))
+        });
+        if all_trailing_in_tests {
+            return Some(start);
         }
     }
     None
-}
-
-/// The lines after `mod name {` hold only test modules up to the end of the file: column-0 lines
-/// are closing braces, comments, attributes, or `mod name {` right after a test-only `cfg`, and
-/// the last line closes a module.
-fn runs_to_end_of_file(body: &[&str]) -> bool {
-    if body.last().is_none_or(|last| last.trim_end() != "}") {
-        return false;
-    }
-    let mut test_cfg_pending = false;
-    for line in body {
-        if line.trim().is_empty() || line.starts_with(char::is_whitespace) {
-            continue;
-        }
-        let trimmed = line.trim_end();
-        if trimmed == "}" || trimmed.starts_with("//") {
-            continue;
-        }
-        if trimmed.starts_with("#[") {
-            test_cfg_pending |= is_test_only_cfg(trimmed);
-            continue;
-        }
-        if test_cfg_pending && is_mod_decl(trimmed) && trimmed.ends_with('{') {
-            test_cfg_pending = false;
-            continue;
-        }
-        return false;
-    }
-    true
 }
 
 pub(crate) fn code_lines_before_tests(content: &str) -> usize {
@@ -267,7 +402,8 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
             rel.display()
         ));
     }
-    for (idx, line) in content.lines().take(code_lines).enumerate() {
+    let prod = product_lines(content);
+    for &(line_no, line) in &prod {
         let trimmed = line.trim();
         if trimmed.starts_with("//") {
             continue;
@@ -307,20 +443,19 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
             ),
         ] {
             if trimmed.contains(needle) {
-                problems.push(format!("{}:{}: {reason}", rel.display(), idx + 1));
+                problems.push(format!("{}:{line_no}: {reason}", rel.display()));
             }
         }
         // Any `tokio` path (`tokio::spawn`, `tokio::task::spawn`, `use tokio::{spawn}`, aliases):
         // views schedule async work only through `crate::bridge` / `spanbay_desktop`.
         if contains_ident_token(trimmed.split("//").next().unwrap_or(trimmed), "tokio") {
             problems.push(format!(
-                "{}:{}: views must schedule async work through `crate::bridge` / `spanbay_desktop` instead of using `tokio` directly",
+                "{}:{line_no}: views must schedule async work through `crate::bridge` / `spanbay_desktop` instead of using `tokio` directly",
                 rel.display(),
-                idx + 1
             ));
         }
     }
-    check_core_store_brace_imports(rel, content, code_lines, problems);
+    check_core_store_brace_imports(rel, &prod, problems);
 }
 
 fn contains_ident_token(text: &str, ident: &str) -> bool {
@@ -331,13 +466,12 @@ fn contains_ident_token(text: &str, ident: &str) -> bool {
 /// Catches `use ...core::{ ..., store, ... }` across single or multiple lines.
 fn check_core_store_brace_imports(
     rel: &Path,
-    content: &str,
-    code_lines: usize,
+    prod_lines: &[(usize, &str)],
     problems: &mut Vec<String>,
 ) {
     let mut brace_depth: usize = 0;
     let mut tracking_core = false;
-    for (idx, line) in content.lines().take(code_lines).enumerate() {
+    for &(line_no, line) in prod_lines {
         let code = line.split("//").next().unwrap_or("");
         if !tracking_core {
             if let Some(pos) = code.find("core::{") {
@@ -359,9 +493,8 @@ fn check_core_store_brace_imports(
                 let inside = after.split('}').next().unwrap_or(after);
                 if contains_ident_token(inside, "store") {
                     problems.push(format!(
-                        "{}:{}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
+                        "{}:{line_no}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
                         rel.display(),
-                        idx + 1
                     ));
                 }
                 if brace_depth == 0 {
@@ -372,9 +505,8 @@ fn check_core_store_brace_imports(
             let inside = code.split('}').next().unwrap_or(code);
             if contains_ident_token(inside, "store") {
                 problems.push(format!(
-                    "{}:{}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
+                    "{}:{line_no}: views must go through `spanbay_desktop::core::app::*` instead of importing `core::{{store}}`",
                     rel.display(),
-                    idx + 1
                 ));
             }
             for ch in code.chars() {
@@ -483,31 +615,16 @@ fn is_test_file(path: &Path) -> bool {
         || stem.ends_with("_test")
 }
 
-/// The lines of `source` outside inline `#[cfg(test)] mod name { … }` blocks (by brace depth),
-/// numbered from 1.
+/// The lines of `source` outside inline `#[cfg(test)]` / `#[cfg(all(..., test, ...))]`
+/// `mod name { … }` blocks, numbered from 1. Production code after an inline test module is kept.
 fn product_lines(source: &str) -> Vec<(usize, &str)> {
-    let mut kept = Vec::new();
-    let (mut pending, mut depth) = (false, 0usize);
-    for (index, line) in source.lines().enumerate() {
-        let trimmed = line.trim();
-        if depth > 0 {
-            depth = (depth + line.matches('{').count()).saturating_sub(line.matches('}').count());
-            continue;
-        }
-        if trimmed == "#[cfg(test)]" {
-            pending = true;
-            continue;
-        }
-        if pending && trimmed.starts_with("#[") {
-            continue;
-        }
-        if std::mem::take(&mut pending) && trimmed.contains("mod ") && trimmed.ends_with('{') {
-            depth = 1;
-            continue;
-        }
-        kept.push((index + 1, line));
-    }
-    kept
+    let ranges = test_module_ranges(source);
+    source
+        .lines()
+        .enumerate()
+        .filter(|(index, _)| !ranges.iter().any(|r| r.contains(index)))
+        .map(|(index, line)| (index + 1, line))
+        .collect()
 }
 
 /// `CREATE [TEMP|UNIQUE|VIRTUAL…] TABLE|INDEX|TRIGGER|VIEW`, `ALTER TABLE`, `DROP <kind>`.
@@ -789,9 +906,14 @@ mod tests {
         ] {
             assert!(!has_ddl(plain), "{plain}");
         }
-        let source = "fn a() {}\n#[cfg(test)]\nmod tests {\n    const X: &str = \"CREATE TABLE t (v)\";\n}\nfn b() {}\n";
+        let source = "fn a() {}\n#[cfg(all(test, feature = \"test-support\"))]\nmod tests {\n    // } brace in line comment\n    /* } brace in block comment */\n    const X: &str = \"} CREATE TABLE t (v)\";\n    const RAW: &str = r#\"}} CREATE TABLE t2 (v)\"#;\n    const CH: char = '}';\n}\nfn b() {\n    let _ = \"CREATE TABLE prod_leak (v)\";\n}\n";
         let kept: Vec<usize> = product_lines(source).iter().map(|(n, _)| *n).collect();
-        assert_eq!(kept, [1, 6]);
+        assert_eq!(kept, [1, 10, 11, 12]);
+        let ddl_lines: Vec<usize> = product_lines(source)
+            .into_iter()
+            .filter_map(|(n, line)| has_ddl(line).then_some(n))
+            .collect();
+        assert_eq!(ddl_lines, [11]);
         assert!(is_test_file(Path::new("crates/x/src/a/tests.rs")));
         assert!(is_test_file(Path::new("crates/x/src/a/tests/b.rs")));
         assert!(!is_test_file(Path::new("crates/x/src/a/latest.rs")));

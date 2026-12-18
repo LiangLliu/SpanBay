@@ -406,6 +406,7 @@ impl RequestsView {
             status_msg: None,
             pending_handoff: Cell::new(None),
             pending_hydrate: false,
+            pending_name_hydrate: false,
             pending_net_hydrate: false,
             hydrating: false,
             script_compat_cache: Default::default(),

@@ -52,54 +52,22 @@ pub struct DeclaredHostDto {
     pub source: HostSource,
 }
 
-/// Whether `host` is a DNS name or an IPv4 address (letters, digits, `.`, `-`, `_`; no leading
-/// or trailing dot or dash).
-fn is_plain_host(host: &str) -> bool {
-    !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        && !host.starts_with(['.', '-'])
-        && !host.ends_with(['.', '-'])
-}
-
 /// Parses `host` or `host:port` (a bracketed IPv6 address included) into its lowercase form.
 fn parse_host_port(text: &str) -> Option<String> {
-    let text = text.trim().to_ascii_lowercase();
-    let (host, port): (&str, Option<&str>) = if text.starts_with('[') {
-        let end = text.find(']')?;
-        let inner = &text[1..end];
-        if inner.is_empty()
-            || !inner
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'))
-        {
-            return None;
-        }
-        let rest = &text[end + 1..];
-        let port = if rest.is_empty() {
-            None
-        } else {
-            Some(rest.strip_prefix(':')?)
-        };
-        (&text[..=end], port)
+    let text = text.trim();
+    let (host, port) = spanbay_model::validation::parse_host_port(text)?;
+    let host = if text.starts_with('[') {
+        format!("[{}]", host.to_ascii_lowercase())
     } else {
-        let (host, port) = match text.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (text.as_str(), None),
-        };
-        if !is_plain_host(host) {
+        if host.starts_with(['.', '-']) || host.ends_with(['.', '-']) {
             return None;
         }
-        (host, port)
+        host.to_ascii_lowercase()
     };
-    match port {
-        None => Some(host.to_owned()),
-        Some(port) => {
-            let port: u16 = port.parse().ok().filter(|port| *port != 0)?;
-            Some(format!("{host}:{port}"))
-        }
-    }
+    Some(match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
 }
 
 /// Validates the hosts a user adds by hand: lowercase `host[:port]`, no duplicates, at most

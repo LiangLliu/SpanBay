@@ -5,6 +5,20 @@
 //! One submodule per table family; this file holds the helpers they share. Reads take a
 //! `Connection`, writes a [`crate::Tx`].
 
+macro_rules! active_run_statuses {
+    () => {
+        "('queued', 'running', 'waiting_approval')"
+    };
+}
+
+macro_rules! boundary_sql {
+    () => {
+        "(m.role = 'user'
+    AND COALESCE(json_extract(m.meta_json, '$.steered'), 0) = 0
+    AND COALESCE(json_extract(m.meta_json, '$.system'), 0) = 0)"
+    };
+}
+
 mod attachments;
 mod binding;
 mod board;
@@ -140,11 +154,9 @@ fn parse_enum<T: DeserializeOwned>(column: &'static str, text: &str) -> Result<T
 /// Fails with [`StorageError::InvalidAgentData`] unless chat session `id` exists (tombstoned or
 /// not).
 fn require_session(connection: &Connection, id: &str) -> Result<(), StorageError> {
-    let exists: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE id = ?1)",
-        params![id],
-        |row| row.get(0),
-    )?;
+    let exists: bool = connection
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE id = ?1)")?
+        .query_row(params![id], |row| row.get(0))?;
     if !exists {
         return Err(invalid_data(format!("chat session {id} not found")));
     }

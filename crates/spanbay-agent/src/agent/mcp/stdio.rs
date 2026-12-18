@@ -574,7 +574,18 @@ pub(super) fn server_env(
                 .map(|name| (OsString::from(name), OsString::from(&proxy))),
         );
     }
-    vars.retain(|(name, _)| !env.keys().any(|own| name.to_string_lossy() == own.as_str()));
+    vars.retain(|(name, _)| {
+        !env.keys().any(|own| {
+            #[cfg(windows)]
+            {
+                name.to_string_lossy().eq_ignore_ascii_case(own)
+            }
+            #[cfg(not(windows))]
+            {
+                name == own.as_str()
+            }
+        })
+    });
     vars.extend(
         env.iter()
             .map(|(name, value)| (OsString::from(name), OsString::from(value))),

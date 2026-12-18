@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use url::{Host, ParseError, Url};
 
 use spanbay_base::net_guard::{self, HostClass};
+use spanbay_base::url_encode::leading_scheme;
 use spanbay_llm_domain::llm::presets::{self, KnownHost};
 use spanbay_model::wire::Protocol;
 
@@ -142,22 +143,6 @@ fn strip_wrapping(text: &str) -> &str {
         }
     }
     text
-}
-
-/// The scheme of `text` when it has one: `https://x`, but also `javascript:alert(1)`; a
-/// `host:port` is not a scheme.
-fn leading_scheme(text: &str) -> Option<&str> {
-    let (prefix, rest) = text.split_once(':')?;
-    let mut chars = prefix.chars();
-    let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !valid || rest.starts_with("//") {
-        return valid.then_some(prefix);
-    }
-    let digits = rest.chars().take_while(char::is_ascii_digit).count();
-    let after_port = rest[digits..].chars().next();
-    let is_port = digits > 0 && after_port.is_none_or(|c| matches!(c, '/' | '?' | '#'));
-    (!is_port).then_some(prefix)
 }
 
 /// The host part of a scheme-less input (`user@host:8080/x` → `host`).

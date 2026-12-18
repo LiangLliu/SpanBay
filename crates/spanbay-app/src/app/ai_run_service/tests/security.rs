@@ -2,11 +2,7 @@
 //! targets follow the network guard, prod guard and `ensure_sendable` send nothing, attachments
 //! resolve at send time.
 
-use std::sync::{Arc, Mutex};
-
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
 use spanbay_base::error::AppError;
 use spanbay_llm::llm::ai_run::AiRunStatus;
@@ -27,75 +23,19 @@ fn header(name: &str, value: &str) -> KeyValue {
     }
 }
 
-/// What a raw server received: head and body of each request.
-type Recorded = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
-
-/// A server that records the raw bytes of every request (head and body) and answers a fixed
-/// Chat Completions JSON.
-async fn raw_server() -> (u16, Recorded) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let seen: Recorded = Arc::default();
-    let log = Arc::clone(&seen);
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let log = Arc::clone(&log);
-            tokio::spawn(async move {
-                let mut buffer = Vec::new();
-                let mut chunk = [0_u8; 4096];
-                let (head, body) = loop {
-                    let read = socket.read(&mut chunk).await.unwrap_or(0);
-                    if read == 0 {
-                        return;
-                    }
-                    buffer.extend_from_slice(&chunk[..read]);
-                    if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&buffer[..at]).into_owned();
-                        let length: usize = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|value| value.trim().parse().ok())
-                            })
-                            .unwrap_or(0);
-                        if buffer.len() >= at + 4 + length {
-                            break (head, buffer[at + 4..at + 4 + length].to_vec());
-                        }
-                    }
-                };
-                log.lock().unwrap().push((head, body));
-                let answer = spanbay_llm::llm::gateway::tests::canned_json(
-                    Protocol::OpenaiChat,
-                    "m",
-                    &pong(),
-                )
-                .to_string();
-                let reply = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
-                    answer.len()
-                );
-                let _ = socket.write_all(reply.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-    (port, seen)
-}
-
 #[tokio::test]
 async fn the_request_body_reaches_the_provider_byte_for_byte() {
-    let (port, seen) = raw_server().await;
+    let fake = upstream(Protocol::OpenaiChat, pong()).await;
     let fx = Fx::new();
-    let provider = fx.chat_provider("Relay", port);
+    let provider = fx.chat_provider("Relay", fake.port);
     // Odd spacing, unsorted keys, an unknown field and a number that does not survive a float.
     let body = "{ \"zeta\":1,\"model\":\"m\",  \"stream\" : false,\n\t\"big\": 12345678901234567890,\"messages\":[{\"role\":\"user\",\"content\":\"h\\u00e9llo\"}] }";
     fx.provider_request("r1", &provider, Protocol::OpenaiChat, "m", body);
     let run = fx.run("r1").await;
     assert_eq!(run.ok().status, AiRunStatus::Done);
-    let seen = seen.lock().unwrap();
+    let seen = fake.requests();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].1, body.as_bytes());
+    assert_eq!(seen[0].raw, body.as_bytes());
 }
 
 #[tokio::test]

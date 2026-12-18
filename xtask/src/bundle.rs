@@ -201,6 +201,20 @@ pub fn run(root: &Path, args: &[String]) -> ExitCode {
         i += 1;
     }
 
+    let is_macos = target
+        .as_deref()
+        .map_or(cfg!(target_os = "macos"), |t| t.contains("apple-darwin"));
+    let is_linux = target
+        .as_deref()
+        .map_or(cfg!(target_os = "linux"), |t| t.contains("linux"));
+    if !is_macos && !is_linux {
+        let target_label = target.as_deref().unwrap_or(std::env::consts::OS);
+        err_line(&format!(
+            "FAIL: unsupported bundle target `{target_label}` (expected apple-darwin or linux)"
+        ));
+        return ExitCode::from(2);
+    }
+
     let cargo_toml = match fs::read_to_string(root.join("Cargo.toml")) {
         Ok(t) => t,
         Err(e) => {
@@ -238,11 +252,6 @@ pub fn run(root: &Path, args: &[String]) -> ExitCode {
         target,
     };
 
-    let is_macos = cfg
-        .target
-        .as_deref()
-        .map_or(cfg!(target_os = "macos"), |t| t.contains("apple-darwin"));
-
     let result = if is_macos {
         package_macos(root, &cfg)
     } else {
@@ -274,5 +283,15 @@ mod tests {
         let desktop = render_linux_desktop_entry("1.2.3");
         assert!(desktop.contains("Exec=spanbay"));
         assert!(desktop.contains("X-AppImage-Version=1.2.3"));
+    }
+
+    #[test]
+    fn bundle_rejects_unsupported_target_without_falling_back_to_linux() {
+        let root = crate::repo_root();
+        let code = run(
+            &root,
+            &["--target".to_owned(), "x86_64-pc-windows-msvc".to_owned()],
+        );
+        assert_eq!(code, ExitCode::from(2));
     }
 }

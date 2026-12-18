@@ -74,6 +74,7 @@ impl HistoryView {
             detail_tab: HistoryDetailTab::Body,
             body_viewer,
             body_viewer_sig: None,
+            pending_search_clear: false,
             last_undo: None,
             active_modal: None,
             status_msg: None,
@@ -136,6 +137,8 @@ impl HistoryView {
         self.run_children_next_cursor = None;
         self.run_children_total = None;
         self.run_children_loading = false;
+        self.body_viewer_sig = None;
+        self.pending_search_clear = true;
         self.last_undo = None;
         self.active_modal = None;
         if workspace_id.is_some() {
@@ -178,6 +181,10 @@ impl HistoryView {
 impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.lang = crate::ui::active_language(cx);
+        if std::mem::take(&mut self.pending_search_clear) {
+            self.search_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+        }
         if self.workspace_id.is_none() {
             return no_workspace_state(&self.focus_handle, cx).into_any_element();
         }

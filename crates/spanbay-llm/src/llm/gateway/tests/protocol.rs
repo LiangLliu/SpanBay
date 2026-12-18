@@ -216,6 +216,54 @@ async fn a_passthrough_that_is_refused_its_cache_hints_is_retried_without_them()
         !String::from_utf8_lossy(&requests[1].raw).contains("cache_control"),
         "the retry drops the hints"
     );
+
+    // OpenAI passthrough carrying `prompt_cache_key` also strips and retries once on refusal,
+    // and a subsequent request after `cache_refused` is already set is stripped up front and
+    // never retried a second time if the upstream still returns a cache-hint error.
+    let chat_up = Fake::start(|attempt, _| match attempt {
+        0 => Reply::Json(
+            400,
+            json!({"error": {"message": "Unknown parameter: 'prompt_cache_key'", "type": "invalid_request_error"}}),
+        ),
+        1 => Reply::Json(200, canned_json(CHAT, "gpt", &Canned::text(&["ok"]))),
+        _ => Reply::Json(
+            400,
+            json!({"error": {"message": "Unknown parameter: 'prompt_cache_key'", "type": "invalid_request_error"}}),
+        ),
+    })
+    .await;
+    h.add_provider("oai", chat_up.port, &[CHAT], &["ko"], &["gpt"]);
+    let chat_sent = r#"{"model":"oai/gpt","prompt_cache_key":"k1","messages":[{"role":"user","content":"hi"}]}"#;
+    let r_chat = h
+        .send_raw(
+            "POST",
+            "/v1/chat/completions",
+            &[("authorization", &bearer)],
+            Some(chat_sent.as_bytes().to_vec()),
+        )
+        .await;
+    assert_eq!(r_chat.status, 200, "{}", r_chat.text());
+    let chat_reqs = chat_up.requests();
+    assert_eq!(chat_reqs.len(), 2);
+    assert!(String::from_utf8_lossy(&chat_reqs[0].raw).contains("prompt_cache_key"));
+    assert!(!String::from_utf8_lossy(&chat_reqs[1].raw).contains("prompt_cache_key"));
+
+    // Second call: `cache_refused` is already set, so `prompt_cache_key` is stripped on the first
+    // attempt and `hinted` is false (no second retry when upstream still returns 400).
+    let r_chat2 = h
+        .send_raw(
+            "POST",
+            "/v1/chat/completions",
+            &[("authorization", &bearer)],
+            Some(chat_sent.as_bytes().to_vec()),
+        )
+        .await;
+    assert_eq!(r_chat2.status, 400);
+    assert_eq!(
+        chat_up.requests().len(),
+        3,
+        "already-stripped request must not retry again"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

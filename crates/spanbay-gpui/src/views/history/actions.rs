@@ -30,6 +30,7 @@ use crate::ui::Tone;
 
 impl HistoryView {
     pub fn on_search_edited(&mut self, immediate: bool, cx: &mut Context<Self>) {
+        self.pending_search_clear = false;
         let raw = self.search_input.read(cx).value().to_string();
         let Some(generation) = self.search_debounce.on_input(&raw) else {
             if immediate && self.search_debounce.pending {
@@ -107,7 +108,11 @@ impl HistoryView {
             return;
         };
         self.lang = resolve_language(settings_get(runtime(cx).state()).general.language);
-        let query = self.search_input.read(cx).value().trim().to_owned();
+        let query = if self.pending_search_clear {
+            String::new()
+        } else {
+            self.search_input.read(cx).value().trim().to_owned()
+        };
         self.filter.query = query.clone();
         self.search_debounce.raw_query = query.clone();
         self.search_debounce.committed_query = query;

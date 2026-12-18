@@ -105,10 +105,9 @@ impl EnvironmentsView {
 
         let mut subs = Vec::new();
         for inp in [&env_name_input, &env_proxy_input] {
-            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
+            subs.push(cx.subscribe(inp, |this, inp, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
-                    this.env_dirty = true;
-                    cx.notify();
+                    this.on_env_input_changed(&inp, cx);
                 }
             }));
         }
@@ -118,10 +117,9 @@ impl EnvironmentsView {
             &profile_no_proxy_input,
             &profile_ca_input,
         ] {
-            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
+            subs.push(cx.subscribe(inp, |this, inp, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) && !this.syncing {
-                    this.profile_dirty = true;
-                    cx.notify();
+                    this.on_profile_input_changed(&inp, cx);
                 }
             }));
         }

@@ -53,6 +53,7 @@ impl FlowsView {
                 }
                 match res {
                     Ok((entries, requests, envs)) => {
+                        this.snapshot_inputs(cx);
                         this.entries = entries;
                         this.requests = requests;
                         this.environments = envs;
@@ -69,8 +70,16 @@ impl FlowsView {
                             && let Some(id) = this.selected_flow_id.as_deref()
                             && let Some(e) = this.entries.iter().find(|e| e.flow.id == id)
                         {
+                            let same = this.draft.as_ref().is_some_and(|d| {
+                                d.id == e.flow.id
+                                    && d.name == e.flow.name
+                                    && d.description == e.flow.description
+                                    && d.steps == e.flow.steps
+                            });
                             this.draft = Some(e.flow.clone());
-                            this.pending_sync = true;
+                            if !same {
+                                this.pending_sync = true;
+                            }
                         }
                         if let Some(fid) = this.selected_flow_id.clone() {
                             this.load_past_runs(fid, cx);
@@ -196,18 +205,31 @@ impl FlowsView {
         let Some(flow) = self.draft.clone() else {
             return;
         };
+        let sent_draft = flow.clone();
         let ws_reload = self.workspace_id.clone();
         let expected_id = self.selected_flow_id.clone();
+        self.reload_task = None;
         self.run_blocking(
             cx,
             move |state| flow_save(state, flow),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
+                        this.snapshot_inputs(cx);
+                        if let Some(entry) = this.entries.iter_mut().find(|e| e.flow.id == saved.id)
+                        {
+                            entry.flow = saved.clone();
+                        }
                         if this.selected_flow_id == expected_id {
-                            this.draft = Some(saved.clone());
-                            this.dirty = false;
-                            this.pending_sync = true;
+                            if this.draft.as_ref() == Some(&sent_draft) {
+                                this.draft = Some(saved.clone());
+                                this.dirty = false;
+                            } else if let Some(d) = &mut this.draft
+                                && d.id == saved.id
+                            {
+                                d.updated_at_ms = saved.updated_at_ms;
+                                this.dirty = true;
+                            }
                         }
                         this.status_msg = Some((
                             Tone::Success,
@@ -546,5 +568,29 @@ impl FlowsView {
             ));
             cx.notify();
         }
+    }
+
+    pub fn handle_save_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.save_flow(cx);
+        true
+    }
+
+    pub fn handle_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.workspace_id.is_none() {
+            return false;
+        }
+        self.open_create_flow_modal(window, cx);
+        true
+    }
+
+    pub fn handle_duplicate_shortcut(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_none() {
+            return false;
+        }
+        self.duplicate_selected(cx);
+        true
     }
 }

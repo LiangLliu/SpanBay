@@ -23,6 +23,24 @@ use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
 impl EnvironmentsView {
+    pub(super) fn sync_env_inputs(&mut self, cx: &Context<Self>) {
+        if self.pending_sync {
+            return;
+        }
+        let (cur_name, cur_proxy, ..) = self.env_draft_snapshot(cx);
+        if (!cur_name.is_empty() && cur_name != self.env_draft_name)
+            || cur_proxy != self.env_draft_proxy_url
+        {
+            if !cur_name.is_empty() {
+                self.env_draft_name = cur_name;
+            }
+            self.env_draft_proxy_url = cur_proxy;
+            self.env_dirty = true;
+        }
+    }
+}
+
+impl EnvironmentsView {
     pub fn reload_globals(&mut self, ws_id: String, cx: &mut Context<Self>) {
         let expected_ws = ws_id.clone();
         let task = spawn_blocking_into(
@@ -51,6 +69,7 @@ impl EnvironmentsView {
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
+        let sent_draft = self.globals_draft.clone();
         let base_revision = self.globals_dto.as_ref().map(|g| g.revision.clone());
         let input = GlobalsSaveInput {
             workspace_id: ws_id,
@@ -63,11 +82,20 @@ impl EnvironmentsView {
             move |this, res, cx| {
                 match res {
                     Ok(dto) => {
-                        this.globals_draft =
-                            dto.variables.iter().map(EditableVarRow::from).collect();
-                        this.refresh_dotenv_preview(VarEditTarget::WorkspaceGlobals, cx);
+                        if this.globals_draft == sent_draft {
+                            this.globals_draft =
+                                dto.variables.iter().map(EditableVarRow::from).collect();
+                            this.refresh_dotenv_preview(VarEditTarget::WorkspaceGlobals, cx);
+                            this.globals_dirty = false;
+                        } else {
+                            super::global_context::reconcile_saved_vars(
+                                &mut this.globals_draft,
+                                &sent_draft,
+                                &dto.variables,
+                            );
+                            this.globals_dirty = true;
+                        }
                         this.globals_dto = Some(dto);
-                        this.globals_dirty = false;
                         this.status_msg = Some((
                             Tone::Success,
                             Tr(this.lang)
@@ -101,9 +129,11 @@ impl EnvironmentsView {
                         .as_deref()
                         .is_none_or(|id| !this.cookies.iter().any(|c| c.id.as_str() == id))
                     {
-                        this.selected_cookie_id =
-                            this.cookies.first().map(|c| c.id.as_str().to_owned());
-                        this.pending_sync = true;
+                        let next = this.cookies.first().map(|c| c.id.as_str().to_owned());
+                        if this.selected_cookie_id != next {
+                            this.selected_cookie_id = next;
+                            this.pending_sync = true;
+                        }
                     }
                     cx.notify();
                 }

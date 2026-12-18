@@ -50,14 +50,17 @@ impl GatewayView {
             move |state| {
                 settings_update(state, CoreSection::Ai, &patch)?;
                 if restart_if_running && running {
-                    let _ = llm_gateway_restart(state);
+                    llm_gateway_restart(state)?;
                 }
                 Ok::<(), spanbay_desktop::core::error::AppError>(())
             },
             |this, res, cx| {
                 match res {
                     Ok(()) => {
-                        this.status_msg = Some((Tone::Success, "Gateway settings saved".into()));
+                        this.status_msg = Some((
+                            Tone::Success,
+                            crate::ui::tr(cx).common().save_saved().into(),
+                        ));
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
                 }

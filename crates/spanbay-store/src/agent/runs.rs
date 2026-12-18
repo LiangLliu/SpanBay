@@ -18,12 +18,16 @@ use crate::{StorageError, Tx};
 /// session-list and board queries. Two tests keep it in step with `is_active`:
 /// `restart_recovery_and_activity_queries_agree_for_all_run_statuses` and
 /// `the_unseen_lane_holds_exactly_the_runs_that_are_not_active`.
-pub(super) const ACTIVE_RUN_STATUSES: &str = "('queued', 'running', 'waiting_approval')";
+pub(super) const ACTIVE_RUN_STATUSES: &str = active_run_statuses!();
 
-const RUN_COLUMNS: &str = "id, session_id, parent_run_id, status, model_label, iterations, \
-    usage_json, cost_micro_usd, started_at_ms, finished_at_ms, error, parent_call_id, kind, \
-    last_event_ms, stop_reason, error_kind, target_json, last_step, failure_json, \
-    role, cost_currency, resume_state, resume_note";
+macro_rules! run_columns {
+    () => {
+        "id, session_id, parent_run_id, status, model_label, iterations, \
+         usage_json, cost_micro_usd, started_at_ms, finished_at_ms, error, parent_call_id, kind, \
+         last_event_ms, stop_reason, error_kind, target_json, last_step, failure_json, \
+         role, cost_currency, resume_state, resume_note"
+    };
+}
 
 /// A run row before its JSON and enum columns are parsed.
 struct RawRun {
@@ -130,8 +134,10 @@ impl RawRun {
 /// Stores a new run row under the current [`RESUME_FORMAT`]. `last_seq` is not persisted; the
 /// resume columns start empty (see [`resume_from`] and the recovery queries).
 pub fn insert_agent_run(tx: &Tx<'_>, run: &AgentRunSummary) -> Result<(), StorageError> {
-    let mut stmt = tx.prepare_cached(&format!(
-        "INSERT INTO agent_runs ({RUN_COLUMNS}, harness_v)
+    let mut stmt = tx.prepare_cached(concat!(
+        "INSERT INTO agent_runs (",
+        run_columns!(),
+        ", harness_v)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                  ?17, ?18, ?19, ?20, ?21, 'none', NULL, ?22)"
     ))?;
@@ -314,8 +320,10 @@ pub fn resumable_task_run(
     task_id: &str,
 ) -> Result<Option<AgentRunSummary>, StorageError> {
     connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM agent_runs
+        .prepare_cached(concat!(
+            "SELECT ",
+            run_columns!(),
+            " FROM agent_runs
              WHERE board_task_id = ?1 AND resume_state = 'resumable'
              ORDER BY started_at_ms DESC, id DESC LIMIT 1"
         ))?
@@ -329,8 +337,10 @@ pub fn resumable_task_run(
 pub fn unjudged_interrupted_runs(
     connection: &Connection,
 ) -> Result<Vec<AgentRunSummary>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {RUN_COLUMNS} FROM agent_runs
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        run_columns!(),
+        " FROM agent_runs
          WHERE status = 'interrupted' AND resume_state = 'none'
          ORDER BY started_at_ms, id"
     ))?;
@@ -345,8 +355,10 @@ pub fn resumable_run_of_session(
     kind: AgentRunKind,
 ) -> Result<Option<AgentRunSummary>, StorageError> {
     connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM agent_runs
+        .prepare_cached(concat!(
+            "SELECT ",
+            run_columns!(),
+            " FROM agent_runs
              WHERE session_id = ?1 AND kind = ?2 AND resume_state = 'resumable'
              ORDER BY started_at_ms DESC, id DESC LIMIT 1"
         ))?
@@ -367,8 +379,10 @@ pub fn child_run_of_call(
         return Ok(None);
     }
     connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM agent_runs
+        .prepare_cached(concat!(
+            "SELECT ",
+            run_columns!(),
+            " FROM agent_runs
              WHERE parent_run_id IN (SELECT value FROM json_each(?1))
                AND parent_call_id = ?2
              ORDER BY started_at_ms DESC, id DESC LIMIT 1"
@@ -422,8 +436,10 @@ pub fn get_agent_run(
     id: &str,
 ) -> Result<Option<AgentRunSummary>, StorageError> {
     connection
-        .prepare_cached(&format!(
-            "SELECT {RUN_COLUMNS} FROM agent_runs WHERE id = ?1"
+        .prepare_cached(concat!(
+            "SELECT ",
+            run_columns!(),
+            " FROM agent_runs WHERE id = ?1"
         ))?
         .query_row(params![id], run_from_row)
         .optional()?
@@ -439,8 +455,10 @@ pub fn agent_runs_by_ids(
     if run_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {RUN_COLUMNS} FROM agent_runs
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        run_columns!(),
+        " FROM agent_runs
          WHERE id IN (SELECT value FROM json_each(?1))"
     ))?;
     let rows = statement.query_map(params![serde_json::to_string(run_ids)?], run_from_row)?;
@@ -460,14 +478,15 @@ pub fn list_agent_runs(
     active_only: bool,
     limit: u32,
 ) -> Result<Vec<AgentRunSummary>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "
-        SELECT {RUN_COLUMNS} FROM agent_runs
-        WHERE (?1 IS NULL OR session_id = ?1)
-          AND (?2 = 0 OR status IN {ACTIVE_RUN_STATUSES})
-        ORDER BY started_at_ms DESC, id
-        LIMIT ?3
-        "
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        run_columns!(),
+        " FROM agent_runs
+         WHERE (?1 IS NULL OR session_id = ?1)
+           AND (?2 = 0 OR status IN ",
+        active_run_statuses!(),
+        ") ORDER BY started_at_ms DESC, id
+         LIMIT ?3"
     ))?;
     let rows = statement.query_map(params![session_id, active_only, limit], run_from_row)?;
     rows.map(|row| row?.into_domain()).collect()
@@ -480,8 +499,10 @@ pub fn list_session_chat_runs(
     session_id: &str,
     limit: u32,
 ) -> Result<Vec<AgentRunSummary>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {RUN_COLUMNS} FROM agent_runs
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        run_columns!(),
+        " FROM agent_runs
          WHERE session_id = ?1 AND kind <> 'background'
          ORDER BY started_at_ms DESC, id DESC
          LIMIT ?2"
@@ -496,8 +517,10 @@ pub fn list_session_main_runs(
     session_id: &str,
     limit: u32,
 ) -> Result<Vec<AgentRunSummary>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {RUN_COLUMNS} FROM agent_runs
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        run_columns!(),
+        " FROM agent_runs
          WHERE session_id = ?1 AND kind = 'main'
          ORDER BY started_at_ms DESC, id
          LIMIT ?2"
@@ -540,10 +563,12 @@ pub fn has_active_agent_run(
     connection: &Connection,
     session_id: &str,
 ) -> Result<bool, StorageError> {
-    let mut stmt = connection.prepare_cached(&format!(
+    let mut stmt = connection.prepare_cached(concat!(
         "SELECT EXISTS (SELECT 1 FROM agent_runs
                         WHERE session_id = ?1 AND kind <> 'background'
-                          AND status IN {ACTIVE_RUN_STATUSES})"
+                          AND status IN ",
+        active_run_statuses!(),
+        ")"
     ))?;
     Ok(stmt.query_row(params![session_id], |row| row.get(0))?)
 }
@@ -552,15 +577,15 @@ pub fn has_active_agent_run(
 /// `interrupted` (nothing is executing it any more) with the stop reason `interrupted`;
 /// returns how many it changed. Their unfinished assistant rows stay `partial`.
 pub fn interrupt_unfinished_agent_runs(tx: &Tx<'_>, now_ms: i64) -> Result<usize, StorageError> {
-    Ok(tx.execute(
-        &format!(
+    Ok(tx
+        .prepare_cached(concat!(
             "UPDATE agent_runs
              SET status = 'interrupted', finished_at_ms = ?1, error = 'application restarted',
                  stop_reason = 'interrupted'
-             WHERE status IN {ACTIVE_RUN_STATUSES}"
-        ),
-        params![now_ms],
-    )?)
+             WHERE status IN ",
+            active_run_statuses!()
+        ))?
+        .execute(params![now_ms])?)
 }
 
 /// Links run `run_id` to the board node `task_id` it carries out (`agent_runs.board_task_id`);

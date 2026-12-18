@@ -609,4 +609,129 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn native_and_prototype_selected_row_and_bubble_user_formulas_match_across_every_dynasty() {
+        let app_js = include_str!("../../../../prototype/js/app.js");
+        assert!(
+            app_js.contains("const [surfL] = rgbToOklch(surfRgb);")
+                && app_js.contains(
+                    "const selRow = oklchToRgb(Math.min(0.42, surfL + 0.064), Math.min(cMain * 0.16, 0.028), hue);"
+                )
+                && app_js.contains(
+                    "const bubble = oklchToRgb(Math.min(0.40, surfL + 0.038), Math.min(cMain * 0.16, 0.028), hue);"
+                ),
+            "prototype/js/app.js dark synthesizeAccentRamp must derive selectedRow/bubbleUser from surfL"
+        );
+
+        let parse_proto_surface = |mode_block: &str, key: &str| -> [u8; 3] {
+            let line = mode_block
+                .lines()
+                .find(|l| l.trim_start().starts_with(key))
+                .expect("dynasty row in NATIVE_PALETTE_HEX");
+            let after_surf = line
+                .split("surface: [")
+                .nth(1)
+                .and_then(|s| s.split(']').next())
+                .expect("surface RGB array");
+            let nums: Vec<u8> = after_surf
+                .split(',')
+                .map(|n| n.trim().parse::<u8>().expect("u8 channel"))
+                .collect();
+            [nums[0], nums[1], nums[2]]
+        };
+        let native_table = app_js
+            .split("const NATIVE_PALETTE_HEX = {")
+            .nth(1)
+            .and_then(|s| s.split("  };").next())
+            .expect("NATIVE_PALETTE_HEX block");
+        let light_block = native_table
+            .split("light: {")
+            .nth(1)
+            .and_then(|s| s.split("dark: {").next())
+            .expect("light block");
+        let dark_block = native_table.split("dark: {").nth(1).expect("dark block");
+
+        let proto_surfaces: Vec<(PaletteId, [u8; 3], [u8; 3])> = PaletteId::ALL
+            .into_iter()
+            .map(|pid| {
+                let key = format!("{}:", pid.id());
+                (
+                    pid,
+                    parse_proto_surface(light_block, &key),
+                    parse_proto_surface(dark_block, &key),
+                )
+            })
+            .collect();
+
+        let mut choices: Vec<AccentChoice> = AccentPreset::ALL
+            .into_iter()
+            .map(AccentChoice::Preset)
+            .collect();
+        choices.extend([0xFFEB3B, 0x00E5FF, 0xE11D48, 0x6366F1].map(AccentChoice::Custom));
+
+        for (pid, proto_light_surf, proto_dark_surf) in proto_surfaces {
+            let base_l = resolve_palette(pid, false);
+            let base_d = resolve_palette(pid, true);
+            assert_eq!(
+                [base_l.surface.r, base_l.surface.g, base_l.surface.b],
+                proto_light_surf,
+                "prototype light surface RGB must match resolved {pid:?}"
+            );
+            assert_eq!(
+                [base_d.surface.r, base_d.surface.g, base_d.surface.b],
+                proto_dark_surf,
+                "prototype dark surface RGB must match resolved {pid:?}"
+            );
+
+            for (dark, surf_rgb) in [(false, proto_light_surf), (true, proto_dark_surf)] {
+                let (surf_l, _, _) = rgb_to_oklch(surf_rgb[0], surf_rgb[1], surf_rgb[2]);
+                for choice in &choices {
+                    let resolved = resolve_palette_with_accent(pid, *choice, dark);
+                    let (seed_c, hue) = match *choice {
+                        AccentChoice::FollowPalette => continue,
+                        AccentChoice::Preset(p) => p.oklch_chroma_hue(),
+                        AccentChoice::Custom(hex) => {
+                            let r = ((hex >> 16) & 0xFF) as u8;
+                            let g = ((hex >> 8) & 0xFF) as u8;
+                            let b = (hex & 0xFF) as u8;
+                            let (_, c, h) = rgb_to_oklch(r, g, b);
+                            (c.clamp(0.0, 0.21), h)
+                        }
+                    };
+                    let (proto_sel, proto_bub) = if dark {
+                        let c_main = seed_c.min(0.195);
+                        (
+                            oklch_to_rgb(
+                                (surf_l + 0.064).min(0.42),
+                                (c_main * 0.16).min(0.028),
+                                hue,
+                            ),
+                            oklch_to_rgb(
+                                (surf_l + 0.038).min(0.40),
+                                (c_main * 0.16).min(0.028),
+                                hue,
+                            ),
+                        )
+                    } else {
+                        let c_main = seed_c.min(0.205);
+                        (
+                            oklch_to_rgb(0.944, (c_main * 0.10).min(0.018), hue),
+                            oklch_to_rgb(0.946, (c_main * 0.08).min(0.015), hue),
+                        )
+                    };
+                    assert_eq!(
+                        format_hex_rgb(resolved.selected_row),
+                        format_hex_rgb(RgbaColor::rgb(proto_sel[0], proto_sel[1], proto_sel[2])),
+                        "selectedRow mismatch for {pid:?} dark={dark} {choice:?}"
+                    );
+                    assert_eq!(
+                        format_hex_rgb(resolved.bubble_user),
+                        format_hex_rgb(RgbaColor::rgb(proto_bub[0], proto_bub[1], proto_bub[2])),
+                        "bubbleUser mismatch for {pid:?} dark={dark} {choice:?}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -15,19 +15,14 @@ use url::form_urlencoded::Serializer;
 
 use spanbay_base::crypto;
 use spanbay_base::url_encode::encode_path_segment;
-use spanbay_model::{
-    ApiKeyLocation, AuthConfig, KeyValue, OAuth2ClientAuth, Request, VariableScopes,
-};
+use spanbay_model::{ApiKeyLocation, AuthConfig, OAuth2ClientAuth, Request, VariableScopes};
 
-use crate::executor::body::BodyKind;
 use crate::executor::client::matching_client_certificate;
 use crate::executor::probe::{ConnectProbe, ProbedResolver};
-use crate::executor::request::{request_url, resolve_value};
-use crate::executor::send::send_with_redirects;
+use crate::executor::request::resolve_value;
 use crate::executor::tls::{client_identity, trust_roots};
 use crate::executor::types::{
-    AuxiliaryNetwork, ExecutionError, ExecutionHeader, ExecutionResult, ExecutorOptions,
-    GuardRefusal, ResolveGuard, truncate_message,
+    AuxiliaryNetwork, ExecutionError, ExecutionHeader, GuardRefusal, ResolveGuard, truncate_message,
 };
 
 /// What a token endpoint answered; the token fields are credentials: never print or log them.
@@ -685,6 +680,10 @@ fn parse_auth_parameters(input: &str) -> HashMap<String, String> {
     parameters
 }
 
+fn escape_quoted(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Builds the `Authorization: Digest ...` header value answering `challenge` (RFC 7616).
 pub(super) fn digest_authorization(
     challenge: &DigestChallenge,
@@ -704,7 +703,10 @@ pub(super) fn digest_authorization(
                 "{ha1}:{}:{nonce_count}:{cnonce}:auth:{ha2}",
                 challenge.nonce
             )),
-            format!(", qop=auth, nc={nonce_count}, cnonce=\"{cnonce}\""),
+            format!(
+                ", qop=auth, nc={nonce_count}, cnonce=\"{}\"",
+                escape_quoted(cnonce)
+            ),
         )
     } else {
         // ponytail: only qop=auth is answered; a server offering only auth-int falls
@@ -716,14 +718,16 @@ pub(super) fn digest_authorization(
     };
     let opaque = challenge
         .opaque
-        .as_ref()
-        .map(|opaque| format!(", opaque=\"{opaque}\""))
+        .as_deref()
+        .map(|opaque| format!(", opaque=\"{}\"", escape_quoted(opaque)))
         .unwrap_or_default();
 
     format!(
-        "Digest username=\"{username}\", realm=\"{}\", nonce=\"{}\", uri=\"{uri}\", algorithm={}, response=\"{response}\"{opaque}{qop_part}",
-        challenge.realm,
-        challenge.nonce,
+        "Digest username=\"{}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\", algorithm={}, response=\"{response}\"{opaque}{qop_part}",
+        escape_quoted(username),
+        escape_quoted(&challenge.realm),
+        escape_quoted(&challenge.nonce),
+        escape_quoted(uri),
         challenge.algorithm.label(),
     )
 }
@@ -753,68 +757,41 @@ fn digest_cnonce() -> String {
     crypto::hex_lower(&crypto::sha256(seed.as_bytes())[..8])
 }
 
-/// Answers a Digest 401 challenge exactly once with an authenticated retry, within the same
-/// total `deadline` as the first send.
-pub(super) async fn retry_with_digest_auth(
+/// Builds the `Authorization: Digest ...` header value when `request` uses Digest auth and
+/// `headers` carry a supported `WWW-Authenticate: Digest` challenge.
+pub(super) fn digest_challenge_header(
     request: &Request,
     scopes: &VariableScopes,
-    options: &ExecutorOptions,
-    method: Method,
-    body_kind: BodyKind,
-    result: ExecutionResult,
-    deadline: Option<tokio::time::Instant>,
-) -> Result<ExecutionResult, ExecutionError> {
-    if result.status_code != 401 {
-        return Ok(result);
-    }
+    headers: &reqwest::header::HeaderMap,
+    method: &Method,
+    url: &Url,
+) -> Result<Option<String>, ExecutionError> {
     let AuthConfig::Digest {
         username,
         password_ref,
     } = &request.auth
     else {
-        return Ok(result);
+        return Ok(None);
     };
     // A response may carry several challenges (for example `Basic` first and
     // `Digest` second), so every WWW-Authenticate header is inspected.
-    let Some(challenge) = result
-        .headers
+    let Some(challenge) = headers
+        .get_all("www-authenticate")
         .iter()
-        .filter(|header| header.key.eq_ignore_ascii_case("www-authenticate"))
-        .find_map(|header| DigestChallenge::parse(&header.value))
+        .filter_map(|value| value.to_str().ok())
+        .find_map(DigestChallenge::parse)
     else {
-        return Ok(result);
+        return Ok(None);
     };
-
-    let url = request_url(request, scopes)?;
     let username = resolve_value(username, scopes)?;
     let password = resolve_value(password_ref.as_deref().unwrap_or_default(), scopes)?;
-    let authorization = digest_authorization(
+    Ok(Some(digest_authorization(
         &challenge,
         &username,
         &password,
-        &method,
-        &request_target(&url),
+        method,
+        &request_target(url),
         &digest_cnonce(),
         &digest_nonce_count(),
-    );
-
-    let mut retry = request.clone();
-    retry.auth = AuthConfig::None;
-    // The authenticated retry replaces any explicit Authorization header instead
-    // of sending two competing header lines.
-    retry
-        .headers
-        .retain(|header| !header.key.eq_ignore_ascii_case("authorization"));
-    retry.headers.push(KeyValue {
-        key: "Authorization".to_owned(),
-        value: authorization,
-        enabled: true,
-        description: None,
-    });
-    let retry_url = request_url(&retry, scopes)?;
-
-    send_with_redirects(
-        &retry, scopes, options, method, retry_url, body_kind, deadline,
-    )
-    .await
+    )))
 }

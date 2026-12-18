@@ -1138,3 +1138,226 @@ fn requests_new_menu_keyboard_nav_and_container_modals(cx: &mut TestAppContext) 
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn requests_sidebar_rename_preserves_clean_and_dirty_tabs_and_oauth2_password_clear(
+    cx: &mut TestAppContext,
+) {
+    use spanbay_desktop::core::app::request_get_with_revision;
+    use spanbay_desktop::core::model::{
+        AuthConfig, HttpMethod, KeyValue, OAuth2ClientAuth, OAuth2GrantType, RequestBody,
+    };
+
+    use crate::views::requests::RequestsView;
+    use crate::views::requests::model::{OpenTab, TreeItemKind};
+
+    let rt = open_runtime(cx);
+    workspace_create(rt.state(), "ws-ren-8".into(), "Rename WS".into()).expect("create workspace");
+    let req_clean = seed_http_request(
+        &rt,
+        "ws-ren-8",
+        "req-clean-8",
+        "Original Clean",
+        HttpMethod::Get,
+        "https://api.example.com/clean",
+    );
+    let req_dirty = seed_http_request(
+        &rt,
+        "ws-ren-8",
+        "req-dirty-8",
+        "Original Dirty",
+        HttpMethod::Post,
+        "https://api.example.com/dirty",
+    );
+
+    let (view, visual) =
+        cx.add_window_view(|window, cx| RequestsView::new(Some("ws-ren-8".into()), window, cx));
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| view.read(cx).requests.len() == 2)
+    });
+
+    // Open both clean and dirty tabs; make `req-dirty-8` active with live edits in URL, body,
+    // and OAuth2 Password (`alice:secret-pw`).
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_request_tab(&req_clean, window, cx);
+            v.open_request_tab(&req_dirty, window, cx);
+            if let Some(tab) = v.active_req_mut() {
+                tab.draft.body = RequestBody::Json {
+                    content: "{\"v\":1}".into(),
+                };
+                tab.draft.auth = AuthConfig::OAuth2 {
+                    grant_type: OAuth2GrantType::Password,
+                    access_token_url: "https://auth.example.com/token".into(),
+                    client_id: "cid".into(),
+                    client_secret_ref: String::new(),
+                    username: "alice".into(),
+                    password_ref: "secret-pw".into(),
+                    scope: "read".into(),
+                    authorization_url: String::new(),
+                    redirect_port: None,
+                    client_auth: OAuth2ClientAuth::Body,
+                    extra_params: Vec::<KeyValue>::new(),
+                };
+            }
+            v.hydrate_active_tab(window, cx);
+            v.url_input.update(cx, |i, cx| {
+                i.set_value("https://api.example.com/dirty-edited", window, cx);
+            });
+            v.body_editor
+                .update(cx, |e, cx| e.set_value("{\"v\":2}", window, cx));
+        });
+        redraw(window, cx);
+    });
+
+    // 1. Sidebar rename on background clean tab updates its name + revision and keeps it clean.
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.rename_tree_item(
+                TreeItemKind::Request,
+                "req-clean-8".into(),
+                "Renamed Clean".into(),
+                cx,
+            );
+        });
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| {
+            view.read(cx)
+                .requests
+                .iter()
+                .any(|r| r.id == "req-clean-8" && r.name == "Renamed Clean")
+        })
+    });
+    visual.update(|_, cx| {
+        let db_clean = request_get_with_revision(rt.state(), "ws-ren-8", "req-clean-8")
+            .expect("get clean")
+            .expect("clean exists");
+        let clean_tab = view
+            .read(cx)
+            .tabs
+            .iter()
+            .find_map(|t| match t {
+                OpenTab::Request(r) if r.saved_request_id.as_deref() == Some("req-clean-8") => {
+                    Some(r.as_ref())
+                }
+                _ => None,
+            })
+            .expect("clean tab open");
+        assert_eq!(clean_tab.draft.name, "Renamed Clean");
+        assert_eq!(clean_tab.revision, db_clean.revision);
+        assert_eq!(clean_tab.draft.url, "https://api.example.com/clean");
+        assert!(!clean_tab.dirty, "clean tab must stay clean after rename");
+    });
+
+    // 2. Sidebar rename on active dirty tab keeps live edited URL & body, updates name_input and
+    //    revision, and saves cleanly without StaleWriteConfirm or reverting the rename.
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.rename_tree_item(
+                TreeItemKind::Request,
+                "req-dirty-8".into(),
+                "Renamed Dirty".into(),
+                cx,
+            );
+        });
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| {
+            view.read(cx)
+                .requests
+                .iter()
+                .any(|r| r.id == "req-dirty-8" && r.name == "Renamed Dirty")
+        })
+    });
+    visual.update(|window, cx| {
+        redraw(window, cx);
+        let v = view.read(cx);
+        assert_eq!(v.name_input.read(cx).value().as_str(), "Renamed Dirty");
+        assert_eq!(
+            v.url_input.read(cx).value().as_str(),
+            "https://api.example.com/dirty-edited",
+            "sidebar rename must never overwrite live edited URL"
+        );
+        assert_eq!(
+            v.body_editor.read(cx).value().as_str(),
+            "{\"v\":2}",
+            "sidebar rename must never overwrite live edited body"
+        );
+        let active = v.active_req().expect("active dirty tab");
+        assert!(active.dirty, "dirty tab must remain dirty after rename");
+        assert_eq!(active.draft.name, "Renamed Dirty");
+
+        // Saving the dirty tab uses the fresh revision from the rename (no Conflict modal).
+        view.update(cx, |v, cx| v.save_active_tab(false, window, cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| {
+            view.read(cx)
+                .active_req()
+                .is_some_and(|t| !t.dirty && !t.saving)
+        })
+    });
+    visual.update(|window, cx| {
+        assert!(
+            view.read(cx).active_modal.is_none(),
+            "saving after sidebar rename must not trigger StaleWriteConfirm"
+        );
+        let saved_dirty = request_get_with_revision(rt.state(), "ws-ren-8", "req-dirty-8")
+            .expect("get dirty")
+            .expect("dirty exists");
+        assert_eq!(saved_dirty.name, "Renamed Dirty");
+        assert_eq!(saved_dirty.url, "https://api.example.com/dirty-edited");
+        assert_eq!(
+            saved_dirty.body,
+            RequestBody::Json {
+                content: "{\"v\":2}".into()
+            }
+        );
+
+        // 3. Clearing `:password` or the whole `username:password` in OAuth2 Password clears `password_ref`.
+        view.update(cx, |v, cx| {
+            v.auth_f1
+                .update(cx, |i, cx| i.set_value("alice", window, cx));
+            v.snapshot_active_tab(cx);
+        });
+        match &view.read(cx).active_req().expect("active").draft.auth {
+            AuthConfig::OAuth2 {
+                username,
+                password_ref,
+                ..
+            } => {
+                assert_eq!(username, "alice");
+                assert!(
+                    password_ref.is_empty(),
+                    "removing `:password` must clear password_ref"
+                );
+            }
+            other => panic!("expected OAuth2, got {other:?}"),
+        }
+
+        view.update(cx, |v, cx| {
+            v.auth_f1
+                .update(cx, |i, cx| i.set_value("bob:pw2", window, cx));
+            v.snapshot_active_tab(cx);
+            v.auth_f1.update(cx, |i, cx| i.set_value("", window, cx));
+            v.snapshot_active_tab(cx);
+        });
+        match &view.read(cx).active_req().expect("active").draft.auth {
+            AuthConfig::OAuth2 {
+                username,
+                password_ref,
+                ..
+            } => {
+                assert!(username.is_empty());
+                assert!(
+                    password_ref.is_empty(),
+                    "clearing username:password must clear password_ref"
+                );
+            }
+            other => panic!("expected OAuth2, got {other:?}"),
+        }
+    });
+
+    rt.shutdown_blocking();
+}

@@ -202,7 +202,7 @@ pub struct ChatView {
     pub(super) session_costs: Vec<CurrencyCost>,
     /// Decoded images by key (attachments, tool-result images); `None` while fetching or when
     /// the bytes do not decode. Filled while rendering, hence the cell.
-    pub(super) media_cache: RefCell<HashMap<String, Option<media::CachedMedia>>>,
+    pub(crate) media_cache: RefCell<media::MediaCache>,
     /// The todo panel above the StatusLine is expanded.
     pub todos_open: bool,
     pub(super) error_details_open: bool,
@@ -445,7 +445,7 @@ impl ChatView {
             session_patch_seq: 0,
             subscribe_attempts: 0,
             session_costs: Vec::new(),
-            media_cache: RefCell::new(HashMap::new()),
+            media_cache: RefCell::new(media::MediaCache::default()),
             todos_open: false,
             error_details_open: false,
             attention_task: None,

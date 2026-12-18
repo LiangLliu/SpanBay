@@ -362,6 +362,115 @@ async fn aws_sigv4_and_digest_auth_signing_and_challenges_hold() {
             && received[2].contains("algorithm=sha-256")
     );
     assert!(received[4].contains("authorization: digest"));
+
+    // Quote and backslash escaping in Digest header parameters.
+    let quoted_ch = DigestChallenge::parse(
+        r#"Digest realm="r\"1\\2", nonce="n\"1", qop="auth", opaque="op\"\\1""#,
+    )
+    .unwrap();
+    let quoted_auth = digest_authorization(
+        &quoted_ch,
+        r#"u"a\b"#,
+        "pw",
+        &reqwest::Method::GET,
+        r#"/p"q"#,
+        r#"c"1"#,
+        "00000001",
+    );
+    assert!(
+        quoted_auth.contains(r#"username="u\"a\\b""#),
+        "{quoted_auth}"
+    );
+    assert!(quoted_auth.contains(r#"realm="r\"1\\2""#), "{quoted_auth}");
+    assert!(quoted_auth.contains(r#"nonce="n\"1""#), "{quoted_auth}");
+    assert!(quoted_auth.contains(r#"uri="/p\"q""#), "{quoted_auth}");
+    assert!(quoted_auth.contains(r#"cnonce="c\"1""#), "{quoted_auth}");
+    assert!(quoted_auth.contains(r#"opaque="op\"\\1""#), "{quoted_auth}");
+}
+
+#[tokio::test]
+async fn digest_auth_signs_post_redirect_target_preserves_challenge_cookies_and_guards_cross_origin()
+ {
+    let server = TestServer::spawn_sequence(vec![
+        TestServerAction::Respond(
+            "HTTP/1.1 302 Found\r\nLocation: /new?x=1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                .into(),
+        ),
+        TestServerAction::Respond(
+            "HTTP/1.1 401 Unauthorized\r\nSet-Cookie: sid=chal123; Path=/\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                .into(),
+        ),
+        TestServerAction::Respond(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok".into(),
+        ),
+    ]);
+
+    let mut req = Request::new(
+        "req_dig_redir",
+        "ws_billing",
+        "Digest Redirect",
+        format!("{}/old", server.base_url),
+    )
+    .unwrap();
+    req.method = HttpMethod::Post;
+    req.body = RequestBody::RawText {
+        language: None,
+        content: "post-body".into(),
+    };
+    req.auth = AuthConfig::Digest {
+        username: "Mufasa".into(),
+        password_ref: Some("Circle of Life".into()),
+    };
+    let res = execute_request(&req, None, ExecutorOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(res.status_code, 200);
+    assert_eq!(res.call_chain.transport.redirect_hops.len(), 1);
+    assert!(
+        res.cookies
+            .iter()
+            .any(|c| c.name == "sid" && c.value == "chal123")
+    );
+
+    let received = server.received_requests(3);
+    assert!(received[0].starts_with("post /old http/1.1"));
+    assert!(received[1].starts_with("get /new?x=1 http/1.1"));
+    assert!(
+        received[2].starts_with("get /new?x=1 http/1.1")
+            && received[2].contains("uri=\"/new?x=1\"")
+            && received[2].contains("cookie: sid=chal123")
+            && !received[2].contains("post-body"),
+        "{}",
+        received[2]
+    );
+
+    // Cross-origin redirect with default `follow_auth_header = false` must NOT answer a Digest
+    // challenge from the foreign origin.
+    let foreign = TestServer::spawn_sequence(vec![TestServerAction::Respond(
+        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"evil\", nonce=\"n2\", qop=\"auth\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            .into(),
+    )]);
+    let origin = TestServer::spawn_sequence(vec![TestServerAction::Respond(format!(
+        "HTTP/1.1 302 Found\r\nLocation: {}/steal\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        foreign.base_url
+    ))]);
+    let mut cross = Request::new(
+        "req_dig_cross",
+        "ws_billing",
+        "Digest Cross",
+        format!("{}/start", origin.base_url),
+    )
+    .unwrap();
+    cross.auth = AuthConfig::Digest {
+        username: "Mufasa".into(),
+        password_ref: Some("Circle of Life".into()),
+    };
+    let cross_res = execute_request(&cross, None, ExecutorOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(cross_res.status_code, 401);
+    let foreign_reqs = foreign.received_requests(1);
+    assert!(!foreign_reqs[0].contains("authorization:"));
 }
 
 #[tokio::test]

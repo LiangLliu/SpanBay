@@ -447,7 +447,11 @@ fn pd_bridge(_this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
         Ok(value) => Ok(JsString::from(value).into()),
         // An engine error cannot be caught from JavaScript, so a cancel stops the whole script
         // instead of reaching the `pm.sendRequest` callback as an ordinary error.
-        Err(message) if message == CANCELLED_MESSAGE || message.starts_with(TIMEOUT_PREFIX) => {
+        Err(message)
+            if message == CANCELLED_MESSAGE
+                || message.starts_with(TIMEOUT_PREFIX)
+                || message == "Script timed out while waiting for pm.sendRequest" =>
+        {
             Err(PanicError::new(message).into())
         }
         Err(message) => Err(JsNativeError::typ().with_message(message).into()),

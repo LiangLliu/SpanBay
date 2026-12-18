@@ -53,15 +53,15 @@ fn list(connection: &Connection, session_id: &str) -> Result<Vec<QueuedTurn>, St
 
 /// Rewrites `ord` as 0, 1, 2, … in the current order, so removal leaves no gap.
 fn renumber(tx: &Tx<'_>, session_id: &str) -> Result<(), StorageError> {
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE agent_queue SET ord = (
              SELECT COUNT(*) FROM agent_queue other
              WHERE other.session_id = agent_queue.session_id
                AND (other.ord < agent_queue.ord
                     OR (other.ord = agent_queue.ord AND other.id < agent_queue.id)))
          WHERE session_id = ?1",
-        params![session_id],
-    )?;
+    )?
+    .execute(params![session_id])?;
     Ok(())
 }
 
@@ -73,11 +73,9 @@ pub fn add_queued_turn(
     content: &QueuedContent,
 ) -> Result<Option<QueuedTurn>, StorageError> {
     require_session(tx, session_id)?;
-    let queued: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM agent_queue WHERE session_id = ?1",
-        params![session_id],
-        |row| row.get(0),
-    )?;
+    let queued: i64 = tx
+        .prepare_cached("SELECT COUNT(*) FROM agent_queue WHERE session_id = ?1")?
+        .query_row(params![session_id], |row| row.get(0))?;
     if usize::try_from(queued).unwrap_or(usize::MAX) >= MAX_QUEUED_TURNS {
         return Ok(None);
     }
@@ -91,17 +89,17 @@ pub fn add_queued_turn(
         created_at_ms: now_ms(),
         board_mode: content.board_mode,
     };
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO agent_queue (id, session_id, ord, content_json, created_ms)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            turn.id,
-            turn.session_id,
-            turn.ord,
-            serde_json::to_string(content)?,
-            turn.created_at_ms,
-        ],
-    )?;
+    )?
+    .execute(params![
+        turn.id,
+        turn.session_id,
+        turn.ord,
+        serde_json::to_string(content)?,
+        turn.created_at_ms,
+    ])?;
     Ok(Some(turn))
 }
 
@@ -112,10 +110,12 @@ pub fn update_queued_turn(
     id: &str,
     content: &QueuedContent,
 ) -> Result<bool, StorageError> {
-    Ok(tx.execute(
-        "UPDATE agent_queue SET content_json = ?3 WHERE id = ?2 AND session_id = ?1",
-        params![session_id, id, serde_json::to_string(content)?],
-    )? > 0)
+    Ok(tx
+        .prepare_cached(
+            "UPDATE agent_queue SET content_json = ?3 WHERE id = ?2 AND session_id = ?1",
+        )?
+        .execute(params![session_id, id, serde_json::to_string(content)?])?
+        > 0)
 }
 
 /// Puts `content` back at the front of the session's queue (a message whose start failed, a
@@ -125,20 +125,18 @@ pub fn requeue_front(
     session_id: &str,
     content: &QueuedContent,
 ) -> Result<(), StorageError> {
-    tx.execute(
-        "UPDATE agent_queue SET ord = ord + 1 WHERE session_id = ?1",
-        params![session_id],
-    )?;
-    tx.execute(
+    tx.prepare_cached("UPDATE agent_queue SET ord = ord + 1 WHERE session_id = ?1")?
+        .execute(params![session_id])?;
+    tx.prepare_cached(
         "INSERT INTO agent_queue (id, session_id, ord, content_json, created_ms)
              VALUES (?1, ?2, 0, ?3, ?4)",
-        params![
-            format!("aq_{}", uuid_v4()),
-            session_id,
-            serde_json::to_string(content)?,
-            now_ms()
-        ],
-    )?;
+    )?
+    .execute(params![
+        format!("aq_{}", uuid_v4()),
+        session_id,
+        serde_json::to_string(content)?,
+        now_ms()
+    ])?;
     Ok(())
 }
 
@@ -151,10 +149,10 @@ pub fn sessions_with_queue(connection: &Connection) -> Result<Vec<String>, Stora
 
 /// Removes a queued message and closes the gap; returns whether it existed in that session.
 pub fn remove_queued_turn(tx: &Tx<'_>, session_id: &str, id: &str) -> Result<bool, StorageError> {
-    let removed = tx.execute(
-        "DELETE FROM agent_queue WHERE id = ?2 AND session_id = ?1",
-        params![session_id, id],
-    )? > 0;
+    let removed = tx
+        .prepare_cached("DELETE FROM agent_queue WHERE id = ?2 AND session_id = ?1")?
+        .execute(params![session_id, id])?
+        > 0;
     if removed {
         renumber(tx, session_id)?;
     }
@@ -170,17 +168,17 @@ pub fn take_queued_turn(
     let Some(turn) = list(tx, session_id)?.into_iter().find(|turn| turn.id == id) else {
         return Ok(None);
     };
-    tx.execute("DELETE FROM agent_queue WHERE id = ?1", params![turn.id])?;
+    tx.prepare_cached("DELETE FROM agent_queue WHERE id = ?1")?
+        .execute(params![turn.id])?;
     renumber(tx, session_id)?;
     Ok(Some(turn))
 }
 
 /// Empties a session's queue; returns how many messages it held.
 pub fn clear_queue(tx: &Tx<'_>, session_id: &str) -> Result<usize, StorageError> {
-    Ok(tx.execute(
-        "DELETE FROM agent_queue WHERE session_id = ?1",
-        params![session_id],
-    )?)
+    Ok(tx
+        .prepare_cached("DELETE FROM agent_queue WHERE session_id = ?1")?
+        .execute(params![session_id])?)
 }
 
 /// A session's queued messages, first to run first.
@@ -196,7 +194,8 @@ pub fn pop_queue_front(tx: &Tx<'_>, session_id: &str) -> Result<Option<QueuedTur
     let Some(front) = list(tx, session_id)?.into_iter().next() else {
         return Ok(None);
     };
-    tx.execute("DELETE FROM agent_queue WHERE id = ?1", params![front.id])?;
+    tx.prepare_cached("DELETE FROM agent_queue WHERE id = ?1")?
+        .execute(params![front.id])?;
     renumber(tx, session_id)?;
     Ok(Some(front))
 }

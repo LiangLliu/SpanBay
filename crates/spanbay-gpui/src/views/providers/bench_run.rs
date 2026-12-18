@@ -74,6 +74,8 @@ impl BenchView {
             return;
         };
         let tok = format!("probe-{}", spanbay_desktop::core::time::now_ms());
+        self.run_generation = self.run_generation.wrapping_add(1);
+        let run_gen = self.run_generation;
         self.running = true;
         self.cancel_token = Some(tok.clone());
         self.progress_done = 0;
@@ -82,8 +84,17 @@ impl BenchView {
         self.flash = None;
         cx.notify();
 
+        let Some(provider_check) = self.selected_provider_id.clone() else {
+            return;
+        };
+        let stream_provider = provider_check.clone();
         let (sink, rx) = ChannelSink::<ProbeEvent>::pair();
-        self._stream_task = Some(subscribe_stream_into(cx, rx, 24, |this, batch, cx| {
+        self._stream_task = Some(subscribe_stream_into(cx, rx, 24, move |this, batch, cx| {
+            if this.run_generation != run_gen
+                || this.selected_provider_id.as_deref() != Some(stream_provider.as_str())
+            {
+                return;
+            }
             for ev in batch {
                 match ev {
                     ProbeEvent::RunStarted { run_id, total, .. } => {
@@ -112,6 +123,11 @@ impl BenchView {
             cx,
             move |state| async move { llm_probe_run(&state, input, Some(tok), &sink).await },
             move |this, res, cx| {
+                if this.run_generation != run_gen
+                    || this.selected_provider_id.as_deref() != Some(provider_check.as_str())
+                {
+                    return;
+                }
                 this.running = false;
                 this.cancel_token = None;
                 this._stream_task = None;

@@ -1,6 +1,7 @@
 //! AI requests in collection runs, flow steps and draft sends: they run through the AI
 //! run service, carry model, finish reason and cost, and are judged by their HTTP assertions.
 
+use spanbay_llm::llm::gateway::tests::free_port;
 use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
 use spanbay_llm::llm::wire::Protocol;
 use spanbay_model::events::NoEvents;
@@ -181,10 +182,7 @@ async fn runner_flow_and_draft_send_run_an_ai_request_and_judge_it_by_its_assert
 
 #[tokio::test]
 async fn an_unreachable_ai_request_fails_its_runner_row_and_links_the_failure_row() {
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = free_port();
     let fx = Fx::new();
     let provider = fx.chat_provider("Relay", port);
     let body = body_for(Protocol::OpenaiChat, "m", false);

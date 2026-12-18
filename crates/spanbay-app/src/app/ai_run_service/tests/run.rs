@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use spanbay_llm::llm::ai_run::{AiRunEvent, AiRunStatus};
-use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step};
+use spanbay_llm::llm::gateway::tests::{Canned, Fake, Reply, Step, free_port};
 use spanbay_llm::llm::wire::{AuthStyle, Protocol};
 
 use super::support::{Fx, body_for, pong, upstream};
@@ -534,10 +534,7 @@ async fn a_429_lists_retry_after_and_rate_limit_headers_first() {
 
 #[tokio::test]
 async fn an_unreachable_host_reads_cannot_reach_with_the_reason() {
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = free_port();
     let fx = Fx::new();
     let provider = fx.chat_provider("Relay", port);
     fx.provider_request(

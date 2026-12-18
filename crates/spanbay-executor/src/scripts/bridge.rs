@@ -438,6 +438,7 @@ pub(super) fn handle_operation(
             let outcome = script_http_request(
                 payload,
                 host.cancel.as_ref(),
+                host.deadline,
                 &host.limits,
                 &mut host.http_clients,
             );
@@ -881,6 +882,7 @@ pub(super) type ScriptClients = Vec<(String, reqwest::blocking::Client)>;
 pub(super) fn script_http_request(
     payload: &Value,
     cancel: Option<&CancelToken>,
+    deadline: Instant,
     limits: &ScriptLimits,
     http_clients: &mut ScriptClients,
 ) -> Result<String, String> {
@@ -902,21 +904,21 @@ pub(super) fn script_http_request(
     if method == reqwest::Method::CONNECT {
         return Err("pm.sendRequest cannot send CONNECT".to_owned());
     }
-    let parsed = url::Url::parse(url).ok();
-    if let Some(parsed) = parsed.as_ref() {
-        crate::executor::ensure_script_target_allowed(parsed)?;
-    }
+    let normalized_url = crate::executor::with_default_scheme(url);
+    let parsed = url::Url::parse(&normalized_url)
+        .ok()
+        .filter(|parsed| matches!(parsed.scheme(), "http" | "https"))
+        .ok_or_else(|| "pm.sendRequest requires an http:// or https:// URL".to_owned())?;
+    crate::executor::ensure_script_target_allowed(&parsed)?;
     let body = super::body::send_request_body(payload.get("body"))?;
 
     let max_response_bytes = limits.max_response_bytes;
     // The client certificate the target host matches, like the main send's.
-    let certificate = parsed.as_ref().and_then(|parsed| {
-        crate::executor::matching_client_certificate(
-            &limits.network.tls.certificates,
-            &parsed.host_str().unwrap_or_default().to_ascii_lowercase(),
-            parsed.port_or_known_default().unwrap_or(0),
-        )
-    });
+    let certificate = crate::executor::matching_client_certificate(
+        &limits.network.tls.certificates,
+        &parsed.host_str().unwrap_or_default().to_ascii_lowercase(),
+        parsed.port_or_known_default().unwrap_or(0),
+    );
     let client_key = certificate.map_or_else(String::new, |certificate| {
         certificate.id.as_str().to_owned()
     });
@@ -928,7 +930,7 @@ pub(super) fn script_http_request(
             client
         }
     };
-    let mut builder = client.request(method, url);
+    let mut builder = client.request(method, parsed);
     let mut has_content_type = false;
     if let Some(headers) = payload.get("headers").and_then(Value::as_array) {
         for header in headers {
@@ -977,7 +979,13 @@ pub(super) fn script_http_request(
         })
         .map_err(|error| error.to_string())?;
     loop {
-        match receiver.recv_timeout(Duration::from_millis(25)) {
+        if Instant::now() >= deadline {
+            return Err("Script timed out while waiting for pm.sendRequest".to_owned());
+        }
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(25));
+        match receiver.recv_timeout(wait) {
             Ok(result) => return result,
             Err(mpsc::RecvTimeoutError::Timeout) => ensure_not_cancelled(cancel)?,
             Err(mpsc::RecvTimeoutError::Disconnected) => {

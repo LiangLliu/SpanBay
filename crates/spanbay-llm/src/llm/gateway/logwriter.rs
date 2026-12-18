@@ -215,18 +215,16 @@ impl LogQueue {
     /// usage for the rollup, a queue holding 64 MiB of captures drops the job's capture and
     /// counts that.
     pub(crate) fn submit(&self, mut job: LogJob) {
-        let bytes = job.raw.as_ref().map_or(0, raw_bytes);
+        let mut bytes = job.raw.as_ref().map_or(0, raw_bytes);
         if bytes > 0
             && self.queued_capture_bytes.load(Ordering::Relaxed) + bytes > MAX_QUEUED_CAPTURE_BYTES
         {
             job.raw = None;
+            bytes = 0;
             self.captures_dropped.fetch_add(1, Ordering::Relaxed);
         }
-        let bytes = job.raw.as_ref().map_or(0, raw_bytes);
         let Some(llm) = self.llm.upgrade() else {
             // The runtime and its database are gone: the row is moot.
-            self.queued_capture_bytes
-                .fetch_sub(bytes, Ordering::Relaxed);
             return;
         };
         self.queued_capture_bytes

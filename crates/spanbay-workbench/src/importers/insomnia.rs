@@ -10,7 +10,7 @@ use spanbay_model::models::{
 };
 
 use super::helpers::{RequestDraft, non_empty_or, parse_json, query_pairs, split_url_query};
-use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
+use super::tree::{TreeBuilder, convert_templates, method_or_get, note_count, rows, text};
 use super::{ImportError, ImportedCollection};
 
 /// Imports an Insomnia v4 (or v3) JSON export: the first workspace becomes the collection, its
@@ -148,22 +148,9 @@ fn base_environment(tree: &mut TreeBuilder, environment: &Value) -> Result<(), I
 
 /// `{{ _.name }}` and `{{_.name}}` as `{{name}}`.
 fn convert(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(start) = rest.find("{{") {
-        let Some(length) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        let inner = rest[start + 2..start + 2 + length].trim();
-        let name = inner.strip_prefix("_.").unwrap_or(inner);
-        out.push_str(&rest[..start]);
-        out.push_str("{{");
-        out.push_str(name.trim());
-        out.push_str("}}");
-        rest = &rest[start + 2 + length + 2..];
-    }
-    out.push_str(rest);
-    out
+    convert_templates(value, "{{", "}}", |inner| {
+        Some(inner.strip_prefix("_.").unwrap_or(inner).trim())
+    })
 }
 
 struct Walker<'a> {

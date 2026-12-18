@@ -56,6 +56,7 @@ impl EnvironmentsView {
                 }
                 match res {
                     Ok(envs) => {
+                        this.sync_env_inputs(cx);
                         this.environments = envs;
                         let sel_valid = this
                             .selected_env_id
@@ -73,6 +74,7 @@ impl EnvironmentsView {
                             && let Some(id) = this.selected_env_id.as_deref()
                             && let Some(cur) =
                                 this.environments.iter().find(|e| e.id == id).cloned()
+                            && this.env_draft_revision.as_deref() != Some(cur.revision.as_str())
                         {
                             this.load_env_into_draft(&cur);
                         }
@@ -266,7 +268,7 @@ impl EnvironmentsView {
         else {
             return;
         };
-        let name = self.env_name_input.read(cx).value().trim().to_owned();
+        let (name, proxy_url, ..) = self.env_draft_snapshot(cx);
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
@@ -278,9 +280,10 @@ impl EnvironmentsView {
             cx.notify();
             return;
         }
-        self.env_draft_name = name.clone();
-        let proxy_url = self.env_proxy_input.read(cx).value().trim().to_owned();
-        self.env_draft_proxy_url = proxy_url.clone();
+        self.env_draft_name.clone_from(&name);
+        self.env_draft_proxy_url.clone_from(&proxy_url);
+        let sent_snapshot = self.env_draft_snapshot(cx);
+        let sent_vars = self.env_draft_vars.clone();
         let vars: Vec<EnvironmentVariableInput> =
             self.env_draft_vars.iter().map(row_to_input).collect();
         let input = SaveEnvironmentInput {
@@ -295,14 +298,32 @@ impl EnvironmentsView {
             declared_hosts: Some(self.env_draft_hosts.clone()),
             base_revision: self.env_draft_revision.clone(),
         };
+        self.envs_task = None;
         self.run_blocking_for_ws(
             cx,
             move |state| environment_save(state, input),
             move |this, res, cx| {
                 match res {
                     Ok(saved) => {
+                        if let Some(slot) = this.environments.iter_mut().find(|e| e.id == saved.id)
+                        {
+                            *slot = saved.clone();
+                        }
                         if this.selected_env_id.as_deref() == Some(saved.id.as_str()) {
-                            this.load_env_into_draft(&saved);
+                            if this.env_draft_snapshot(cx) == sent_snapshot {
+                                this.load_env_into_draft(&saved);
+                            } else {
+                                this.sync_env_inputs(cx);
+                                super::global_context::reconcile_saved_vars(
+                                    &mut this.env_draft_vars,
+                                    &sent_vars,
+                                    &saved.variables,
+                                );
+                                this.env_draft_revision = Some(saved.revision.clone());
+                                this.env_dirty = true;
+                            }
+                        } else {
+                            this.sync_env_inputs(cx);
                         }
                         this.status_msg = Some((
                             Tone::Success,

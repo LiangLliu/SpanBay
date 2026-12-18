@@ -59,8 +59,16 @@ impl PendingComposerDraft {
     pub fn into_input_content(self) -> InputContent {
         let mut content = InputContent::new(self.text);
         for tok in self.tokens {
-            let inline = InlineToken::new(tok.id, tok.text).with_label(tok.label);
-            if let Ok(next) = content.clone().with_token(tok.start..tok.end, inline) {
+            if tok.start < tok.end
+                && content
+                    .text()
+                    .get(tok.start..tok.end)
+                    .is_some_and(|s| s == tok.text)
+            {
+                let inline = InlineToken::new(tok.id, tok.text).with_label(tok.label);
+                let Ok(next) = content.clone().with_token(tok.start..tok.end, inline) else {
+                    break;
+                };
                 content = next;
             }
         }
@@ -373,14 +381,10 @@ impl ChatView {
                 }
                 span.token().clone()
             };
-            if let Ok(next) = rebuilt.clone().with_token(span.range(), tok) {
-                rebuilt = next;
-            } else if let Ok(next) = rebuilt
-                .clone()
-                .with_token(span.range(), span.token().clone())
-            {
-                rebuilt = next;
-            }
+            let Ok(next) = rebuilt.with_token(span.range(), tok) else {
+                return;
+            };
+            rebuilt = next;
         }
         if changed {
             let applied = self
@@ -526,14 +530,10 @@ impl ChatView {
                 .unwrap_or_else(|| span.token().label().as_ref());
             let tok = InlineToken::new(span.token().id().clone(), span.token().text().clone())
                 .with_label(new_label.to_owned());
-            if let Ok(next) = rebuilt.clone().with_token(span.range(), tok) {
-                rebuilt = next;
-            } else if let Ok(next) = rebuilt
-                .clone()
-                .with_token(span.range(), span.token().clone())
-            {
-                rebuilt = next;
-            }
+            let Ok(next) = rebuilt.with_token(span.range(), tok) else {
+                return;
+            };
+            rebuilt = next;
         }
         self.composer.update(cx, |c, cx| {
             let _ = c.set_tokens(rebuilt, cx);

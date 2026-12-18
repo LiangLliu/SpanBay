@@ -118,8 +118,9 @@ impl RequestsView {
             )
         });
 
+        let keep_renamed = self.pending_name_hydrate;
         if let Some(OpenTab::Request(tab)) = self.active_tab_mut() {
-            if tab.draft.name.as_str() != name.as_ref() {
+            if !keep_renamed && tab.draft.name.as_str() != name.as_ref() {
                 tab.draft.name = name.to_string();
             }
             if pre_script != tab.draft.pre_request_script.as_str() {
@@ -238,6 +239,7 @@ impl RequestsView {
                             *password_ref = p.to_owned();
                         } else {
                             *username = f1.trim().to_owned();
+                            password_ref.clear();
                         }
                     }
                 }

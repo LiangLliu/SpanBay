@@ -1164,3 +1164,81 @@ fn starting_or_resyncing_a_run_discards_old_live_controls() {
     assert!(state.live_tool_meta.is_empty() && state.file_changes.is_empty());
     assert!(!apply(&mut state, env_on("r1", u64::MAX, u64::MAX, text("stale"))).changed);
 }
+
+#[test]
+fn stale_sequence_dedupe_remains_correct_across_more_than_64_runs() {
+    let mut state = ChatThreadState::new("s1", "t");
+    for i in 1..=70 {
+        let rid = format!("r{i}");
+        let fx = apply(
+            &mut state,
+            env_on(
+                &rid,
+                1,
+                1,
+                AgentEvent::RunStarted {
+                    run: Box::new(run_summary(&rid, AgentRunKind::Main)),
+                },
+            ),
+        );
+        assert_eq!(fx.run_started.as_deref(), Some(rid.as_str()));
+        assert!(apply(&mut state, env_on(&rid, 2, 2, text(&format!("out-{i}")))).changed);
+    }
+
+    assert!(
+        state.last_seq_by_run.len() <= 64,
+        "last_seq_by_run must stay bounded at <= 64 entries, got {}",
+        state.last_seq_by_run.len()
+    );
+    assert_eq!(state.streaming_text, "out-70");
+    assert_eq!(state.last_seq("r70"), Some(2));
+    // Duplicate seq on current run is ignored.
+    assert!(!apply(&mut state, env_on("r70", 2, 2, text("dup-70"))).changed);
+
+    // Late envelopes from both evicted old runs (r1, r2) and recent sealed runs (r64, r65, r69)
+    // must be rejected as duplicates and never mutate r70's state or open a false resync.
+    for stale_run in ["r1", "r2", "r64", "r65", "r69"] {
+        for stale_ev in [
+            text("stale-delta"),
+            AgentEvent::ReasoningDelta {
+                text: "stale-reason".into(),
+            },
+            AgentEvent::MessageSaved {
+                message: Box::new(message(
+                    "m-stale",
+                    99,
+                    AgentRole::Assistant,
+                    vec![HubPart::text("stale-msg")],
+                )),
+            },
+            AgentEvent::Gap { first_seq: 5 },
+            AgentEvent::Error {
+                run_id: stale_run.into(),
+                error_kind: "Network".into(),
+                message: "stale-err".into(),
+                failure: None,
+            },
+            AgentEvent::Done {
+                run: Box::new(run_summary(stale_run, AgentRunKind::Main)),
+                stop_reason: AgentStopReason::Completed,
+            },
+        ] {
+            let fx = apply(&mut state, env_on(stale_run, 3, 3, stale_ev));
+            assert!(
+                !fx.changed && !fx.finished && !fx.needs_resync,
+                "stale event from {stale_run} must be ignored: {fx:?}"
+            );
+        }
+    }
+    assert_eq!(state.streaming_text, "out-70");
+    assert_eq!(
+        state.active_run.as_ref().map(|r| r.run_id.as_str()),
+        Some("r70")
+    );
+    assert!(state.messages.is_empty());
+    assert!(state.last_error.is_none());
+
+    // Advancing r70 still works normally.
+    assert!(apply(&mut state, env_on("r70", 3, 3, text("!"))).changed);
+    assert_eq!(state.streaming_text, "out-70!");
+}

@@ -143,7 +143,7 @@ impl EnvDetailTab {
 
 /// Editable variable draft row (supports secret values without echoing stored secrets back,
 /// plus optional machine-local `local_value` overrides).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditableVarRow {
     pub id: Option<String>,
     pub key: String,
@@ -385,6 +385,44 @@ impl EnvironmentsView {
             VarEditTarget::GlobalProfile => self.profile_dirty,
             VarEditTarget::AppGlobals => self.app_globals_dirty,
         }
+    }
+
+    pub(super) fn env_draft_snapshot(
+        &self,
+        cx: &Context<Self>,
+    ) -> (
+        String,
+        String,
+        String,
+        EnvColor,
+        String,
+        Vec<EditableVarRow>,
+        bool,
+        bool,
+        Vec<String>,
+    ) {
+        let (name, proxy) = if self.pending_sync {
+            (
+                self.env_draft_name.trim().to_owned(),
+                self.env_draft_proxy_url.trim().to_owned(),
+            )
+        } else {
+            (
+                self.env_name_input.read(cx).value().trim().to_owned(),
+                self.env_proxy_input.read(cx).value().trim().to_owned(),
+            )
+        };
+        (
+            name,
+            proxy,
+            self.env_draft_name.clone(),
+            self.env_draft_color,
+            self.env_draft_proxy_url.clone(),
+            self.env_draft_vars.clone(),
+            self.env_draft_confirm,
+            self.env_draft_confirm_safe,
+            self.env_draft_hosts.clone(),
+        )
     }
 
     pub fn load_env_into_draft(&mut self, env: &EnvironmentDto) {

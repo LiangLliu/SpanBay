@@ -279,6 +279,10 @@ pub struct ChatThreadState {
     pub tail_messages_version: u64,
     /// Last applied sequence per run id.
     last_seq_by_run: BTreeMap<String, u64>,
+    /// Sealed run ids in FIFO order so capping `last_seq_by_run` evicts only the oldest sealed runs.
+    sealed_runs: VecDeque<String>,
+    /// Set once a sealed run was evicted past the 64-run cap so unknown old run ids stay ignored.
+    has_evicted_sealed_runs: bool,
     /// The current model step showed content already.
     step_has_content: bool,
     /// A gap is waiting for a fresh snapshot; envelopes go to `resync_buffer`.
@@ -600,14 +604,22 @@ impl ChatThreadState {
         // fresh active turn.
         let live_run_id = live.map(|l| l.run_id.as_str());
         let mut ended: BTreeMap<String, u64> = BTreeMap::new();
+        let mut newly_sealed = Vec::new();
         for (run_id, seq) in &mut self.last_seq_by_run {
             if live_run_id != Some(run_id.as_str()) {
-                if live.is_none() && *seq != u64::MAX {
-                    ended.insert(run_id.clone(), *seq);
+                if *seq != u64::MAX {
+                    if live.is_none() {
+                        ended.insert(run_id.clone(), *seq);
+                    }
+                    newly_sealed.push(run_id.clone());
                 }
                 *seq = u64::MAX;
             }
         }
+        for run_id in newly_sealed {
+            self.record_sealed_run(run_id);
+        }
+        self.prune_sealed_runs(live_run_id);
         if !ended.is_empty() {
             self.apply_buffered_ends(&ended, &mut fx);
         }
@@ -666,6 +678,9 @@ impl ChatThreadState {
             return;
         }
         if let AgentEvent::Gap { first_seq } = envelope.event {
+            if self.is_evicted_stale_run(&envelope.run_id, &envelope.event) {
+                return;
+            }
             let baseline = first_seq.saturating_sub(1);
             if self
                 .last_seq_by_run
@@ -695,10 +710,42 @@ impl ChatThreadState {
         }
     }
 
+    fn is_evicted_stale_run(&self, run_id: &str, event: &AgentEvent) -> bool {
+        self.has_evicted_sealed_runs
+            && !self.last_seq_by_run.contains_key(run_id)
+            && !matches!(event, AgentEvent::RunStarted { .. })
+            && self.active_run.as_ref().map(|r| r.run_id.as_str()) != Some(run_id)
+    }
+
+    fn record_sealed_run(&mut self, run_id: String) {
+        if !self.sealed_runs.iter().any(|id| id == &run_id) {
+            self.sealed_runs.push_back(run_id);
+        }
+    }
+
+    fn prune_sealed_runs(&mut self, keep_run_id: Option<&str>) {
+        const MAX_TRACKED_RUNS: usize = 64;
+        while self.last_seq_by_run.len() > MAX_TRACKED_RUNS {
+            let Some(oldest) = self.sealed_runs.pop_front() else {
+                break;
+            };
+            if keep_run_id == Some(oldest.as_str()) {
+                continue;
+            }
+            if self.last_seq_by_run.get(&oldest) == Some(&u64::MAX) {
+                self.last_seq_by_run.remove(&oldest);
+                self.has_evicted_sealed_runs = true;
+            }
+        }
+    }
+
     fn check_seq(&self, envelope: &AgentEnvelope) -> SeqCheck {
-        // An unknown run starts its baseline here: a finished run is in the stored messages and
-        // an active one was hydrated.
+        // An unknown run starts its baseline here unless sealed runs were already evicted past
+        // the 64-run cap and this envelope belongs to a non-current run without `RunStarted`.
         let Some(&seen) = self.last_seq_by_run.get(&envelope.run_id) else {
+            if self.is_evicted_stale_run(&envelope.run_id, &envelope.event) {
+                return SeqCheck::Duplicate;
+            }
             return SeqCheck::Apply;
         };
         if envelope.seq <= seen {
@@ -801,11 +848,20 @@ impl ChatThreadState {
     ) {
         match event {
             AgentEvent::RunStarted { run } => {
+                self.sealed_runs.retain(|id| id != &run.run_id);
+                let mut newly_sealed = Vec::new();
                 for (run_id, seq) in &mut self.last_seq_by_run {
                     if run_id != &run.run_id {
+                        if *seq != u64::MAX {
+                            newly_sealed.push(run_id.clone());
+                        }
                         *seq = u64::MAX;
                     }
                 }
+                for run_id in newly_sealed {
+                    self.record_sealed_run(run_id);
+                }
+                self.prune_sealed_runs(Some(run.run_id.as_str()));
                 fx.run_started = Some(run.run_id.clone());
                 self.active_run = Some(*run);
                 self.last_error = None;

@@ -2339,3 +2339,154 @@ fn chat_dock_submits_restored_multi_question_and_rejects_restored_plan(cx: &mut 
 
     rt.shutdown_blocking();
 }
+
+/// Current-turn review (`ReviewScope::Turn`) when the current turn made no file edits must show
+/// zero files and never expose or revert earlier turns' file edits until switched to `All`.
+#[gpui_kit::test]
+fn chat_current_turn_review_with_no_edits_ignores_earlier_turns(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::model::agent::{
+        AgentRole, AgentRunStatus, FileChange, FileChangeKind, FileChangeStatus,
+    };
+    use spanbay_desktop::core::model::hub::HubPart;
+    use spanbay_desktop::state::provisional_run_summary;
+
+    use crate::views::chat::{ChatView, ReviewScope};
+
+    let rt = open_runtime(cx);
+    let temp = tempfile::tempdir().expect("temp workspace");
+    let ws_dir = std::fs::canonicalize(temp.path()).expect("canonicalize temp workspace");
+    let file_path = ws_dir.join("router.rs");
+    std::fs::write(&file_path, "fn route() { v2(); }\n").expect("write router.rs");
+
+    let session = seed_chat_session(&rt, Some("Turn Review"), Some(&ws_dir), None);
+    let fc_turn_1 = FileChange {
+        id: "fc-turn-1".to_owned(),
+        session_id: session.id.clone(),
+        run_id: "run-turn-1".to_owned(),
+        call_id: "call-1".to_owned(),
+        path: "router.rs".to_owned(),
+        folder: None,
+        kind: FileChangeKind::Edit,
+        status: FileChangeStatus::Pending,
+        before_sha256: None,
+        after_sha256: Some("sha-after".to_owned()),
+        added: 1,
+        removed: 1,
+        created_at_ms: 1_000,
+    };
+    rt.state()
+        .db()
+        .write(|tx| spanbay_desktop::core::store::agent::insert_file_change(tx, &fc_turn_1))
+        .expect("insert turn 1 file change");
+
+    let (view, visual) = cx.add_window_view(ChatView::new);
+    visual.run_until_parked();
+
+    // Seed turn 1 (with file edit `fc-turn-1`) followed by current turn 2 (`run-turn-2`, no edits).
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.thread.session_id = session.id.clone();
+            v.session = Some(session.clone());
+            v.persisted_changes = vec![fc_turn_1.clone()];
+            v.thread.messages = vec![
+                chat_msg(
+                    "m-u1",
+                    &session.id,
+                    Some("run-turn-1"),
+                    1,
+                    AgentRole::User,
+                    vec![HubPart::text("edit router")],
+                ),
+                chat_msg(
+                    "m-a1",
+                    &session.id,
+                    Some("run-turn-1"),
+                    2,
+                    AgentRole::Assistant,
+                    vec![HubPart::text("edited router.rs")],
+                ),
+                chat_msg(
+                    "m-u2",
+                    &session.id,
+                    Some("run-turn-2"),
+                    3,
+                    AgentRole::User,
+                    vec![HubPart::text("explain the change only")],
+                ),
+            ];
+            v.latest_session_run_id = Some("run-turn-2".to_owned());
+            v.thread.active_run = Some(provisional_run_summary(
+                "run-turn-2".to_owned(),
+                session.id.clone(),
+                AgentRunStatus::Completed,
+                None,
+                None,
+                4,
+            ));
+            v.turn_inputs_version += 1;
+            v.open_review(None, cx);
+        });
+        redraw(window, cx);
+    });
+
+    visual.update(|window, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.review_scope, ReviewScope::Turn);
+        assert!(
+            v.review_selected_path.is_none(),
+            "current turn with no edits must not select an earlier turn's file"
+        );
+        assert!(
+            v.review_diff_cache.is_none(),
+            "current turn with no edits must not load an earlier turn's diff"
+        );
+        // Attempting to open undo precheck in current-turn scope with 0 edits is a no-op.
+        view.update(cx, |v, cx| v.open_undo_precheck(cx));
+        redraw(window, cx);
+        assert!(
+            !view.read(cx).review_undo_precheck,
+            "open_undo_precheck must not arm precheck when current turn has no edits"
+        );
+    });
+    assert!(test_bounds(visual, "chat-rv-keep-all").is_none());
+    assert!(test_bounds(visual, "chat-rv-undo-all").is_none());
+    assert!(test_bounds(visual, "chat-rv-file-0").is_none());
+
+    // Switching to All scope reveals turn 1's file; switching back to Turn hides it again.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| v.set_review_scope(ReviewScope::All, cx));
+        redraw(window, cx);
+        assert_eq!(
+            view.read(cx).review_selected_path.as_deref(),
+            Some("router.rs")
+        );
+        view.update(cx, |v, cx| v.open_undo_precheck(cx));
+        assert!(view.read(cx).review_undo_precheck);
+
+        view.update(cx, |v, cx| v.set_review_scope(ReviewScope::Turn, cx));
+        redraw(window, cx);
+        assert!(!view.read(cx).review_undo_precheck);
+    });
+    assert!(test_bounds(visual, "chat-rv-file-0").is_none());
+    assert_eq!(
+        std::fs::read_to_string(&file_path).expect("read router.rs"),
+        "fn route() { v2(); }\n"
+    );
+
+    // Also verify ChatView's mounted media_cache retains recently-visible images on eviction.
+    visual.update(|_, cx| {
+        view.update(cx, |v, _| {
+            let mut cache = v.media_cache.borrow_mut();
+            cache.clear();
+            for i in 0..crate::views::chat::types::MAX_MEDIA_CACHE_ENTRIES {
+                cache.insert(format!("att-thumb-{i}"), None);
+            }
+            let _ = cache.get("att-thumb-0");
+            cache.insert("att-thumb-overflow".to_owned(), None);
+            assert!(cache.contains_key("att-thumb-0"));
+            assert!(!cache.contains_key("att-thumb-1"));
+        });
+    });
+
+    rt.shutdown_blocking();
+}

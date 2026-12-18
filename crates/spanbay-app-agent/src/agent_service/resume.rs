@@ -317,12 +317,16 @@ pub async fn agent_gate_answer(
                 Ok(AnswerStep::ExitPlan(open.session_id))
             }
             RestoredAnswer::Cost { proceed: false } => {
+                let target = top_level_run(&store, &run)?;
                 let claimed = write(&store, |tx| -> Result<bool, spanbay_store::StorageError> {
                     if !agent::answer_pending_gate(tx, &run, &gate, open.kind, &value)? {
                         return Ok(false);
                     }
                     agent::close_pending_gate(tx, &run, &gate)?;
                     dismiss(tx, &run)?;
+                    if let Some(top) = target.as_deref().filter(|top| *top != run) {
+                        dismiss(tx, top)?;
+                    }
                     Ok(true)
                 })?;
                 if !claimed {

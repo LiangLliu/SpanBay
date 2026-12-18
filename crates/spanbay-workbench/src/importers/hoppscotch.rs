@@ -7,7 +7,7 @@ use spanbay_model::models::{
 };
 
 use super::helpers::{RequestDraft, non_empty_or, parse_json, query_pairs, split_url_query};
-use super::tree::{TreeBuilder, method_or_get, note_count, rows, text};
+use super::tree::{TreeBuilder, convert_templates, method_or_get, note_count, rows, text};
 use super::{ImportError, ImportedCollection};
 
 /// Imports a Hoppscotch collection export: one collection object, or an array of them (one
@@ -72,25 +72,9 @@ fn is_collection(value: &Value) -> bool {
 
 /// `<<name>>` as `{{name}}`.
 fn convert(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut rest = value;
-    while let Some(start) = rest.find("<<") {
-        let Some(length) = rest[start + 2..].find(">>") else {
-            break;
-        };
-        let name = rest[start + 2..start + 2 + length].trim();
-        out.push_str(&rest[..start]);
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            out.push_str(&rest[start..start + 2 + length + 2]);
-        } else {
-            out.push_str("{{");
-            out.push_str(name);
-            out.push_str("}}");
-        }
-        rest = &rest[start + 2 + length + 2..];
-    }
-    out.push_str(rest);
-    out
+    convert_templates(value, "<<", ">>", |name| {
+        (!name.is_empty() && !name.contains(char::is_whitespace)).then_some(name)
+    })
 }
 
 struct Walker {

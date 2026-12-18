@@ -1229,6 +1229,24 @@ fn config_fingerprint_is_pinned_for_fixed_configs() {
 }
 
 #[test]
+fn server_env_respects_platform_case_sensitivity_for_explicit_overrides() {
+    let parent = [(OsString::from("HOME"), OsString::from("inherited"))];
+    let own = BTreeMap::from([("home".to_owned(), "explicit".to_owned())]);
+    let vars = stdio::server_env(parent.into_iter(), &[], &own, None, None, None);
+    assert!(
+        vars.iter()
+            .any(|(name, value)| name == "home" && value == "explicit")
+    );
+    #[cfg(windows)]
+    assert!(!vars.iter().any(|(name, _)| name == "HOME"));
+    #[cfg(not(windows))]
+    assert!(
+        vars.iter()
+            .any(|(name, value)| name == "HOME" && value == "inherited")
+    );
+}
+
+#[test]
 fn server_env_puts_the_login_path_over_the_inherited_one_and_an_explicit_path_wins() {
     let path_of = |own: &[(&str, &str)]| {
         let parent = [("PATH", "/usr/bin"), ("HOME", "/h")]

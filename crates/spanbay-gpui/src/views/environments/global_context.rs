@@ -45,6 +45,7 @@ impl EnvironmentsView {
                 } else if !this.profile_dirty
                     && let Some(id) = this.selected_profile_id.as_deref()
                     && let Some(cur) = this.global_profiles.iter().find(|p| p.id == id).cloned()
+                    && this.profile_draft_revision.as_deref() != Some(cur.revision.as_str())
                 {
                     this.load_profile_into_draft(&cur);
                 }
@@ -145,7 +146,25 @@ impl EnvironmentsView {
         let Some(pid) = self.selected_profile_id.clone() else {
             return;
         };
-        let name = self.profile_name_input.read(cx).value().trim().to_owned();
+        let (name, proxy_url, no_proxy_raw, ca_raw) = if self.pending_sync {
+            (
+                self.profile_draft_name.trim().to_owned(),
+                self.profile_draft_proxy_url.trim().to_owned(),
+                self.profile_draft_no_proxy.trim().to_owned(),
+                self.profile_draft_ca_bundle.trim().to_owned(),
+            )
+        } else {
+            (
+                self.profile_name_input.read(cx).value().trim().to_owned(),
+                self.profile_proxy_input.read(cx).value().trim().to_owned(),
+                self.profile_no_proxy_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned(),
+                self.profile_ca_input.read(cx).value().trim().to_owned(),
+            )
+        };
         if name.is_empty() {
             self.status_msg = Some((
                 Tone::Warning,
@@ -158,13 +177,11 @@ impl EnvironmentsView {
             return;
         }
         self.profile_draft_name = name.clone();
-        let proxy_url = self.profile_proxy_input.read(cx).value().trim().to_owned();
-        let no_proxy_raw = self
-            .profile_no_proxy_input
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
+        self.profile_draft_proxy_url = proxy_url.clone();
+        self.profile_draft_no_proxy = no_proxy_raw.clone();
+        self.profile_draft_ca_bundle = ca_raw.clone();
+        let sent_snapshot = self.profile_draft_snapshot(cx);
+        let sent_vars = self.profile_draft_vars.clone();
         let no_proxy = if no_proxy_raw.is_empty() {
             None
         } else {
@@ -177,7 +194,6 @@ impl EnvironmentsView {
                     .collect(),
             )
         };
-        let ca_raw = self.profile_ca_input.read(cx).value().trim().to_owned();
         let ca_bundle_path = (!ca_raw.is_empty()).then_some(ca_raw);
         let position = self
             .global_profiles
@@ -199,14 +215,39 @@ impl EnvironmentsView {
             base_revision: self.profile_draft_revision.clone(),
             confirm_host_change,
         };
+        self.global_ctx_task = None;
         self.run_blocking(
             cx,
             move |state| global_profile_save(state, input),
-            |this, res, cx| {
+            move |this, res, cx| {
                 match res {
                     Ok(saved) => {
                         this.active_modal = None;
-                        this.load_profile_into_draft(&saved);
+                        if let Some(slot) =
+                            this.global_profiles.iter_mut().find(|p| p.id == saved.id)
+                        {
+                            *slot = saved.clone();
+                        }
+                        if this.selected_profile_id.as_deref() == Some(saved.id.as_str()) {
+                            let cur = this.profile_draft_snapshot(cx);
+                            if cur == sent_snapshot {
+                                this.load_profile_into_draft(&saved);
+                            } else {
+                                if !cur.0.is_empty() {
+                                    this.profile_draft_name = cur.0;
+                                }
+                                this.profile_draft_proxy_url = cur.1;
+                                this.profile_draft_no_proxy = cur.2;
+                                this.profile_draft_ca_bundle = cur.3;
+                                reconcile_saved_vars(
+                                    &mut this.profile_draft_vars,
+                                    &sent_vars,
+                                    &saved.variables,
+                                );
+                                this.profile_draft_revision = Some(saved.revision.clone());
+                                this.profile_dirty = true;
+                            }
+                        }
                         this.status_msg = Some((
                             Tone::Success,
                             Tr(this.lang)
@@ -280,6 +321,7 @@ impl EnvironmentsView {
     }
 
     pub fn save_app_globals(&mut self, confirm_host_change: bool, cx: &mut Context<Self>) {
+        let sent_draft = self.app_globals_draft.clone();
         let base_revision = self.app_globals_dto.as_ref().map(|g| g.revision.clone());
         let input = SaveAppGlobalsInput {
             variables: self.app_globals_draft.iter().map(row_to_input).collect(),
@@ -289,15 +331,24 @@ impl EnvironmentsView {
         self.run_blocking(
             cx,
             move |state| app_globals_save(state, input),
-            |this, res, cx| {
+            move |this, res, cx| {
                 match res {
                     Ok(dto) => {
                         this.active_modal = None;
-                        this.app_globals_draft =
-                            dto.variables.iter().map(EditableVarRow::from).collect();
-                        this.refresh_dotenv_preview(VarEditTarget::AppGlobals, cx);
+                        if this.app_globals_draft == sent_draft {
+                            this.app_globals_draft =
+                                dto.variables.iter().map(EditableVarRow::from).collect();
+                            this.refresh_dotenv_preview(VarEditTarget::AppGlobals, cx);
+                            this.app_globals_dirty = false;
+                        } else {
+                            reconcile_saved_vars(
+                                &mut this.app_globals_draft,
+                                &sent_draft,
+                                &dto.variables,
+                            );
+                            this.app_globals_dirty = true;
+                        }
                         this.app_globals_dto = Some(dto);
-                        this.app_globals_dirty = false;
                         this.status_msg = Some((
                             Tone::Success,
                             Tr(this.lang).environments().global_vault_saved().to_owned(),
@@ -423,6 +474,112 @@ impl EnvironmentsView {
                 true
             }
             _ => false,
+        }
+    }
+
+    pub(super) fn on_env_input_changed(
+        &mut self,
+        inp: &gpui_kit::Entity<crate::ui::InputState>,
+        cx: &mut Context<Self>,
+    ) {
+        let v = inp.read(cx).value().trim().to_owned();
+        if inp == &self.env_name_input {
+            self.env_draft_name = v;
+        } else if inp == &self.env_proxy_input {
+            self.env_draft_proxy_url = v;
+        }
+        self.env_dirty = true;
+        cx.notify();
+    }
+
+    pub(super) fn on_profile_input_changed(
+        &mut self,
+        inp: &gpui_kit::Entity<crate::ui::InputState>,
+        cx: &mut Context<Self>,
+    ) {
+        let v = inp.read(cx).value().trim().to_owned();
+        if inp == &self.profile_name_input {
+            self.profile_draft_name = v;
+        } else if inp == &self.profile_proxy_input {
+            self.profile_draft_proxy_url = v;
+        } else if inp == &self.profile_no_proxy_input {
+            self.profile_draft_no_proxy = v;
+        } else if inp == &self.profile_ca_input {
+            self.profile_draft_ca_bundle = v;
+        }
+        self.profile_dirty = true;
+        cx.notify();
+    }
+
+    pub(super) fn profile_draft_snapshot(
+        &self,
+        cx: &Context<Self>,
+    ) -> (
+        String,
+        String,
+        String,
+        String,
+        EnvColor,
+        bool,
+        ProfileProxyMode,
+        Option<bool>,
+        Vec<EditableVarRow>,
+    ) {
+        let (name, proxy, no_proxy, ca) = if self.pending_sync {
+            (
+                self.profile_draft_name.trim().to_owned(),
+                self.profile_draft_proxy_url.trim().to_owned(),
+                self.profile_draft_no_proxy.trim().to_owned(),
+                self.profile_draft_ca_bundle.trim().to_owned(),
+            )
+        } else {
+            (
+                self.profile_name_input.read(cx).value().trim().to_owned(),
+                self.profile_proxy_input.read(cx).value().trim().to_owned(),
+                self.profile_no_proxy_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned(),
+                self.profile_ca_input.read(cx).value().trim().to_owned(),
+            )
+        };
+        (
+            name,
+            proxy,
+            no_proxy,
+            ca,
+            self.profile_draft_color,
+            self.profile_draft_active,
+            self.profile_draft_proxy_mode,
+            self.profile_draft_verify_tls,
+            self.profile_draft_vars.clone(),
+        )
+    }
+}
+
+pub(super) fn reconcile_saved_vars(
+    current: &mut Vec<EditableVarRow>,
+    sent: &[EditableVarRow],
+    saved: &[spanbay_desktop::core::app::EnvironmentVariableDto],
+) {
+    if current == sent {
+        *current = saved.iter().map(EditableVarRow::from).collect();
+        return;
+    }
+    for row in current.iter_mut() {
+        if sent.iter().any(|s| s == row) {
+            if let Some(sv) = saved.iter().find(|sv| {
+                row.id.as_deref() == Some(sv.id.as_str()) || (row.id.is_none() && sv.key == row.key)
+            }) {
+                *row = EditableVarRow::from(sv);
+            }
+        } else if row.id.is_none()
+            && sent.iter().any(|s| s.id.is_none() && s.key == row.key)
+            && let Some(sv) = saved.iter().find(|sv| sv.key == row.key)
+        {
+            row.id = Some(sv.id.clone());
+            row.has_secret = sv.has_secret;
         }
     }
 }

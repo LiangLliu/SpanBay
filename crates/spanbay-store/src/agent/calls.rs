@@ -11,7 +11,6 @@ use spanbay_model::agent::{
     AgentToolCallRecord, AgentToolPolicy, FileChange, FileChangeKind, FileChangeStatus,
 };
 
-use super::messages::BOUNDARY_SQL;
 use super::{invalid, invalid_data};
 use crate::sql::{to_i64, to_u32, to_u64};
 use crate::{StorageError, Tx};
@@ -19,9 +18,13 @@ use crate::{StorageError, Tx};
 /// Longest tool key of a policy, in bytes.
 const MAX_TOOL_KEY: usize = 200;
 
-const CALL_COLUMNS: &str = "session_id, call_id, run_id, message_id, name, class, state, \
-    args_json, risk, decided_by, decision, decided_ms, started_ms, ended_ms, exit_code, \
-    truncated, output_bytes, spill_ref, requested_ms";
+macro_rules! call_columns {
+    () => {
+        "session_id, call_id, run_id, message_id, name, class, state, \
+         args_json, risk, decided_by, decision, decided_ms, started_ms, ended_ms, exit_code, \
+         truncated, output_bytes, spill_ref, requested_ms"
+    };
+}
 
 fn call_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentToolCallRecord> {
     Ok(AgentToolCallRecord {
@@ -47,8 +50,12 @@ fn call_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentToolCallRecor
     })
 }
 
-const CHANGE_COLUMNS: &str = "id, session_id, run_id, call_id, path, kind, before_sha256, \
-    after_sha256, added, removed, status, created_ms, folder";
+macro_rules! change_columns {
+    () => {
+        "id, session_id, run_id, call_id, path, kind, before_sha256, \
+         after_sha256, added, removed, status, created_ms, folder"
+    };
+}
 
 fn change_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawChange> {
     Ok(RawChange {
@@ -96,24 +103,25 @@ impl RawChange {
 /// never erased by a later partial one; a later value still wins. `requested_ms` keeps the
 /// first value written (when the card first appeared). The session must exist.
 pub fn upsert_tool_call(tx: &Tx<'_>, call: &AgentToolCallRecord) -> Result<(), StorageError> {
-    tx.prepare_cached(&format!(
-        "INSERT INTO agent_tool_calls ({CALL_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19)
-             ON CONFLICT(session_id, call_id) DO UPDATE SET
-                 run_id = excluded.run_id, message_id = excluded.message_id,
-                 name = excluded.name, class = excluded.class, state = excluded.state,
-                 args_json = excluded.args_json, risk = excluded.risk,
-                 decision = excluded.decision,
-                 decided_ms = excluded.decided_ms,
-                 started_ms = COALESCE(excluded.started_ms, started_ms),
-                 ended_ms = excluded.ended_ms,
-                 exit_code = COALESCE(excluded.exit_code, exit_code),
-                 truncated = MAX(excluded.truncated, truncated),
-                 output_bytes = COALESCE(NULLIF(excluded.output_bytes, 0), output_bytes),
-                 spill_ref = COALESCE(excluded.spill_ref, spill_ref),
-                 decided_by = COALESCE(excluded.decided_by, decided_by),
-                 requested_ms = COALESCE(requested_ms, excluded.requested_ms)"
+    tx.prepare_cached(concat!(
+        "INSERT INTO agent_tool_calls (",
+        call_columns!(),
+        ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                   ?17, ?18, ?19)
+           ON CONFLICT(session_id, call_id) DO UPDATE SET
+               run_id = excluded.run_id, message_id = excluded.message_id,
+               name = excluded.name, class = excluded.class, state = excluded.state,
+               args_json = excluded.args_json, risk = excluded.risk,
+               decision = excluded.decision,
+               decided_ms = excluded.decided_ms,
+               started_ms = COALESCE(excluded.started_ms, started_ms),
+               ended_ms = excluded.ended_ms,
+               exit_code = COALESCE(excluded.exit_code, exit_code),
+               truncated = MAX(excluded.truncated, truncated),
+               output_bytes = COALESCE(NULLIF(excluded.output_bytes, 0), output_bytes),
+               spill_ref = COALESCE(excluded.spill_ref, spill_ref),
+               decided_by = COALESCE(excluded.decided_by, decided_by),
+               requested_ms = COALESCE(requested_ms, excluded.requested_ms)"
     ))?
     .execute(params![
         call.session_id,
@@ -161,16 +169,17 @@ pub fn list_tool_calls(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Vec<AgentToolCallRecord>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CALL_COLUMNS} FROM agent_tool_calls WHERE session_id = ?1 ORDER BY rowid"
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        call_columns!(),
+        " FROM agent_tool_calls WHERE session_id = ?1 ORDER BY rowid"
     ))?;
     let rows = statement.query_map(params![session_id], call_from_row)?;
     rows.collect::<Result<_, _>>().map_err(Into::into)
 }
 
-/// Tool calls across `run_ids` in the order they were first recorded. The session of each
-/// run narrows the scan to the `(session_id, call_id)` primary key: `agent_tool_calls` has no
-/// index on `run_id` alone.
+/// Tool calls across `run_ids` in the order they were first recorded, using
+/// `idx_agent_tool_calls_run`.
 pub fn list_runs_tool_calls(
     connection: &Connection,
     run_ids: &[String],
@@ -178,11 +187,11 @@ pub fn list_runs_tool_calls(
     if run_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CALL_COLUMNS} FROM agent_tool_calls
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        call_columns!(),
+        " FROM agent_tool_calls
          WHERE run_id IN (SELECT value FROM json_each(?1))
-           AND session_id IN (SELECT session_id FROM agent_runs
-                              WHERE id IN (SELECT value FROM json_each(?1)))
          ORDER BY rowid"
     ))?;
     let rows = statement.query_map(params![serde_json::to_string(run_ids)?], call_from_row)?;
@@ -197,8 +206,10 @@ pub fn list_run_tool_calls(
     if run_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CALL_COLUMNS} FROM agent_tool_calls
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        call_columns!(),
+        " FROM agent_tool_calls
          WHERE run_id IN (SELECT value FROM json_each(?1))
          ORDER BY started_ms, rowid"
     ))?;
@@ -213,8 +224,10 @@ pub fn get_tool_call(
     call_id: &str,
 ) -> Result<Option<AgentToolCallRecord>, StorageError> {
     Ok(connection
-        .prepare_cached(&format!(
-            "SELECT {CALL_COLUMNS} FROM agent_tool_calls
+        .prepare_cached(concat!(
+            "SELECT ",
+            call_columns!(),
+            " FROM agent_tool_calls
              WHERE session_id = ?1 AND call_id = ?2"
         ))?
         .query_row(params![session_id, call_id], call_from_row)
@@ -223,9 +236,10 @@ pub fn get_tool_call(
 
 /// Appends a row to the file-change journal. The session must exist.
 pub fn insert_file_change(tx: &Tx<'_>, change: &FileChange) -> Result<(), StorageError> {
-    tx.prepare_cached(&format!(
-        "INSERT INTO agent_file_changes ({CHANGE_COLUMNS})
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+    tx.prepare_cached(concat!(
+        "INSERT INTO agent_file_changes (",
+        change_columns!(),
+        ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
     ))?
     .execute(params![
         change.id,
@@ -252,8 +266,10 @@ pub fn list_chat_file_changes(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Vec<FileChange>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes
          WHERE (session_id = ?1
             OR session_id IN (SELECT id FROM agent_sessions WHERE parent_session_id = ?1))
            AND status <> 'applying'
@@ -271,8 +287,10 @@ pub fn list_run_file_changes(
     if run_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes
          WHERE run_id IN (SELECT value FROM json_each(?1)) AND status <> 'applying'
          ORDER BY created_ms, rowid"
     ))?;
@@ -286,8 +304,10 @@ pub fn get_file_changes(
     connection: &Connection,
     ids: &[String],
 ) -> Result<Vec<FileChange>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes
          WHERE id IN (SELECT value FROM json_each(?1)) AND status <> 'applying'
          ORDER BY created_ms, rowid"
     ))?;
@@ -306,8 +326,10 @@ pub fn list_runs_file_changes(
     if run_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes
          WHERE run_id IN (SELECT value FROM json_each(?2))
            AND (session_id = ?1
             OR session_id IN (SELECT id FROM agent_sessions WHERE parent_session_id = ?1))
@@ -329,11 +351,16 @@ pub fn set_file_change_status(
     ids: &[String],
     status: FileChangeStatus,
 ) -> Result<usize, StorageError> {
-    Ok(tx.execute(
-        "UPDATE agent_file_changes SET status = ?3
-         WHERE session_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
-        params![session_id, serde_json::to_string(ids)?, status.as_str()],
-    )?)
+    Ok(tx
+        .prepare_cached(
+            "UPDATE agent_file_changes SET status = ?3
+             WHERE session_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
+        )?
+        .execute(params![
+            session_id,
+            serde_json::to_string(ids)?,
+            status.as_str()
+        ])?)
 }
 
 /// Updates the post-change hash, line counts, and status of one journal row after a partial
@@ -347,35 +374,42 @@ pub fn update_file_change_after_revert(
     removed: u32,
     status: FileChangeStatus,
 ) -> Result<bool, StorageError> {
-    Ok(tx.execute(
-        "UPDATE agent_file_changes
-         SET after_sha256 = ?3, added = ?4, removed = ?5, status = ?6
-         WHERE session_id = ?1 AND id = ?2",
-        params![
+    Ok(tx
+        .prepare_cached(
+            "UPDATE agent_file_changes
+             SET after_sha256 = ?3, added = ?4, removed = ?5, status = ?6
+             WHERE session_id = ?1 AND id = ?2",
+        )?
+        .execute(params![
             session_id,
             id,
             after_sha256,
             added,
             removed,
             status.as_str()
-        ],
-    )? > 0)
+        ])?
+        > 0)
 }
 
 /// Flips a row written before its file was ([`FileChangeStatus::Applying`]) to
 /// [`FileChangeStatus::Pending`] once the file is in place; returns whether it was applying.
 pub fn finish_file_change(tx: &Tx<'_>, id: &str) -> Result<bool, StorageError> {
-    Ok(tx.execute(
-        "UPDATE agent_file_changes SET status = 'pending'
-         WHERE id = ?1 AND status = 'applying'",
-        params![id],
-    )? > 0)
+    Ok(tx
+        .prepare_cached(
+            "UPDATE agent_file_changes SET status = 'pending'
+             WHERE id = ?1 AND status = 'applying'",
+        )?
+        .execute(params![id])?
+        > 0)
 }
 
 /// Deletes one journal row (an applying row whose write failed, or one recovery found
 /// unwritten); returns whether it existed.
 pub fn delete_file_change(tx: &Tx<'_>, id: &str) -> Result<bool, StorageError> {
-    Ok(tx.execute("DELETE FROM agent_file_changes WHERE id = ?1", params![id])? > 0)
+    Ok(tx
+        .prepare_cached("DELETE FROM agent_file_changes WHERE id = ?1")?
+        .execute(params![id])?
+        > 0)
 }
 
 /// Every row still [`FileChangeStatus::Applying`], whatever the session, oldest first: what
@@ -383,8 +417,10 @@ pub fn delete_file_change(tx: &Tx<'_>, id: &str) -> Result<bool, StorageError> {
 pub fn list_applying_file_changes(
     connection: &Connection,
 ) -> Result<Vec<FileChange>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM agent_file_changes WHERE status = 'applying'
+    let mut statement = connection.prepare_cached(concat!(
+        "SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes WHERE status = 'applying'
          ORDER BY created_ms, rowid"
     ))?;
     let rows = statement.query_map([], change_from_row)?;
@@ -400,15 +436,17 @@ pub fn turn_file_changes(
     session_id: &str,
     message_id: &str,
 ) -> Result<Vec<FileChange>, StorageError> {
-    let mut statement = connection.prepare_cached(&format!(
+    let mut statement = connection.prepare_cached(concat!(
         "WITH start(seq) AS (
              SELECT MAX(m.seq) FROM agent_messages m
-             WHERE m.session_id = ?1 AND {BOUNDARY_SQL}
-               AND m.seq <= (SELECT seq FROM agent_messages WHERE id = ?2 AND session_id = ?1)
+             WHERE m.session_id = ?1 AND ",
+        boundary_sql!(),
+        " AND m.seq <= (SELECT seq FROM agent_messages WHERE id = ?2 AND session_id = ?1)
          ), stop(seq) AS (
              SELECT MIN(m.seq) FROM agent_messages m, start
-             WHERE m.session_id = ?1 AND m.seq > start.seq AND {BOUNDARY_SQL}
-         ), sub(id) AS (
+             WHERE m.session_id = ?1 AND m.seq > start.seq AND ",
+        boundary_sql!(),
+        "), sub(id) AS (
              SELECT m.id FROM agent_messages m, start, stop
              WHERE m.session_id = ?1 AND m.seq >= start.seq
                AND (stop.seq IS NULL OR m.seq < stop.seq)
@@ -419,7 +457,9 @@ pub fn turn_file_changes(
              SELECT run_id FROM agent_tool_calls
              WHERE session_id = ?1 AND message_id IN (SELECT id FROM sub)
          )
-         SELECT {CHANGE_COLUMNS} FROM agent_file_changes c
+         SELECT ",
+        change_columns!(),
+        " FROM agent_file_changes c
          WHERE c.status <> 'applying'
            AND ((c.session_id = ?1 AND c.run_id IN (SELECT id FROM runs))
                 OR c.session_id IN (SELECT id FROM agent_sessions
@@ -464,27 +504,26 @@ pub fn set_tool_policy(tx: &Tx<'_>, policy: &AgentToolPolicy) -> Result<(), Stor
             "tool_key must be 1 to {MAX_TOOL_KEY} characters of letters, digits and _ . : -"
         )));
     }
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO agent_tool_policy (tool_key, policy) VALUES (?1, ?2)
          ON CONFLICT(tool_key) DO UPDATE SET policy = excluded.policy",
-        params![policy.tool_key, policy.policy.as_str()],
-    )?;
+    )?
+    .execute(params![policy.tool_key, policy.policy.as_str()])?;
     Ok(())
 }
 
 /// Removes the policies of every tool of MCP server `server_id` (`mcp:<id>:*`); returns how
 /// many.
 pub fn delete_mcp_tool_policies(tx: &Tx<'_>, server_id: &str) -> Result<usize, StorageError> {
-    Ok(tx.execute(
-        "DELETE FROM agent_tool_policy WHERE substr(tool_key, 1, length(?1)) = ?1",
-        params![format!("mcp:{server_id}:")],
-    )?)
+    Ok(tx
+        .prepare_cached("DELETE FROM agent_tool_policy WHERE substr(tool_key, 1, length(?1)) = ?1")?
+        .execute(params![format!("mcp:{server_id}:")])?)
 }
 
 /// Removes a tool's policy (back to the default); returns whether it existed.
 pub fn delete_tool_policy(tx: &Tx<'_>, tool_key: &str) -> Result<bool, StorageError> {
-    Ok(tx.execute(
-        "DELETE FROM agent_tool_policy WHERE tool_key = ?1",
-        params![tool_key],
-    )? > 0)
+    Ok(tx
+        .prepare_cached("DELETE FROM agent_tool_policy WHERE tool_key = ?1")?
+        .execute(params![tool_key])?
+        > 0)
 }
