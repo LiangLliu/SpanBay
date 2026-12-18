@@ -328,6 +328,7 @@ fn render_search_section(
                         pop_cx,
                         move |_, window, cx| {
                             ent_c.update(cx, |this, cx| {
+                                this.invalidate_search_test();
                                 this.patch_ai(
                                     serde_json::json!({ "search": { "backend": wire } }),
                                     None,
@@ -468,6 +469,7 @@ fn render_search_section(
             )),
             toggle_switch("agent-search-ddg", search.use_duckduckgo).on_change(cx.listener(
                 |this, checked: &bool, _, cx| {
+                    this.invalidate_search_test();
                     this.patch_ai(
                         serde_json::json!({ "search": { "use_duckduckgo": *checked } }),
                         None,

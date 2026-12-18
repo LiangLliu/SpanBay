@@ -127,7 +127,9 @@ pub(super) async fn test_stream(ctx: &Ctx<'_>, result: &mut ProbeResult) -> Outc
             match event {
                 HubEvent::TextDelta { text: delta } | HubEvent::RefusalDelta { text: delta } => {
                     first_content.get_or_insert_with(|| started.elapsed());
-                    text.push_str(&delta);
+                    if text.len() < 804 {
+                        text.push_str(&delta);
+                    }
                 }
                 HubEvent::ReasoningDelta { text: delta } => {
                     first_content.get_or_insert_with(|| started.elapsed());

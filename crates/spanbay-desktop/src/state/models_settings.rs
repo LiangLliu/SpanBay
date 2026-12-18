@@ -472,6 +472,18 @@ impl ModelsSettingsState {
         false
     }
 
+    /// Immediately commits `unlisted_search` (e.g. on Enter) and updates `unlisted_cache`.
+    pub fn commit_unlisted_search_now(&mut self) -> bool {
+        if self.unlisted_search.commit_now() {
+            self.unlisted_cache
+                .set_query(&self.unlisted_search.committed_query);
+            self.unlisted_page = 0;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Builds the `ModelCatalogQuery` corresponding to the current scope, filters, and paging.
     #[must_use]
     pub fn build_catalog_query(&self) -> ModelCatalogQuery {
@@ -1415,5 +1427,24 @@ mod tests {
         assert_eq!(summary.input, "¥2.00");
         assert_eq!(summary.output, "¥8.00");
         assert_eq!(summary.tone, PriceBadgeTone::Accent);
+    }
+
+    #[test]
+    fn commit_unlisted_search_now_flushes_pending_input_and_resets_page() {
+        let mut state = ModelsSettingsState::default();
+        state.unlisted_cache.set_items(vec![
+            sample_unlisted("p1", "OpenAI", "gpt-5", false),
+            sample_unlisted("p1", "OpenAI", "claude-4", false),
+        ]);
+        state.unlisted_page = 2;
+
+        // Simulate InputEvent::Change followed by InputEvent::PressEnter with identical raw text.
+        assert!(state.unlisted_search.on_input("gpt").is_some());
+        assert_eq!(state.unlisted_search.on_input("gpt"), None);
+        assert!(state.commit_unlisted_search_now());
+        assert_eq!(state.unlisted_search.committed_query, "gpt");
+        assert_eq!(state.unlisted_cache.filtered_len(), 1);
+        assert_eq!(state.unlisted_page, 0);
+        assert!(!state.commit_unlisted_search_now());
     }
 }

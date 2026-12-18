@@ -21,8 +21,8 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use rows::values_at_least;
-pub use rows::{delete, get, prune_orphan_transport};
-pub(crate) use rows::{get_many, hint, put};
+pub use rows::{delete, get, get_many, prune_orphan_transport};
+pub(crate) use rows::{hint, put};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct NeedleVersion {

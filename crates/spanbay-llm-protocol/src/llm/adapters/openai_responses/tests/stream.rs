@@ -460,6 +460,13 @@ fn the_event_line_names_the_event_and_data_type_is_the_fallback() {
     assert_eq!(
         decode("event: response.output_text.delta\ndata: {\"delta\":\"hi\"}\n\n"),
         vec![
+            HubEvent::Start {
+                id: String::new(),
+                model: String::new(),
+            },
+            HubEvent::Origin {
+                protocol: Protocol::OpenaiResponses,
+            },
             HubEvent::TextDelta { text: "hi".into() },
             HubEvent::Finish {
                 reason: HubFinish::Stop,
@@ -518,6 +525,13 @@ fn a_stream_without_a_terminal_event_finishes_from_its_calls() {
             json!({"type": "response.output_text.delta", "delta": "x"})
         ])),
         vec![
+            HubEvent::Start {
+                id: String::new(),
+                model: String::new(),
+            },
+            HubEvent::Origin {
+                protocol: Protocol::OpenaiResponses,
+            },
             HubEvent::TextDelta { text: "x".into() },
             HubEvent::Finish {
                 reason: HubFinish::Stop,
@@ -530,6 +544,13 @@ fn a_stream_without_a_terminal_event_finishes_from_its_calls() {
             "item": {"type": "function_call", "id": "i", "name": "f", "arguments": "{}"}
         })])),
         vec![
+            HubEvent::Start {
+                id: String::new(),
+                model: String::new(),
+            },
+            HubEvent::Origin {
+                protocol: Protocol::OpenaiResponses,
+            },
             HubEvent::ToolCallStart {
                 index: 0,
                 id: "i".into(),
@@ -559,6 +580,13 @@ fn the_completed_event_carries_usage() {
             }}
         })])),
         vec![
+            HubEvent::Start {
+                id: String::new(),
+                model: String::new(),
+            },
+            HubEvent::Origin {
+                protocol: Protocol::OpenaiResponses,
+            },
             HubEvent::Usage {
                 usage: HubUsage {
                     input_tokens: Some(2),
@@ -691,4 +719,28 @@ fn an_error_after_content_fails_the_response_with_what_finished() {
     assert_eq!(response["output"][0]["content"][0]["text"], "a");
     assert!(events_of(&text, "response.completed").is_empty());
     assert!(text.ends_with("\"type\":\"response.failed\"}\n\n"));
+}
+
+#[test]
+fn reasoning_item_with_id_and_no_encrypted_content_preserves_upstream_id() {
+    let events = [
+        start(),
+        HubEvent::Origin {
+            protocol: Protocol::OpenaiResponses,
+        },
+        HubEvent::ReasoningItem {
+            id: Some("rs_upstream".into()),
+            encrypted: None,
+        },
+        HubEvent::Finish {
+            reason: HubFinish::Stop,
+        },
+    ];
+    let text = encode_stream(&events);
+    let done = events_of(&text, "response.output_item.done");
+    assert_eq!(done.len(), 1);
+    assert_eq!(
+        done[0]["item"],
+        json!({"id": "rs_upstream", "summary": [], "type": "reasoning"})
+    );
 }

@@ -29,6 +29,8 @@ pub mod runtime;
 pub mod search;
 pub mod skill_snapshots;
 pub mod skills;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_http;
 pub mod tool_output_files;
 pub mod tools;
 

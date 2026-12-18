@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, HeaderMap};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 
@@ -463,15 +463,7 @@ fn route(shared: &SseShared, reply_tx: &mpsc::Sender<Vec<u8>>, message: Value) -
     let id = message.get("id");
     match (method, id) {
         (Some(method), Some(id)) => {
-            let reply = if method == "ping" {
-                json!({"jsonrpc": "2.0", "id": id, "result": {}})
-            } else {
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": {"code": -32601, "message": format!("Method not found: {method}")},
-                })
-            };
+            let reply = super::server_request_reply(method, id);
             let Ok(body) = serde_json::to_vec(&reply) else {
                 return Ok(());
             };

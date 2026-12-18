@@ -77,6 +77,23 @@ pub(super) fn safe_url_summary(url: &url::Url) -> String {
     )
 }
 
+#[derive(Debug, Default)]
+struct GuardedResolver;
+
+impl reqwest::dns::Resolve for GuardedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let (_, addresses) = spanbay_base::net_guard::resolve_with(&host, 0, true, true)
+                .await
+                .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+                    error.to_string().into()
+                })?;
+            Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 /// Validates `url` (http/https with host) and `headers`, and builds a `reqwest::Client` with no
 /// redirects, effective outbound proxy/`no_proxy`, extra CA roots, and strict TLS verification.
 pub(super) fn build_http_client(
@@ -91,6 +108,14 @@ pub(super) fn build_http_client(
             "MCP server URL must start with http:// or https://",
         ));
     }
+    let host = url.host_str().unwrap_or_default();
+    if spanbay_base::net_guard::classify_host_literal(host)
+        == Some(spanbay_base::net_guard::HostClass::LinkLocalOrMetadata)
+    {
+        return Err(AppError::validation(format!(
+            "refusing to connect to {host}: link-local, cloud metadata, multicast, unspecified and reserved addresses are never allowed"
+        )));
+    }
     let mut map = HeaderMap::new();
     for (name, value) in headers {
         let name = HeaderName::from_bytes(name.trim().as_bytes())
@@ -104,7 +129,7 @@ pub(super) fn build_http_client(
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none());
-    let host = url.host_str().unwrap_or_default();
+    let mut proxied = false;
     if let Some(net) = network {
         for root in crate::agent::load_ca_roots(net.ca_bundle_path.trim())? {
             builder = builder.add_root_certificate(root);
@@ -118,6 +143,7 @@ pub(super) fn build_http_client(
                 let proxy = reqwest::Proxy::all(&proxy)
                     .map_err(|_| AppError::validation("Invalid network proxy URL"))?;
                 builder = builder.proxy(proxy);
+                proxied = true;
             }
         }
     } else {
@@ -130,6 +156,9 @@ pub(super) fn build_http_client(
         if local {
             builder = builder.no_proxy();
         }
+    }
+    if !proxied {
+        builder = builder.dns_resolver(std::sync::Arc::new(GuardedResolver));
     }
     let client = builder
         .build()
@@ -224,6 +253,10 @@ impl HttpTransport {
             *lock(&self.session_id) = Some(session.to_owned());
         }
         Ok(response)
+    }
+
+    async fn post_and_discard(&self, message: &Value) {
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.post(message)).await;
     }
 
     /// Ends the session with a best-effort `DELETE` (2 s limit); never blocks the caller.
@@ -382,10 +415,9 @@ impl HttpTransport {
                     message.get("method").and_then(Value::as_str),
                     message.get("id"),
                 ) {
-                    (Some("ping"), Some(ping)) => {
-                        let reply = json!({"jsonrpc": "2.0", "id": ping, "result": {}});
-                        let _ =
-                            tokio::time::timeout(Duration::from_secs(5), self.post(&reply)).await;
+                    (Some(method), Some(req_id)) => {
+                        let reply = super::server_request_reply(method, req_id);
+                        self.post_and_discard(&reply).await;
                     }
                     (Some(_), None) => self.signals.notice(&message),
                     (None, Some(reply_id)) if reply_id.as_u64() == Some(id) && found.is_none() => {

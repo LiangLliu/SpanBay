@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
 use spanbay_model::hub::{
-    HubDocument, HubDocumentSource, HubImage, HubImageDetail, HubNativeTool, HubPart, HubRequest,
-    HubResponse, HubResponseFormat, HubRole, HubTool, HubToolChoice,
+    HubDocument, HubDocumentSource, HubImage, HubNativeTool, HubPart, HubRequest, HubResponse,
+    HubResponseFormat, HubRole, HubTool, HubToolChoice,
 };
 use spanbay_model::wire::{MaxTokensField, Quirks, ReasoningStyle};
 
@@ -18,7 +18,8 @@ use super::{
     refusal_text_of, response_annotations, tool_calls_json,
 };
 use crate::llm::adapters::{
-    EncodeCtx, document_file_name, document_markup, image_data_url, insert_some, object, unix_now,
+    EncodeCtx, detail_str, document_file_name, document_markup, image_data_url, insert_some,
+    object, unix_now,
 };
 
 /// The `/chat/completions` request body of a hub request.
@@ -381,15 +382,6 @@ fn encode_assistant(parts: &[HubPart], quirks: &Quirks) -> Result<Value, AppErro
         message.insert("tool_calls".into(), Value::Array(calls));
     }
     Ok(Value::Object(message))
-}
-
-/// The wire word of an image detail.
-fn detail_str(detail: HubImageDetail) -> &'static str {
-    match detail {
-        HubImageDetail::Auto => "auto",
-        HubImageDetail::Low => "low",
-        HubImageDetail::High => "high",
-    }
 }
 
 fn encode_tool(tool: &HubTool) -> Value {

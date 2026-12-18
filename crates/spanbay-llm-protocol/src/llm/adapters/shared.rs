@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value, json};
 
 use spanbay_base::error::AppError;
-use spanbay_model::hub::{HubDocument, HubEffort, HubImage};
+use spanbay_model::hub::{HubDocument, HubEffort, HubImage, HubImageDetail};
 
 use crate::llm::sse::{OVERFLOW_EVENT, SseEvent};
 
@@ -221,6 +221,25 @@ pub(crate) fn parse_effort(effort: &str) -> Option<HubEffort> {
         "high" => Some(HubEffort::High),
         "xhigh" => Some(HubEffort::XHigh),
         "max" => Some(HubEffort::Max),
+        _ => None,
+    }
+}
+
+/// The wire word of an image detail level.
+pub(crate) fn detail_str(detail: HubImageDetail) -> &'static str {
+    match detail {
+        HubImageDetail::Auto => "auto",
+        HubImageDetail::Low => "low",
+        HubImageDetail::High => "high",
+    }
+}
+
+/// The image detail level a wire word names; the inverse of [`detail_str`].
+pub(crate) fn parse_detail(detail: &str) -> Option<HubImageDetail> {
+    match detail {
+        "auto" => Some(HubImageDetail::Auto),
+        "low" => Some(HubImageDetail::Low),
+        "high" => Some(HubImageDetail::High),
         _ => None,
     }
 }

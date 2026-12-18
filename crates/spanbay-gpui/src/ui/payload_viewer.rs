@@ -666,7 +666,6 @@ impl PayloadViewer {
         let generation = self.task_generation;
         let cap = runtime(cx).state().settings().data.response_body_cap();
         let raw = Arc::clone(&self.raw);
-        let win = window.window_handle();
         if expr.starts_with('$') {
             let work = move || {
                 let result = filter_response_jsonpath(&raw, &expr, cap);
@@ -679,29 +678,7 @@ impl PayloadViewer {
             if self.raw_bytes_len <= COMPACT_FORMAT_CAP {
                 self.apply_jsonpath_result(work(), window, cx);
             } else {
-                self.processing_task = Some(spawn_blocking_into(
-                    cx,
-                    move |_| work(),
-                    move |this, result, cx| {
-                        this.processing_task = None;
-                        if this.task_generation != generation {
-                            return;
-                        }
-                        let weak = cx.entity().downgrade();
-                        cx.defer(move |cx| {
-                            let _ = win.update(cx, |_, window, cx| {
-                                if let Some(view) = weak.upgrade() {
-                                    view.update(cx, |this, cx| {
-                                        if this.task_generation == generation {
-                                            this.apply_jsonpath_result(result, window, cx);
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                            });
-                        });
-                    },
-                ));
+                self.spawn_editor_task(generation, window, cx, work, Self::apply_jsonpath_result);
             }
         } else {
             let cached = self.formatted_cache.clone();
@@ -718,29 +695,9 @@ impl PayloadViewer {
             if self.raw_bytes_len <= COMPACT_FORMAT_CAP {
                 self.apply_lines_result(work(), window, cx);
             } else {
-                self.processing_task = Some(spawn_blocking_into(
-                    cx,
-                    move |_| work(),
-                    move |this, result, cx| {
-                        this.processing_task = None;
-                        if this.task_generation != generation {
-                            return;
-                        }
-                        let weak = cx.entity().downgrade();
-                        cx.defer(move |cx| {
-                            let _ = win.update(cx, |_, window, cx| {
-                                if let Some(view) = weak.upgrade() {
-                                    view.update(cx, |this, cx| {
-                                        if this.task_generation == generation {
-                                            this.apply_lines_result(result, window, cx);
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                            });
-                        });
-                    },
-                ));
+                self.spawn_editor_task(generation, window, cx, work, |this, result, window, cx| {
+                    this.apply_lines_result(result, window, cx)
+                });
             }
         }
         cx.notify();
@@ -830,32 +787,49 @@ impl PayloadViewer {
             self.formatting_in_flight = true;
             self.editor.update(cx, |e, cx| e.set_value("", window, cx));
             self.displayed_line_count = 0;
-            let win = window.window_handle();
-            self.processing_task = Some(spawn_blocking_into(
-                cx,
-                move |_| work(),
-                move |this, text, cx| {
-                    this.processing_task = None;
-                    if this.task_generation != generation {
-                        return;
-                    }
-                    let weak = cx.entity().downgrade();
-                    cx.defer(move |cx| {
-                        let _ = win.update(cx, |_, window, cx| {
-                            if let Some(view) = weak.upgrade() {
-                                view.update(cx, |this, cx| {
-                                    if this.task_generation == generation {
-                                        this.apply_formatted_text(text, window, cx);
-                                        cx.notify();
-                                    }
-                                });
-                            }
-                        });
-                    });
-                },
-            ));
+            self.spawn_editor_task(generation, window, cx, work, |this, text, window, cx| {
+                this.apply_formatted_text(text, window, cx);
+            });
             cx.notify();
         }
+    }
+
+    fn spawn_editor_task<T, F, Apply>(
+        &mut self,
+        generation: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+        work: F,
+        apply: Apply,
+    ) where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        Apply: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
+        let win = window.window_handle();
+        self.processing_task = Some(spawn_blocking_into(
+            cx,
+            move |_| work(),
+            move |this, result, cx| {
+                this.processing_task = None;
+                if this.task_generation != generation {
+                    return;
+                }
+                let weak = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = win.update(cx, |_, window, cx| {
+                        if let Some(view) = weak.upgrade() {
+                            view.update(cx, |this, cx| {
+                                if this.task_generation == generation {
+                                    apply(this, result, window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    });
+                });
+            },
+        ));
     }
 }
 

@@ -65,7 +65,7 @@ pub use data::{
     table_header,
 };
 pub use dialog::{
-    DialogFocus, mcp_modal_dialog, modal_dialog, modal_dialog_tracked,
+    DialogFocus, danger_confirm_modal, mcp_modal_dialog, modal_dialog, modal_dialog_tracked,
     modal_dialog_with_subtitle_tracked, responsive_modal_bounds, responsive_sheet_width,
     toned_modal_dialog, viewport_modal,
 };

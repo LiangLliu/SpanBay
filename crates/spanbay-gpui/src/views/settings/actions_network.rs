@@ -33,6 +33,8 @@ impl SettingsView {
             this.inputs
                 .ca_bundle_path
                 .update(cx, |i, cx| i.set_value(s.clone(), window, cx));
+            this.ca_test_gen = this.ca_test_gen.wrapping_add(1);
+            this.ca_testing = false;
             this.ca_test_result = None;
             this.patch_section(
                 CoreSection::Network,
@@ -51,6 +53,8 @@ impl SettingsView {
             .value()
             .trim()
             .to_owned();
+        self.ca_test_gen = self.ca_test_gen.wrapping_add(1);
+        self.ca_testing = false;
         self.ca_test_result = None;
         self.patch_section(
             CoreSection::Network,
@@ -63,6 +67,8 @@ impl SettingsView {
         self.inputs
             .ca_bundle_path
             .update(cx, |i, cx| i.set_value("", window, cx));
+        self.ca_test_gen = self.ca_test_gen.wrapping_add(1);
+        self.ca_testing = false;
         self.ca_test_result = None;
         self.patch_section(
             CoreSection::Network,
@@ -89,13 +95,18 @@ impl SettingsView {
             );
             return;
         }
+        self.ca_test_gen = self.ca_test_gen.wrapping_add(1);
+        let generation = self.ca_test_gen;
         self.ca_testing = true;
         self.ca_test_result = None;
         cx.notify();
         self.pending_tasks.spawn_blocking(
             cx,
             move |_| network_ca_test(&path),
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.ca_test_gen != generation {
+                    return;
+                }
                 this.ca_testing = false;
                 match res {
                     Ok(info) => this.ca_test_result = Some(info),

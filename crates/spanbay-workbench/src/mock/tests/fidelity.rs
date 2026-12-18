@@ -96,6 +96,10 @@ fn file_bodies_serve_absolute_regular_files_and_explain_what_they_cannot_serve()
         .arg(&fifo)
         .status()
         .is_ok_and(|status| status.success());
+    let link = dir.join("link.bin");
+    let _ = std::fs::remove_file(&link);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, &link).unwrap();
 
     let body = |id: &str, path: &str| {
         let mut response = response(id, 200, path, vec![]);
@@ -127,6 +131,12 @@ fn file_bodies_serve_absolute_regular_files_and_explain_what_they_cannot_serve()
             "/fifo",
             vec![body("resp_fifo", fifo.to_str().unwrap())],
         ),
+        route(
+            "route_link",
+            "GET",
+            "/link",
+            vec![body("resp_link", link.to_str().unwrap())],
+        ),
     ]);
     let manager = MockServerManager::new();
     let bound = manager.start(config).unwrap();
@@ -151,6 +161,15 @@ fn file_bodies_serve_absolute_regular_files_and_explain_what_they_cannot_serve()
             "{message}"
         );
         let _ = std::fs::remove_file(&fifo);
+    }
+    #[cfg(unix)]
+    {
+        let (status, _, message) = get(bound, "/link");
+        assert!(
+            status == 500 && message.contains("regular file"),
+            "{message}"
+        );
+        let _ = std::fs::remove_file(&link);
     }
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_dir(&dir);

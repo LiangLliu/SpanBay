@@ -869,7 +869,19 @@ fn parse_single_stroke(raw: &str) -> Option<ParsedStroke> {
     if trimmed.is_empty() {
         return None;
     }
-    let lowered = trimmed
+    let trailing_plus = trimmed == "+"
+        || trimmed
+            .strip_suffix('+')
+            .and_then(|prefix| prefix.chars().next_back())
+            .is_some_and(|ch| {
+                matches!(ch, '+' | '-' | '⌘' | '⇧' | '⌥' | '⌃') || ch.is_whitespace()
+            });
+    let without_plus_key = if trailing_plus {
+        &trimmed[..trimmed.len() - 1]
+    } else {
+        trimmed
+    };
+    let lowered = without_plus_key
         .replace('⌘', "secondary-")
         .replace('⇧', "shift-")
         .replace('⌥', "alt-")
@@ -877,11 +889,13 @@ fn parse_single_stroke(raw: &str) -> Option<ParsedStroke> {
         .replace('+', "-")
         .to_ascii_lowercase();
 
-    let trailing_minus = lowered == "-" || lowered.ends_with("--");
-    let body = if lowered == "-" {
-        ""
-    } else if lowered.ends_with("--") {
-        &lowered[..lowered.len() - 1]
+    let trailing_minus = !trailing_plus && (lowered == "-" || lowered.ends_with("--"));
+    let body = if trailing_minus {
+        if lowered == "-" {
+            ""
+        } else {
+            &lowered[..lowered.len() - 1]
+        }
     } else {
         &lowered
     };
@@ -912,7 +926,9 @@ fn parse_single_stroke(raw: &str) -> Option<ParsedStroke> {
             }
         }
     }
-    if trailing_minus {
+    if trailing_plus {
+        key = Some("=".to_owned());
+    } else if trailing_minus {
         key = Some("-".to_owned());
     }
 
@@ -1616,6 +1632,24 @@ mod tests {
             find_scope_conflict("app.palette", "secondary-b", &overrides, ShortcutOs::Mac)
                 .is_none(),
             "cleared shortcut must not block another command from claiming its old key"
+        );
+    }
+
+    #[test]
+    fn plus_key_strokes_normalize_to_zoom_in_equals_and_never_zoom_out_minus() {
+        assert_eq!(canonicalize_user_input("Ctrl++").as_deref(), Some("ctrl-="));
+        assert_eq!(
+            canonicalize_user_input("⌘+").as_deref(),
+            Some("secondary-=")
+        );
+        assert_eq!(
+            canonicalize_user_input("secondary-+").as_deref(),
+            Some("secondary-=")
+        );
+        assert_eq!(canonicalize_user_input("Ctrl+-").as_deref(), Some("ctrl--"));
+        assert_eq!(
+            canonicalize_user_input("⌘-").as_deref(),
+            Some("secondary--")
         );
     }
 }

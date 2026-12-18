@@ -507,15 +507,20 @@ pub fn clean_tool_output_for_modal(name: &str, raw: &str) -> String {
     }
 }
 
-/// Formats a byte count compactly (`512 B`, `2.4 KB`, `1.2 MB`).
+/// Formats a byte count compactly (`512 B`, `2.4 KB`, `1.20 MB`, `1.50 GB`).
 #[must_use]
 pub fn format_human_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes < KB {
         format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < MB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else if bytes < GB {
+        format!("{:.2} MB", bytes as f64 / MB as f64)
     } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.2} GB", bytes as f64 / GB as f64)
     }
 }
 

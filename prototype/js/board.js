@@ -541,6 +541,20 @@ window.PD = window.PD || {};
     btn.classList.toggle("tag-accent", state.boardMode === "on");
   }
 
+  const prevSpec = window.PD.renderDialogSpec;
+  if (prevSpec) {
+    window.PD.renderDialogSpec = (id, st) => {
+      if (id !== "board-stop-confirm") return prevSpec(id, st);
+      return {
+        size: "sm",
+        tone: "danger",
+        title: esc(t("board.stop")),
+        body: `<p>${esc(t("board.stop_confirm"))}</p>`,
+        foot: `<button type="button" class="btn" data-bd-task="stop-cancel">${esc(t("gate.over.cancel"))}</button><button type="button" class="btn btn-danger" data-bd-task="stop-confirm">${esc(t("board.stop"))}</button>`,
+      };
+    };
+  }
+
   document.addEventListener("click", (e) => {
     const el = e.target.closest("[data-bd-board], [data-bd-stage], [data-bd-node], [data-bd-close-node], [data-bd-act], [data-bd-task], [data-bd-gate-act], [data-bd-mode]");
     if (!el) return;
@@ -571,8 +585,19 @@ window.PD = window.PD || {};
       renderModal(); renderRuns(); return;
     }
     if (el.dataset.bdTask) {
-      const act = el.dataset.bdTask;
-      if (act === "stop" && !window.confirm(t("board.stop_confirm"))) return;
+      let act = el.dataset.bdTask;
+      if (act === "stop-cancel") {
+        ov()?.openDialog?.("run-monitor");
+        return;
+      }
+      if (act === "stop") {
+        if (ov()?.openDialog) {
+          ov().openDialog("board-stop-confirm");
+          return;
+        }
+        if (!window.confirm(t("board.stop_confirm"))) return;
+      }
+      if (act === "stop-confirm") act = "stop";
       tasksOf(b).forEach((x) => {
         // Stop cancels every unfinished node (failed ones stay); pause returns running ones to pending.
         const hit = act === "stop" ? !["done", "skipped", "cancelled", "failed"].includes(x.status) : x.status === "running";
@@ -588,7 +613,9 @@ window.PD = window.PD || {};
         });
       }
       b.status = act === "resume" ? "running" : "paused";
-      renderModal(); renderRuns(); return;
+      if (el.dataset.bdTask === "stop-confirm") ov()?.openDialog?.("run-monitor");
+      else renderModal();
+      renderRuns(); return;
     }
     if (el.dataset.bdGateAct) {
       const act = el.dataset.bdGateAct;

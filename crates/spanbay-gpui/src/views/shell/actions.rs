@@ -285,6 +285,8 @@ impl AppShell {
     }
 
     pub fn set_global_proxy_url(&mut self, url: String, cx: &mut Context<Self>) {
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        self.proxy_testing = false;
         self.proxy_test_result = None;
         let sh = tr(cx).shell();
         let label = if url.trim().is_empty() {
@@ -334,13 +336,18 @@ impl AppShell {
             .as_ref()
             .map(|s| s.effective_proxy.clone())
             .unwrap_or_else(|| self.state.settings.network.proxy_url.clone());
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        let generation = self.proxy_test_gen;
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move { network_proxy_test(&state, &target_url).await },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.proxy_test_gen != generation {
+                    return;
+                }
                 this.proxy_testing = false;
                 match res {
                     Ok(dto) => this.proxy_test_result = Some(dto),

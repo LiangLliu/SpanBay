@@ -1,10 +1,10 @@
 name: CI
 
 # Unified pure-Rust CI pipeline:
-# - PR: path-filtered static checks, cargo-deny, dual-OS clippy, Linux full + macOS targeted nextest,
-#   and dual-OS headless GPUI UI tests.
-# - Push to main/master: full dual-OS clippy, full dual-OS nextest, dual-OS headless GPUI UI tests,
-#   and dual-OS release binary smoke tests.
+# - PR: path-filtered static checks, cargo-deny, parallel Ubuntu clippy/nextest/GPUI UI tests,
+#   and a single consolidated macOS job (clippy, targeted nextest, GPUI UI tests).
+# - Push to main/master: parallel Ubuntu full checks + release smoke, and a single consolidated
+#   macOS job (clippy, full nextest, GPUI UI tests, release smoke) to avoid macOS queue starvation.
 # - Manual `workflow_dispatch` with `run_nightly`: additionally runs ignored tests, release 10 MiB
 #   budgets/benchmarks, cargo-audit, and cargo-machete.
 # - Release packaging & GitHub Releases live separately in `.github/workflows/release.yml`.
@@ -168,15 +168,11 @@ jobs:
         run: cargo machete
 
   rust-clippy:
-    name: Rust clippy (${{ matrix.os }})
+    name: Rust clippy (ubuntu-latest)
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -193,25 +189,16 @@ jobs:
         run: cargo clippy -p spanbay-gpui --features test-support --all-targets --locked -- -D warnings
       # Private links are fine here: private items are documented, so only the public-only lint is relaxed.
       - name: Rustdoc links & HTML (workspace, private items)
-        if: matrix.os == 'ubuntu-latest'
         env:
           RUSTDOCFLAGS: -D warnings -A rustdoc::private_intra_doc_links
         run: cargo doc --workspace --no-deps --locked --document-private-items
 
   rust-tests:
-    name: Rust tests (${{ matrix.os }})
+    name: Rust tests (ubuntu-latest)
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            pr_nextest: --workspace
-          - os: macos-latest
-            pr_nextest: -p spanbay-agent -p spanbay-base -p spanbay-executor -p spanbay-desktop
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -226,22 +213,12 @@ jobs:
           cache-key: nextest
           tools: cargo-nextest
       - name: Run cargo-nextest
-        shell: bash
-        env:
-          IS_PR: ${{ github.event_name == 'pull_request' }}
-          PR_NEXTEST: ${{ matrix.pr_nextest }}
-        run: |
-          set -euo pipefail
-          if [ "$IS_PR" = "true" ]; then
-            cargo nextest run --locked --profile ci $PR_NEXTEST
-          else
-            cargo nextest run --locked --profile ci --workspace
-          fi
+        run: cargo nextest run --locked --profile ci --workspace
       - name: Upload JUnit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: nextest-junit-${{ matrix.os }}
+          name: nextest-junit-ubuntu-latest
           path: target/nextest/ci/junit.xml
           retention-days: 14
           if-no-files-found: ignore
@@ -253,15 +230,11 @@ jobs:
         run: cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture
 
   gpui-ui-tests:
-    name: Headless GPUI UI tests (${{ matrix.os }})
+    name: Headless GPUI UI tests (ubuntu-latest)
     needs: [changes]
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.assets == 'true'
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -276,15 +249,11 @@ jobs:
         run: cargo test -p spanbay-gpui --features test-support --locked -- --test-threads=2
 
   release-smoke:
-    name: Release smoke (${{ matrix.os }})
+    name: Release smoke (ubuntu-latest)
     needs: [changes]
     if: needs.changes.outputs.smoke == 'true'
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -301,7 +270,69 @@ jobs:
       - uses: ./.github/actions/run-smoke
         with:
           binary: target/release/spanbay
-          artifact-suffix: ci-${{ matrix.os }}
+          artifact-suffix: ci-ubuntu-latest
+
+  macos-ci:
+    name: macOS CI (macos-latest)
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.assets == 'true' || needs.changes.outputs.smoke == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify python3 for MCP stdio tests
+        if: needs.changes.outputs.rust == 'true'
+        run: python3 --version
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: macos-ci
+          tools: ${{ needs.changes.outputs.rust == 'true' && 'cargo-nextest' || '' }}
+      - name: Workspace clippy (all targets)
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: GPUI UI test-support clippy
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy -p spanbay-gpui --features test-support --all-targets --locked -- -D warnings
+      - name: Run cargo-nextest
+        id: nextest
+        if: needs.changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_PR" = "true" ]; then
+            cargo nextest run --locked --profile ci -p spanbay-agent -p spanbay-base -p spanbay-executor -p spanbay-desktop
+          else
+            cargo nextest run --locked --profile ci --workspace
+          fi
+      - name: Upload JUnit
+        if: ${{ !cancelled() && (steps.nextest.outcome == 'success' || steps.nextest.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nextest-junit-macos-latest
+          path: target/nextest/ci/junit.xml
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Run ignored tests (nightly)
+        if: needs.changes.outputs.nightly == 'true' && !cancelled() && needs.changes.outputs.rust == 'true'
+        run: cargo nextest run --workspace --locked --profile ci --run-ignored only --no-tests=warn
+      - name: Run release 10 MiB response formatting budget (nightly)
+        if: needs.changes.outputs.nightly == 'true' && !cancelled() && needs.changes.outputs.rust == 'true'
+        run: cargo test -p spanbay-response --release --locked -- --ignored ten_mib --nocapture
+      - name: Run headless GPUI integration suite
+        if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.assets == 'true'
+        run: cargo test -p spanbay-gpui --features test-support --locked -- --test-threads=2
+      - name: Build pure-Rust GPUI release binary
+        if: needs.changes.outputs.smoke == 'true'
+        run: cargo build --release -p spanbay-gpui --locked
+      - uses: ./.github/actions/run-smoke
+        if: needs.changes.outputs.smoke == 'true'
+        with:
+          binary: target/release/spanbay
+          artifact-suffix: ci-macos-latest
 
   ci-gate:
     name: CI Gate
@@ -314,6 +345,7 @@ jobs:
       - rust-tests
       - gpui-ui-tests
       - release-smoke
+      - macos-ci
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

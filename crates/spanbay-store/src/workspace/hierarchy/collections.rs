@@ -86,18 +86,15 @@ pub(super) fn delete_collection_secrets(
     tx: &Tx<'_>,
     collection_id: &str,
 ) -> Result<(), StorageError> {
-    let json: Option<String> = tx
-        .prepare_cached("SELECT variables_json FROM collections WHERE id = ?1")?
-        .query_row(params![collection_id], |row| row.get(0))
-        .optional()?;
-    // An unreadable row names no secrets, and must not block saving or deleting the row.
-    let variables = json
-        .and_then(|json| serde_json::from_str::<Vec<EnvironmentVariable>>(&json).ok())
-        .unwrap_or_default();
-    for variable in variables.iter().filter(|variable| variable.is_secret) {
-        secrets::delete(tx, &collection_secret_ref(collection_id, &variable.key))?;
-    }
-
+    tx.prepare_cached(
+        "DELETE FROM secrets WHERE secret_ref IN (
+             SELECT 'collection.' || c.id || '.' || json_extract(v.value, '$.key')
+             FROM collections c,
+                  json_each(CASE WHEN json_valid(c.variables_json) AND json_type(c.variables_json) = 'array' THEN c.variables_json ELSE '[]' END) v
+             WHERE c.id = ?1 AND json_extract(v.value, '$.is_secret') = 1
+         )",
+    )?
+    .execute(params![collection_id])?;
     Ok(())
 }
 

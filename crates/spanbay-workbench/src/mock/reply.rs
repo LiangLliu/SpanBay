@@ -263,7 +263,10 @@ pub(super) fn template_uses_data(template: &str) -> bool {
             let opens_call = template[..index].trim_end().ends_with(['{', '(']);
             opens_call
                 && template[index + 4..].starts_with(|character: char| {
-                    character.is_whitespace() || character == '\'' || character == '"'
+                    character.is_whitespace()
+                        || character == '\''
+                        || character == '"'
+                        || character == '('
                 })
         })
 }
@@ -441,9 +444,9 @@ fn read_body_file(path: &str) -> Result<Bytes, String> {
     if !path.is_absolute() {
         return Err("the body file path must be absolute".to_owned());
     }
-    let metadata = std::fs::metadata(path)
+    let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| format!("the body file cannot be read: {error}"))?;
-    if !metadata.is_file() {
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err("the body file path does not name a regular file".to_owned());
     }
     let limit = u64::try_from(MAX_BODY_BYTES).unwrap_or(u64::MAX);
@@ -452,7 +455,13 @@ fn read_body_file(path: &str) -> Result<Bytes, String> {
     }
     let file = std::fs::File::open(path)
         .map_err(|error| format!("the body file cannot be read: {error}"))?;
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    let opened_meta = file
+        .metadata()
+        .map_err(|error| format!("the body file cannot be read: {error}"))?;
+    if !opened_meta.is_file() {
+        return Err("the body file path does not name a regular file".to_owned());
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(opened_meta.len()).unwrap_or(0));
     file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("the body file cannot be read: {error}"))?;

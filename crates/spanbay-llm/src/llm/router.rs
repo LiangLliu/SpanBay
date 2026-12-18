@@ -669,10 +669,7 @@ impl RoutingSnapshot {
         catalog_mode: Option<&str>,
     ) -> Option<CallKind> {
         let provider = self.providers.get(provider_id)?;
-        let stored = self
-            .models
-            .iter()
-            .find(|stored| stored.provider_id == provider_id && stored.model_id == model);
+        let stored = self.stored_model(provider_id, model);
         let role = stored.and_then(|stored| stored.role);
         let spoken = provider
             .endpoints

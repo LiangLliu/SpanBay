@@ -120,17 +120,7 @@ impl UiLocalState {
                 state
             }
             Err(error) => {
-                let mut backup = path.as_os_str().to_owned();
-                backup.push(".corrupt");
-                let moved = fs::rename(path, &backup).map_or_else(
-                    |rename_error| format!("could not keep a copy: {rename_error}"),
-                    |()| format!("kept as {}", Path::new(&backup).display()),
-                );
-                log_line(
-                    LogLevel::Warn,
-                    "persistence",
-                    &format!("ignoring unreadable {} ({error}); {moved}", path.display()),
-                );
+                backup_corrupt_file(path, &error);
                 Self::default()
             }
         }
@@ -161,6 +151,20 @@ impl UiLocalState {
             .map_err(|e| AppError::io(format!("serialize ui_state: {e}")))?;
         atomic_write_private(path, json.as_bytes())
     }
+}
+
+fn backup_corrupt_file(path: &Path, error: &dyn std::fmt::Display) {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".corrupt");
+    let moved = fs::rename(path, &backup).map_or_else(
+        |rename_error| format!("could not keep a copy: {rename_error}"),
+        |()| format!("kept as {}", Path::new(&backup).display()),
+    );
+    log_line(
+        LogLevel::Warn,
+        "persistence",
+        &format!("ignoring unreadable {} ({error}); {moved}", path.display()),
+    );
 }
 
 /// Persisted atomic inline token span inside a chat composer draft.
@@ -241,8 +245,12 @@ impl ChatDraftsStore {
             return store;
         }
         // Per-draft fallback: salvage valid drafts/tokens instead of resetting the entire store.
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            return Self::default();
+        let val = match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(val) => val,
+            Err(error) => {
+                backup_corrupt_file(path, &error);
+                return Self::default();
+            }
         };
         if let Some(v) = val.get("version")
             && v.as_u64() != Some(u64::from(CHAT_DRAFTS_VERSION))
@@ -285,6 +293,13 @@ impl ChatDraftsStore {
                     .collect();
                 if !parsed.is_empty() {
                     store.draft_tokens.insert(sid.clone(), parsed);
+                }
+            }
+        }
+        if let Some(obj) = val.get("updated_ms").and_then(serde_json::Value::as_object) {
+            for (sid, ts_val) in obj {
+                if let Some(ts) = ts_val.as_i64() {
+                    store.updated_ms.insert(sid.clone(), ts);
                 }
             }
         }
@@ -913,5 +928,43 @@ mod validation_tests {
         }
         store.set_with_tokens("sess-toks", tok_text, many_tokens);
         assert_eq!(store.get_tokens("sess-toks").len(), MAX_CHAT_DRAFT_TOKENS);
+    }
+
+    #[test]
+    fn chat_drafts_store_backs_up_corrupt_json_and_preserves_updated_ms_on_salvage() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join("chat_drafts.json");
+        let corrupt = dir.join("chat_drafts.json.corrupt");
+
+        // 1. Invalid JSON is moved to `.corrupt`.
+        fs::write(&path, "{not-valid-json").unwrap();
+        let loaded = ChatDraftsStore::load_or_default(&path);
+        assert!(loaded.drafts.is_empty());
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&corrupt).unwrap(), "{not-valid-json");
+
+        // 2. Partial salvage preserves `updated_ms` so eviction order remains deterministic.
+        let partial = r#"{
+            "version": 1,
+            "drafts": {
+                "s_old": "old draft",
+                "s_recent": "recent draft"
+            },
+            "draft_tokens": {
+                "s_recent": [{ "not_a_token": true }]
+            },
+            "updated_ms": {
+                "s_old": 1000,
+                "s_recent": 9999999999999
+            }
+        }"#;
+        fs::write(&path, partial).unwrap();
+        let salvaged = ChatDraftsStore::load_or_default(&path);
+        assert_eq!(salvaged.updated_ms.get("s_old"), Some(&1000));
+        assert_eq!(
+            salvaged.updated_ms.get("s_recent"),
+            Some(&9_999_999_999_999)
+        );
     }
 }

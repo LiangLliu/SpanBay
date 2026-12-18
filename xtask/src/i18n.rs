@@ -346,6 +346,7 @@ fn collect_source_usage_and_check_hardcoding(
         if rel_str.starts_with("crates/spanbay-desktop/src/i18n/")
             || rel_str.starts_with("crates/spanbay-gpui/src/ui_tests/")
             || rel_str.ends_with("/ui_tests.rs")
+            || rel_str.ends_with("/tests.rs")
         {
             continue;
         }
@@ -376,7 +377,7 @@ fn collect_source_usage_and_check_hardcoding(
 
         // Guard C: hardcoded English UI copy in views.
         if rel_str.starts_with("crates/spanbay-gpui/src/views/") {
-            for (idx, line) in prod.lines().enumerate() {
+            for (idx, line) in scanned.code.lines().enumerate() {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }

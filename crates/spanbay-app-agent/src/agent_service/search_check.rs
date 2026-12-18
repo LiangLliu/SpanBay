@@ -109,9 +109,6 @@ pub async fn ai_search_test(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::net::TcpListener;
-
     use serde_json::json;
 
     use spanbay_app_state::settings_service::settings_secret_set;
@@ -122,21 +119,7 @@ mod tests {
     use super::*;
 
     fn serve_once(body: &'static str) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let mut request = [0_u8; 4096];
-            let _ = std::io::Read::read(&mut stream, &mut request);
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        });
-        format!("http://127.0.0.1:{port}")
+        spanbay_agent::agent::test_http::serve_once("200 OK", "application/json", body.as_bytes()).0
     }
 
     #[tokio::test]

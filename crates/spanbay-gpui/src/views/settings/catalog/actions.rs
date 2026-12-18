@@ -367,16 +367,19 @@ impl CatalogSettingsView {
 
     pub fn on_catalog_search_edited(&mut self, immediate: bool, cx: &mut Context<Self>) {
         let raw = self.search_input.read(cx).value().to_string();
+        if immediate {
+            let _ = self.state.catalog_search.on_input(&raw);
+            self.catalog_debounce_task = None;
+            if self.state.catalog_search.commit_now() || self.state.page_index != 0 {
+                self.state.page_index = 0;
+                self.load_page(cx);
+            }
+            return;
+        }
         let Some(generation) = self.state.catalog_search.on_input(&raw) else {
             return;
         };
-        if immediate {
-            self.state.catalog_search.commit_now();
-            self.state.page_index = 0;
-            self.load_page(cx);
-            return;
-        }
-        self.debounce_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+        self.catalog_debounce_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
                 .await;
@@ -391,16 +394,18 @@ impl CatalogSettingsView {
 
     pub fn on_unlisted_search_edited(&mut self, immediate: bool, cx: &mut Context<Self>) {
         let raw = self.unlisted_search_input.read(cx).value().to_string();
+        if immediate {
+            let _ = self.state.unlisted_search.on_input(&raw);
+            self.unlisted_debounce_task = None;
+            if self.state.commit_unlisted_search_now() {
+                cx.notify();
+            }
+            return;
+        }
         let Some(generation) = self.state.unlisted_search.on_input(&raw) else {
             return;
         };
-        if immediate {
-            self.state.unlisted_search.commit_now();
-            self.state.commit_unlisted_search(generation);
-            cx.notify();
-            return;
-        }
-        self.debounce_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+        self.unlisted_debounce_task = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
                 .await;

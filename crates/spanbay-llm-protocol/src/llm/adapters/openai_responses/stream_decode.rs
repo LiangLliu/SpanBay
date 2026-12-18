@@ -324,7 +324,6 @@ impl StreamDecoder for ResponsesDecoder {
         let Some(mut data) = parse_sse_json(event, "Responses stream event")? else {
             return Ok(Vec::new());
         };
-        self.started = true;
         let kind = EventKind::parse(
             event
                 .event
@@ -332,8 +331,11 @@ impl StreamDecoder for ResponsesDecoder {
                 .or_else(|| str_of(&data, "type"))
                 .unwrap_or_default(),
         );
-        Ok(match kind {
-            EventKind::Created => start_events(&data),
+        let events = match kind {
+            EventKind::Created => {
+                self.started = true;
+                return Ok(start_events(&data));
+            }
             EventKind::ItemAdded => self.on_item_added(&data)?,
             EventKind::TextDelta => take_delta(&mut data)
                 .map(|text| vec![HubEvent::TextDelta { text }])
@@ -358,7 +360,17 @@ impl StreamDecoder for ResponsesDecoder {
             }
             EventKind::Error => self.on_error(&data),
             EventKind::Other => Vec::new(),
-        })
+        };
+        if !self.started
+            && !events.is_empty()
+            && !matches!(kind, EventKind::Failed | EventKind::Error)
+        {
+            self.started = true;
+            let mut out = start_events(data.get("response").unwrap_or(&Value::Null));
+            out.extend(events);
+            return Ok(out);
+        }
+        Ok(events)
     }
 
     fn finish(&mut self) -> Result<Vec<HubEvent>, AppError> {

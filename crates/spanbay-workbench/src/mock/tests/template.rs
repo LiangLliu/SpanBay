@@ -78,7 +78,12 @@ fn templating_and_data_helper_snapshots_work() {
         assert!(!render(dynamic, &context).is_empty(), "{dynamic}");
     }
 
-    assert!(template_uses_data("{{data 'Pets'}}") && template_uses_data("x {{ data \"Pets\" }}"));
+    assert!(
+        template_uses_data("{{data 'Pets'}}")
+            && template_uses_data("x {{ data \"Pets\" }}")
+            && template_uses_data("{{data('users')}}")
+            && template_uses_data("{{#each (data('users'))}}{{/each}}")
+    );
     for no_data in [
         "",
         "{{database 'x'}}",

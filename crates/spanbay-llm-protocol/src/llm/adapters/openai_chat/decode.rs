@@ -13,7 +13,9 @@ use super::{
     content_text, decode_finish, decode_usage, error_message, reasoning_part, reasoning_text,
     refusal_of, tool_call_parts, url_citations,
 };
-use crate::llm::adapters::{InboundHint, non_null, parse_base64_data_url, str_or_empty, to_u32};
+use crate::llm::adapters::{
+    InboundHint, non_null, parse_base64_data_url, parse_detail, str_or_empty, to_u32,
+};
 
 /// Decodes an upstream's response body (its first choice).
 pub(super) fn response(body: &Value) -> Result<HubResponse, AppError> {
@@ -316,14 +318,11 @@ fn decode_audio(audio: &Value) -> Result<HubPart, AppError> {
 fn decode_detail(detail: &Value) -> Result<Option<HubImageDetail>, AppError> {
     match detail {
         Value::Null => Ok(None),
-        Value::String(word) => match word.as_str() {
-            "auto" => Ok(Some(HubImageDetail::Auto)),
-            "low" => Ok(Some(HubImageDetail::Low)),
-            "high" => Ok(Some(HubImageDetail::High)),
-            other => Err(AppError::validation(format!(
-                "unknown image `detail` `{other}` (auto, low or high)"
-            ))),
-        },
+        Value::String(word) => parse_detail(word).map(Some).ok_or_else(|| {
+            AppError::validation(format!(
+                "unknown image `detail` `{word}` (auto, low or high)"
+            ))
+        }),
         _ => Err(AppError::validation("image `detail` must be a string")),
     }
 }

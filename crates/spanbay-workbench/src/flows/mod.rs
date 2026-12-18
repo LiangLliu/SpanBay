@@ -162,7 +162,7 @@ where
         })
         .collect();
 
-    if has_dag_topology(flow) && input.only_step.is_none() && input.max_steps.is_none() {
+    if has_dag_topology(flow) && input.only_step.is_none() {
         return dag::run_flow_dag(
             flow,
             requests,

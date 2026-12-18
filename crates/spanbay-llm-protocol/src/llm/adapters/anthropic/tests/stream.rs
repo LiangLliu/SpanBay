@@ -719,15 +719,25 @@ fn citations_deltas_become_citation_events() {
     );
     assert_eq!(
         try_decode(&raw).unwrap(),
-        [HubEvent::Citation {
-            citation: HubCitation {
-                url: "https://a.test".into(),
-                title: "A".into(),
-                snippet: Some("quote".into()),
-                start_index: None,
-                end_index: None,
+        [
+            HubEvent::Start {
+                id: String::new(),
+                model: String::new(),
             },
-        }]
+            HubEvent::Origin { protocol: OWN },
+            HubEvent::Citation {
+                citation: HubCitation {
+                    url: "https://a.test".into(),
+                    title: "A".into(),
+                    snippet: Some("quote".into()),
+                    start_index: None,
+                    end_index: None,
+                },
+            },
+            HubEvent::Finish {
+                reason: HubFinish::Stop,
+            },
+        ]
     );
 }
 

@@ -832,11 +832,14 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     if views_dir.exists() {
         let mut files = Vec::new();
         collect_rs_files(&views_dir, &mut files);
-        for file in files {
-            let Ok(content) = fs::read_to_string(&file) else {
+        for file in files
+            .iter()
+            .filter(|file| !is_test_file(file.strip_prefix(&views_dir).unwrap_or(file)))
+        {
+            let Ok(content) = fs::read_to_string(file) else {
                 continue;
             };
-            let rel = file.strip_prefix(root).unwrap_or(&file);
+            let rel = file.strip_prefix(root).unwrap_or(file);
             check_view_source(rel, &content, &mut problems);
         }
     }

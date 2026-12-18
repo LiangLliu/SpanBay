@@ -88,7 +88,12 @@ const ENV_VALUE: &str =
     "CASE WHEN v.is_secret = 1 AND v.value = '' THEN COALESCE(s.value_text, '') ELSE v.value END";
 
 /// The `environments` columns [`environment_row`] reads; callers append `WHERE`/`ORDER BY`.
-const SELECT_ENVIRONMENT: &str = "SELECT id, workspace_id, name, color, proxy_url, confirm_before_send, confirm_safe_methods, declared_hosts_json, guard_changed_at_ms FROM environments";
+const SELECT_ENVIRONMENT: &str = "SELECT e.id, e.workspace_id, e.name, e.color, e.proxy_url, \
+    e.confirm_before_send, e.confirm_safe_methods, e.declared_hosts_json, e.guard_changed_at_ms, \
+    sp.value_text \
+    FROM environments e \
+    LEFT JOIN secrets sp \
+      ON sp.secret_ref = CASE WHEN e.proxy_url <> '' THEN 'env.' || e.id || '.proxy_password' ELSE NULL END";
 
 /// Inserts one global variable: workspace, position, key, value, local_value, flags, note, id.
 const INSERT_GLOBAL_VARIABLE: &str = "
@@ -328,7 +333,7 @@ pub fn get_environment(
 ) -> Result<Option<Environment>, StorageError> {
     let environment_row = connection
         .prepare_cached(&format!(
-            "{SELECT_ENVIRONMENT} WHERE workspace_id = ?1 AND id = ?2"
+            "{SELECT_ENVIRONMENT} WHERE e.workspace_id = ?1 AND e.id = ?2"
         ))?
         .query_row(params![workspace_id.as_str(), id.as_str()], environment_row)
         .optional()?;
@@ -377,20 +382,11 @@ pub fn list_environments(
     workspace_id: &str,
 ) -> Result<Vec<Environment>, StorageError> {
     let rows = {
-        let mut statement = connection.prepare_cached(
-            "SELECT e.id, e.workspace_id, e.name, e.color, e.proxy_url, e.confirm_before_send,
-                    e.confirm_safe_methods, e.declared_hosts_json, e.guard_changed_at_ms,
-                    sp.value_text
-             FROM environments e
-             LEFT JOIN secrets sp
-               ON sp.secret_ref = CASE WHEN e.proxy_url <> '' THEN 'env.' || e.id || '.proxy_password' ELSE NULL END
-             WHERE e.workspace_id = ?1
-             ORDER BY e.name ASC, e.id ASC",
-        )?;
+        let mut statement = connection.prepare_cached(&format!(
+            "{SELECT_ENVIRONMENT} WHERE e.workspace_id = ?1 ORDER BY e.name ASC, e.id ASC"
+        ))?;
         statement
-            .query_map(params![workspace_id], |row| {
-                Ok((environment_row(row)?, row.get::<_, Option<String>>(9)?))
-            })?
+            .query_map(params![workspace_id], environment_row)?
             .collect::<Result<Vec<_>, _>>()?
     };
     if rows.is_empty() {
@@ -431,9 +427,9 @@ pub fn list_environments(
     }
 
     let mut environments = Vec::with_capacity(rows.len());
-    for (row, proxy_password) in rows {
+    for row in rows {
         let variables = vars_by_env.remove(&row.id).unwrap_or_default();
-        environments.push(build_environment(row, proxy_password, variables)?);
+        environments.push(build_environment(row, variables)?);
     }
     Ok(environments)
 }
@@ -443,29 +439,19 @@ fn environment_from_row(
     connection: &Connection,
     row: StoredEnvironment,
 ) -> Result<Environment, StorageError> {
-    let proxy_password = if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked
-    {
-        secrets::get(
-            connection,
-            &spanbay_model::credentials::environment_secret(&row.id),
-        )?
-    } else {
-        None
-    };
     let variables = environment_variables(connection, &row.id)?;
-    build_environment(row, proxy_password, variables)
+    build_environment(row, variables)
 }
 
 fn build_environment(
     row: StoredEnvironment,
-    proxy_password: Option<String>,
     variables: Vec<EnvironmentVariable>,
 ) -> Result<Environment, StorageError> {
     let mut environment = Environment::new(&row.id, &row.workspace_id, &row.name)?;
     environment.color = EnvColor::from_stored(&row.color);
     environment.proxy_url = row.proxy_url;
     if !environment.proxy_url.is_empty()
-        && let Some(password) = proxy_password
+        && let Some(password) = row.proxy_password
     {
         environment.proxy_url = proxy_url::restore(&environment.proxy_url, &password);
     }
@@ -619,6 +605,7 @@ struct StoredEnvironment {
     confirm_safe_methods: bool,
     declared_hosts_json: String,
     guard_changed_at: Option<i64>,
+    proxy_password: Option<String>,
 }
 
 fn environment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironment> {
@@ -632,6 +619,7 @@ fn environment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredEnvironmen
         confirm_safe_methods: row.get(6)?,
         declared_hosts_json: row.get(7)?,
         guard_changed_at: row.get(8)?,
+        proxy_password: row.get(9)?,
     })
 }
 

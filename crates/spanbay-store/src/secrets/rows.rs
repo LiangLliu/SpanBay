@@ -18,7 +18,7 @@ pub fn get(connection: &Connection, secret_ref: &str) -> Result<Option<String>, 
         .optional()?)
 }
 
-pub(crate) fn get_many(
+pub fn get_many(
     connection: &Connection,
     secret_refs: &[String],
 ) -> Result<HashMap<String, String>, StorageError> {

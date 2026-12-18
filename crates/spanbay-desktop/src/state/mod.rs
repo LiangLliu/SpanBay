@@ -53,10 +53,9 @@ pub use mcp_settings::{
     DEFAULT_MCP_TIMEOUT_S, McpEditMode, McpJsonSecretMask, McpModal, McpPageRoute,
     McpSecretSlotKind, McpStdioConfirmInfo, McpTransportKind, McpValidationError,
     apply_mcp_status_event, export_detail_editor_json, export_redacted_mcp_json,
-    filter_mcp_servers, format_command_display, is_secret_placeholder, is_valid_optional_cwd,
-    is_valid_remote_url, join_args_display, parse_mcp_detail_json, parse_mcp_editor_json,
-    parse_timeout_seconds, split_command_line, stdio_confirm_info, transport_summary,
-    try_auto_split_command,
+    filter_mcp_servers, format_command_display, is_secret_placeholder, is_valid_remote_url,
+    join_args_display, parse_mcp_detail_json, parse_mcp_editor_json, parse_timeout_seconds,
+    split_command_line, stdio_confirm_info, transport_summary, try_auto_split_command,
 };
 pub use models_settings::{
     CustomModelFormDraft, DEFAULT_MODELS_PAGE_SIZE, MODELS_SEARCH_DEBOUNCE_MS, ModelDetailTarget,

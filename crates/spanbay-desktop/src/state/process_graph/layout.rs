@@ -107,15 +107,11 @@ pub fn layout_process_graph(input: &ProcessGraphInput) -> ProcessGraphGeometry {
     let use_lanes = policy.swimlanes && !input.lanes.is_empty();
     let horizontal_ports = !policy.direction.is_vertical();
     let (mut placed, lanes, stages, mut bounds, serpentine_meta) = if use_lanes {
-        if policy.direction.is_vertical() {
-            place_vertical_swimlanes(input, &columns)
-        } else {
-            place_horizontal_swimlanes(input, &columns)
-        }
+        place_swimlanes(input, &columns, !policy.direction.is_vertical())
     } else {
         match policy.direction {
-            LayoutDirection::LeftToRight => place_lr(input, &columns, &upstream_map),
-            LayoutDirection::TopToBottom => place_tb(input, &columns, &upstream_map),
+            LayoutDirection::LeftToRight => place_axis(input, &columns, &upstream_map, true),
+            LayoutDirection::TopToBottom => place_axis(input, &columns, &upstream_map, false),
             LayoutDirection::Serpentine { max_per_row } => {
                 let cols = max_per_row.max(2);
                 place_serpentine(input, &columns, cols)
@@ -414,10 +410,15 @@ fn blank_placed(spec: &ProcessNodeSpec, stage: usize) -> PositionedProcessNode {
     }
 }
 
-fn place_lr(
+fn node_dims(spec: &ProcessNodeSpec) -> (f32, f32) {
+    (spec.size_hint.0.max(80.0), spec.size_hint.1.max(36.0))
+}
+
+fn place_axis(
     input: &ProcessGraphInput,
     columns: &[Vec<usize>],
     upstream_map: &HashMap<usize, Vec<usize>>,
+    horizontal: bool,
 ) -> (
     Vec<PositionedProcessNode>,
     Vec<PositionedLaneBand>,
@@ -427,201 +428,140 @@ fn place_lr(
 ) {
     let mut placed: Vec<PositionedProcessNode> =
         input.nodes.iter().map(|s| blank_placed(s, 0)).collect();
-    let col_widths: Vec<f32> = columns
+    let (min_stage_thick, stage_gap, node_gap, start_primary, start_cross) = if horizontal {
+        (
+            160.0,
+            PROCESS_STAGE_GAP_X,
+            PROCESS_NODE_GAP_Y,
+            PROCESS_PAD_X,
+            PROCESS_PAD_Y,
+        )
+    } else {
+        (
+            48.0,
+            PROCESS_STAGE_GAP_Y,
+            PROCESS_NODE_GAP_X,
+            PROCESS_PAD_Y,
+            PROCESS_PAD_X + STAGE_LEFT_GUTTER,
+        )
+    };
+
+    let stage_thicks: Vec<f32> = columns
         .iter()
         .map(|col| {
             col.iter()
-                .map(|&i| input.nodes[i].size_hint.0.max(80.0))
+                .map(|&i| {
+                    let (nw, nh) = node_dims(&input.nodes[i]);
+                    if horizontal { nw } else { nh }
+                })
                 .fold(0.0f32, f32::max)
-                .max(160.0)
+                .max(min_stage_thick)
         })
         .collect();
-    let col_heights: Vec<f32> = columns
+    let stage_spans: Vec<f32> = columns
         .iter()
         .map(|col| {
-            let sum_h: f32 = col
+            let sum_cross: f32 = col
                 .iter()
-                .map(|&i| input.nodes[i].size_hint.1.max(36.0))
+                .map(|&i| {
+                    let (nw, nh) = node_dims(&input.nodes[i]);
+                    if horizontal { nh } else { nw }
+                })
                 .sum();
-            sum_h + PROCESS_NODE_GAP_Y * col.len().saturating_sub(1) as f32
+            sum_cross + node_gap * col.len().saturating_sub(1) as f32
         })
         .collect();
-    let max_col_h = col_heights.iter().copied().fold(0.0f32, f32::max);
+    let max_span = stage_spans.iter().copied().fold(0.0f32, f32::max);
 
     let mut stages = Vec::with_capacity(columns.len());
-    let mut stage_extents = vec![PROCESS_PAD_Y; columns.len()];
-    let mut cursor_x = PROCESS_PAD_X;
-    let mut max_x = PROCESS_PAD_X;
-    let mut max_y = PROCESS_PAD_Y;
+    let mut stage_extents = vec![start_cross; columns.len()];
+    let mut cursor_p = start_primary;
+    let mut max_p = start_primary;
+    let mut max_c = start_cross;
 
     for (stage_idx, col) in columns.iter().enumerate() {
-        let cw = col_widths[stage_idx];
+        let st_thick = stage_thicks[stage_idx];
         let has_parallel = col.len() >= 2 || col.iter().any(|&i| input.nodes[i].is_group_container);
-        stages.push(PositionedStageTrack {
-            stage_index: stage_idx,
-            x: cursor_x,
-            y: 12.0,
-            w: cw,
-            h: 20.0,
-            node_count: col.len(),
-            has_parallel,
-            vertical: false,
+        stages.push(if horizontal {
+            PositionedStageTrack {
+                stage_index: stage_idx,
+                x: cursor_p,
+                y: 12.0,
+                w: st_thick,
+                h: 20.0,
+                node_count: col.len(),
+                has_parallel,
+                vertical: false,
+            }
+        } else {
+            PositionedStageTrack {
+                stage_index: stage_idx,
+                x: PROCESS_PAD_X,
+                y: cursor_p + (st_thick * 0.5 - 10.0).max(0.0),
+                w: STAGE_LEFT_GUTTER - 12.0,
+                h: 20.0,
+                node_count: col.len(),
+                has_parallel,
+                vertical: true,
+            }
         });
 
-        let mut cursor_y = match input.policy.alignment {
-            CrossAlignment::Start => PROCESS_PAD_Y,
+        let mut cursor_c = match input.policy.alignment {
+            CrossAlignment::Start | CrossAlignment::Barycenter => start_cross,
             CrossAlignment::Center => {
-                PROCESS_PAD_Y + ((max_col_h - col_heights[stage_idx]) * 0.5).max(0.0)
+                start_cross + ((max_span - stage_spans[stage_idx]) * 0.5).max(0.0)
             }
-            CrossAlignment::Barycenter => PROCESS_PAD_Y,
         };
 
         for &node_idx in col {
-            let spec = &input.nodes[node_idx];
-            let nw = spec.size_hint.0.max(80.0);
-            let nh = spec.size_hint.1.max(36.0);
+            let (nw, nh) = node_dims(&input.nodes[node_idx]);
+            let node_cross = if horizontal { nh } else { nw };
             if input.policy.alignment == CrossAlignment::Barycenter
                 && stage_idx > 0
                 && let Some(ups) = upstream_map.get(&node_idx)
                 && !ups.is_empty()
             {
-                let avg_cy: f32 = ups
+                let avg_center: f32 = ups
                     .iter()
-                    .map(|&u| placed[u].y + placed[u].h * 0.5)
+                    .map(|&u| {
+                        if horizontal {
+                            placed[u].y + placed[u].h * 0.5
+                        } else {
+                            placed[u].x + placed[u].w * 0.5
+                        }
+                    })
                     .sum::<f32>()
                     / ups.len() as f32;
-                let desired_y = (avg_cy - nh * 0.5).max(PROCESS_PAD_Y);
-                if desired_y > cursor_y {
-                    cursor_y = desired_y;
+                let desired_c = (avg_center - node_cross * 0.5).max(start_cross);
+                if desired_c > cursor_c {
+                    cursor_c = desired_c;
                 }
             }
-            let nx = cursor_x + (cw - nw) * 0.5;
+            let (nx, ny) = if horizontal {
+                (cursor_p + (st_thick - nw) * 0.5, cursor_c)
+            } else {
+                (cursor_c, cursor_p + (st_thick - nh) * 0.5)
+            };
             placed[node_idx].stage = stage_idx;
             placed[node_idx].x = nx;
-            placed[node_idx].y = cursor_y;
-            placed[node_idx].w = nw;
-            placed[node_idx].h = nh;
-            let bottom = cursor_y + nh;
-            stage_extents[stage_idx] = stage_extents[stage_idx].max(bottom);
-            max_y = max_y.max(bottom);
-            cursor_y = bottom + PROCESS_NODE_GAP_Y;
-        }
-
-        max_x = max_x.max(cursor_x + cw);
-        cursor_x += cw + PROCESS_STAGE_GAP_X;
-    }
-
-    (
-        placed,
-        Vec::new(),
-        stages,
-        PlacementBounds {
-            max_x,
-            max_y,
-            stage_extents,
-        },
-        None,
-    )
-}
-
-fn place_tb(
-    input: &ProcessGraphInput,
-    columns: &[Vec<usize>],
-    upstream_map: &HashMap<usize, Vec<usize>>,
-) -> (
-    Vec<PositionedProcessNode>,
-    Vec<PositionedLaneBand>,
-    Vec<PositionedStageTrack>,
-    PlacementBounds,
-    Option<SerpentineMeta>,
-) {
-    let mut placed: Vec<PositionedProcessNode> =
-        input.nodes.iter().map(|s| blank_placed(s, 0)).collect();
-    let row_heights: Vec<f32> = columns
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|&i| input.nodes[i].size_hint.1.max(36.0))
-                .fold(0.0f32, f32::max)
-                .max(48.0)
-        })
-        .collect();
-    let row_widths: Vec<f32> = columns
-        .iter()
-        .map(|row| {
-            let sum_w: f32 = row
-                .iter()
-                .map(|&i| input.nodes[i].size_hint.0.max(80.0))
-                .sum();
-            sum_w + PROCESS_NODE_GAP_X * row.len().saturating_sub(1) as f32
-        })
-        .collect();
-    let max_row_w = row_widths.iter().copied().fold(0.0f32, f32::max);
-
-    let start_x = PROCESS_PAD_X + STAGE_LEFT_GUTTER;
-    let mut stages = Vec::with_capacity(columns.len());
-    let mut stage_extents = vec![start_x; columns.len()];
-    let mut cursor_y = PROCESS_PAD_Y;
-    let mut max_x = start_x;
-    let mut max_y = PROCESS_PAD_Y;
-
-    for (stage_idx, row) in columns.iter().enumerate() {
-        let rh = row_heights[stage_idx];
-        let has_parallel = row.len() >= 2 || row.iter().any(|&i| input.nodes[i].is_group_container);
-        stages.push(PositionedStageTrack {
-            stage_index: stage_idx,
-            x: PROCESS_PAD_X,
-            y: cursor_y + (rh * 0.5 - 10.0).max(0.0),
-            w: STAGE_LEFT_GUTTER - 12.0,
-            h: 20.0,
-            node_count: row.len(),
-            has_parallel,
-            vertical: true,
-        });
-
-        let mut cursor_x = match input.policy.alignment {
-            CrossAlignment::Start => start_x,
-            CrossAlignment::Center => {
-                start_x + ((max_row_w - row_widths[stage_idx]) * 0.5).max(0.0)
-            }
-            CrossAlignment::Barycenter => start_x,
-        };
-
-        for &node_idx in row {
-            let spec = &input.nodes[node_idx];
-            let nw = spec.size_hint.0.max(80.0);
-            let nh = spec.size_hint.1.max(36.0);
-            if input.policy.alignment == CrossAlignment::Barycenter
-                && stage_idx > 0
-                && let Some(ups) = upstream_map.get(&node_idx)
-                && !ups.is_empty()
-            {
-                let avg_cx: f32 = ups
-                    .iter()
-                    .map(|&u| placed[u].x + placed[u].w * 0.5)
-                    .sum::<f32>()
-                    / ups.len() as f32;
-                let desired_x = (avg_cx - nw * 0.5).max(start_x);
-                if desired_x > cursor_x {
-                    cursor_x = desired_x;
-                }
-            }
-            let ny = cursor_y + (rh - nh) * 0.5;
-            placed[node_idx].stage = stage_idx;
-            placed[node_idx].x = cursor_x;
             placed[node_idx].y = ny;
             placed[node_idx].w = nw;
             placed[node_idx].h = nh;
-            let right = cursor_x + nw;
-            stage_extents[stage_idx] = stage_extents[stage_idx].max(right);
-            max_x = max_x.max(right);
-            cursor_x = right + PROCESS_NODE_GAP_X;
+            let cross_end = cursor_c + node_cross;
+            stage_extents[stage_idx] = stage_extents[stage_idx].max(cross_end);
+            max_c = max_c.max(cross_end);
+            cursor_c = cross_end + node_gap;
         }
 
-        max_y = max_y.max(cursor_y + rh);
-        cursor_y += rh + PROCESS_STAGE_GAP_Y;
+        max_p = max_p.max(cursor_p + st_thick);
+        cursor_p += st_thick + stage_gap;
     }
 
+    let (max_x, max_y) = if horizontal {
+        (max_p, max_c)
+    } else {
+        (max_c, max_p)
+    };
     (
         placed,
         Vec::new(),
@@ -760,9 +700,10 @@ fn resolve_lane_index(spec: &ProcessNodeSpec, lane_id_to_idx: &HashMap<&str, usi
         .unwrap_or(0)
 }
 
-fn place_horizontal_swimlanes(
+fn place_swimlanes(
     input: &ProcessGraphInput,
     columns: &[Vec<usize>],
+    horizontal: bool,
 ) -> (
     Vec<PositionedProcessNode>,
     Vec<PositionedLaneBand>,
@@ -794,262 +735,193 @@ fn place_horizontal_swimlanes(
         }
     }
 
-    let col_widths: Vec<f32> = columns
+    let (
+        min_stage_thick,
+        stage_gap,
+        node_gap,
+        start_primary_pad,
+        header_primary,
+        min_band_len,
+        start_cross,
+    ) = if horizontal {
+        (
+            160.0,
+            PROCESS_STAGE_GAP_X,
+            PROCESS_NODE_GAP_Y,
+            PROCESS_PAD_X,
+            PROCESS_LANE_HEADER_W,
+            PROCESS_LANE_HEADER_W + 260.0,
+            PROCESS_PAD_Y,
+        )
+    } else {
+        (
+            56.0,
+            PROCESS_STAGE_GAP_Y,
+            PROCESS_NODE_GAP_X,
+            PROCESS_PAD_Y,
+            PROCESS_LANE_HEADER_H,
+            PROCESS_LANE_HEADER_H + 180.0,
+            PROCESS_PAD_X + STAGE_LEFT_GUTTER,
+        )
+    };
+
+    let stage_thicks: Vec<f32> = columns
         .iter()
         .map(|col| {
             col.iter()
-                .map(|&i| input.nodes[i].size_hint.0.max(80.0))
+                .map(|&i| {
+                    let (nw, nh) = node_dims(&input.nodes[i]);
+                    if horizontal { nw } else { nh }
+                })
                 .fold(0.0f32, f32::max)
-                .max(160.0)
+                .max(min_stage_thick)
         })
         .collect();
 
-    let content_x0 = PROCESS_PAD_X + PROCESS_LANE_HEADER_W + PROCESS_LANE_PAD;
-    let mut stage_x = Vec::with_capacity(num_stages);
-    let mut cx = content_x0;
-    for &w in &col_widths {
-        stage_x.push(cx);
-        cx += w + PROCESS_STAGE_GAP_X;
+    let content_p0 = start_primary_pad + header_primary + PROCESS_LANE_PAD;
+    let mut stage_pos = Vec::with_capacity(num_stages);
+    let mut cp = content_p0;
+    for &t in &stage_thicks {
+        stage_pos.push(cp);
+        cp += t + stage_gap;
     }
-    let total_band_w = (cx - PROCESS_STAGE_GAP_X + PROCESS_LANE_PAD - PROCESS_PAD_X)
-        .max(PROCESS_LANE_HEADER_W + 260.0);
+    let total_band_len = (cp - stage_gap + PROCESS_LANE_PAD - start_primary_pad).max(min_band_len);
 
     let mut stages = Vec::with_capacity(num_stages);
     for (stage_idx, col) in columns.iter().enumerate() {
         let has_parallel = col.len() >= 2 || col.iter().any(|&i| input.nodes[i].is_group_container);
-        stages.push(PositionedStageTrack {
-            stage_index: stage_idx,
-            x: stage_x[stage_idx],
-            y: 12.0,
-            w: col_widths[stage_idx],
-            h: 20.0,
-            node_count: col.len(),
-            has_parallel,
-            vertical: false,
+        stages.push(if horizontal {
+            PositionedStageTrack {
+                stage_index: stage_idx,
+                x: stage_pos[stage_idx],
+                y: 12.0,
+                w: stage_thicks[stage_idx],
+                h: 20.0,
+                node_count: col.len(),
+                has_parallel,
+                vertical: false,
+            }
+        } else {
+            PositionedStageTrack {
+                stage_index: stage_idx,
+                x: PROCESS_PAD_X,
+                y: stage_pos[stage_idx] + (stage_thicks[stage_idx] * 0.5 - 10.0).max(0.0),
+                w: STAGE_LEFT_GUTTER - 12.0,
+                h: 20.0,
+                node_count: col.len(),
+                has_parallel,
+                vertical: true,
+            }
         });
     }
 
     let mut lane_bands = Vec::with_capacity(num_lanes);
-    let mut stage_extents = vec![PROCESS_PAD_Y; num_stages];
-    let mut cursor_y = PROCESS_PAD_Y;
+    let mut stage_extents = vec![start_cross; num_stages];
+    let mut cursor_c = start_cross;
 
     for (li, lane) in lanes.iter().enumerate() {
-        let max_cell_h = cells[li]
+        let max_cell_span = cells[li]
             .iter()
             .map(|cell| {
-                let sum_h: f32 = cell
+                let sum_cross: f32 = cell
                     .iter()
-                    .map(|&i| input.nodes[i].size_hint.1.max(36.0))
+                    .map(|&i| {
+                        let (nw, nh) = node_dims(&input.nodes[i]);
+                        if horizontal { nh } else { nw }
+                    })
                     .sum();
-                sum_h + PROCESS_NODE_GAP_Y * cell.len().saturating_sub(1) as f32
+                sum_cross + node_gap * cell.len().saturating_sub(1) as f32
             })
             .fold(0.0f32, f32::max);
-        let band_h = if lane_counts[li] == 0 {
-            EMPTY_LANE_THICKNESS
+        let band_thick = if lane_counts[li] == 0 {
+            if horizontal {
+                EMPTY_LANE_THICKNESS
+            } else {
+                160.0
+            }
+        } else if horizontal {
+            (max_cell_span + PROCESS_LANE_PAD * 2.0).max(EMPTY_LANE_THICKNESS + 24.0)
         } else {
-            (max_cell_h + PROCESS_LANE_PAD * 2.0).max(EMPTY_LANE_THICKNESS + 24.0)
+            (max_cell_span + PROCESS_LANE_PAD * 2.0).max(200.0)
         };
 
-        lane_bands.push(PositionedLaneBand {
-            id: lane.id.clone(),
-            title: lane.title.clone(),
-            accent_index: lane.accent_index,
-            x: PROCESS_PAD_X,
-            y: cursor_y,
-            w: total_band_w,
-            h: band_h,
-            header_w: PROCESS_LANE_HEADER_W,
-            header_h: band_h,
-            node_count: lane_counts[li],
-            horizontal: true,
+        lane_bands.push(if horizontal {
+            PositionedLaneBand {
+                id: lane.id.clone(),
+                title: lane.title.clone(),
+                accent_index: lane.accent_index,
+                x: PROCESS_PAD_X,
+                y: cursor_c,
+                w: total_band_len,
+                h: band_thick,
+                header_w: PROCESS_LANE_HEADER_W,
+                header_h: band_thick,
+                node_count: lane_counts[li],
+                horizontal: true,
+            }
+        } else {
+            PositionedLaneBand {
+                id: lane.id.clone(),
+                title: lane.title.clone(),
+                accent_index: lane.accent_index,
+                x: cursor_c,
+                y: PROCESS_PAD_Y,
+                w: band_thick,
+                h: total_band_len,
+                header_w: band_thick,
+                header_h: PROCESS_LANE_HEADER_H,
+                node_count: lane_counts[li],
+                horizontal: false,
+            }
         });
 
         for (stage_idx, cell) in cells[li].iter().enumerate() {
             if cell.is_empty() {
                 continue;
             }
-            let cell_h: f32 = cell
+            let cell_span: f32 = cell
                 .iter()
-                .map(|&i| input.nodes[i].size_hint.1.max(36.0))
+                .map(|&i| {
+                    let (nw, nh) = node_dims(&input.nodes[i]);
+                    if horizontal { nh } else { nw }
+                })
                 .sum::<f32>()
-                + PROCESS_NODE_GAP_Y * cell.len().saturating_sub(1) as f32;
-            let mut ny = match input.policy.alignment {
-                CrossAlignment::Start => cursor_y + PROCESS_LANE_PAD,
+                + node_gap * cell.len().saturating_sub(1) as f32;
+            let mut nc = match input.policy.alignment {
+                CrossAlignment::Start => cursor_c + PROCESS_LANE_PAD,
                 CrossAlignment::Center | CrossAlignment::Barycenter => {
-                    cursor_y + ((band_h - cell_h) * 0.5).max(PROCESS_LANE_PAD)
+                    cursor_c + ((band_thick - cell_span) * 0.5).max(PROCESS_LANE_PAD)
                 }
             };
-            let cw = col_widths[stage_idx];
+            let st_thick = stage_thicks[stage_idx];
+            let st_pos = stage_pos[stage_idx];
             for &node_idx in cell {
-                let spec = &input.nodes[node_idx];
-                let nw = spec.size_hint.0.max(80.0);
-                let nh = spec.size_hint.1.max(36.0);
+                let (nw, nh) = node_dims(&input.nodes[node_idx]);
                 placed[node_idx].stage = stage_idx;
-                placed[node_idx].x = stage_x[stage_idx] + (cw - nw) * 0.5;
-                placed[node_idx].y = ny;
-                placed[node_idx].w = nw;
-                placed[node_idx].h = nh;
-                ny += nh + PROCESS_NODE_GAP_Y;
-            }
-            stage_extents[stage_idx] = stage_extents[stage_idx].max(cursor_y + band_h);
-        }
-
-        cursor_y += band_h + PROCESS_LANE_GAP;
-    }
-
-    let max_x = PROCESS_PAD_X + total_band_w;
-    let max_y = (cursor_y - PROCESS_LANE_GAP).max(PROCESS_PAD_Y);
-    (
-        placed,
-        lane_bands,
-        stages,
-        PlacementBounds {
-            max_x,
-            max_y,
-            stage_extents,
-        },
-        None,
-    )
-}
-
-fn place_vertical_swimlanes(
-    input: &ProcessGraphInput,
-    columns: &[Vec<usize>],
-) -> (
-    Vec<PositionedProcessNode>,
-    Vec<PositionedLaneBand>,
-    Vec<PositionedStageTrack>,
-    PlacementBounds,
-    Option<SerpentineMeta>,
-) {
-    let lanes: &[ProcessLaneSpec] = &input.lanes;
-    let lane_id_to_idx: HashMap<&str, usize> = lanes
-        .iter()
-        .enumerate()
-        .map(|(i, l)| (l.id.as_str(), i))
-        .collect();
-    let num_lanes = lanes.len();
-    let num_stages = columns.len();
-
-    let mut placed: Vec<PositionedProcessNode> =
-        input.nodes.iter().map(|s| blank_placed(s, 0)).collect();
-
-    let mut cells: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); num_stages]; num_lanes];
-    let mut lane_counts = vec![0usize; num_lanes];
-    for (stage_idx, col) in columns.iter().enumerate() {
-        for &node_idx in col {
-            let li = resolve_lane_index(&input.nodes[node_idx], &lane_id_to_idx);
-            cells[li][stage_idx].push(node_idx);
-            lane_counts[li] += 1;
-            placed[node_idx].lane_id = Some(lanes[li].id.clone());
-        }
-    }
-
-    let row_heights: Vec<f32> = columns
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|&i| input.nodes[i].size_hint.1.max(36.0))
-                .fold(0.0f32, f32::max)
-                .max(56.0)
-        })
-        .collect();
-
-    let content_y0 = PROCESS_PAD_Y + PROCESS_LANE_HEADER_H + PROCESS_LANE_PAD;
-    let mut stage_y = Vec::with_capacity(num_stages);
-    let mut cy = content_y0;
-    for &h in &row_heights {
-        stage_y.push(cy);
-        cy += h + PROCESS_STAGE_GAP_Y;
-    }
-    let total_band_h = (cy - PROCESS_STAGE_GAP_Y + PROCESS_LANE_PAD - PROCESS_PAD_Y)
-        .max(PROCESS_LANE_HEADER_H + 180.0);
-
-    let mut stages = Vec::with_capacity(num_stages);
-    for (stage_idx, row) in columns.iter().enumerate() {
-        let has_parallel = row.len() >= 2 || row.iter().any(|&i| input.nodes[i].is_group_container);
-        stages.push(PositionedStageTrack {
-            stage_index: stage_idx,
-            x: PROCESS_PAD_X,
-            y: stage_y[stage_idx] + (row_heights[stage_idx] * 0.5 - 10.0).max(0.0),
-            w: STAGE_LEFT_GUTTER - 12.0,
-            h: 20.0,
-            node_count: row.len(),
-            has_parallel,
-            vertical: true,
-        });
-    }
-
-    let mut lane_bands = Vec::with_capacity(num_lanes);
-    let mut stage_extents = vec![PROCESS_PAD_X + STAGE_LEFT_GUTTER; num_stages];
-    let mut cursor_x = PROCESS_PAD_X + STAGE_LEFT_GUTTER;
-
-    for (li, lane) in lanes.iter().enumerate() {
-        let max_cell_w = cells[li]
-            .iter()
-            .map(|cell| {
-                let sum_w: f32 = cell
-                    .iter()
-                    .map(|&i| input.nodes[i].size_hint.0.max(80.0))
-                    .sum();
-                sum_w + PROCESS_NODE_GAP_X * cell.len().saturating_sub(1) as f32
-            })
-            .fold(0.0f32, f32::max);
-        let band_w = if lane_counts[li] == 0 {
-            160.0
-        } else {
-            (max_cell_w + PROCESS_LANE_PAD * 2.0).max(200.0)
-        };
-
-        lane_bands.push(PositionedLaneBand {
-            id: lane.id.clone(),
-            title: lane.title.clone(),
-            accent_index: lane.accent_index,
-            x: cursor_x,
-            y: PROCESS_PAD_Y,
-            w: band_w,
-            h: total_band_h,
-            header_w: band_w,
-            header_h: PROCESS_LANE_HEADER_H,
-            node_count: lane_counts[li],
-            horizontal: false,
-        });
-
-        for (stage_idx, cell) in cells[li].iter().enumerate() {
-            if cell.is_empty() {
-                continue;
-            }
-            let cell_w: f32 = cell
-                .iter()
-                .map(|&i| input.nodes[i].size_hint.0.max(80.0))
-                .sum::<f32>()
-                + PROCESS_NODE_GAP_X * cell.len().saturating_sub(1) as f32;
-            let mut nx = match input.policy.alignment {
-                CrossAlignment::Start => cursor_x + PROCESS_LANE_PAD,
-                CrossAlignment::Center | CrossAlignment::Barycenter => {
-                    cursor_x + ((band_w - cell_w) * 0.5).max(PROCESS_LANE_PAD)
+                if horizontal {
+                    placed[node_idx].x = st_pos + (st_thick - nw) * 0.5;
+                    placed[node_idx].y = nc;
+                    nc += nh + node_gap;
+                } else {
+                    placed[node_idx].x = nc;
+                    placed[node_idx].y = st_pos + (st_thick - nh) * 0.5;
+                    nc += nw + node_gap;
                 }
-            };
-            let rh = row_heights[stage_idx];
-            for &node_idx in cell {
-                let spec = &input.nodes[node_idx];
-                let nw = spec.size_hint.0.max(80.0);
-                let nh = spec.size_hint.1.max(36.0);
-                placed[node_idx].stage = stage_idx;
-                placed[node_idx].x = nx;
-                placed[node_idx].y = stage_y[stage_idx] + (rh - nh) * 0.5;
                 placed[node_idx].w = nw;
                 placed[node_idx].h = nh;
-                nx += nw + PROCESS_NODE_GAP_X;
             }
-            stage_extents[stage_idx] = stage_extents[stage_idx].max(cursor_x + band_w);
+            stage_extents[stage_idx] = stage_extents[stage_idx].max(cursor_c + band_thick);
         }
 
-        cursor_x += band_w + PROCESS_LANE_GAP;
+        cursor_c += band_thick + PROCESS_LANE_GAP;
     }
 
-    let max_x = (cursor_x - PROCESS_LANE_GAP).max(PROCESS_PAD_X + STAGE_LEFT_GUTTER);
-    let max_y = PROCESS_PAD_Y + total_band_h;
+    let end_c = (cursor_c - PROCESS_LANE_GAP).max(start_cross);
+    let (max_x, max_y) = if horizontal {
+        (PROCESS_PAD_X + total_band_len, end_c)
+    } else {
+        (end_c, PROCESS_PAD_Y + total_band_len)
+    };
     (
         placed,
         lane_bands,

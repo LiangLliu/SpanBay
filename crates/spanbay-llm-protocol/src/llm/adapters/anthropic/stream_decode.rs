@@ -362,10 +362,26 @@ impl StreamDecoder for Decoder {
         let mut out = Vec::new();
         match kind {
             "message_start" => self.on_message_start(&mut value, &mut out),
-            "content_block_start" => self.on_block_start(&mut value, index, &mut out)?,
-            "content_block_delta" => self.on_block_delta(&mut value, index, &mut out)?,
-            "content_block_stop" => self.on_block_stop(index, &mut out)?,
-            "message_delta" => self.on_message_delta(&value, &mut out),
+            "content_block_start"
+            | "content_block_delta"
+            | "content_block_stop"
+            | "message_delta" => {
+                if !self.started {
+                    self.started = true;
+                    out.push(HubEvent::Start {
+                        id: String::new(),
+                        model: String::new(),
+                    });
+                    out.push(HubEvent::Origin { protocol: OWN });
+                }
+                match kind {
+                    "content_block_start" => self.on_block_start(&mut value, index, &mut out)?,
+                    "content_block_delta" => self.on_block_delta(&mut value, index, &mut out)?,
+                    "content_block_stop" => self.on_block_stop(index, &mut out)?,
+                    "message_delta" => self.on_message_delta(&value, &mut out),
+                    _ => {}
+                }
+            }
             "message_stop" => {
                 self.flush_pending_signatures(&mut out);
                 self.flush_pending_tool_inputs(&mut out);

@@ -2,7 +2,6 @@
 //! the traffic snapshot with live log batches.
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, IntoElement as _, ParentElement as _, Styled as _,
@@ -16,13 +15,8 @@ use spanbay_desktop::core::model::MockTransactionLog;
 use spanbay_desktop::i18n::Tr;
 
 use super::state::{MockModal, MockView};
-use crate::ui::{
-    DialogFocus, Tone, btn_danger, btn_secondary, h_row, palette, to_hsla, toned_modal_dialog,
-    v_col,
-};
-
-/// How long a deleted server stays restorable (the app-side hold).
-const UNDO_HOLD: Duration = Duration::from_secs(60);
+use crate::bridge::spawn_undo_timer;
+use crate::ui::{Tone, danger_confirm_modal, palette, to_hsla, v_col};
 
 /// Newest traffic rows kept in the view.
 const MAX_LOGS: usize = 500;
@@ -125,13 +119,10 @@ impl MockView {
                         this.active_modal = None;
                         this.status_msg = None;
                         this.delete_undo = Some((token, name));
-                        this.delete_undo_timer = Some(cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(UNDO_HOLD).await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.delete_undo = None;
-                                this.delete_undo_timer = None;
-                                cx.notify();
-                            });
+                        this.delete_undo_timer = Some(spawn_undo_timer(cx, |this, cx| {
+                            this.delete_undo = None;
+                            this.delete_undo_timer = None;
+                            cx.notify();
                         }));
                         this.reload(ws_reload, cx);
                     }
@@ -230,33 +221,19 @@ pub(super) fn render_confirm_delete(
                 .child(m.modals_delete_saved_restorable()),
         )
         .into_any_element();
-    let footer = h_row()
-        .gap(px(8.0))
-        .child(
-            btn_secondary("mock-del-cancel", Tr(view.lang).common().cancel()).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.active_modal = None;
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(
-            btn_danger("mock-del-confirm", m.modals_delete_server_btn()).on_click(
-                cx.listener(move |this, _, _, cx| this.delete_server(id.clone(), name.clone(), cx)),
-            ),
-        )
-        .into_any_element();
-    toned_modal_dialog(
+    danger_confirm_modal(
         "mock-delete-modal",
         m.modals_delete_server_title(),
-        Some(Tone::Danger),
-        DialogFocus::Cancel,
         440.0,
         body,
-        footer,
+        "mock-del-cancel",
+        Tr(view.lang).common().cancel(),
+        "mock-del-confirm",
+        m.modals_delete_server_btn(),
         window,
         cx,
         on_close,
+        cx.listener(move |this, _, _, cx| this.delete_server(id.clone(), name.clone(), cx)),
     )
 }
 

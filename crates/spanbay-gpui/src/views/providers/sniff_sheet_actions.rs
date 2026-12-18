@@ -211,6 +211,7 @@ impl SniffProviderSheet {
     }
 
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
         self.cancel_sniff(cx);
         self.parent.update(cx, |p, cx| {
             p.sniff_modal = None;
@@ -250,6 +251,9 @@ impl SniffProviderSheet {
             move |state| llm_provider_create_from_preset(state, input),
             move |this, res, cx| {
                 this.saving = false;
+                if this.closed {
+                    return;
+                }
                 match res {
                     Ok(saved) => {
                         crate::ui::push_toast(
@@ -318,6 +322,9 @@ impl SniffProviderSheet {
             },
             move |this, res, cx| {
                 this.saving = false;
+                if this.closed {
+                    return;
+                }
                 match res {
                     Ok(saved) => {
                         crate::ui::push_toast(
@@ -405,6 +412,9 @@ impl SniffProviderSheet {
             },
             move |this, res, cx| {
                 this.saving = false;
+                if this.closed {
+                    return;
+                }
                 match res {
                     Ok(saved) => {
                         let msg = if is_resniff {
@@ -446,6 +456,9 @@ impl SniffProviderSheet {
             move |state| llm_provider_add_key_from_sniff(state, &existing_id, &key_raw, None),
             move |this, res, cx| {
                 this.saving = false;
+                if this.closed {
+                    return;
+                }
                 match res {
                     Ok(k) => {
                         crate::ui::push_toast(

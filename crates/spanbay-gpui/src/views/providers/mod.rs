@@ -167,6 +167,9 @@ pub struct ProvidersView {
     pub(super) live_dirty_while_hidden: bool,
     pub(super) llm_stream_task: Option<Task<()>>,
     pub(super) reload_seq: u64,
+    pub(super) reveal_gen: u64,
+    pub(super) balance_gen: u64,
+    pub(super) models_gen: u64,
     pub(super) reload_snapshot_task: Option<Task<()>>,
     pub(super) reload_status_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -265,6 +268,9 @@ impl ProvidersView {
             live_dirty_while_hidden: false,
             llm_stream_task: None,
             reload_seq: 0,
+            reveal_gen: 0,
+            balance_gen: 0,
+            models_gen: 0,
             reload_snapshot_task: None,
             reload_status_task: None,
             _subscriptions: vec![sub_s, sub_m],
@@ -282,7 +288,10 @@ impl ProvidersView {
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(sniff) = self.sniff_modal.take() {
-            sniff.update(cx, |s, cx| s.cancel_sniff(cx));
+            sniff.update(cx, |s, cx| {
+                s.closed = true;
+                s.cancel_sniff(cx);
+            });
             cx.notify();
             return true;
         }

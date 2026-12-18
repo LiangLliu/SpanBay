@@ -39,8 +39,9 @@ pub use environments::{
 pub use global_profiles::{
     active_global_profile, app_globals_revision, delete_global_profile, get_global_profile,
     global_profile_name_taken, global_profile_revision, list_app_global_variables,
-    list_global_profiles, resolve_global_scopes, save_app_global_variables, save_global_profile,
-    set_active_global_profile, sync_global_profile_stamps, sync_stamp_global_profile,
+    list_global_profile_names_except, list_global_profiles, resolve_global_scopes,
+    save_app_global_variables, save_global_profile, set_active_global_profile,
+    sync_global_profile_stamps, sync_stamp_global_profile,
 };
 pub(crate) use hierarchy::row_id_exists;
 pub use hierarchy::{

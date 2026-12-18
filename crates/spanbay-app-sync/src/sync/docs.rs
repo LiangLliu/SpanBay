@@ -175,27 +175,136 @@ fn typed<T: Serialize + DeserializeOwned>(raw: Value) -> Result<(T, Value), Stri
     Ok((parsed, body))
 }
 
-/// Writes `proxy_url` into the `provider` object of a provider document body.
-fn set_provider_proxy_url(body: &mut Value, proxy_url: String) {
-    if let Some(Value::Object(provider)) = body.get_mut("provider") {
-        provider.insert("proxy_url".to_owned(), Value::String(proxy_url));
-    }
-}
-
-fn set_profile_proxy_url(body: &mut Value, proxy_url: String) {
-    if let Some(Value::Object(profile)) = body.get_mut("profile") {
-        profile.insert("proxy_url".to_owned(), Value::String(proxy_url));
-    }
-}
-
-fn set_environment_proxy_url(body: &mut Value, proxy_url: String) {
-    if let Some(Value::Object(environment)) = body.get_mut("environment") {
-        if proxy_url.is_empty() {
-            environment.remove("proxy_url");
+/// Writes `proxy_url` into the nested `section` object of a document body.
+fn set_nested_proxy_url(
+    body: &mut Value,
+    section: &str,
+    proxy_url: String,
+    remove_when_empty: bool,
+) {
+    if let Some(Value::Object(obj)) = body.get_mut(section) {
+        if remove_when_empty && proxy_url.is_empty() {
+            obj.remove("proxy_url");
         } else {
-            environment.insert("proxy_url".to_owned(), Value::String(proxy_url));
+            obj.insert("proxy_url".to_owned(), Value::String(proxy_url));
         }
     }
+}
+
+fn validate_custom_models_doc(raw: Value) -> Result<Value, String> {
+    let parsed: CustomModelsBody =
+        serde_json::from_value(raw).map_err(|error| error.to_string())?;
+    let mut models = Vec::with_capacity(parsed.models.len());
+    let mut seen = HashSet::with_capacity(parsed.models.len());
+    for item in parsed.models {
+        let valid = item
+            .validated()
+            .map_err(|error| error.message().to_owned())?;
+        if valid.family.chars().any(char::is_control)
+            || valid.model_id.chars().any(char::is_control)
+            || valid.name.chars().any(char::is_control)
+        {
+            return Err("custom model fields must not contain control characters".to_owned());
+        }
+        if !seen.insert((valid.family.clone(), valid.model_id.clone())) {
+            return Err(format!(
+                "duplicate custom model {}/{}",
+                valid.family, valid.model_id
+            ));
+        }
+        models.push(valid);
+    }
+    models.sort_by(|a, b| (&a.family, &a.model_id).cmp(&(&b.family, &b.model_id)));
+    serde_json::to_value(&CustomModelsBody { models }).map_err(|error| error.to_string())
+}
+
+fn validate_pricing_doc(raw: Value) -> Result<Value, String> {
+    let check_id = |label: &str, value: &str| -> Result<String, String> {
+        let trimmed = value.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > MAX_ID_CHARS
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "{label} must be 1 to {MAX_ID_CHARS} printable characters"
+            ));
+        }
+        Ok(trimmed.to_owned())
+    };
+    let parsed: PricingBody = serde_json::from_value(raw).map_err(|error| error.to_string())?;
+
+    let mut model_pricing = Vec::with_capacity(parsed.model_pricing.len());
+    let mut seen_pricing = HashSet::with_capacity(parsed.model_pricing.len());
+    for item in parsed.model_pricing {
+        let mut valid = item
+            .validated()
+            .map_err(|error| error.message().to_owned())?;
+        if valid.provider_id.chars().count() > MAX_ID_CHARS
+            || valid.provider_id.chars().any(char::is_control)
+            || valid.model_id.chars().any(char::is_control)
+        {
+            return Err("pricing row ids must be valid printable identifiers".to_owned());
+        }
+        if let Some(family) = valid.catalog_family.as_deref() {
+            valid.catalog_family = Some(check_id("catalog family", family)?);
+        }
+        if !seen_pricing.insert((valid.provider_id.clone(), valid.model_id.clone())) {
+            return Err(format!(
+                "duplicate model pricing row ({}, {})",
+                valid.provider_id, valid.model_id
+            ));
+        }
+        model_pricing.push(valid);
+    }
+    model_pricing.sort_by(|a, b| (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id)));
+
+    let mut provider_pricing = Vec::with_capacity(parsed.provider_pricing.len());
+    let mut seen_bases = HashSet::with_capacity(parsed.provider_pricing.len());
+    for item in parsed.provider_pricing {
+        let provider_id = check_id("provider id", &item.provider_id)?;
+        let catalog_family = check_id("catalog family", &item.catalog_family)?;
+        if !seen_bases.insert(provider_id.clone()) {
+            return Err(format!(
+                "duplicate provider pricing basis for {provider_id}"
+            ));
+        }
+        provider_pricing.push(ProviderPricing {
+            provider_id,
+            catalog_family,
+            updated_at_ms: item.updated_at_ms,
+        });
+    }
+    provider_pricing.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
+
+    let mut model_aliases = Vec::with_capacity(parsed.model_aliases.len());
+    let mut seen_aliases = HashSet::with_capacity(parsed.model_aliases.len());
+    for item in parsed.model_aliases {
+        let provider_id = check_id("provider id", &item.provider_id)?;
+        let model_id = check_id("model id", &item.model_id)?;
+        let model_key = check_id("model key", &item.model_key)?;
+        if model_key.starts_with(UNLISTED_PREFIX) {
+            return Err(format!(
+                "alias target {model_key} must be a catalog model key"
+            ));
+        }
+        if !seen_aliases.insert((provider_id.clone(), model_id.clone())) {
+            return Err(format!("duplicate model alias ({provider_id}, {model_id})"));
+        }
+        model_aliases.push(ModelAlias {
+            provider_id,
+            model_id,
+            model_key,
+            updated_at_ms: item.updated_at_ms,
+        });
+    }
+    model_aliases.sort_by(|a, b| (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id)));
+
+    serde_json::to_value(&PricingBody {
+        model_pricing,
+        provider_pricing,
+        model_aliases,
+    })
+    .map_err(|error| error.to_string())
 }
 
 impl Doc {
@@ -231,7 +340,7 @@ impl Doc {
                 let (parsed, mut body) = typed::<GlobalProfileBody>(raw)?;
                 blank("global profile name", &parsed.profile.name)?;
                 if let Some(Value::String(proxy_url)) = proxy_url {
-                    set_profile_proxy_url(&mut body, proxy_url);
+                    set_nested_proxy_url(&mut body, "profile", proxy_url, false);
                 }
                 if let Some(Value::Object(profile)) = body.get_mut("profile") {
                     profile.remove("is_active");
@@ -270,7 +379,7 @@ impl Doc {
                 let environment = parsed.environment;
                 blank("environment name", &environment.name)?;
                 if let Some(Value::String(proxy_url)) = proxy_url {
-                    set_environment_proxy_url(&mut body, proxy_url);
+                    set_nested_proxy_url(&mut body, "environment", proxy_url, true);
                 }
                 doc(
                     environment.id.as_str(),
@@ -310,135 +419,18 @@ impl Doc {
                 // Parsing and writing back would read a `{{secret:..}}` placeholder as a masked
                 // password: keep the text as the file wrote it.
                 if let Some(Value::String(proxy_url)) = proxy_url {
-                    set_provider_proxy_url(&mut body, proxy_url);
+                    set_nested_proxy_url(&mut body, "provider", proxy_url, false);
                 }
                 doc(&parsed.provider.id, &parsed.provider.name, None, body)
             }
-            SyncKind::LlmCustomModels => {
-                let parsed: CustomModelsBody =
-                    serde_json::from_value(raw).map_err(|error| error.to_string())?;
-                let mut models = Vec::with_capacity(parsed.models.len());
-                let mut seen = HashSet::with_capacity(parsed.models.len());
-                for item in parsed.models {
-                    let valid = item
-                        .validated()
-                        .map_err(|error| error.message().to_owned())?;
-                    if valid.family.chars().any(char::is_control)
-                        || valid.model_id.chars().any(char::is_control)
-                        || valid.name.chars().any(char::is_control)
-                    {
-                        return Err(
-                            "custom model fields must not contain control characters".to_owned()
-                        );
-                    }
-                    if !seen.insert((valid.family.clone(), valid.model_id.clone())) {
-                        return Err(format!(
-                            "duplicate custom model {}/{}",
-                            valid.family, valid.model_id
-                        ));
-                    }
-                    models.push(valid);
-                }
-                models.sort_by(|a, b| (&a.family, &a.model_id).cmp(&(&b.family, &b.model_id)));
-                let body = serde_json::to_value(&CustomModelsBody { models })
-                    .map_err(|error| error.to_string())?;
-                doc("custom_models", "custom models", None, body)
-            }
+            SyncKind::LlmCustomModels => doc(
+                "custom_models",
+                "custom models",
+                None,
+                validate_custom_models_doc(raw)?,
+            ),
             SyncKind::LlmPricing => {
-                let check_id = |label: &str, value: &str| -> Result<String, String> {
-                    let trimmed = value.trim();
-                    if trimmed.is_empty()
-                        || trimmed.chars().count() > MAX_ID_CHARS
-                        || trimmed.chars().any(char::is_control)
-                    {
-                        return Err(format!(
-                            "{label} must be 1 to {MAX_ID_CHARS} printable characters"
-                        ));
-                    }
-                    Ok(trimmed.to_owned())
-                };
-                let parsed: PricingBody =
-                    serde_json::from_value(raw).map_err(|error| error.to_string())?;
-
-                let mut model_pricing = Vec::with_capacity(parsed.model_pricing.len());
-                let mut seen_pricing = HashSet::with_capacity(parsed.model_pricing.len());
-                for item in parsed.model_pricing {
-                    let mut valid = item
-                        .validated()
-                        .map_err(|error| error.message().to_owned())?;
-                    if valid.provider_id.chars().count() > MAX_ID_CHARS
-                        || valid.provider_id.chars().any(char::is_control)
-                        || valid.model_id.chars().any(char::is_control)
-                    {
-                        return Err(
-                            "pricing row ids must be valid printable identifiers".to_owned()
-                        );
-                    }
-                    if let Some(family) = valid.catalog_family.as_deref() {
-                        valid.catalog_family = Some(check_id("catalog family", family)?);
-                    }
-                    if !seen_pricing.insert((valid.provider_id.clone(), valid.model_id.clone())) {
-                        return Err(format!(
-                            "duplicate model pricing row ({}, {})",
-                            valid.provider_id, valid.model_id
-                        ));
-                    }
-                    model_pricing.push(valid);
-                }
-                model_pricing.sort_by(|a, b| {
-                    (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id))
-                });
-
-                let mut provider_pricing = Vec::with_capacity(parsed.provider_pricing.len());
-                let mut seen_bases = HashSet::with_capacity(parsed.provider_pricing.len());
-                for item in parsed.provider_pricing {
-                    let provider_id = check_id("provider id", &item.provider_id)?;
-                    let catalog_family = check_id("catalog family", &item.catalog_family)?;
-                    if !seen_bases.insert(provider_id.clone()) {
-                        return Err(format!(
-                            "duplicate provider pricing basis for {provider_id}"
-                        ));
-                    }
-                    provider_pricing.push(ProviderPricing {
-                        provider_id,
-                        catalog_family,
-                        updated_at_ms: item.updated_at_ms,
-                    });
-                }
-                provider_pricing.sort_by(|a, b| a.provider_id.cmp(&b.provider_id));
-
-                let mut model_aliases = Vec::with_capacity(parsed.model_aliases.len());
-                let mut seen_aliases = HashSet::with_capacity(parsed.model_aliases.len());
-                for item in parsed.model_aliases {
-                    let provider_id = check_id("provider id", &item.provider_id)?;
-                    let model_id = check_id("model id", &item.model_id)?;
-                    let model_key = check_id("model key", &item.model_key)?;
-                    if model_key.starts_with(UNLISTED_PREFIX) {
-                        return Err(format!(
-                            "alias target {model_key} must be a catalog model key"
-                        ));
-                    }
-                    if !seen_aliases.insert((provider_id.clone(), model_id.clone())) {
-                        return Err(format!("duplicate model alias ({provider_id}, {model_id})"));
-                    }
-                    model_aliases.push(ModelAlias {
-                        provider_id,
-                        model_id,
-                        model_key,
-                        updated_at_ms: item.updated_at_ms,
-                    });
-                }
-                model_aliases.sort_by(|a, b| {
-                    (&a.provider_id, &a.model_id).cmp(&(&b.provider_id, &b.model_id))
-                });
-
-                let body = serde_json::to_value(&PricingBody {
-                    model_pricing,
-                    provider_pricing,
-                    model_aliases,
-                })
-                .map_err(|error| error.to_string())?;
-                doc("pricing", "model pricing", None, body)
+                doc("pricing", "model pricing", None, validate_pricing_doc(raw)?)
             }
             SyncKind::McpServer => {
                 let (parsed, mut body) = typed::<McpBody>(raw)?;
@@ -572,7 +564,7 @@ pub(crate) fn collect_local(
             profile_obj.remove("is_active");
         }
         if !proxy_url.is_empty() {
-            set_profile_proxy_url(&mut doc.body, proxy_url);
+            set_nested_proxy_url(&mut doc.body, "profile", proxy_url, false);
         }
         docs.push(doc);
     }
@@ -678,7 +670,7 @@ pub(crate) fn collect_local(
                 updated,
             )?;
             if !proxy_url.is_empty() {
-                set_environment_proxy_url(&mut doc.body, proxy_url);
+                set_nested_proxy_url(&mut doc.body, "environment", proxy_url, true);
             }
             docs.push(doc);
         }
@@ -802,7 +794,7 @@ pub(crate) fn collect_local(
             },
             updated,
         )?;
-        set_provider_proxy_url(&mut doc.body, proxy_url);
+        set_nested_proxy_url(&mut doc.body, "provider", proxy_url, false);
         docs.push(doc);
     }
     let user_models = catalog::list_user_models(connection)?;
@@ -940,28 +932,57 @@ pub(super) fn settings_map(docs: &[Doc]) -> BTreeMap<String, Value> {
 /// the stored values, so the export's own masking (by slot, unless `include_secrets`) sees the real
 /// values exactly as it did before secrets left the table. A placeholder without a stored value
 /// stays as it is (it exports as the same placeholder and imports empty with a warning).
-fn unmask_mcp_transport(
+pub(super) fn unmask_mcp_transport(
     store: &spanbay_store::DbConnection,
     server_id: &str,
     transport: &mut McpTransportConfig,
 ) {
+    const OPEN: &str = "{{secret:";
     let prefix = format!("mcp.{server_id}.");
+    let collect_keys = |text: &str, keys: &mut Vec<String>| {
+        if server_id.is_empty() {
+            return;
+        }
+        let mut rest = text;
+        while let Some(start) = rest.find(OPEN) {
+            let after = &rest[start + OPEN.len()..];
+            let Some(end) = after.find("}}") else {
+                break;
+            };
+            let key = &after[..end];
+            if key.starts_with(&prefix) && !keys.iter().any(|existing| existing == key) {
+                keys.push(key.to_owned());
+            }
+            rest = &after[end + 2..];
+        }
+    };
+    let mut keys = Vec::new();
+    match &*transport {
+        McpTransportConfig::Stdio { args, env, .. } => {
+            args.iter().for_each(|arg| collect_keys(arg, &mut keys));
+            env.values().for_each(|val| collect_keys(val, &mut keys));
+        }
+        McpTransportConfig::Http { url, headers } | McpTransportConfig::Sse { url, headers } => {
+            collect_keys(url, &mut keys);
+            headers
+                .values()
+                .for_each(|val| collect_keys(val, &mut keys));
+        }
+    }
+    let resolved = spanbay_store::secrets::get_many(store, &keys).unwrap_or_default();
     let unmask = |text: &str| -> String {
-        const OPEN: &str = "{{secret:";
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(start) = rest.find(OPEN) {
             out.push_str(&rest[..start]);
             let after = &rest[start + OPEN.len()..];
             let Some(end) = after.find("}}") else {
+                rest = &rest[start..];
                 break;
             };
             let key = &after[..end];
-            let value = (!server_id.is_empty() && key.starts_with(&prefix))
-                .then(|| spanbay_store::secrets::get(store, key).ok().flatten())
-                .flatten();
-            match value {
-                Some(value) => out.push_str(&value),
+            match resolved.get(key) {
+                Some(value) => out.push_str(value),
                 None => out.push_str(&rest[start..start + OPEN.len() + end + 2]),
             }
             rest = &after[end + 2..];

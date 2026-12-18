@@ -1,62 +1,16 @@
-use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    thread,
-};
+use std::{net::TcpListener, sync::mpsc, thread};
 
 use super::*;
+use crate::agent::test_http::{serve_loop, serve_redirect};
 
 /// [`fetch_guarded`] with loopback allowed, so the local fixture servers are reachable.
 async fn local(url: &str, max_bytes: usize, max_chars: usize) -> Result<String, AppError> {
     fetch_guarded(url, None, max_bytes, max_chars, None, true).await
 }
 
-/// Answers every request with `302 Location: target` (itself when `None`); returns its URL.
-fn serve_redirect(target: Option<&str>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/hop", listener.local_addr().unwrap());
-    let head = format!(
-        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        target.unwrap_or(&url)
-    );
-    thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            drain_request(&mut stream);
-            let _ = stream.write_all(head.as_bytes());
-        }
-    });
-    url
-}
-
-fn drain_request(stream: &mut TcpStream) {
-    let mut data = Vec::new();
-    let mut buf = [0_u8; 1024];
-    while !data.windows(4).any(|window| window == b"\r\n\r\n") {
-        match stream.read(&mut buf) {
-            Ok(read) if read > 0 => data.extend_from_slice(&buf[..read]),
-            _ => break,
-        }
-    }
-}
-
-/// Serves `body` to every connection on a fresh local port; returns the base URL.
+/// Serves `body` to every connection on a fresh local port; returns the `/page` URL.
 fn serve(status: &str, content_type: &str, body: Vec<u8>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/page", listener.local_addr().unwrap());
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            drain_request(&mut stream);
-            // The client may hang up early on oversized bodies; write errors are expected.
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
-        }
-    });
-    url
+    format!("{}/page", serve_loop(status, content_type, body).0)
 }
 
 const PAGE: &str = r#"<!DOCTYPE html><html><head><title>PageTitle</title><style>p{color:red}</style></head>
@@ -275,28 +229,7 @@ async fn redirects_are_followed_up_to_the_limit() {
 /// A fake forward proxy answering `200 text/plain` with `body`; every connection is counted
 /// and each request head is sent on the channel.
 fn serve_proxy(body: &str) -> (String, mpsc::Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (sender, receiver) = mpsc::channel();
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            let mut data = Vec::new();
-            let mut buf = [0_u8; 1024];
-            while !data.windows(4).any(|window| window == b"\r\n\r\n") {
-                match stream.read(&mut buf) {
-                    Ok(read) if read > 0 => data.extend_from_slice(&buf[..read]),
-                    _ => break,
-                }
-            }
-            let _ = sender.send(String::from_utf8_lossy(&data).into_owned());
-            let _ = stream.write_all(response.as_bytes());
-        }
-    });
-    (url, receiver)
+    serve_loop("200 OK", "text/plain", body.as_bytes())
 }
 
 /// A listener nobody answers; `connected` says whether anything ever connected to it.

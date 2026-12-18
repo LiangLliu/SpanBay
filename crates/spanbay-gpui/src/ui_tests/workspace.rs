@@ -639,7 +639,11 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
             shell.read(cx).global_context.as_ref().is_some_and(|snap| {
                 snap.active_profile.as_ref().map(|p| p.id.as_str()) == Some(prof_id.as_str())
                     && snap.effective_proxy == "http://127.0.0.1:8888"
-            })
+            }) && env_view
+                .read(cx)
+                .global_profiles
+                .iter()
+                .any(|p| p.id == prof_id && p.is_active)
         }),
         "Activating a Global Profile must sync AppShell.global_context via GlobalContextChanged"
     );

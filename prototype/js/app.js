@@ -1464,7 +1464,10 @@
     // Not restorable (a running server, unsaved changes) asks first; a running flow must be stopped.
     if (t.dataset.deleteConfirm) { ov()?.openDialog(t.dataset.deleteConfirm); return; }
     if (t.dataset.deleteGuard === "flow" && flowUi.running) {
-      ov()?.toast("「电商下单支付全链路」正在运行，先停止流程再删除", { tone: "warn" });
+      const msg = window.PD.isEnglish()
+        ? '"E-commerce checkout E2E" is running; stop the flow before deleting it'
+        : "「电商下单支付全链路」正在运行，先停止流程再删除";
+      ov()?.toast(msg, { tone: "warn" });
       return;
     }
     if (t.dataset.deleteUndo) {

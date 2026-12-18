@@ -317,68 +317,44 @@ fn pm_response_ai_exposes_read_only_run_without_leaking_provider_secrets() {
         Some("undefined:false")
     );
 }
-fn serve_once() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 2048];
-        let _ = stream.read(&mut buffer);
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-    });
-    (address, server)
-}
-
 #[test]
 fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
-    use std::io::{Read, Write};
+    use crate::test_server::{TestServer, TestServerAction};
     use std::net::TcpListener;
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 2048];
-        let read = stream.read(&mut buffer).unwrap();
-        assert!(String::from_utf8_lossy(&buffer[..read]).contains("GET /script HTTP/1.1"));
-        stream
-            .write_all(b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
-            .unwrap();
-    });
+    let server = TestServer::spawn(
+        "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}",
+    );
     let script = format!(
-        r#"pm.sendRequest("http://{address}/script", (error, response) => {{
+        r#"pm.sendRequest("{}/script", (error, response) => {{
           pm.variables.set("out", response.code + ":" + response.text() + ":" + response.headers.get("content-type"));
-        }});"#
+        }});"#,
+        server.base_url
     );
     let output = run_scripts(input(vec![("Request", &script)]));
-    server.join().unwrap();
+    assert!(server.received_request().contains("get /script http/1.1"));
     assert_eq!(
         output.local.get("out").map(String::as_str),
         Some("201:{\"ok\":true}:application/json")
     );
 
     let cap = crate::executor::MAX_RESPONSE_BODY_BYTES;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 2048];
-        let _ = stream.read(&mut buffer);
-        let _ = stream.write_all(
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", cap + 100).as_bytes(),
-        );
-        let _ = stream.write_all(&vec![b'x'; cap + 100]);
-    });
+    let mut big_bytes = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        cap + 100
+    )
+    .into_bytes();
+    big_bytes.resize(big_bytes.len() + cap + 100, b'x');
+    let server = TestServer::spawn_sequence(vec![TestServerAction::RespondBytes(big_bytes)]);
     let raw = script_http_request(
-        &json!({ "url": format!("http://{address}/big") }),
+        &json!({ "url": format!("{}/big", server.base_url) }),
         None,
         Instant::now() + Duration::from_secs(30),
         &ScriptLimits::default(),
         &mut Vec::new(),
     )
     .unwrap();
-    server.join().unwrap();
+    let _ = server.received_request();
     let res: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(
         (
@@ -409,19 +385,12 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
         )
         .is_err_and(|e| e.contains("http:// or https://"))
     );
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 2048];
-        let _ = stream.read(&mut buffer);
-        let _ = stream.write_all(
-            b"HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/\r\nContent-Length: 0\r\n\r\n",
-        );
-    });
+    let server = TestServer::spawn(
+        "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/\r\nContent-Length: 0\r\n\r\n",
+    );
     assert!(
         script_http_request(
-            &json!({ "url": format!("http://{address}/go") }),
+            &json!({ "url": format!("{}/go", server.base_url) }),
             None,
             Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
@@ -429,12 +398,13 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
         )
         .is_err()
     );
-    server.join().unwrap();
+    let _ = server.received_request();
 
-    let (address, server) = serve_once();
+    let server = TestServer::spawn("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let host_port = server.base_url.trim_start_matches("http://");
     assert!(
         script_http_request(
-            &json!({ "url": format!("{address}/x") }),
+            &json!({ "url": format!("{host_port}/x") }),
             None,
             Instant::now() + Duration::from_secs(30),
             &ScriptLimits::default(),
@@ -442,17 +412,18 @@ fn send_request_bridge_caps_ssrf_callback_throws_and_budget_hold() {
         )
         .is_ok()
     );
-    server.join().unwrap();
+    let _ = server.received_request();
 
-    let (address, server) = serve_once();
+    let server = TestServer::spawn("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
     let throw_script = format!(
-        r#"pm.sendRequest("http://{address}/x", () => {{
+        r#"pm.sendRequest("{}/x", () => {{
           pm.variables.set("calls", String(Number(pm.variables.get("calls") || 0) + 1));
           throw new Error("callback boom");
-        }});"#
+        }});"#,
+        server.base_url
     );
     let throw_out = run_scripts(input(vec![("Request", &throw_script)]));
-    server.join().unwrap();
+    let _ = server.received_request();
     assert_eq!(throw_out.local.get("calls").map(String::as_str), Some("1"));
     assert!(
         throw_out
@@ -835,20 +806,13 @@ fn btoa_atob_and_cryptojs_digests_match_known_answers() {
 /// the caller's confirmation lets it through. Both outcomes are console lines.
 #[test]
 fn send_request_needs_the_production_confirmation_and_is_logged() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buffer = [0_u8; 2048];
-        let _ = stream.read(&mut buffer);
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-    });
+    let server =
+        crate::test_server::TestServer::spawn("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
     let script = format!(
-        r#"pm.sendRequest({{ url: "http://{address}/charge", method: "POST" }}, (error) => {{
+        r#"pm.sendRequest({{ url: "{}/charge", method: "POST" }}, (error) => {{
           pm.variables.set("error", error ? error.message : "none");
-        }});"#
+        }});"#,
+        server.base_url
     );
     let guarded = |confirmed: bool| {
         let mut script_input = input(vec![("Request", &script)]);
@@ -872,7 +836,7 @@ fn send_request_needs_the_production_confirmation_and_is_logged() {
     );
 
     let sent = guarded(true);
-    server.join().unwrap();
+    let _ = server.received_request();
     assert!(sent.confirmation_required.is_none());
     assert_eq!(sent.local.get("error").map(String::as_str), Some("none"));
     assert!(

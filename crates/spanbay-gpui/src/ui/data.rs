@@ -180,50 +180,12 @@ pub fn kpi_card(
     card(cx).flex_1().min_w_0().p(px(14.0)).child(inner)
 }
 
-/// Maps ISO 4217 / common currency codes (case-insensitive, trimmed) to their display symbol.
-#[must_use]
-pub fn currency_symbol(code: &str) -> &'static str {
-    match code.trim().to_ascii_uppercase().as_str() {
-        "CNY" | "RMB" | "JPY" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        "HKD" => "HK$",
-        _ => "$",
-    }
-}
-
-/// Human-readable byte size helper (`B`, `KB`, `MB`).
-#[must_use]
-pub fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
+pub use spanbay_desktop::state::{currency_symbol, format_human_bytes as format_bytes};
 
 /// Formats token counts compactly (`128K`, `1M`, `16.4K`).
 #[must_use]
 pub fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        let m = n as f64 / 1_000_000.0;
-        if (m - m.round()).abs() < 0.05 {
-            format!("{}M", m.round() as u64)
-        } else {
-            format!("{m:.1}M")
-        }
-    } else if n >= 1_000 {
-        let k = n as f64 / 1_000.0;
-        if (k - k.round()).abs() < 0.05 {
-            format!("{}K", k.round() as u64)
-        } else {
-            format!("{k:.1}K")
-        }
-    } else {
-        n.to_string()
-    }
+    spanbay_desktop::state::format_tokens_compact(Some(n))
 }
 
 #[cfg(test)]

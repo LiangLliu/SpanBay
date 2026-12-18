@@ -996,10 +996,8 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
         .font_family(cfg.font_family)
         .line_height(gpui_kit::relative(line_height));
 
-    let mut count = 0usize;
-    let total = text.lines().count();
-    for line in text.lines().take(max_lines) {
-        count += 1;
+    let mut lines = text.lines();
+    for line in lines.by_ref().take(max_lines) {
         let expanded = if line.contains('\t') {
             line.replace('\t', &tab_spaces)
         } else {
@@ -1041,14 +1039,15 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
         }
         box_el = box_el.child(row);
     }
-    if total > count {
+    let extra = lines.count();
+    if extra > 0 {
         box_el = box_el.child(
             div()
                 .px(px(10.0))
                 .pt(px(4.0))
                 .text_xs()
                 .text_color(to_hsla(p.muted))
-                .child(SharedString::from(format!("… +{} lines", total - count))),
+                .child(SharedString::from(format!("… +{extra} lines"))),
         );
     }
     box_el

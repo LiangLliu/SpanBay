@@ -240,6 +240,8 @@ pub fn render_network(view: &SettingsView, cx: &mut Context<SettingsView>) -> gp
             )
             .icon(icon_xs(UiIcon::RotateCcw))
             .on_click(cx.listener(|this, _, _, cx| {
+                this.proxy_test_gen = this.proxy_test_gen.wrapping_add(1);
+                this.proxy_testing = false;
                 this.proxy_test_result = None;
                 this.reset_keys(
                     CoreSection::Network,

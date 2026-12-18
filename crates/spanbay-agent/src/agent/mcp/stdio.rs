@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 use spanbay_base::error::AppError;
@@ -630,15 +630,7 @@ fn route(shared: &Shared, message: Value) {
     let id = message.get("id");
     match (method, id) {
         (Some(method), Some(id)) => {
-            let reply = if method == "ping" {
-                json!({"jsonrpc": "2.0", "id": id, "result": {}})
-            } else {
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": {"code": -32601, "message": format!("Method not found: {method}")},
-                })
-            };
+            let reply = super::server_request_reply(method, id);
             if let Ok(line) = encode_line(&reply)
                 && let Some(writer) = shared.writer()
             {

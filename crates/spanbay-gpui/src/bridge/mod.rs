@@ -191,6 +191,20 @@ where
     })
 }
 
+/// App-side retention window for undoable resource deletions (Flows and Mock servers).
+pub const UNDO_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Spawns a 60s background timer that invokes `on_expire` on `V` when [`UNDO_HOLD`] elapses.
+pub fn spawn_undo_timer<V: 'static>(
+    cx: &mut Context<V>,
+    on_expire: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+) -> Task<()> {
+    cx.spawn(async move |this: WeakEntity<V>, cx| {
+        cx.background_executor().timer(UNDO_HOLD).await;
+        let _ = this.update(cx, on_expire);
+    })
+}
+
 /// Delay before the first resubscribe after a long-lived stream closes; doubles up to the cap.
 const RESUBSCRIBE_MIN: std::time::Duration = std::time::Duration::from_millis(250);
 const RESUBSCRIBE_MAX: std::time::Duration = std::time::Duration::from_secs(10);

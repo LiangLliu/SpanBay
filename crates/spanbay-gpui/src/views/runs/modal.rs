@@ -50,7 +50,8 @@ pub struct WorkflowMonitorModal {
     pub retry_input: Entity<InputState>,
     pub full_output_dialog: Option<(String, String)>,
     pub full_output_viewer: Entity<PayloadViewer>,
-    pub full_output_sig: Option<(String, usize, usize)>,
+    pub full_output_seq: u64,
+    pub rendered_output_seq: u64,
     pub status_msg: Option<(Tone, String)>,
     /// The whole-board stop waits for confirmation.
     pub stop_confirm: bool,
@@ -86,7 +87,8 @@ impl WorkflowMonitorModal {
             retry_input,
             full_output_dialog: None,
             full_output_viewer,
-            full_output_sig: None,
+            full_output_seq: 0,
+            rendered_output_seq: 0,
             status_msg: None,
             stop_confirm: false,
             inputs_owner: None,
@@ -130,7 +132,6 @@ impl WorkflowMonitorModal {
         self.status_msg = None;
         self.stop_confirm = false;
         self.full_output_dialog = None;
-        self.full_output_sig = None;
         self.reload_all(cx);
         cx.notify();
     }
@@ -140,7 +141,6 @@ impl WorkflowMonitorModal {
         self.open = false;
         self.stop_confirm = false;
         self.full_output_dialog = None;
-        self.full_output_sig = None;
         self.tick_task = None;
         cx.notify();
     }
@@ -152,7 +152,6 @@ impl WorkflowMonitorModal {
             return false;
         }
         if self.full_output_dialog.take().is_some() {
-            self.full_output_sig = None;
             cx.notify();
             return true;
         }
@@ -208,6 +207,7 @@ impl WorkflowMonitorModal {
     }
 
     pub fn open_text_dialog(&mut self, title: String, content: String, cx: &mut Context<Self>) {
+        self.full_output_seq = self.full_output_seq.wrapping_add(1);
         self.full_output_dialog = Some((title, content));
         cx.notify();
     }
@@ -348,13 +348,9 @@ impl Render for WorkflowMonitorModal {
         }
 
         if let Some((title, content)) = self.full_output_dialog.as_ref() {
-            let content_ptr = content.as_ptr() as usize;
-            let changed = self.full_output_sig.as_ref().is_none_or(|(t, len, ptr)| {
-                t != title || *len != content.len() || *ptr != content_ptr
-            });
-            if changed {
+            if self.rendered_output_seq != self.full_output_seq {
+                self.rendered_output_seq = self.full_output_seq;
                 let content = content.clone();
-                self.full_output_sig = Some((title.clone(), content.len(), content_ptr));
                 self.full_output_viewer.update(cx, |v, cx| {
                     v.set_text(content, None, window, cx);
                 });
@@ -368,7 +364,6 @@ impl Render for WorkflowMonitorModal {
             let sub_foot = btn_secondary("wf-full-out-close", ch.monitor_close())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.full_output_dialog = None;
-                    this.full_output_sig = None;
                     cx.notify();
                 }))
                 .into_any_element();
@@ -383,7 +378,6 @@ impl Render for WorkflowMonitorModal {
                 move |_, _, cx| {
                     ent.update(cx, |this, cx| {
                         this.full_output_dialog = None;
-                        this.full_output_sig = None;
                         cx.notify();
                     });
                 },

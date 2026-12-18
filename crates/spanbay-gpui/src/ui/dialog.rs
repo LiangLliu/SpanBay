@@ -15,7 +15,7 @@ use gpui_kit::{
 use spanbay_desktop::shortcuts::contexts;
 
 use super::icons::UiIcon;
-use super::primitives::{Tone, btn_icon, h_row, v_col};
+use super::primitives::{Tone, btn_danger, btn_icon, btn_secondary, h_row, v_col};
 use super::theme::{palette, to_hsla, ui_px};
 /// `base_width_px` (authored for a 1280px window) so dialogs scale naturally in fullscreen without
 /// bloating compact confirmations or cramping large wizards.
@@ -271,6 +271,46 @@ pub fn toned_modal_dialog(
             footer,
             focus: None,
         },
+        window,
+        cx,
+        on_close,
+    )
+}
+
+/// Renders a danger confirmation modal with Cancel focused first and a destructive confirm button.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "danger confirmation dialog builder takes ids, labels, width, body, window, and cancel/confirm callbacks"
+)]
+#[must_use]
+pub fn danger_confirm_modal(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    width_px: f32,
+    body: AnyElement,
+    cancel_id: impl Into<ElementId>,
+    cancel_label: impl Into<SharedString>,
+    confirm_id: impl Into<ElementId>,
+    confirm_label: impl Into<SharedString>,
+    window: &Window,
+    cx: &App,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + Clone + 'static,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let on_cancel = on_close.clone();
+    let footer = h_row()
+        .gap(px(8.0))
+        .child(btn_secondary(cancel_id, cancel_label).on_click(on_cancel))
+        .child(btn_danger(confirm_id, confirm_label).on_click(on_confirm))
+        .into_any_element();
+    toned_modal_dialog(
+        id,
+        title,
+        Some(Tone::Danger),
+        DialogFocus::Cancel,
+        width_px,
+        body,
+        footer,
         window,
         cx,
         on_close,

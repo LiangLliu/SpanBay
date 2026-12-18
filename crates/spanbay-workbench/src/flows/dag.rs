@@ -139,6 +139,9 @@ where
     let cancel = run.cancel;
     let mut steps: Vec<&FlowStep> = flow.steps.iter().collect();
     steps.sort_by_key(|step| step.position);
+    if let Some(max) = input.max_steps {
+        steps.truncate(max);
+    }
     let n = steps.len();
     let id_to_idx: HashMap<&str, usize> = steps
         .iter()
@@ -207,19 +210,29 @@ where
                 continue;
             }
 
-            // A node with predecessors is skipped if NO predecessor delivered an active control edge.
+            // A node with predecessors is skipped if any predecessor group (conditional or
+            // explicit `depends_on`) fails to deliver at least one active control edge.
             if !preds[idx].is_empty() {
-                let any_active_pred = preds[idx].iter().any(|&u| match states[u] {
-                    NodeExecState::Done { .. } => {
-                        if cond_edges.contains(&(u, idx)) {
-                            branch_active.get(&(u, idx)).copied().unwrap_or(false)
-                        } else {
-                            true
+                let mut has_cond = false;
+                let mut active_cond = false;
+                let mut has_dep = false;
+                let mut active_dep = false;
+                for &u in &preds[idx] {
+                    if cond_edges.contains(&(u, idx)) {
+                        has_cond = true;
+                        if matches!(states[u], NodeExecState::Done { .. })
+                            && branch_active.get(&(u, idx)).copied().unwrap_or(false)
+                        {
+                            active_cond = true;
+                        }
+                    } else {
+                        has_dep = true;
+                        if matches!(states[u], NodeExecState::Done { .. }) {
+                            active_dep = true;
                         }
                     }
-                    NodeExecState::Skipped | NodeExecState::Pending => false,
-                });
-                if !any_active_pred {
+                }
+                if (has_cond && !active_cond) || (has_dep && !active_dep) {
                     states[idx] = NodeExecState::Skipped;
                     let mut sk = blank_result(steps[idx], 0, Some(elapsed_ms(started)));
                     sk.skipped = true;
@@ -243,6 +256,11 @@ where
         let mut request_wave: Vec<usize> = Vec::new();
         for idx in ready {
             let step = steps[idx];
+            if matches!(step.step_kind, FlowStepKind::Condition | FlowStepKind::Join)
+                && !request_wave.is_empty()
+            {
+                break;
+            }
             match step.step_kind {
                 FlowStepKind::Request => request_wave.push(idx),
                 FlowStepKind::Join => {

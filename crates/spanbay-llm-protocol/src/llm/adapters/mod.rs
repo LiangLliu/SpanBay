@@ -27,9 +27,10 @@ pub(crate) mod test_support;
 
 pub use gemini::{GeminiMedia, classify_gemini_mime};
 pub(crate) use shared::{
-    arguments_text, as_u32, document_file_name, document_markup, effort_str, image_data_url,
-    insert_some, non_null, object, object_map, parse_args_object, parse_base64_data_url,
-    parse_effort, parse_sse_json, str_of, str_or_empty, take_str, to_u32, unix_now, utf16_len,
+    arguments_text, as_u32, detail_str, document_file_name, document_markup, effort_str,
+    image_data_url, insert_some, non_null, object, object_map, parse_args_object,
+    parse_base64_data_url, parse_detail, parse_effort, parse_sse_json, str_of, str_or_empty,
+    take_str, to_u32, unix_now, utf16_len,
 };
 
 /// The hub name of the provider-run web search tool; Anthropic also uses it as the wire name.

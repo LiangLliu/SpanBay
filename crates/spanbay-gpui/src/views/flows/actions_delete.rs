@@ -1,8 +1,6 @@
 //! Flow delete with Undo for `FlowsView`: the flow and its run summaries stay restorable for 60 s.
 //! A running flow cannot be deleted until it is stopped; unsaved changes ask first.
 
-use std::time::Duration;
-
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, IntoElement as _, ParentElement as _, Styled as _,
     Window, div,
@@ -12,12 +10,8 @@ use spanbay_desktop::core::app::{flow_delete_with_undo, restore_deleted};
 use spanbay_desktop::i18n::Tr;
 
 use super::state::{FlowModal, FlowsView};
-use crate::ui::{
-    DialogFocus, Tone, btn_danger, btn_secondary, h_row, palette, to_hsla, toned_modal_dialog,
-};
-
-/// How long a deleted flow stays restorable (the app-side hold).
-const UNDO_HOLD: Duration = Duration::from_secs(60);
+use crate::bridge::spawn_undo_timer;
+use crate::ui::{Tone, danger_confirm_modal, palette, to_hsla};
 
 impl FlowsView {
     /// Delete button: a running flow must be stopped first (its sends can't be taken back);
@@ -58,13 +52,10 @@ impl FlowsView {
                         this.active_modal = None;
                         this.status_msg = None;
                         this.delete_undo = Some((token, name));
-                        this.delete_undo_timer = Some(cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(UNDO_HOLD).await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.delete_undo = None;
-                                this.delete_undo_timer = None;
-                                cx.notify();
-                            });
+                        this.delete_undo_timer = Some(spawn_undo_timer(cx, |this, cx| {
+                            this.delete_undo = None;
+                            this.delete_undo_timer = None;
+                            cx.notify();
                         }));
                         this.reload(ws_reload, cx);
                     }
@@ -124,32 +115,18 @@ pub(super) fn render_confirm_delete(
         .text_color(to_hsla(p.ink))
         .child(fl.modals_delete_discards_draft(&name))
         .into_any_element();
-    let footer = h_row()
-        .gap_2()
-        .child(
-            btn_secondary("flow-del-cancel", Tr(view.lang).common().cancel()).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.active_modal = None;
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(
-            btn_danger("flow-del-confirm", fl.modals_delete_flow_btn()).on_click(
-                cx.listener(move |this, _, _, cx| this.delete_flow(id.clone(), name.clone(), cx)),
-            ),
-        )
-        .into_any_element();
-    toned_modal_dialog(
+    danger_confirm_modal(
         "flow-delete-modal",
         fl.modals_delete_flow_title(),
-        Some(Tone::Danger),
-        DialogFocus::Cancel,
         430.0,
         body,
-        footer,
+        "flow-del-cancel",
+        Tr(view.lang).common().cancel(),
+        "flow-del-confirm",
+        fl.modals_delete_flow_btn(),
         window,
         cx,
         on_close,
+        cx.listener(move |this, _, _, cx| this.delete_flow(id.clone(), name.clone(), cx)),
     )
 }

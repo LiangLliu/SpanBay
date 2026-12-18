@@ -153,7 +153,7 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
-/// The HTTP client search requests use: 5 s connect timeout, at most 5 redirects, and `proxy`
+/// The HTTP client search requests use: 5 s connect timeout, no redirects, and `proxy`
 /// (an `http`/`https`/`socks5`/`socks5h` URL) when non-blank.
 ///
 /// # Errors
@@ -171,7 +171,7 @@ pub fn http_client_with_ca(
 ) -> Result<reqwest::Client, AppError> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("SpanBay");
     for root in crate::agent::load_ca_roots(ca_bundle_path.trim())? {
         builder = builder.add_root_certificate(root);
@@ -268,6 +268,14 @@ async fn search(
                 &format!("{base}/search"),
                 &[("q", query), ("format", "json")],
             )?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(AppError::validation(
+                    "the search endpoint URL must start with http:// or https://",
+                ));
+            }
+            let host = url.host_str().unwrap_or_default();
+            let port = url.port_or_known_default().unwrap_or(80);
+            spanbay_base::net_guard::resolve_with(host, port, true, true).await?;
             let value = send_json(client.get(url), "SearXNG").await?;
             Ok(parse_hits(&value["results"], "content", limit, false))
         }
@@ -279,6 +287,24 @@ fn with_query(base: &str, pairs: &[(&str, &str)]) -> Result<Url, AppError> {
         Url::parse(base).map_err(|_| AppError::validation("the search endpoint URL is invalid"))?;
     url.query_pairs_mut().extend_pairs(pairs);
     Ok(url)
+}
+
+async fn read_capped(
+    response: reqwest::Response,
+    max_bytes: usize,
+    failed: impl Fn(reqwest::Error) -> AppError,
+) -> Result<Vec<u8>, AppError> {
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(&failed)?;
+        let room = max_bytes - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if chunk.len() >= room {
+            break;
+        }
+    }
+    Ok(body)
 }
 
 /// Sends `request` and parses a 2xx JSON body; the error text never carries the URL or headers.
@@ -302,7 +328,7 @@ async fn send_json(request: reqwest::RequestBuilder, backend: &str) -> Result<Va
             status.as_u16()
         )));
     }
-    let bytes = response.bytes().await.map_err(failed)?;
+    let bytes = read_capped(response, DDG_MAX_BODY, failed).await?;
     serde_json::from_slice(&bytes)
         .map_err(|_| AppError::network(format!("{backend} returned an invalid response")))
 }
@@ -371,16 +397,7 @@ async fn duckduckgo(
     if !status.is_success() {
         return Err(ddg_failed(&format!("it returned HTTP {}", status.as_u16())));
     }
-    let mut body = Vec::new();
-    let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(failed)?;
-        let room = DDG_MAX_BODY - body.len();
-        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
-        if chunk.len() >= room {
-            break;
-        }
-    }
+    let body = read_capped(response, DDG_MAX_BODY, failed).await?;
     parse_duckduckgo(&String::from_utf8_lossy(&body), limit)
 }
 

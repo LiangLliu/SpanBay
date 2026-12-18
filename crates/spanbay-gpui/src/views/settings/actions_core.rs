@@ -31,11 +31,20 @@ impl SettingsView {
 
     pub(crate) fn apply_updated_settings(&mut self, next: Settings, cx: &mut Context<Self>) {
         let prev_proxy = self.settings.network.proxy_url.clone();
+        let prev_ca = self.settings.network.ca_bundle_path.clone();
         let prev_usage_days = self.settings.ai.providers.usage_retention_days;
         let prev_sync_dir = self.settings.sync.directory.clone();
         self.settings = next.clone();
         if self.settings.network.proxy_url != prev_proxy {
             self.proxy_mode = ProxyModeChoice::from_proxy_url(&self.settings.network.proxy_url);
+            self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+            self.proxy_testing = false;
+            self.proxy_test_result = None;
+        }
+        if self.settings.network.ca_bundle_path != prev_ca {
+            self.ca_test_gen = self.ca_test_gen.wrapping_add(1);
+            self.ca_testing = false;
+            self.ca_test_result = None;
         }
         if self.settings.ai.providers.usage_retention_days != prev_usage_days {
             self.refresh_usage_retention_preview(
@@ -357,6 +366,8 @@ impl SettingsView {
 
     pub fn select_proxy_mode(&mut self, mode: ProxyModeChoice, cx: &mut Context<Self>) {
         self.proxy_mode = mode;
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        self.proxy_testing = false;
         self.proxy_test_result = None;
         match mode {
             ProxyModeChoice::System => {
@@ -394,6 +405,9 @@ impl SettingsView {
         }
         self.inputs.field_errors.remove(&id);
         self.proxy_mode = ProxyModeChoice::Custom;
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        self.proxy_testing = false;
+        self.proxy_test_result = None;
         self.patch_section(
             CoreSection::Network,
             serde_json::json!({ "proxy_url": raw }),
@@ -420,13 +434,18 @@ impl SettingsView {
             );
             return;
         }
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        let generation = self.proxy_test_gen;
         self.proxy_testing = true;
         self.proxy_test_result = None;
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move { network_proxy_test(&state, &target_url).await },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.proxy_test_gen != generation {
+                    return;
+                }
                 this.proxy_testing = false;
                 match res {
                     Ok(dto) => this.proxy_test_result = Some(dto),

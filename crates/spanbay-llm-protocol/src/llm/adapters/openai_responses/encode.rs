@@ -19,11 +19,10 @@ use super::encode_items::{
     status_of, web_search_call_item,
 };
 use super::options::{
-    detail_str, insert_reasoning, native_search_limit, text_format_json, tool_choice_json,
-    tools_json,
+    insert_reasoning, native_search_limit, text_format_json, tool_choice_json, tools_json,
 };
 use crate::llm::adapters::{
-    EncodeCtx, WEB_SEARCH_TOOL_NAME, image_data_url, insert_some, utf16_len,
+    EncodeCtx, WEB_SEARCH_TOOL_NAME, detail_str, image_data_url, insert_some, utf16_len,
 };
 
 /// The upstream request body for `req`.

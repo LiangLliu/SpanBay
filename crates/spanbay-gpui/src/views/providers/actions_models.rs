@@ -19,6 +19,9 @@ impl ProvidersView {
         key_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.models_gen = self.models_gen.wrapping_add(1);
+        let generation = self.models_gen;
+        let expected_pid = pid.clone();
         self.refreshing_models = true;
         cx.notify();
         self.pending_tasks.spawn_async(
@@ -27,6 +30,11 @@ impl ProvidersView {
                 llm_models_refresh(&state, &pid, key_id.as_deref(), None).await
             },
             move |this, res, cx| {
+                if this.models_gen != generation
+                    || this.selection != super::LeftSelection::Provider(expected_pid)
+                {
+                    return;
+                }
                 this.refreshing_models = false;
                 match res {
                     Ok(drift) => {

@@ -2759,4 +2759,19 @@ fn secret_slots_mask_every_credential_location_and_refill_only_their_own_slot() 
         "{{secret:API_TOKEN}}"
     );
     assert_eq!(warnings.len(), 1, "{warnings:?}");
+
+    let state = AppState::open_in_memory().unwrap();
+    let store = state.db().conn().unwrap();
+    let mut transport = spanbay_model::agent::McpTransportConfig::Stdio {
+        command: "npx".into(),
+        args: vec!["--token={{secret:mcp.srv1.arg.0".into()],
+        env: BTreeMap::new(),
+        env_allow: Vec::new(),
+        cwd: None,
+    };
+    super::docs::unmask_mcp_transport(&store, "srv1", &mut transport);
+    let spanbay_model::agent::McpTransportConfig::Stdio { args, .. } = transport else {
+        panic!("expected stdio transport");
+    };
+    assert_eq!(args, vec!["--token={{secret:mcp.srv1.arg.0".to_owned()]);
 }

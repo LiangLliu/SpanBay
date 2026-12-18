@@ -257,13 +257,6 @@ pub fn is_valid_remote_url(raw: &str) -> bool {
     })
 }
 
-/// Validates an optional working directory (blank is valid; otherwise must be absolute).
-#[must_use]
-pub fn is_valid_optional_cwd(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    trimmed.is_empty() || std::path::Path::new(trimmed).is_absolute()
-}
-
 /// Parses an interactive MCP JSON editor payload using core's [`parse_mcp_servers_json`].
 ///
 /// Never grants trust from JSON (`trusted` is always restored from `existing`, or `false` for new

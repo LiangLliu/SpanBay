@@ -156,6 +156,20 @@ impl RequestNeeds {
             }
         }
 
+        fn hash_content_text(value: Option<&Value>, mut hash_text: impl FnMut(&str)) {
+            match value {
+                Some(Value::String(s)) => hash_text(s),
+                Some(Value::Array(arr)) => {
+                    for p in arr {
+                        if let Some(t) = p.get("text").and_then(Value::as_str) {
+                            hash_text(t);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
         let mut needs = Self::default();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let mut any_affinity = false;
@@ -181,17 +195,7 @@ impl RequestNeeds {
                     for msg in msgs {
                         let role = msg.get("role").and_then(Value::as_str).unwrap_or_default();
                         if matches!(role, "system" | "developer") {
-                            match msg.get("content") {
-                                Some(Value::String(s)) => hash_text(s),
-                                Some(Value::Array(arr)) => {
-                                    for p in arr {
-                                        if let Some(t) = p.get("text").and_then(Value::as_str) {
-                                            hash_text(t);
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
+                            hash_content_text(msg.get("content"), &mut hash_text);
                         } else if first_non_sys.is_none() {
                             first_non_sys = Some(msg);
                         }
@@ -201,17 +205,7 @@ impl RequestNeeds {
                     }
                 }
                 if let Some(first) = first_non_sys {
-                    match first.get("content") {
-                        Some(Value::String(s)) => hash_text(s),
-                        Some(Value::Array(arr)) => {
-                            for p in arr {
-                                if let Some(t) = p.get("text").and_then(Value::as_str) {
-                                    hash_text(t);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+                    hash_content_text(first.get("content"), &mut hash_text);
                 }
             }
             Protocol::AnthropicMessages => {
@@ -225,17 +219,7 @@ impl RequestNeeds {
                                 .is_some_and(|ty| ty.starts_with("web_search"))
                         })
                     });
-                match json.get("system") {
-                    Some(Value::String(s)) => hash_text(s),
-                    Some(Value::Array(arr)) => {
-                        for p in arr {
-                            if let Some(t) = p.get("text").and_then(Value::as_str) {
-                                hash_text(t);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                hash_content_text(json.get("system"), &mut hash_text);
                 if let Some(msgs) = json.get("messages").and_then(Value::as_array) {
                     if let Some(first) = msgs.first() {
                         match first.get("content") {
@@ -277,17 +261,7 @@ impl RequestNeeds {
                         for item in items {
                             let role = item.get("role").and_then(Value::as_str).unwrap_or_default();
                             if matches!(role, "system" | "developer") {
-                                match item.get("content") {
-                                    Some(Value::String(s)) => hash_text(s),
-                                    Some(Value::Array(arr)) => {
-                                        for p in arr {
-                                            if let Some(t) = p.get("text").and_then(Value::as_str) {
-                                                hash_text(t);
-                                            }
-                                        }
-                                    }
-                                    _ => {}
-                                }
+                                hash_content_text(item.get("content"), &mut hash_text);
                             } else if first_non_sys.is_none() {
                                 first_non_sys = Some(item);
                             }
@@ -299,17 +273,7 @@ impl RequestNeeds {
                             }
                         }
                         if let Some(first) = first_non_sys {
-                            match first.get("content") {
-                                Some(Value::String(s)) => hash_text(s),
-                                Some(Value::Array(arr)) => {
-                                    for p in arr {
-                                        if let Some(t) = p.get("text").and_then(Value::as_str) {
-                                            hash_text(t);
-                                        }
-                                    }
-                                }
-                                _ => {}
-                            }
+                            hash_content_text(first.get("content"), &mut hash_text);
                         }
                     }
                     _ => {}
@@ -606,7 +570,7 @@ struct Leftovers {
 
 impl RoutingSnapshot {
     /// The stored model `provider_id`/`model_id`, if the provider has it in its list.
-    pub(super) fn stored_model(&self, provider_id: &str, model_id: &str) -> Option<&ProviderModel> {
+    pub(crate) fn stored_model(&self, provider_id: &str, model_id: &str) -> Option<&ProviderModel> {
         if self.indexes.built {
             let idx = *self.indexes.models_by_key.get(provider_id)?.get(model_id)?;
             return self.models.get(idx);

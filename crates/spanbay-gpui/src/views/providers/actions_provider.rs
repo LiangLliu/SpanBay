@@ -301,6 +301,7 @@ impl ProvidersView {
     }
 
     pub fn toggle_reveal_key(&mut self, key_id: String, cx: &mut Context<Self>) {
+        self.reveal_gen = self.reveal_gen.wrapping_add(1);
         if self
             .revealed_provider_key
             .as_ref()
@@ -310,11 +311,16 @@ impl ProvidersView {
             cx.notify();
             return;
         }
+        let generation = self.reveal_gen;
+        let sel = self.selection.clone();
         let kid = key_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_key_reveal(state, &kid),
             move |this, res, cx| {
+                if this.reveal_gen != generation || this.selection != sel {
+                    return;
+                }
                 match res {
                     Ok(secret) => this.revealed_provider_key = Some((key_id, secret)),
                     Err(err) => {
@@ -374,12 +380,20 @@ impl ProvidersView {
     }
 
     pub fn refresh_provider_balance(&mut self, pid: String, cx: &mut Context<Self>) {
+        self.balance_gen = self.balance_gen.wrapping_add(1);
+        let generation = self.balance_gen;
+        let expected_pid = pid.clone();
         self.refreshing_balance = true;
         cx.notify();
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move { llm_provider_balance(&state, &pid, None, true, None).await },
             move |this, res, cx| {
+                if this.balance_gen != generation
+                    || this.selection != super::LeftSelection::Provider(expected_pid)
+                {
+                    return;
+                }
                 this.refreshing_balance = false;
                 match res {
                     Ok(_) => {

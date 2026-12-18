@@ -208,21 +208,19 @@ fn put(
                     if let Some(existing) = existing.as_ref() {
                         preserve_local_overrides(&mut body.profile.variables, &existing.variables);
                     }
-                    if workspace::global_profile_name_taken(
-                        tx,
-                        &body.profile.name,
-                        body.profile.id.as_str(),
-                    )? {
+                    let taken =
+                        workspace::list_global_profile_names_except(tx, body.profile.id.as_str())?;
+                    if taken.contains(&body.profile.name.to_ascii_lowercase()) {
                         let base = body.profile.name.clone();
                         let mut n = 2_u32;
-                        while workspace::global_profile_name_taken(
-                            tx,
-                            &format!("{base} ({n})"),
-                            body.profile.id.as_str(),
-                        )? {
+                        loop {
+                            let candidate = format!("{base} ({n})");
+                            if !taken.contains(&candidate.to_ascii_lowercase()) {
+                                body.profile.name = candidate;
+                                break;
+                            }
                             n += 1;
                         }
-                        body.profile.name = format!("{base} ({n})");
                     }
                     workspace::save_global_profile(tx, &body.profile)?;
                     if let Some(ms) = doc.updated_at_ms {
@@ -243,67 +241,7 @@ fn put(
                 .write(|tx| workspace::save_workspace(tx, &workspace))
                 .map_err(text)
         }
-        SyncKind::Collection => {
-            let mut body: CollectionBody = parse(doc)?;
-            relink_requests(&mut body.requests, providers)?;
-            state
-                .db()
-                .write(|tx| -> Result<(), AppError> {
-                    ensure_workspace_exists(tx, body.collection.workspace_id.as_str())?;
-                    check_variables(&body.collection.variables).map_err(AppError::validation)?;
-                    workspace::save_imported_collection(
-                        tx,
-                        &body.collection,
-                        &body.folders,
-                        &body.requests,
-                    )?;
-                    let id = body.collection.id.as_str();
-                    if let Some(ms) = doc.updated_at_ms {
-                        workspace::sync_stamp_collection(tx, id, ms)?;
-                    }
-                    // What the file no longer lists goes (requests first, then folders deepest-first)
-                    // only when removals are applied; otherwise it stays and is reported.
-                    if let Some(local) = local {
-                        let before: CollectionBody = parse(local).map_err(AppError::internal)?;
-                        let kept_requests: HashSet<&str> =
-                            body.requests.iter().map(|r| r.id.as_str()).collect();
-                        let kept_folders: HashSet<&str> =
-                            body.folders.iter().map(|f| f.id.as_str()).collect();
-                        let workspace = &body.collection.workspace_id;
-                        let gone_requests: Vec<_> = before
-                            .requests
-                            .iter()
-                            .filter(|r| !kept_requests.contains(r.id.as_str()))
-                            .collect();
-                        let gone_folders: Vec<_> = before
-                            .folders
-                            .iter()
-                            .rev()
-                            .filter(|f| !kept_folders.contains(f.id.as_str()))
-                            .collect();
-                        if !puts.apply_removals
-                            && !(gone_requests.is_empty() && gone_folders.is_empty())
-                        {
-                            notes.push(format!(
-                                "collection {}: {} local request(s) and {} folder(s) the file no longer lists were kept; apply removals to delete them",
-                                body.collection.name,
-                                gone_requests.len(),
-                                gone_folders.len()
-                            ));
-                        } else {
-                            for request in gone_requests {
-                                workspace::delete_request(tx, workspace, &request.id)?;
-                            }
-                            for folder in gone_folders {
-                                workspace::delete_folder(tx, workspace, &folder.id)?;
-                            }
-                        }
-                    }
-                    Ok(())
-                })
-                .map_err(text)?;
-            Ok(())
-        }
+        SyncKind::Collection => put_collection(state, doc, local, puts, providers, notes),
         SyncKind::LooseRequests => {
             let mut body: LooseBody = parse(doc)?;
             relink_requests(&mut body.requests, providers)?;
@@ -434,73 +372,7 @@ fn put(
             );
             Ok(())
         }
-        SyncKind::Mock => {
-            let body: MockBody = parse(doc)?;
-            let mut server = body.mock_server;
-            validate_mock_server(&server).map_err(|e| text(e.message()))?;
-            if let Some(bound) = state.mocks.bound_addr(&server.id)
-                && bound.port() != server.port
-            {
-                return Err(format!(
-                    "stop the mock server before changing its port (running on {})",
-                    bound.port()
-                ));
-            }
-            // An import must not start outbound traffic by itself (as in the JSON mock import):
-            // proxying stays on only where the local copy already forwarded to the same target.
-            let known_target = local
-                .and_then(|before| parse::<MockBody>(before).ok())
-                .is_some_and(|before| {
-                    mock_proxy_target(&before.mock_server) == mock_proxy_target(&server)
-                });
-            if server.proxy_enabled && !known_target {
-                server.proxy_enabled = false;
-                notes.push(format!(
-                    "mock server {}: proxying was switched off on import; review the target URL and enable it manually",
-                    server.name
-                ));
-            }
-            // Imported content is not authorization: name every local file body the local copy
-            // did not already serve.
-            let known_files: Vec<String> = local
-                .and_then(|before| parse::<MockBody>(before).ok())
-                .map(|before| {
-                    file_body_paths(&before.mock_server)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let new_files: Vec<&str> = file_body_paths(&server)
-                .into_iter()
-                .filter(|path| !known_files.iter().any(|known| known == path))
-                .collect();
-            if !new_files.is_empty() {
-                notes.push(format!(
-                    "mock server {}: responses serve these local files to the mock's clients: {}; check the paths",
-                    server.name,
-                    new_files.join(", ")
-                ));
-            }
-            if let Some(ms) = doc.updated_at_ms {
-                server.updated_at_ms = ms;
-            }
-            {
-                state
-                    .db()
-                    .write(|tx| -> Result<(), AppError> {
-                        ensure_workspace_exists(tx, server.workspace_id.as_str())?;
-                        Ok(workspace::save_mock_server(tx, &server)?)
-                    })
-                    .map_err(text)?;
-            }
-            if state.mocks.is_running(&server.id) {
-                let runtime = spanbay_app::app::mock_runtime_config(state, &server)
-                    .map_err(|e| text(e.message()))?;
-                state.mocks.update(runtime);
-            }
-            Ok(())
-        }
+        SyncKind::Mock => put_mock(state, doc, local, notes),
         SyncKind::Flow => {
             let body: FlowBody = parse(doc)?;
             let mut flow = body.flow;
@@ -516,73 +388,7 @@ fn put(
                 })
                 .map_err(text)
         }
-        SyncKind::LlmProvider => {
-            let body: ProviderBody = parse(doc)?;
-            let now = time::now_ms();
-            let stamped = |ms: i64| if ms > 0 { ms } else { now };
-            let provider = providers::Provider {
-                created_at_ms: stamped(body.provider.created_at_ms),
-                updated_at_ms: stamped(body.provider.updated_at_ms),
-                ..body.provider.clone()
-            };
-            let keys: Vec<ImportedKey> = body
-                .keys
-                .iter()
-                .map(|key| ImportedKey {
-                    key: records::ProviderKey {
-                        id: key.id.clone(),
-                        provider_id: key.provider_id.clone(),
-                        name: key.name.clone(),
-                        enabled: key.enabled,
-                        position: key.position,
-                        created_at_ms: stamped(key.created_at_ms),
-                        updated_at_ms: stamped(key.updated_at_ms),
-                        notes: Some(key.notes.clone()),
-                        group_name: key.group_name.clone(),
-                        protocols: key.protocols.clone(),
-                        ..records::ProviderKey::default()
-                    },
-                    secret: key.secret.clone(),
-                })
-                .collect();
-            let outcome = state
-                .db()
-                .write(|tx| -> Result<_, AppError> {
-                    let local = store::get_provider(tx, &provider.id)?;
-                    apply_imported_provider(
-                        tx,
-                        &ImportedProvider {
-                            provider: &provider,
-                            keys: &keys,
-                            models: &body.models,
-                        },
-                        local.as_ref(),
-                        ImportOptions {
-                            keep_local_keys: puts.keep_local_keys,
-                            apply_removals: puts.apply_removals,
-                            detach_keys: puts.detach_keys,
-                            keys_kept_for_new_host: puts.keep_keys,
-                        },
-                    )
-                })
-                .map_err(text)?;
-            if outcome.new_keys_off > 0 {
-                notes.push(format!(
-                    "LLM provider {}: {} key(s) new to this machine were imported switched off; switch them on after checking the host",
-                    provider.name, outcome.new_keys_off
-                ));
-            }
-            state.llm.touch();
-            // Open pages re-read what the file changed: a page left on the old copy would write
-            // it back (C-I5 refuses that write; these events keep it from happening).
-            let provider_id = outcome.provider_id;
-            state.llm.emit(LlmEvent::ProvidersChanged);
-            state.llm.emit(LlmEvent::KeysChanged {
-                provider_id: provider_id.clone(),
-            });
-            state.llm.emit(LlmEvent::ModelsChanged { provider_id });
-            Ok(())
-        }
+        SyncKind::LlmProvider => put_llm_provider(state, doc, puts, notes),
         SyncKind::LlmCustomModels => {
             let body: CustomModelsBody = parse(doc)?;
             let stamp = doc
@@ -696,6 +502,214 @@ fn put(
             Ok(())
         }
     }
+}
+
+fn put_collection(
+    state: &AppState,
+    doc: &Doc,
+    local: Option<&Doc>,
+    puts: Puts,
+    providers: &ProviderTargets,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut body: CollectionBody = parse(doc)?;
+    relink_requests(&mut body.requests, providers)?;
+    state
+        .db()
+        .write(|tx| -> Result<(), AppError> {
+            ensure_workspace_exists(tx, body.collection.workspace_id.as_str())?;
+            check_variables(&body.collection.variables).map_err(AppError::validation)?;
+            workspace::save_imported_collection(
+                tx,
+                &body.collection,
+                &body.folders,
+                &body.requests,
+            )?;
+            let id = body.collection.id.as_str();
+            if let Some(ms) = doc.updated_at_ms {
+                workspace::sync_stamp_collection(tx, id, ms)?;
+            }
+            // What the file no longer lists goes (requests first, then folders deepest-first)
+            // only when removals are applied; otherwise it stays and is reported.
+            if let Some(local) = local {
+                let before: CollectionBody = parse(local).map_err(AppError::internal)?;
+                let kept_requests: HashSet<&str> =
+                    body.requests.iter().map(|r| r.id.as_str()).collect();
+                let kept_folders: HashSet<&str> =
+                    body.folders.iter().map(|f| f.id.as_str()).collect();
+                let workspace = &body.collection.workspace_id;
+                let gone_requests: Vec<_> = before
+                    .requests
+                    .iter()
+                    .filter(|r| !kept_requests.contains(r.id.as_str()))
+                    .collect();
+                let gone_folders: Vec<_> = before
+                    .folders
+                    .iter()
+                    .rev()
+                    .filter(|f| !kept_folders.contains(f.id.as_str()))
+                    .collect();
+                if !puts.apply_removals && !(gone_requests.is_empty() && gone_folders.is_empty()) {
+                    notes.push(format!(
+                        "collection {}: {} local request(s) and {} folder(s) the file no longer lists were kept; apply removals to delete them",
+                        body.collection.name,
+                        gone_requests.len(),
+                        gone_folders.len()
+                    ));
+                } else {
+                    for request in gone_requests {
+                        workspace::delete_request(tx, workspace, &request.id)?;
+                    }
+                    for folder in gone_folders {
+                        workspace::delete_folder(tx, workspace, &folder.id)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .map_err(text)
+}
+
+fn put_mock(
+    state: &AppState,
+    doc: &Doc,
+    local: Option<&Doc>,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let body: MockBody = parse(doc)?;
+    let mut server = body.mock_server;
+    validate_mock_server(&server).map_err(|e| text(e.message()))?;
+    if let Some(bound) = state.mocks.bound_addr(&server.id)
+        && bound.port() != server.port
+    {
+        return Err(format!(
+            "stop the mock server before changing its port (running on {})",
+            bound.port()
+        ));
+    }
+    // An import must not start outbound traffic by itself (as in the JSON mock import):
+    // proxying stays on only where the local copy already forwarded to the same target.
+    let known_target = local
+        .and_then(|before| parse::<MockBody>(before).ok())
+        .is_some_and(|before| mock_proxy_target(&before.mock_server) == mock_proxy_target(&server));
+    if server.proxy_enabled && !known_target {
+        server.proxy_enabled = false;
+        notes.push(format!(
+            "mock server {}: proxying was switched off on import; review the target URL and enable it manually",
+            server.name
+        ));
+    }
+    // Imported content is not authorization: name every local file body the local copy
+    // did not already serve.
+    let known_files: Vec<String> = local
+        .and_then(|before| parse::<MockBody>(before).ok())
+        .map(|before| {
+            file_body_paths(&before.mock_server)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let new_files: Vec<&str> = file_body_paths(&server)
+        .into_iter()
+        .filter(|path| !known_files.iter().any(|known| known == path))
+        .collect();
+    if !new_files.is_empty() {
+        notes.push(format!(
+            "mock server {}: responses serve these local files to the mock's clients: {}; check the paths",
+            server.name,
+            new_files.join(", ")
+        ));
+    }
+    if let Some(ms) = doc.updated_at_ms {
+        server.updated_at_ms = ms;
+    }
+    state
+        .db()
+        .write(|tx| -> Result<(), AppError> {
+            ensure_workspace_exists(tx, server.workspace_id.as_str())?;
+            Ok(workspace::save_mock_server(tx, &server)?)
+        })
+        .map_err(text)?;
+    if state.mocks.is_running(&server.id) {
+        let runtime =
+            spanbay_app::app::mock_runtime_config(state, &server).map_err(|e| text(e.message()))?;
+        state.mocks.update(runtime);
+    }
+    Ok(())
+}
+
+fn put_llm_provider(
+    state: &AppState,
+    doc: &Doc,
+    puts: Puts,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let body: ProviderBody = parse(doc)?;
+    let now = time::now_ms();
+    let stamped = |ms: i64| if ms > 0 { ms } else { now };
+    let provider = providers::Provider {
+        created_at_ms: stamped(body.provider.created_at_ms),
+        updated_at_ms: stamped(body.provider.updated_at_ms),
+        ..body.provider.clone()
+    };
+    let keys: Vec<ImportedKey> = body
+        .keys
+        .iter()
+        .map(|key| ImportedKey {
+            key: records::ProviderKey {
+                id: key.id.clone(),
+                provider_id: key.provider_id.clone(),
+                name: key.name.clone(),
+                enabled: key.enabled,
+                position: key.position,
+                created_at_ms: stamped(key.created_at_ms),
+                updated_at_ms: stamped(key.updated_at_ms),
+                notes: Some(key.notes.clone()),
+                group_name: key.group_name.clone(),
+                protocols: key.protocols.clone(),
+                ..records::ProviderKey::default()
+            },
+            secret: key.secret.clone(),
+        })
+        .collect();
+    let outcome = state
+        .db()
+        .write(|tx| -> Result<_, AppError> {
+            let local = store::get_provider(tx, &provider.id)?;
+            apply_imported_provider(
+                tx,
+                &ImportedProvider {
+                    provider: &provider,
+                    keys: &keys,
+                    models: &body.models,
+                },
+                local.as_ref(),
+                ImportOptions {
+                    keep_local_keys: puts.keep_local_keys,
+                    apply_removals: puts.apply_removals,
+                    detach_keys: puts.detach_keys,
+                    keys_kept_for_new_host: puts.keep_keys,
+                },
+            )
+        })
+        .map_err(text)?;
+    if outcome.new_keys_off > 0 {
+        notes.push(format!(
+            "LLM provider {}: {} key(s) new to this machine were imported switched off; switch them on after checking the host",
+            provider.name, outcome.new_keys_off
+        ));
+    }
+    state.llm.touch();
+    // Open pages re-read what the file changed: a page left on the old copy would write
+    // it back (C-I5 refuses that write; these events keep it from happening).
+    let provider_id = outcome.provider_id;
+    state.llm.emit(LlmEvent::ProvidersChanged);
+    state.llm.emit(LlmEvent::KeysChanged {
+        provider_id: provider_id.clone(),
+    });
+    state.llm.emit(LlmEvent::ModelsChanged { provider_id });
+    Ok(())
 }
 
 fn remove(state: &AppState, local: &Doc) -> Result<(), String> {

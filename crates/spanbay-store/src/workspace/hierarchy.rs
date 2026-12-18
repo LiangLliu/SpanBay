@@ -24,7 +24,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use spanbay_model::models::{Collection, Environment, EnvironmentVariable, Workspace, WorkspaceId};
 
 use crate::{StorageError, Tx};
-use collections::{delete_collection_secrets, save_collection_on};
+use collections::save_collection_on;
 
 /// Upserts a workspace's name, refreshing its update timestamp.
 pub fn save_workspace(tx: &Tx<'_>, workspace: &Workspace) -> Result<(), StorageError> {
@@ -140,6 +140,11 @@ fn delete_workspace_secrets(tx: &Tx<'_>, workspace_id: &str) -> Result<(), Stora
             FROM global_variables
             WHERE workspace_id = ?1 AND is_secret = 1
             UNION ALL
+            SELECT 'collection.' || c.id || '.' || json_extract(v.value, '$.key')
+            FROM collections c,
+                 json_each(CASE WHEN json_valid(c.variables_json) AND json_type(c.variables_json) = 'array' THEN c.variables_json ELSE '[]' END) v
+            WHERE c.workspace_id = ?1 AND json_extract(v.value, '$.is_secret') = 1
+            UNION ALL
             SELECT 'env.' || id || '.proxy_password' FROM environments WHERE workspace_id = ?1
             UNION ALL
             SELECT 'request.' || id || '.proxy_password' FROM requests WHERE workspace_id = ?1
@@ -147,13 +152,6 @@ fn delete_workspace_secrets(tx: &Tx<'_>, workspace_id: &str) -> Result<(), Stora
         ",
         params![workspace_id],
     )?;
-    let collection_ids = tx
-        .prepare_cached("SELECT id FROM collections WHERE workspace_id = ?1")?
-        .query_map(params![workspace_id], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    for collection_id in collection_ids {
-        delete_collection_secrets(tx, &collection_id)?;
-    }
     // TLS key passphrases (`tls.<workspace>.<certificate>.passphrase`, or a custom ref).
     tx.execute(
         "

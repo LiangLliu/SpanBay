@@ -304,16 +304,18 @@ impl McpSettingsView {
                 for item in batch {
                     match item.event {
                         McpStreamEvent::Status(ev) => {
-                            let prev_count = this
+                            let (prev_count, was_running) = this
                                 .servers
                                 .iter()
                                 .find(|s| s.server.id == ev.server_id)
-                                .and_then(|s| s.tool_count);
+                                .map_or((None, false), |s| {
+                                    (s.tool_count, matches!(s.status, McpServerStatus::Running))
+                                });
                             if apply_mcp_status_event(&mut this.servers, &ev) {
                                 changed = true;
                             }
                             if ev.tool_count != prev_count
-                                || matches!(ev.status, McpServerStatus::Running)
+                                || (matches!(ev.status, McpServerStatus::Running) && !was_running)
                             {
                                 need_full_reload = true;
                             }

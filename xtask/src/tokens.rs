@@ -423,13 +423,6 @@ fn fmt_focus_ring(map: &BTreeMap<String, ResolvedToken>, is_dark: bool) -> Resul
     Ok(format!("rgb({r} {g} {b} / {a})"))
 }
 
-fn fmt_border_selected(
-    map: &BTreeMap<String, ResolvedToken>,
-    _is_dark: bool,
-) -> Result<String, String> {
-    fmt_css_token(map, "accent-line")
-}
-
 const FULL_CSS_MAPPING: &[(&str, &str)] = &[
     ("--bg-shell", "canvas"),
     ("--bg-pane", "pane"),
@@ -555,7 +548,7 @@ fn write_mode_vars(
         let val = fmt_css_token(map, tok_key)?;
         let _ = writeln!(out, "  {css_var}: {val};");
         if css_var == "--bg-selected" {
-            let bs = fmt_border_selected(map, is_dark)?;
+            let bs = fmt_css_token(map, "accent-line")?;
             let _ = writeln!(out, "  --border-selected: {bs};");
         }
     }
@@ -573,7 +566,7 @@ fn write_palette_vars(
         let val = fmt_css_token(map, tok_key)?;
         let _ = writeln!(out, "  {css_var}: {val};");
         if css_var == "--bg-press" {
-            let bs = fmt_border_selected(map, is_dark)?;
+            let bs = fmt_css_token(map, "accent-line")?;
             let _ = writeln!(out, "  --border-selected: {bs};");
         }
     }

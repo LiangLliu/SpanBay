@@ -908,6 +908,20 @@ fn parse_tools(items: &[Value]) -> (Vec<McpTool>, Vec<String>) {
     (tools, skipped)
 }
 
+/// JSON-RPC reply to a server-to-client request: `ping` succeeds with `{}`; any other method
+/// returns `-32601 Method not found`.
+pub(super) fn server_request_reply(method: &str, id: &Value) -> Value {
+    if method == "ping" {
+        json!({"jsonrpc": "2.0", "id": id, "result": {}})
+    } else {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32601, "message": format!("Method not found: {method}")},
+        })
+    }
+}
+
 /// The definition fingerprint of `tool` (hex SHA-256 over its name, sanitized description,
 /// normalized input schema with sorted keys, and hints): what a trusted server's tool is pinned
 /// to.

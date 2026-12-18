@@ -328,6 +328,7 @@ impl EnvironmentsView {
             base_revision,
             confirm_host_change,
         };
+        self.global_ctx_task = None;
         self.run_blocking(
             cx,
             move |state| app_globals_save(state, input),

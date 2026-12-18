@@ -1,52 +1,11 @@
-use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    thread,
-};
+use std::sync::mpsc;
 
 use super::*;
-
-fn read_request(stream: &mut TcpStream) -> String {
-    let mut data = Vec::new();
-    let mut buf = [0_u8; 1024];
-    loop {
-        let read = stream.read(&mut buf).unwrap_or(0);
-        if read == 0 {
-            break;
-        }
-        data.extend_from_slice(&buf[..read]);
-        if let Some(end) = data.windows(4).position(|window| window == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&data[..end]).to_lowercase();
-            let length = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length:"))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if data.len() >= end + 4 + length {
-                break;
-            }
-        }
-    }
-    String::from_utf8_lossy(&data).into_owned()
-}
+use crate::agent::test_http::serve_once as serve_once_raw;
 
 /// Answers one request with `status`/`body`; the raw request text arrives on the channel.
 fn serve_once(status: &str, body: &str) -> (String, mpsc::Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (sender, receiver) = mpsc::channel();
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let _ = sender.send(read_request(&mut stream));
-            let _ = stream.write_all(response.as_bytes());
-        }
-    });
-    (url, receiver)
+    serve_once_raw(status, "application/json", body.as_bytes())
 }
 
 fn client() -> reqwest::Client {
@@ -570,4 +529,44 @@ async fn with_nothing_available_no_request_is_made_and_the_tool_says_so() {
         .await
         .unwrap_err();
     assert_eq!(error.message(), NO_BACKEND);
+}
+
+#[tokio::test]
+async fn search_rejects_redirects_oversized_json_and_metadata_searxng() {
+    let redirect = crate::agent::test_http::serve_redirect(None);
+    let mut cfg = config(SearchBackend::Brave, &redirect);
+    cfg.brave_url = redirect;
+    let redirect_err = web_search(&cfg, &http_client(None).unwrap(), "q", 3, None)
+        .await
+        .unwrap_err();
+    assert_eq!(redirect_err, AppError::network("Brave returned HTTP 302"));
+
+    let big_body = format!(
+        r#"{{"results":[{{"title":"A","url":"https://a.test","content":"{}"}}]}}"#,
+        "x".repeat(DDG_MAX_BODY + 64)
+    );
+    let (url, _req) = serve_once("200 OK", &big_body);
+    let big_err = web_search(
+        &config(SearchBackend::Tavily, &url),
+        &client(),
+        "q",
+        3,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        big_err,
+        AppError::network("Tavily returned an invalid response")
+    );
+
+    let mut meta_cfg = config(SearchBackend::Searxng, "http://169.254.169.254");
+    meta_cfg.searxng_base_url = "http://169.254.169.254".to_owned();
+    let meta_err = web_search(&meta_cfg, &client(), "q", 3, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(meta_err, AppError::Validation { .. }),
+        "{meta_err:?}"
+    );
 }

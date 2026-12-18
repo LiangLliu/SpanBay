@@ -621,6 +621,38 @@ fn openapi_mock_routes_take_examples_and_schemas_and_reject_other_documents() {
         openapi_mock_routes(r#"{"openapi": "4.0.0"}"#),
         Err(ImportError::UnsupportedDocument { .. })
     ));
+
+    let plural_doc = r##"{
+      "openapi": "3.0.0",
+      "info": {"title": "Examples", "version": "1"},
+      "paths": {
+        "/items": {
+          "post": {
+            "summary": "Create item",
+            "requestBody": {
+              "content": {
+                "application/json": {
+                  "examples": {
+                    "sample": {"$ref": "#/components/examples/SampleItem"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "examples": {
+          "SampleItem": {"value": {"name": "Widget", "qty": 2}}
+        }
+      }
+    }"##;
+    let plural_imported = import_openapi(plural_doc, "ws_1").unwrap();
+    let RequestBody::Json { content } = &request_named(&plural_imported, "Create item").body else {
+        panic!("expected JSON requestBody from plural examples");
+    };
+    let parsed: Value = serde_json::from_str(content).unwrap();
+    assert_eq!(parsed, serde_json::json!({"name": "Widget", "qty": 2}));
 }
 
 mod migration;

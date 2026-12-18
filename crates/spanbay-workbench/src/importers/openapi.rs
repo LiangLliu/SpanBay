@@ -560,6 +560,17 @@ fn parameter_example_value(root: &Value, parameter: &Map<String, Value>) -> Stri
         .unwrap_or_default()
 }
 
+fn media_example<'a>(root: &'a Value, media_type: &'a Value) -> Option<&'a Value> {
+    media_type.get("example").or_else(|| {
+        media_type
+            .get("examples")
+            .and_then(Value::as_object)
+            .and_then(|examples| examples.values().next())
+            .map(|example| resolve_local_ref(root, example))
+            .and_then(|example| example.get("value"))
+    })
+}
+
 fn body_from_request_body(
     root: &Value,
     request_body: &Value,
@@ -580,7 +591,7 @@ fn body_from_request_body(
         .iter()
         .find(|(media, _)| media.to_ascii_lowercase().contains("json"))
     {
-        if let Some(example) = media_type.get("example") {
+        if let Some(example) = media_example(root, media_type) {
             let content =
                 serde_json::to_string_pretty(example).unwrap_or_else(|_| "{}".to_string());
             return RequestBody::Json { content };
@@ -591,17 +602,9 @@ fn body_from_request_body(
     let Some((media, media_type)) = content.iter().next() else {
         return RequestBody::None;
     };
-    let example = media_type.get("example").cloned().or_else(|| {
-        media_type
-            .get("examples")
-            .and_then(Value::as_object)
-            .and_then(|examples| examples.values().next())
-            .and_then(|example| example.get("value"))
-            .cloned()
-    });
-    match example {
+    match media_example(root, media_type) {
         Some(Value::String(text)) => RequestBody::RawText {
-            content: text,
+            content: text.clone(),
             language: None,
         },
         Some(other) => RequestBody::RawText {
@@ -1058,17 +1061,8 @@ fn mock_body(
             else {
                 return (None, String::new());
             };
-            let example = content.get("example").cloned().or_else(|| {
-                content
-                    .get("examples")
-                    .and_then(Value::as_object)
-                    .and_then(|examples| examples.values().next())
-                    .map(|example| resolve_local_ref(root, example))
-                    .and_then(|example| example.get("value"))
-                    .cloned()
-            });
-            let body = match (example, content.get("schema")) {
-                (Some(example), _) => text(&example),
+            let body = match (media_example(root, &content), content.get("schema")) {
+                (Some(example), _) => text(example),
                 (None, Some(schema)) => from_schema(schema, warnings),
                 (None, None) => String::new(),
             };

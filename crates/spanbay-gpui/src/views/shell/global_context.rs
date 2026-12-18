@@ -42,6 +42,8 @@ impl AppShell {
         profile_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+        self.proxy_testing = false;
         self.proxy_test_result = None;
         self.pending_tasks.spawn_blocking(
             cx,

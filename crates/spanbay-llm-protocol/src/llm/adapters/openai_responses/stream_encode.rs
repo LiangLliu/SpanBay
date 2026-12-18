@@ -73,6 +73,7 @@ enum OpenBlock {
 /// payload, or this protocol's encrypted content.
 #[derive(Default)]
 struct Proof {
+    id: Option<String>,
     signature: Option<String>,
     encrypted: Option<String>,
 }
@@ -199,7 +200,7 @@ impl ResponsesEncoder {
             text,
             proof.signature.as_deref(),
             proof.encrypted.as_deref(),
-            None,
+            proof.id.as_deref(),
             self.origin,
             item_id,
         )
@@ -431,7 +432,7 @@ impl ResponsesEncoder {
         if matches!(self.open, Some(OpenBlock::Reasoning { .. })) {
             return self.close_block(out, proof);
         }
-        if proof.signature.is_none() && proof.encrypted.is_none() {
+        if proof.id.is_none() && proof.signature.is_none() && proof.encrypted.is_none() {
             return;
         }
         self.close_block(out, Proof::default());
@@ -531,6 +532,7 @@ impl StreamEncoder for ResponsesEncoder {
             HubEvent::ReasoningDelta { text } => self.on_reasoning_delta(&mut out, text),
             HubEvent::ReasoningSignature { signature } => {
                 let proof = Proof {
+                    id: None,
                     signature: Some(signature.clone()),
                     encrypted: None,
                 };
@@ -538,13 +540,15 @@ impl StreamEncoder for ResponsesEncoder {
             }
             HubEvent::RedactedReasoning { data } => {
                 let proof = Proof {
+                    id: None,
                     signature: None,
                     encrypted: Some(data.clone()),
                 };
                 self.on_proof(&mut out, proof);
             }
-            HubEvent::ReasoningItem { encrypted, .. } => {
+            HubEvent::ReasoningItem { id, encrypted } => {
                 let proof = Proof {
+                    id: id.clone(),
                     signature: None,
                     encrypted: encrypted.clone(),
                 };

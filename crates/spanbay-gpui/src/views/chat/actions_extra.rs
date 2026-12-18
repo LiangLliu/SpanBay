@@ -103,6 +103,8 @@ impl ChatView {
         } else {
             explicit_env
         };
+        let epoch = self.stream_epoch;
+        let prev_sid = self.thread.session_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| {
@@ -120,12 +122,14 @@ impl ChatView {
                     },
                 )
             },
-            |this, res, cx| {
+            move |this, res, cx| {
                 match res {
                     Ok(session) => {
                         let id = session.id.clone();
                         this.refresh_catalog(cx);
-                        this.open_session(id, cx);
+                        if this.stream_epoch == epoch && this.thread.session_id == prev_sid {
+                            this.open_session(id, cx);
+                        }
                     }
                     Err(err) => {
                         let msg = err.message().to_owned();

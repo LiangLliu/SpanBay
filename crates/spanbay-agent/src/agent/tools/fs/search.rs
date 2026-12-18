@@ -166,29 +166,39 @@ pub(super) fn glob_files(
             env.relative(&root)
         )));
     }
-    let mut matches: Vec<(SystemTime, String)> = Vec::new();
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    let mut total = 0usize;
+    let mut matches: BinaryHeap<(Reverse<SystemTime>, String)> =
+        BinaryHeap::with_capacity(MAX_GLOB_RESULTS);
     let walked = walk_files(env, &root, cancel, &mut |path| {
         let within_root = path.strip_prefix(&root).unwrap_or(path);
         if glob.is_match(&within_root.to_string_lossy().replace('\\', "/")) {
             let modified = fs::metadata(path)
                 .and_then(|meta| meta.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            matches.push((modified, env.relative(path)));
+            total += 1;
+            let candidate = (Reverse(modified), env.relative(path));
+            if matches.len() < MAX_GLOB_RESULTS {
+                matches.push(candidate);
+            } else if matches.peek().is_some_and(|worst| &candidate < worst) {
+                matches.pop();
+                matches.push(candidate);
+            }
         }
         ControlFlow::Continue(())
     })?;
-    if matches.is_empty() {
+    if total == 0 {
         return Ok(ToolOutput::text(format!(
             "No files match '{}'{}",
             args.pattern,
             limit_note(walked)
         )));
     }
-    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let total = matches.len();
+    let matches = matches.into_sorted_vec();
     let mut out: String = matches
         .iter()
-        .take(MAX_GLOB_RESULTS)
         .map(|(_, path)| format!("{path}\n"))
         .collect();
     if total > MAX_GLOB_RESULTS {

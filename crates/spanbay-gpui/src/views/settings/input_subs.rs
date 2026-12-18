@@ -398,7 +398,11 @@ impl SettingsView {
                 self.reset_keys(CoreSection::Data, keys(&["response_body_cap_bytes"]), cx);
             }
             SettingsSection::Network => {
+                self.proxy_test_gen = self.proxy_test_gen.wrapping_add(1);
+                self.proxy_testing = false;
                 self.proxy_test_result = None;
+                self.ca_test_gen = self.ca_test_gen.wrapping_add(1);
+                self.ca_testing = false;
                 self.ca_test_result = None;
                 self.reset_keys(
                     CoreSection::Network,

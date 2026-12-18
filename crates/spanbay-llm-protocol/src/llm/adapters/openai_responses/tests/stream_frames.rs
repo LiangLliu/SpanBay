@@ -277,7 +277,7 @@ pub(super) const MAIN: &[(&str, &str)] = &[
     ),
     (
         "response.output_item.done",
-        r#"{"item":{"encrypted_content":"enc","id":"rs_0","summary":[{"text":"think","type":"summary_text"}],"type":"reasoning"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}"#,
+        r#"{"item":{"encrypted_content":"enc","id":"rs_up","summary":[{"text":"think","type":"summary_text"}],"type":"reasoning"},"output_index":0,"sequence_number":7,"type":"response.output_item.done"}"#,
     ),
     (
         "response.output_item.added",
@@ -377,6 +377,6 @@ pub(super) const MAIN: &[(&str, &str)] = &[
     ),
     (
         "response.completed",
-        r#"{"response":{"created_at":0,"error":null,"id":"resp_9","incomplete_details":null,"model":"gpt","object":"response","output":[{"encrypted_content":"enc","id":"rs_0","summary":[{"text":"think","type":"summary_text"}],"type":"reasoning"},{"content":[{"annotations":[{"end_index":2,"start_index":0,"title":"T","type":"url_citation","url":"https://a"},{"end_index":5,"start_index":0,"title":"T","type":"url_citation","url":"https://b"}],"logprobs":[],"text":"Hi 😀","type":"output_text"}],"id":"msg_1","role":"assistant","status":"completed","type":"message"},{"arguments":"{\"a\":1}","call_id":"c1","id":"fc_2","name":"f","status":"completed","type":"function_call"},{"arguments":"","call_id":"c2","id":"fc_3","name":"g","status":"completed","type":"function_call"},{"content":[{"annotations":[],"logprobs":[],"text":"after","type":"output_text"}],"id":"msg_4","role":"assistant","status":"completed","type":"message"},{"action":{"query":"q"},"id":"ws_1","status":"completed","type":"web_search_call"}],"status":"completed","usage":{"input_tokens":5,"input_tokens_details":{"cached_tokens":1},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":12}},"sequence_number":32,"type":"response.completed"}"#,
+        r#"{"response":{"created_at":0,"error":null,"id":"resp_9","incomplete_details":null,"model":"gpt","object":"response","output":[{"encrypted_content":"enc","id":"rs_up","summary":[{"text":"think","type":"summary_text"}],"type":"reasoning"},{"content":[{"annotations":[{"end_index":2,"start_index":0,"title":"T","type":"url_citation","url":"https://a"},{"end_index":5,"start_index":0,"title":"T","type":"url_citation","url":"https://b"}],"logprobs":[],"text":"Hi 😀","type":"output_text"}],"id":"msg_1","role":"assistant","status":"completed","type":"message"},{"arguments":"{\"a\":1}","call_id":"c1","id":"fc_2","name":"f","status":"completed","type":"function_call"},{"arguments":"","call_id":"c2","id":"fc_3","name":"g","status":"completed","type":"function_call"},{"content":[{"annotations":[],"logprobs":[],"text":"after","type":"output_text"}],"id":"msg_4","role":"assistant","status":"completed","type":"message"},{"action":{"query":"q"},"id":"ws_1","status":"completed","type":"web_search_call"}],"status":"completed","usage":{"input_tokens":5,"input_tokens_details":{"cached_tokens":1},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":12}},"sequence_number":32,"type":"response.completed"}"#,
     ),
 ];

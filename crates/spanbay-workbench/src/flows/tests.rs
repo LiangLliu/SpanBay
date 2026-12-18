@@ -1485,3 +1485,104 @@ async fn dag_stops_when_preparation_or_sending_is_cancelled() {
     .expect("cancelled send must stop");
     assert!(result.cancelled && result.steps.is_empty());
 }
+
+#[tokio::test]
+async fn dag_honours_max_steps_branch_predecessors_and_request_halt_before_condition() {
+    use spanbay_model::items::{FlowBranch, FlowStepKind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let requests = stub_requests();
+    let run = FlowRun::new("dag_controls", 0);
+
+    // 1. max_steps on a DAG flow still uses the DAG engine and truncates steps by position.
+    let s0 = step("s0", "req_a", 0);
+    let mut s1 = step("s1", "req_a", 1);
+    s1.depends_on = vec!["s0".into()];
+    let mut s2 = step("s2", "req_a", 2);
+    s2.depends_on = vec!["s1".into()];
+    let max_flow = flow("dag_max", vec![s0, s1, s2]);
+    let max_res = run_flow(
+        &max_flow,
+        &requests,
+        &FlowRunInput {
+            max_steps: Some(2),
+            ..FlowRunInput::default()
+        },
+        &run,
+        direct_scopes,
+        |_, _, _: Option<()>| async { Ok(exec(200, "ok")) },
+    )
+    .await;
+    assert!(max_res.passed);
+    assert_eq!(max_res.steps.len(), 2);
+
+    // 2. A rejected conditional branch target that also has a satisfied depends_on predecessor is skipped.
+    let dep = step("dep", "req_a", 0);
+    let cond = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        depends_on: vec!["dep".into()],
+        branches: vec![FlowBranch {
+            id: "b_false".into(),
+            label: "never".into(),
+            expression: "1 == 2".into(),
+            target_step_ids: vec!["target".into()],
+        }],
+        ..step("cond", "", 1)
+    };
+    let target = FlowStep {
+        depends_on: vec!["dep".into()],
+        ..step("target", "req_a", 2)
+    };
+    let cond_flow = flow("dag_cond_dep", vec![dep, cond, target]);
+    let cond_res = run_flow(
+        &cond_flow,
+        &requests,
+        &FlowRunInput::default(),
+        &run,
+        direct_scopes,
+        |_, _, _: Option<()>| async { Ok(exec(200, "ok")) },
+    )
+    .await;
+    let target_res = cond_res
+        .steps
+        .iter()
+        .find(|s| s.step_id == "target")
+        .unwrap();
+    assert!(
+        target_res.skipped,
+        "rejected conditional target must be skipped: {target_res:?}"
+    );
+
+    // 3. A failing Request with continue_on_error: false before a Condition in the same ready wave halts before Condition runs.
+    let fail_req = step("fail_req", "req_a", 0);
+    let cond_after = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        branches: vec![FlowBranch {
+            id: "b_default".into(),
+            label: "default".into(),
+            expression: String::new(),
+            target_step_ids: Vec::new(),
+        }],
+        ..step("cond_after", "", 1)
+    };
+    let cond_calls = AtomicUsize::new(0);
+    let wave_flow = flow("dag_wave_halt", vec![fail_req, cond_after]);
+    let wave_res = run_flow(
+        &wave_flow,
+        &requests,
+        &FlowRunInput::default(),
+        &run,
+        |req, vars| {
+            if req.is_none() {
+                cond_calls.fetch_add(1, Ordering::SeqCst);
+            }
+            direct_scopes(req, vars)
+        },
+        |_, _, _: Option<()>| async { Err::<ExecutionResult, _>(AppError::network("boom")) },
+    )
+    .await;
+    assert!(!wave_res.passed);
+    assert_eq!(cond_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(wave_res.steps.len(), 1);
+    assert_eq!(wave_res.steps[0].step_id, "fail_req");
+}

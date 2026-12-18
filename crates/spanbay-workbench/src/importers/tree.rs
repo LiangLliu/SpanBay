@@ -128,12 +128,10 @@ pub(super) fn convert_templates<'a>(
 
 /// `value[key]` as a string; numbers and booleans as text, anything else empty.
 pub(super) fn text(value: &Value, key: &str) -> String {
-    match value.get(key) {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::Bool(flag)) => flag.to_string(),
-        _ => String::new(),
-    }
+    value
+        .get(key)
+        .and_then(super::helpers::scalar_string)
+        .unwrap_or_default()
 }
 
 /// Rows `[{ <key_field>, value, <flag> }]` as key-value pairs; `enabled_when` is the flag's

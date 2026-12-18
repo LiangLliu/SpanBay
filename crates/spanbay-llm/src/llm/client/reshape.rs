@@ -35,9 +35,7 @@ pub type ReshapeNeeded = Arc<dyn Fn(&TargetFacts, &HubRequest) -> bool + Send + 
 impl TargetFacts {
     /// The facts of `target` in `snapshot`; a model that is not stored has unknown facts.
     pub(super) fn of(snapshot: &RoutingSnapshot, target: &Target) -> Self {
-        let stored = snapshot.models.iter().find(|model| {
-            model.provider_id == target.provider_id && model.model_id == target.model
-        });
+        let stored = snapshot.stored_model(&target.provider_id, &target.model);
         Self {
             provider_id: target.provider_id.clone(),
             model: target.model.clone(),
@@ -49,11 +47,9 @@ impl TargetFacts {
 
 /// Whether `snapshot` knows `provider_id`/`model` cannot read images.
 pub(super) fn reads_no_images(snapshot: &RoutingSnapshot, provider_id: &str, model: &str) -> bool {
-    snapshot.models.iter().any(|stored| {
-        stored.provider_id == provider_id
-            && stored.model_id == model
-            && stored.capabilities.known_absent(Capability::Vision)
-    })
+    snapshot
+        .stored_model(provider_id, model)
+        .is_some_and(|stored| stored.capabilities.known_absent(Capability::Vision))
 }
 
 /// Adapts `request` to `facts`: images out for a model known not to read them, then `reshape`.

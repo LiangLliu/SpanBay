@@ -134,6 +134,11 @@ impl AgentSettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if keys.iter().any(|k| k.starts_with("search.")) {
+            self.search_test_gen = self.search_test_gen.wrapping_add(1);
+            self.search_testing = false;
+            self.search_test_result = None;
+        }
         let key_vec: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
         let win_handle = window.window_handle();
         self.enqueue_ai_update(

@@ -474,17 +474,4 @@ pub fn section_matches_query(section: SettingsSection, query: &str) -> bool {
     contains_case_insensitive(keywords, query)
 }
 
-/// Formats a byte size into compact human-readable units (`B`, `KiB`, `MiB`, `GiB`).
-#[must_use]
-pub fn format_bytes(bytes: u64) -> String {
-    const GIB: u64 = 1024 * MIB;
-    if bytes >= GIB {
-        format!("{:.2} GiB", bytes as f64 / GIB as f64)
-    } else if bytes >= MIB {
-        format!("{:.1} MiB", bytes as f64 / MIB as f64)
-    } else if bytes >= KIB {
-        format!("{:.1} KiB", bytes as f64 / KIB as f64)
-    } else {
-        format!("{bytes} B")
-    }
-}
+pub use crate::ui::format_bytes;

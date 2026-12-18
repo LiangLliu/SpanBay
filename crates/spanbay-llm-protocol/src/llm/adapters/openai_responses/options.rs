@@ -12,7 +12,7 @@ use spanbay_model::wire::ReasoningStyle;
 
 use super::WEB_SEARCH;
 use crate::llm::adapters::{
-    EncodeCtx, as_u32, effort_str, insert_some, object, parse_effort, str_of,
+    EncodeCtx, as_u32, effort_str, insert_some, object, parse_detail, parse_effort, str_of,
 };
 
 // --- Encoding toward an upstream ---
@@ -28,15 +28,6 @@ pub(super) fn tools_json(req: &HubRequest) -> Result<Option<Vec<Value>>, AppErro
         tools.push(native_tool_json(native)?);
     }
     Ok(Some(tools))
-}
-
-/// The wire `detail` of an image.
-pub(super) fn detail_str(detail: HubImageDetail) -> &'static str {
-    match detail {
-        HubImageDetail::Auto => "auto",
-        HubImageDetail::Low => "low",
-        HubImageDetail::High => "high",
-    }
 }
 
 /// The `text` object for a structured output format; `None` for plain text.
@@ -291,14 +282,15 @@ fn decode_allowed_tools(
 ///
 /// A validation error for a value other than `auto`, `low` and `high`.
 pub(super) fn decode_detail(detail: Option<&Value>) -> Result<Option<HubImageDetail>, AppError> {
-    match detail.filter(|d| !d.is_null()).map(Value::as_str) {
+    match detail.filter(|d| !d.is_null()) {
         None => Ok(None),
-        Some(Some("auto")) => Ok(Some(HubImageDetail::Auto)),
-        Some(Some("low")) => Ok(Some(HubImageDetail::Low)),
-        Some(Some("high")) => Ok(Some(HubImageDetail::High)),
-        Some(_) => Err(AppError::validation(
-            "`input_image.detail` must be `auto`, `low` or `high`",
-        )),
+        Some(value) => value
+            .as_str()
+            .and_then(parse_detail)
+            .map(Some)
+            .ok_or_else(|| {
+                AppError::validation("`input_image.detail` must be `auto`, `low` or `high`")
+            }),
     }
 }
 

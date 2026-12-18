@@ -13,7 +13,7 @@ use spanbay_app_state::run_activity::RunKind;
 use spanbay_base::error::AppError;
 use spanbay_base::time;
 use spanbay_model::events::EventSink;
-use spanbay_model::items::{FlowRunInput, FlowStepKind, FlowStepResult};
+use spanbay_model::items::{FlowRunInput, FlowStep, FlowStepKind, FlowStepResult};
 use spanbay_model::prod_guard::guard_run;
 use spanbay_model::{
     CookieJarEntry, EnvironmentVariable, Flow, FlowRunResult, FlowRunSummary, HistoryOrigin,
@@ -214,20 +214,9 @@ pub async fn flow_run(
     // The agent rule of collection runs (`refuse_unreviewed_agent_requests`): the saved requests
     // of the steps that can run, before anything is sent; each step is checked again as it is
     // sent (`refuse_unreviewed_agent_step`).
-    let step_requests: Vec<Request> = {
-        let mut steps: Vec<_> = flow.steps.iter().collect();
-        steps.sort_by_key(|step| step.position);
-        steps
-            .into_iter()
-            .take(input.max_steps.unwrap_or(usize::MAX))
-            .enumerate()
-            .filter(|(index, step)| {
-                step.step_kind == FlowStepKind::Request
-                    && input.only_step.is_none_or(|only| *index == only)
-            })
-            .filter_map(|(_, step)| requests.get(step.request_id.trim()).cloned())
-            .collect()
-    };
+    let step_requests: Vec<Request> = runnable_request_steps(&flow, &input)
+        .filter_map(|step| requests.get(step.request_id.trim()).cloned())
+        .collect();
     refuse_unreviewed_agent_requests(state, step_requests, environment_id.clone()).await?;
     guard_run(
         environment.as_ref(),
@@ -386,31 +375,41 @@ pub async fn flow_run(
     Ok(result)
 }
 
-/// The method each step that can run will send: its override, else the saved request's, else GET
-/// (an inline step, or a saved request that no longer exists, which fails when it runs).
-fn effective_methods(
-    flow: &Flow,
-    requests: &HashMap<String, Request>,
-    input: &FlowRunInput,
-) -> Vec<HttpMethod> {
+fn runnable_request_steps<'a>(
+    flow: &'a Flow,
+    input: &'a FlowRunInput,
+) -> impl Iterator<Item = &'a FlowStep> {
     let mut steps: Vec<_> = flow.steps.iter().collect();
     steps.sort_by_key(|step| step.position);
     steps
         .into_iter()
         .take(input.max_steps.unwrap_or(usize::MAX))
         .enumerate()
-        .filter(|(index, step)| {
+        .filter(move |(index, step)| {
             step.step_kind == FlowStepKind::Request
                 && input.only_step.is_none_or(|only| *index == only)
         })
-        .map(|(_, step)| {
-            step.method_override
-                .or_else(|| {
-                    requests
-                        .get(step.request_id.trim())
-                        .map(Request::guard_method)
-                })
-                .unwrap_or(HttpMethod::Get)
+        .map(|(_, step)| step)
+}
+
+/// The method each step that can run will send: `POST` for an AI request, else its override,
+/// else the saved request's, else GET (an inline step, or a saved request that no longer exists,
+/// which fails when it runs).
+fn effective_methods(
+    flow: &Flow,
+    requests: &HashMap<String, Request>,
+    input: &FlowRunInput,
+) -> Vec<HttpMethod> {
+    runnable_request_steps(flow, input)
+        .map(|step| {
+            let saved = requests.get(step.request_id.trim());
+            if saved.is_some_and(Request::runs_as_ai) {
+                HttpMethod::Post
+            } else {
+                step.method_override
+                    .or_else(|| saved.map(Request::guard_method))
+                    .unwrap_or(HttpMethod::Get)
+            }
         })
         .collect()
 }

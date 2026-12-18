@@ -188,6 +188,11 @@ impl ProvidersView {
         self.adding_key_open = false;
         self.adding_model_open = false;
         self.revealed_provider_key = None;
+        self.reveal_gen = self.reveal_gen.wrapping_add(1);
+        self.balance_gen = self.balance_gen.wrapping_add(1);
+        self.models_gen = self.models_gen.wrapping_add(1);
+        self.refreshing_balance = false;
+        self.refreshing_models = false;
         self.models_page = 0;
         self.ensure_config_form(&id, window, cx);
         self.reload_all(cx);

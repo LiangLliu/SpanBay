@@ -429,7 +429,9 @@ impl FakeHttp {
     fn logged(&self, method: &str) -> Vec<(HashMap<String, String>, Value)> {
         lock(&self.log)
             .iter()
-            .filter(|entry| entry.verb == "POST" && entry.body["method"] == method)
+            .filter(|entry| {
+                entry.verb == "POST" && entry.body["method"].as_str().unwrap_or_default() == method
+            })
             .map(|entry| (entry.headers.clone(), entry.body.clone()))
             .collect()
     }
@@ -558,15 +560,19 @@ fn serve(
         m if m.starts_with("notifications/") => {
             respond(&mut stream, "202 Accepted", "text/plain", "", "")
         }
+        "" => respond(&mut stream, "202 Accepted", "text/plain", "", ""),
         "tools/list" => {
             let note = json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {}});
+            let roots = json!({"jsonrpc": "2.0", "id": 77, "method": "roots/list"});
             let reply = json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [
                 {"name": "echo", "description": "d", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}}]}});
             let head =
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
             let _ = stream.write_all(head.as_bytes());
-            let _ = stream
-                .write_all(format!("event: message\ndata: {note}\n\ndata: {reply}\n\n").as_bytes());
+            let _ = stream.write_all(
+                format!("event: message\ndata: {note}\n\ndata: {roots}\n\ndata: {reply}\n\n")
+                    .as_bytes(),
+            );
         }
         "tools/call" => match body["params"]["name"].as_str() {
             Some("slow") => {
@@ -626,7 +632,11 @@ fn serve(
 
 #[tokio::test]
 async fn http_handshake_sse_calls_404_retry_oversized_and_shutdown() {
-    for url in ["ftp://example.com/mcp", "not a url"] {
+    for url in [
+        "ftp://example.com/mcp",
+        "not a url",
+        "http://169.254.169.254/mcp",
+    ] {
         let cfg = McpTransportConfig::Http {
             url: url.to_owned(),
             headers: BTreeMap::new(),
@@ -644,6 +654,10 @@ async fn http_handshake_sse_calls_404_retry_oversized_and_shutdown() {
     assert_eq!(connection.server_info().name, "fake-http");
     let tools = connection.list_tools(LONG).await.unwrap();
     assert_eq!(tools.len(), 1);
+    let client_replies = server.logged("");
+    assert_eq!(client_replies.len(), 1);
+    assert_eq!(client_replies[0].1["id"], 77);
+    assert_eq!(client_replies[0].1["error"]["code"], -32601);
 
     let echo = connection
         .call_tool("echo", json!({"k": 1}), LONG, None)

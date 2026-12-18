@@ -21,8 +21,11 @@ use crate::{StorageError, Tx};
 const VAR_VALUE: &str =
     "CASE WHEN v.is_secret = 1 AND v.value = '' THEN COALESCE(s.value_text, '') ELSE v.value END";
 
-const SELECT_PROFILE: &str = "SELECT id, name, color, is_active, proxy_mode, proxy_url, \
-    no_proxy_json, ca_bundle_path, verify_tls, position FROM global_profiles";
+const SELECT_PROFILE: &str = "SELECT p.id, p.name, p.color, p.is_active, p.proxy_mode, p.proxy_url, \
+    p.no_proxy_json, p.ca_bundle_path, p.verify_tls, p.position, sp.value_text \
+    FROM global_profiles p \
+    LEFT JOIN secrets sp \
+      ON sp.secret_ref = CASE WHEN p.proxy_url <> '' THEN 'profile.' || p.id || '.proxy_password' ELSE NULL END";
 
 const INSERT_PROFILE_VARIABLE: &str = "
     INSERT INTO global_profile_variables (
@@ -86,6 +89,7 @@ struct StoredProfile {
     ca_bundle_path: Option<String>,
     verify_tls: Option<bool>,
     position: i64,
+    proxy_password: Option<String>,
 }
 
 fn profile_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredProfile> {
@@ -100,6 +104,7 @@ fn profile_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredProfile> {
         ca_bundle_path: row.get(7)?,
         verify_tls: row.get::<_, Option<i64>>(8)?.map(|v| v != 0),
         position: row.get(9)?,
+        proxy_password: row.get(10)?,
     })
 }
 
@@ -127,22 +132,12 @@ fn profile_from_row(
     connection: &Connection,
     row: StoredProfile,
 ) -> Result<GlobalProfile, StorageError> {
-    let proxy_password = if !row.proxy_url.is_empty() && proxy_url::split(&row.proxy_url).is_masked
-    {
-        secrets::get(
-            connection,
-            &spanbay_model::credentials::profile_secret(&row.id),
-        )?
-    } else {
-        None
-    };
     let variables = load_profile_variables_on(connection, &row.id)?;
-    build_profile(row, proxy_password, variables)
+    build_profile(row, variables)
 }
 
 fn build_profile(
     row: StoredProfile,
-    proxy_password: Option<String>,
     variables: Vec<EnvironmentVariable>,
 ) -> Result<GlobalProfile, StorageError> {
     let mut profile = GlobalProfile::new(&row.id, &row.name)?;
@@ -151,7 +146,7 @@ fn build_profile(
     profile.proxy_mode = ProfileProxyMode::from_stored(&row.proxy_mode);
     profile.proxy_url = row.proxy_url;
     if !profile.proxy_url.is_empty()
-        && let Some(password) = proxy_password
+        && let Some(password) = row.proxy_password
     {
         profile.proxy_url = proxy_url::restore(&profile.proxy_url, &password);
     }
@@ -224,19 +219,11 @@ pub fn save_app_global_variables(
 /// Lists all global profiles in display order (`position`, `name`, `id`) on `connection`.
 pub fn list_global_profiles(connection: &Connection) -> Result<Vec<GlobalProfile>, StorageError> {
     let rows = {
-        let mut statement = connection.prepare_cached(
-            "SELECT p.id, p.name, p.color, p.is_active, p.proxy_mode, p.proxy_url,
-                    p.no_proxy_json, p.ca_bundle_path, p.verify_tls, p.position,
-                    sp.value_text
-             FROM global_profiles p
-             LEFT JOIN secrets sp
-               ON sp.secret_ref = CASE WHEN p.proxy_url <> '' THEN 'profile.' || p.id || '.proxy_password' ELSE NULL END
-             ORDER BY p.position ASC, p.name ASC, p.id ASC",
-        )?;
+        let mut statement = connection.prepare_cached(&format!(
+            "{SELECT_PROFILE} ORDER BY p.position ASC, p.name ASC, p.id ASC"
+        ))?;
         statement
-            .query_map([], |row| {
-                Ok((profile_row(row)?, row.get::<_, Option<String>>(10)?))
-            })?
+            .query_map([], profile_row)?
             .collect::<Result<Vec<_>, _>>()?
     };
     if rows.is_empty() {
@@ -274,9 +261,9 @@ pub fn list_global_profiles(connection: &Connection) -> Result<Vec<GlobalProfile
         }
     }
     let mut profiles = Vec::with_capacity(rows.len());
-    for (row, proxy_password) in rows {
+    for row in rows {
         let variables = vars_by_profile.remove(&row.id).unwrap_or_default();
-        profiles.push(build_profile(row, proxy_password, variables)?);
+        profiles.push(build_profile(row, variables)?);
     }
     Ok(profiles)
 }
@@ -287,7 +274,7 @@ pub fn get_global_profile(
     id: &str,
 ) -> Result<Option<GlobalProfile>, StorageError> {
     let row = connection
-        .prepare_cached(&format!("{SELECT_PROFILE} WHERE id = ?1"))?
+        .prepare_cached(&format!("{SELECT_PROFILE} WHERE p.id = ?1"))?
         .query_row(params![id], profile_row)
         .optional()?;
     row.map(|row| profile_from_row(connection, row)).transpose()
@@ -299,7 +286,7 @@ pub fn active_global_profile(
 ) -> Result<Option<GlobalProfile>, StorageError> {
     let row = connection
         .prepare_cached(&format!(
-            "{SELECT_PROFILE} WHERE is_active = 1 ORDER BY position ASC, id ASC LIMIT 1"
+            "{SELECT_PROFILE} WHERE p.is_active = 1 ORDER BY p.position ASC, p.id ASC LIMIT 1"
         ))?
         .query_row([], profile_row)
         .optional()?;
@@ -469,6 +456,17 @@ pub fn global_profile_name_taken(
         params![name, except_id],
         |row| row.get(0),
     )?)
+}
+
+/// Returns the lowercased names of all global profiles other than `except_id`.
+pub fn list_global_profile_names_except(
+    connection: &Connection,
+    except_id: &str,
+) -> Result<std::collections::HashSet<String>, StorageError> {
+    let mut statement =
+        connection.prepare_cached("SELECT lower(name) FROM global_profiles WHERE id <> ?1")?;
+    let rows = statement.query_map(params![except_id], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Stamps `updated_at` of a global profile during config sync import.

@@ -1,9 +1,7 @@
 use serde_json::json;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
-use std::thread;
 
+use spanbay_agent::agent::test_http::serve_loop;
 use spanbay_agent::agent::tools::TestParts;
 use spanbay_base::cancel::CancelToken;
 use spanbay_llm::llm::hub::HubPart;
@@ -38,34 +36,9 @@ impl Harness {
     }
 }
 
-fn read_head(stream: &mut TcpStream) -> String {
-    let mut data = Vec::new();
-    let mut buf = [0_u8; 1024];
-    while !data.windows(4).any(|window| window == b"\r\n\r\n") {
-        match stream.read(&mut buf) {
-            Ok(read) if read > 0 => data.extend_from_slice(&buf[..read]),
-            _ => break,
-        }
-    }
-    String::from_utf8_lossy(&data).into_owned()
-}
-
 /// Answers every request with `200 content_type body`; request heads arrive on the channel.
 fn serve(content_type: &str, body: &str) -> (String, mpsc::Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (sender, receiver) = mpsc::channel();
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    thread::spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
-            let _ = sender.send(read_head(&mut stream));
-            let _ = stream.write_all(response.as_bytes());
-        }
-    });
-    (url, receiver)
+    serve_loop("200 OK", content_type, body.as_bytes())
 }
 
 fn searxng(url: &str) -> Harness {
