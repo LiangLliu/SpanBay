@@ -153,16 +153,24 @@ pub fn auth_templates(auth: &AuthConfig) -> Vec<&str> {
             password_ref,
             scope,
             authorization_url,
+            extra_params,
             ..
-        } => vec![
-            access_token_url.as_str(),
-            client_id.as_str(),
-            client_secret_ref.as_str(),
-            username.as_str(),
-            password_ref.as_str(),
-            scope.as_str(),
-            authorization_url.as_str(),
-        ],
+        } => {
+            let mut fields = vec![
+                access_token_url.as_str(),
+                client_id.as_str(),
+                client_secret_ref.as_str(),
+                username.as_str(),
+                password_ref.as_str(),
+                scope.as_str(),
+                authorization_url.as_str(),
+            ];
+            for row in extra_params.iter().filter(|row| row.enabled) {
+                fields.push(row.key.as_str());
+                fields.push(row.value.as_str());
+            }
+            fields
+        }
         AuthConfig::Digest {
             username,
             password_ref,

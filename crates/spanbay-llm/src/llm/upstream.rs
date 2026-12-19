@@ -202,7 +202,7 @@ static TOKEN_RUN: std::sync::LazyLock<Option<regex::Regex>> =
 /// An upstream error body with the credentials the attempt sent masked: some providers
 /// echo the key back, whole or as a fragment (`sk-abc12345…`), and the body reaches run records,
 /// messages and exports.
-fn redact_echo(body: &str, target: &Target) -> String {
+pub(crate) fn redact_echo(body: &str, target: &Target) -> String {
     use spanbay_base::secrets::{REDACTED, is_secret_header_name, redact_secrets};
     let mut needles = vec![target.secret.trim().to_owned()];
     needles.extend(
@@ -582,18 +582,19 @@ async fn dispatch(
             .unwrap_or("")
             .to_ascii_lowercase();
         if !content_type.contains("text/event-stream") {
+            let left = remaining_timeout(call.timeout, meta.started);
             let preview = read_text(
                 response,
                 2048,
-                ERROR_READ_TIMEOUT,
-                ERROR_TOTAL_TIMEOUT,
+                ERROR_READ_TIMEOUT.min(left),
+                ERROR_TOTAL_TIMEOUT.min(left),
                 call.cancel,
             )
             .await;
             return Err(AttemptError::NotSse {
                 status,
                 content_type,
-                preview,
+                preview: redact_echo(&preview, call.target),
             });
         }
     }

@@ -312,7 +312,9 @@ fn unwrap(argv: &[String]) -> (Vec<String>, bool) {
     let mut rest = argv;
     let mut via_xargs = false;
     while let Some(word) = rest.first() {
-        if is_assignment(word) {
+        if is_assignment(word)
+            || (word == "$()" && rest.get(1).is_some_and(|next| !next.starts_with('-')))
+        {
             rest = &rest[1..];
             continue;
         }
@@ -447,6 +449,7 @@ impl Lexer {
                         if !closed {
                             self.unparseable = true;
                         }
+                        self.word.push_str("$()");
                         self.substitution(&inner, depth);
                         i = next;
                     }
@@ -455,6 +458,7 @@ impl Lexer {
                         if !closed {
                             self.unparseable = true;
                         }
+                        self.word.push_str("$()");
                         self.substitution(&inner, depth);
                         i = next;
                     }
@@ -508,11 +512,29 @@ impl Lexer {
                         self.in_word = true;
                     }
                     '&' | ';' | '\n' => self.end_command(Sep::Other),
-                    // Subshells and substitutions: what is inside is a command of its own.
-                    '(' | ')' | '`' => self.end_command(Sep::Other),
+                    // Subshells: what is inside is a command of its own.
+                    '(' | ')' => self.end_command(Sep::Other),
+                    // Unquoted command substitutions stay in the outer command's argv while
+                    // their inner command line is analyzed separately.
+                    '`' => {
+                        let (inner, next, closed) = until_backtick(&chars, i + 1);
+                        if !closed {
+                            self.unparseable = true;
+                        }
+                        self.word.push_str("$()");
+                        self.in_word = true;
+                        self.substitution(&inner, depth);
+                        i = next;
+                    }
                     '$' if chars.get(i + 1) == Some(&'(') => {
-                        i += 1;
-                        self.end_command(Sep::Other);
+                        let (inner, next, closed) = until_paren(&chars, i + 2);
+                        if !closed {
+                            self.unparseable = true;
+                        }
+                        self.word.push_str("$()");
+                        self.in_word = true;
+                        self.substitution(&inner, depth);
+                        i = next;
                     }
                     '>' | '<' => {
                         self.compound = true;

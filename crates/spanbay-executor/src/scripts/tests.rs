@@ -1376,3 +1376,36 @@ pm.sendRequest("{}/hook?v={{{{vaultSecret}}}}&p={{{{profileSecret}}}}&l={{{{flow
         assert!(!log_line.contains(secret), "{secret} leaked in {log_line}");
     }
 }
+
+#[test]
+fn query_remove_preserves_template_tokens_and_fragments() {
+    let mut script_input = input(vec![(
+        "Request",
+        r#"
+        pm.request.url.query.remove("drop");
+        pm.request.url.query.remove("gone");
+        "#,
+    )]);
+    script_input.request.url = "{{base_url}}/items?drop=1&keep={{secret_tok}}#frag".to_owned();
+    script_input.request.query_params.push(KeyValue {
+        key: "drop".to_owned(),
+        value: "1".to_owned(),
+        enabled: true,
+        description: None,
+    });
+    script_input.request.query_params.push(KeyValue {
+        key: "keep".to_owned(),
+        value: "{{secret_tok}}".to_owned(),
+        enabled: true,
+        description: None,
+    });
+
+    let output = run_scripts(script_input);
+    assert!(output.error.is_none(), "{:?}", output.error);
+    assert_eq!(
+        output.request.url,
+        "{{base_url}}/items?keep={{secret_tok}}#frag"
+    );
+    assert_eq!(output.request.query_params.len(), 1);
+    assert_eq!(output.request.query_params[0].key, "keep");
+}

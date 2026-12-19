@@ -11,8 +11,8 @@ pub use nix::sys::signal::Signal;
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use tokio::process::Command;
-pub const SHELL_OUTPUT: &str = "shell_output";
-pub const SHELL_KILL: &str = "shell_kill";
+pub(super) const SHELL_OUTPUT: &str = "shell_output";
+pub(super) const SHELL_KILL: &str = "shell_kill";
 pub const TERM_GRACE: Duration = Duration::from_millis(500);
 pub const KILL_GRACE: Duration = Duration::from_millis(250);
 

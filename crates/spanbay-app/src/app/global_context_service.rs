@@ -309,7 +309,7 @@ fn provider_resolved_hosts(provider: &Provider, scopes: &VariableScopes) -> BTre
 }
 
 /// Finds every provider whose resolved outbound host(s) change between `before` and `after`.
-fn affected_provider_hosts(
+pub fn affected_provider_hosts(
     providers: &[Provider],
     before: &VariableScopes,
     after: &VariableScopes,
@@ -334,7 +334,7 @@ fn affected_provider_hosts(
     changed
 }
 
-fn changed_global_keys(before: &VariableScopes, after: &VariableScopes) -> BTreeSet<String> {
+pub fn changed_global_keys(before: &VariableScopes, after: &VariableScopes) -> BTreeSet<String> {
     let prev = before.merged_plain_variables();
     let next = after.merged_plain_variables();
     let mut diff = BTreeSet::new();
@@ -351,7 +351,7 @@ fn changed_global_keys(before: &VariableScopes, after: &VariableScopes) -> BTree
     diff
 }
 
-fn sync_runtime_after_global_change(
+pub fn sync_runtime_after_global_change(
     state: &AppState,
     active_profile: Option<GlobalProfile>,
     reset_provider_ids: &[String],

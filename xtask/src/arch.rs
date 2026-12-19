@@ -846,10 +846,12 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
         }
     }
 
-    // Enforce source-level boundaries inside `crates/spanbay-gpui/src/{views,ui}`.
+    // Enforce source-level boundaries inside `crates/spanbay-gpui/src/{views,ui,app,platform}`.
     for (sub_dir, is_view) in [
         (crates_dir.join("spanbay-gpui/src/views"), true),
         (crates_dir.join("spanbay-gpui/src/ui"), false),
+        (crates_dir.join("spanbay-gpui/src/app"), false),
+        (crates_dir.join("spanbay-gpui/src/platform"), false),
     ] {
         if sub_dir.exists() {
             let mut files = Vec::new();

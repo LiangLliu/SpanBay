@@ -666,3 +666,42 @@ async fn cancelled_create_request_writes_nothing_even_while_waiting_for_the_writ
             .is_empty()
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn global_vault_and_global_profile_short_secrets_are_redacted_and_refused_as_literals() {
+    let world = World::new().await;
+    {
+        let conn = world.state.db().conn().unwrap();
+        write(&conn, |tx| {
+            workspace::save_app_global_variables(
+                tx,
+                &[spanbay_model::EnvironmentVariable::masked("VAULT_PIN", "v5pin").unwrap()],
+            )?;
+            let mut profile = spanbay_model::GlobalProfile::new("prof_sec", "Sec").unwrap();
+            profile.variables =
+                vec![spanbay_model::EnvironmentVariable::masked("PROF_PIN", "p5pin").unwrap()];
+            workspace::save_global_profile(tx, &profile)
+        })
+        .unwrap();
+    }
+
+    let secrets = super::super::workspace_secrets(&world.state.db().conn().unwrap(), WS_A).unwrap();
+    let redacted = super::super::redact_for_model("vault=v5pin prof=p5pin", &secrets, 1024);
+    assert_eq!(
+        redacted,
+        "vault={{secret:VAULT_PIN}} prof={{secret:PROF_PIN}}"
+    );
+
+    let all = super::super::all_secrets(&world.state.db().conn().unwrap()).unwrap();
+    assert_eq!(
+        super::super::redact_for_model("v5pin p5pin", &all, 1024),
+        "{{secret:VAULT_PIN}} {{secret:PROF_PIN}}"
+    );
+
+    for literal in ["v5pin", "p5pin"] {
+        let mut req = new_request();
+        req["body"]["content"] = json!(format!("{{\"pin\":\"{literal}\"}}"));
+        let msg = refused(&world, req).await;
+        assert!(msg.contains(SECRET_MESSAGE), "{msg}");
+    }
+}

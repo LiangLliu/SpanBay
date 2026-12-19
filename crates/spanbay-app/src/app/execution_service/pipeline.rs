@@ -16,7 +16,6 @@ use spanbay_model::models::{
     HISTORY_BODY_PREVIEW_LIMIT_BYTES, HistoryCheckSummary, NetworkOptions, bounded_body_preview,
 };
 use spanbay_model::prod_guard::{guard_method_change, guard_request};
-use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
 use spanbay_model::variables::resolve_template_lenient;
 use spanbay_model::{
     CookieJarEntry, Environment, ExecutionHistoryEntry, HistoryOrigin, HistorySource, KeyValue,
@@ -32,10 +31,7 @@ use super::super::{
     execution_history_timestamp,
 };
 use super::context::{ExecutionContext, ExecutionMeta, SentCredentials, blocking};
-use super::scripts::{
-    ScriptDiagnostics, apply_script_variables, persist_script_cookies, persist_variables_blocking,
-    run_script_phase, script_input, script_sources,
-};
+use super::scripts::{ScriptDiagnostics, script_sources};
 
 /// A script-variable persistence failure reported with `message`, keeping the failure's category.
 pub(crate) fn persist_failure(error: &AppError, message: String) -> AppError {
@@ -361,70 +357,31 @@ pub(crate) async fn run_pipeline(
     }
 
     if !pre_scripts.is_empty() {
-        let before = context.variable_scopes();
         let method_before = request.method;
-        let input = script_input(
-            ScriptPhase::PreRequest,
-            pre_scripts,
-            &request,
-            None,
-            context,
-            &meta,
-            cancel,
-            script_limits.clone(),
-        );
-        let mut output = run_script_phase(input, cancel).await?;
-        let refused = output.confirmation_required.take();
-        apply_script_variables(context, &output);
-        persist_script_cookies(
-            state,
-            &request.workspace_id,
-            &output,
-            persistence.stores_cookies() && request.network_options.send_cookies,
-        )
-        .await;
-        let saved = persist_variables_blocking(
-            state,
-            &request.workspace_id,
-            before,
-            context,
-            &output.mutations,
-        )
-        .await;
-        diagnostics.merge(&mut output);
-        request = output.request;
-        // A `pm.sendRequest` the production guard refused stops the send like the main
-        // request's own guard: nothing is sent, the caller confirms and resends.
-        if let Some(message) = refused {
-            return Err(AppError::confirmation_required(message));
-        }
-        if let Some(error) = diagnostics.error.take() {
-            let message = format!(
-                "pre-request script failed in {}: {}",
-                error.source, error.message
-            );
-            let message = match saved {
-                Ok(()) => message,
-                Err(error) => {
-                    format!("{message}; failed to persist pre-request variables: {error}")
-                }
-            };
+        if let Err(script_err) = diagnostics
+            .run_pre_request(
+                state,
+                pre_scripts,
+                &mut request,
+                context,
+                &meta,
+                cancel,
+                script_limits.clone(),
+                persistence.stores_cookies(),
+            )
+            .await?
+        {
             let unsaved = failures
-                .record(&request, context, "ScriptError", &message, 1, None)
-                .await;
-            return Err(AppError::validation(message)
-                .coded(
-                    spanbay_base::error::ErrorCode::ScriptFailed,
-                    error.source.clone(),
+                .record(
+                    &request,
+                    context,
+                    "ScriptError",
+                    script_err.message(),
+                    1,
+                    None,
                 )
-                .with_history_unsaved(unsaved));
-        }
-        if let Err(error) = saved {
-            let message = format!("failed to persist pre-request variables: {error}");
-            let unsaved = failures
-                .record(&request, context, "ScriptError", &message, 1, None)
                 .await;
-            return Err(persist_failure(&error, message).with_history_unsaved(unsaved));
+            return Err(script_err.with_history_unsaved(unsaved));
         }
         // A script may widen the method (`pm.request.method`); the caller only confirmed what
         // it saw before the script ran. Nothing is sent when it is refused.
@@ -554,62 +511,26 @@ pub(crate) async fn run_pipeline(
     let stopped =
         response.body_incomplete == Some(spanbay_executor::executor::BodyIncomplete::Cancelled);
     if !post_scripts.is_empty() && !stopped {
-        let before = context.variable_scopes();
-        let input = script_input(
-            ScriptPhase::PostResponse,
-            post_scripts,
-            &request,
-            Some(response),
-            context,
-            &meta,
-            cancel,
-            script_limits,
-        );
-        let mut output = run_script_phase(input, cancel).await?;
-        response = output
-            .response
-            .take()
-            .ok_or_else(|| AppError::internal("post-response script runtime lost the response"))?;
-        apply_script_variables(context, &output);
-        persist_script_cookies(
-            state,
-            &request.workspace_id,
-            &output,
-            persistence.stores_cookies() && request.network_options.send_cookies,
-        )
-        .await;
-        let saved = persist_variables_blocking(
-            state,
-            &request.workspace_id,
-            before,
-            context,
-            &output.mutations,
-        )
-        .await;
-        diagnostics.merge(&mut output);
-        if let Err(error) = saved {
-            let message = format!("failed to persist post-response variables: {error}");
-            let source = "Script variable persistence".to_owned();
-            diagnostics.console.push(ConsoleEntry {
-                level: ConsoleLevel::Error,
-                message: message.clone(),
-                source: source.clone(),
-            });
-            if diagnostics.error.is_none() {
-                diagnostics.error = Some(ScriptError { source, message });
-            }
-        }
+        response = diagnostics
+            .run_post_response(
+                state,
+                post_scripts,
+                &request,
+                response,
+                None,
+                context,
+                &meta,
+                cancel,
+                script_limits,
+                persistence.stores_cookies(),
+            )
+            .await?;
     }
 
+    diagnostics.apply_next_request(&mut response);
     response.script_tests = diagnostics.tests;
     response.console = diagnostics.console;
     response.script_error = diagnostics.error;
-    if let Some(next) = diagnostics.next_request {
-        match next {
-            Some(name) => response.next_request = Some(name),
-            None => response.stop_run = true,
-        }
-    }
     response.assertion_results = evaluate_assertions(&request.assertions, &response);
 
     let (history_id, jar) = if persistence.records_history() {

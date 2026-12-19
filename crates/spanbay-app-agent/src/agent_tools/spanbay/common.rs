@@ -133,8 +133,53 @@ pub(super) fn find_environment(
     )))
 }
 
-/// Every secret variable value of the workspace: its environments, its globals and its
-/// collections. Redaction masks all of them, not just the environment a call uses.
+fn push_secret_rows(secrets: &mut Vec<NamedSecret>, variables: &[EnvironmentVariable]) {
+    for variable in variables.iter().filter(|variable| variable.is_secret) {
+        for value in [variable.value.as_deref(), variable.local_value.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_empty())
+        {
+            secrets.push(NamedSecret {
+                name: variable.key.clone(),
+                value: value.to_owned(),
+            });
+        }
+    }
+}
+
+fn push_workspace_only_secrets(
+    connection: &spanbay_store::DbConnection,
+    workspace_id: &str,
+    secrets: &mut Vec<NamedSecret>,
+) -> Result<(), AppError> {
+    for environment in workspace::list_environments(connection, workspace_id)? {
+        push_secret_rows(secrets, &environment.variables);
+    }
+    push_secret_rows(
+        secrets,
+        &workspace::list_global_variables(connection, workspace_id)?,
+    );
+    for collection in workspace::list_collections(connection, workspace_id)? {
+        push_secret_rows(secrets, &collection.variables);
+    }
+    Ok(())
+}
+
+fn push_app_global_secrets(
+    connection: &spanbay_store::DbConnection,
+    secrets: &mut Vec<NamedSecret>,
+) -> Result<(), AppError> {
+    push_secret_rows(secrets, &workspace::list_app_global_variables(connection)?);
+    for profile in workspace::list_global_profiles(connection)? {
+        push_secret_rows(secrets, &profile.variables);
+    }
+    Ok(())
+}
+
+/// Every secret variable value of the workspace (its environments, globals, collections) plus the
+/// app-wide Global Vault (`app_globals`) and Global Profiles. Redaction masks all of them, not
+/// just the environment a call uses.
 ///
 /// # Errors
 /// The store failure: a result is never built without its secrets.
@@ -143,34 +188,21 @@ pub fn workspace_secrets(
     workspace_id: &str,
 ) -> Result<Vec<NamedSecret>, AppError> {
     let mut secrets = Vec::new();
-    let mut take = |variables: &[EnvironmentVariable]| {
-        for variable in variables.iter().filter(|variable| variable.is_secret) {
-            if let Some(value) = variable.value.as_deref().filter(|value| !value.is_empty()) {
-                secrets.push(NamedSecret {
-                    name: variable.key.clone(),
-                    value: value.to_owned(),
-                });
-            }
-        }
-    };
-    for environment in workspace::list_environments(connection, workspace_id)? {
-        take(&environment.variables);
-    }
-    take(&workspace::list_global_variables(connection, workspace_id)?);
-    for collection in workspace::list_collections(connection, workspace_id)? {
-        take(&collection.variables);
-    }
+    push_workspace_only_secrets(connection, workspace_id, &mut secrets)?;
+    push_app_global_secrets(connection, &mut secrets)?;
     Ok(secrets)
 }
 
-/// The secret values of every workspace, for the app-wide tools.
+/// The secret values of every workspace plus the app-wide Global Vault and Global Profiles, for
+/// the app-wide tools.
 ///
 /// # Errors
 /// As [`workspace_secrets`].
 pub fn all_secrets(connection: &spanbay_store::DbConnection) -> Result<Vec<NamedSecret>, AppError> {
     let mut secrets = Vec::new();
+    push_app_global_secrets(connection, &mut secrets)?;
     for workspace in workspace::list_workspaces(connection)? {
-        secrets.extend(workspace_secrets(connection, workspace.id.as_str())?);
+        push_workspace_only_secrets(connection, workspace.id.as_str(), &mut secrets)?;
     }
     Ok(secrets)
 }

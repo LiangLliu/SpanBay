@@ -336,7 +336,7 @@ fn render_diff_body(
     let cfg = crate::ui::code_editor_config(cx);
     let mono = cfg.font_family;
     let code_px = f32::from(cfg.font_size_px);
-    let show_ln = cfg.line_numbers;
+    let show_ln = cfg.editor.line_numbers;
     let active_change_id = selected
         .active_ids
         .first()
@@ -359,7 +359,7 @@ fn render_diff_body(
                 cx,
             )
         }));
-    let expected_key = view.expected_review_diff_key(selected, cfg.tab_size);
+    let expected_key = view.expected_review_diff_key(selected, cfg.editor.tab_size);
     if let Some((err_key, err)) = &view.review_diff_error
         && expected_key.as_deref() == Some(err_key.as_str())
     {

@@ -11,9 +11,10 @@ use std::fmt::Display;
 use serde::de::DeserializeOwned;
 
 use spanbay_app::app::{
-    DeletedKind, delete_discarding, ensure_workspace_exists, environment_delete_discarding_secrets,
-    first_free_environment_name, first_issue_error, flow_delete, mock_server_delete,
-    notify_environments_changed, validate_flow, validate_mock_server, workspace_delete_synced,
+    DeletedKind, affected_provider_hosts, changed_global_keys, delete_discarding,
+    ensure_workspace_exists, environment_delete_discarding_secrets, first_free_environment_name,
+    first_issue_error, flow_delete, mock_server_delete, notify_environments_changed,
+    sync_runtime_after_global_change, validate_flow, validate_mock_server, workspace_delete_synced,
 };
 use spanbay_app_agent::{agent_mcp_server_delete, agent_mcp_server_save_from_sync};
 use spanbay_app_llm::import_policy::{
@@ -21,6 +22,7 @@ use spanbay_app_llm::import_policy::{
 };
 use spanbay_app_llm::llm_provider_delete;
 use spanbay_app_state::AppState;
+use spanbay_app_state::mcp_stale::stale_mcp_servers_for_change;
 use spanbay_app_state::settings_service::{settings_replace_section, settings_secret_set};
 use spanbay_base::error::AppError;
 use spanbay_base::time;
@@ -33,6 +35,7 @@ use spanbay_model::ai_request::{AiTarget, Relink, RequestMode, relink_provider};
 use spanbay_model::items::file_body_paths;
 use spanbay_model::models::{Environment, EnvironmentVariable, Request, Workspace};
 use spanbay_model::settings::policy::SettingsSecret;
+use spanbay_model::variables::global_scopes;
 use spanbay_store::{agent, workspace};
 
 use super::diff::{Item, mock_proxy_target, refused_fields};
@@ -141,7 +144,7 @@ fn relink_requests(requests: &mut [Request], providers: &ProviderTargets) -> Res
 
 /// How an import writes one entity.
 #[derive(Clone, Copy)]
-struct Puts {
+struct Puts<'a> {
     /// The provider moved to another host or proxy and the user did not keep the keys for it:
     /// its keys end switched off (values kept).
     detach_keys: bool,
@@ -151,6 +154,8 @@ struct Puts {
     keep_local_keys: bool,
     /// The user kept the provider's keys for its new host.
     keep_keys: bool,
+    /// Provider ids whose keys stay enabled across a host move.
+    keep_key_providers: &'a [String],
 }
 
 /// Re-attaches any per-machine `local_value` overrides from `existing` onto incoming variables
@@ -177,7 +182,7 @@ fn put(
     state: &AppState,
     doc: &Doc,
     local: Option<&Doc>,
-    puts: Puts,
+    puts: Puts<'_>,
     providers: &ProviderTargets,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -185,24 +190,54 @@ fn put(
         SyncKind::AppGlobals => {
             let mut body: AppGlobalsBody = parse(doc)?;
             check_variables(&body.variables)?;
-            state
+            let (active_after, reset_ids, stale_mcp) = state
                 .db()
-                .write(|tx| {
+                .write(|tx| -> Result<_, AppError> {
                     let existing = workspace::list_app_global_variables(tx)?;
+                    let active = workspace::active_global_profile(tx)?;
+                    let active_vars = active
+                        .as_ref()
+                        .map(|p| p.variables.clone())
+                        .unwrap_or_default();
+                    let before_scopes = global_scopes(active_vars.clone(), existing.clone());
                     preserve_local_overrides(&mut body.variables, &existing);
-                    workspace::save_app_global_variables(tx, &body.variables)
+                    let after_scopes = global_scopes(active_vars, body.variables.clone());
+                    let all_providers = store::list_providers(tx)?;
+                    let host_changes =
+                        affected_provider_hosts(&all_providers, &before_scopes, &after_scopes);
+                    workspace::save_app_global_variables(tx, &body.variables)?;
+                    let now = time::now_ms();
+                    let mut reset_ids = Vec::new();
+                    for (pid, _, _) in &host_changes {
+                        if !puts.keep_key_providers.contains(pid) {
+                            store::forget_provider_old_host(tx, pid, now)?;
+                            reset_ids.push(pid.clone());
+                        }
+                    }
+                    let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+                    let stale_mcp = stale_mcp_servers_for_change(tx, &changed_keys, false);
+                    Ok((active, reset_ids, stale_mcp))
                 })
                 .map_err(text)?;
-            spanbay_app::app::notify_global_context_changed(state, "sync");
+            sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
             let mut body: GlobalProfileBody = parse(doc)?;
             check_variables(&body.profile.variables)?;
-            state
+            let (active_after, reset_ids, stale_mcp) = state
                 .db()
                 .write(|tx| -> Result<_, AppError> {
                     let existing = workspace::get_global_profile(tx, body.profile.id.as_str())?;
+                    let before_active = workspace::active_global_profile(tx)?;
+                    let app_globals = workspace::list_app_global_variables(tx)?;
+                    let before_scopes = global_scopes(
+                        before_active
+                            .as_ref()
+                            .map(|p| p.variables.clone())
+                            .unwrap_or_default(),
+                        app_globals.clone(),
+                    );
                     // `is_active` is machine-local: keep the local active state on updates, false on add.
                     body.profile.is_active = existing.as_ref().is_some_and(|p| p.is_active);
                     if let Some(existing) = existing.as_ref() {
@@ -226,10 +261,48 @@ fn put(
                     if let Some(ms) = doc.updated_at_ms {
                         workspace::sync_stamp_global_profile(tx, body.profile.id.as_str(), ms)?;
                     }
-                    Ok(())
+                    let active_after = workspace::active_global_profile(tx)?;
+                    let after_scopes = global_scopes(
+                        active_after
+                            .as_ref()
+                            .map(|p| p.variables.clone())
+                            .unwrap_or_default(),
+                        app_globals,
+                    );
+                    let all_providers = store::list_providers(tx)?;
+                    let host_changes =
+                        affected_provider_hosts(&all_providers, &before_scopes, &after_scopes);
+                    let now = time::now_ms();
+                    let mut reset_ids = Vec::new();
+                    for (pid, _, _) in &host_changes {
+                        if !puts.keep_key_providers.contains(pid) {
+                            store::forget_provider_old_host(tx, pid, now)?;
+                            reset_ids.push(pid.clone());
+                        }
+                    }
+                    let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+                    let net_changed = before_active.as_ref().map(|p| {
+                        (
+                            p.id.as_str(),
+                            p.proxy_mode,
+                            p.proxy_url.as_str(),
+                            p.no_proxy.as_ref(),
+                            p.ca_bundle_path.as_deref(),
+                        )
+                    }) != active_after.as_ref().map(|p| {
+                        (
+                            p.id.as_str(),
+                            p.proxy_mode,
+                            p.proxy_url.as_str(),
+                            p.no_proxy.as_ref(),
+                            p.ca_bundle_path.as_deref(),
+                        )
+                    });
+                    let stale_mcp = stale_mcp_servers_for_change(tx, &changed_keys, net_changed);
+                    Ok((active_after, reset_ids, stale_mcp))
                 })
                 .map_err(text)?;
-            spanbay_app::app::notify_global_context_changed(state, "sync");
+            sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "sync");
             Ok(())
         }
         SyncKind::Workspace => {
@@ -712,25 +785,87 @@ fn put_llm_provider(
     Ok(())
 }
 
-fn remove(state: &AppState, local: &Doc) -> Result<(), String> {
+fn remove(state: &AppState, local: &Doc, keep_key_providers: &[String]) -> Result<(), String> {
     let workspace = local.workspace.clone().unwrap_or_default();
     let done =
         |result: Result<(), spanbay_base::error::AppError>| result.map_err(|e| text(e.message()));
     match local.kind {
         SyncKind::AppGlobals => {
-            state
+            let (active_after, reset_ids, stale_mcp) = state
                 .db()
-                .write(|tx| workspace::save_app_global_variables(tx, &[]))
+                .write(|tx| -> Result<_, AppError> {
+                    let existing = workspace::list_app_global_variables(tx)?;
+                    let active = workspace::active_global_profile(tx)?;
+                    let active_vars = active
+                        .as_ref()
+                        .map(|p| p.variables.clone())
+                        .unwrap_or_default();
+                    let before_scopes = global_scopes(active_vars.clone(), existing);
+                    let after_scopes = global_scopes(active_vars, Vec::new());
+                    let all_providers = store::list_providers(tx)?;
+                    let host_changes =
+                        affected_provider_hosts(&all_providers, &before_scopes, &after_scopes);
+                    workspace::save_app_global_variables(tx, &[])?;
+                    let now = time::now_ms();
+                    let mut reset_ids = Vec::new();
+                    for (pid, _, _) in &host_changes {
+                        if !keep_key_providers.contains(pid) {
+                            store::forget_provider_old_host(tx, pid, now)?;
+                            reset_ids.push(pid.clone());
+                        }
+                    }
+                    let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+                    let stale_mcp = stale_mcp_servers_for_change(tx, &changed_keys, false);
+                    Ok((active, reset_ids, stale_mcp))
+                })
                 .map_err(text)?;
-            spanbay_app::app::notify_global_context_changed(state, "sync");
+            sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "sync");
             Ok(())
         }
         SyncKind::GlobalProfile => {
-            state
+            let (active_after, reset_ids, stale_mcp) = state
                 .db()
-                .write(|tx| workspace::delete_global_profile(tx, &local.key))
+                .write(|tx| -> Result<_, AppError> {
+                    let existing = workspace::get_global_profile(tx, &local.key)?;
+                    let was_active = existing.as_ref().is_some_and(|p| p.is_active);
+                    let app_globals = workspace::list_app_global_variables(tx)?;
+                    let before_scopes = global_scopes(
+                        existing
+                            .filter(|p| p.is_active)
+                            .map(|p| p.variables)
+                            .or_else(|| {
+                                workspace::active_global_profile(tx)
+                                    .ok()
+                                    .flatten()
+                                    .map(|p| p.variables)
+                            })
+                            .unwrap_or_default(),
+                        app_globals.clone(),
+                    );
+                    let after_scopes = if was_active {
+                        global_scopes(Vec::new(), app_globals)
+                    } else {
+                        before_scopes.clone()
+                    };
+                    let all_providers = store::list_providers(tx)?;
+                    let host_changes =
+                        affected_provider_hosts(&all_providers, &before_scopes, &after_scopes);
+                    workspace::delete_global_profile(tx, &local.key)?;
+                    let now = time::now_ms();
+                    let mut reset_ids = Vec::new();
+                    for (pid, _, _) in &host_changes {
+                        if !keep_key_providers.contains(pid) {
+                            store::forget_provider_old_host(tx, pid, now)?;
+                            reset_ids.push(pid.clone());
+                        }
+                    }
+                    let active_after = workspace::active_global_profile(tx)?;
+                    let changed_keys = changed_global_keys(&before_scopes, &after_scopes);
+                    let stale_mcp = stale_mcp_servers_for_change(tx, &changed_keys, was_active);
+                    Ok((active_after, reset_ids, stale_mcp))
+                })
                 .map_err(text)?;
-            spanbay_app::app::notify_global_context_changed(state, "sync");
+            sync_runtime_after_global_change(state, active_after, &reset_ids, &stale_mcp, "sync");
             Ok(())
         }
         SyncKind::Workspace => done(workspace_delete_synced(state, local.key.clone())),
@@ -869,6 +1004,7 @@ pub(crate) fn apply(
                 apply_removals: options.apply_removals,
                 keep_local_keys: options.keep_local_keys,
                 keep_keys,
+                keep_key_providers: &options.keep_key_providers,
             },
             &providers,
             &mut result.warnings,
@@ -891,7 +1027,7 @@ pub(crate) fn apply(
                 continue;
             }
             let Some(local) = &item.local else { continue };
-            match remove(state, local) {
+            match remove(state, local, &options.keep_key_providers) {
                 Ok(()) => result.removed += 1,
                 Err(reason) => {
                     skip(&mut result, item, reason);

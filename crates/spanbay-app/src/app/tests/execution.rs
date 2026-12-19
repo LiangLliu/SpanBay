@@ -1469,6 +1469,7 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
     let draft = |request: &Request, confirmed: Option<bool>| {
         let mut input = draft_request_input("r_ag", "ws_ag", request.url.clone());
         input.headers = request.headers.clone();
+        input.auth = request.auth.clone();
         ExecuteDraftRequestInput {
             request: input,
             environment_id: Some("env_ag".into()),
@@ -1533,6 +1534,46 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
     );
     let again = request_execute_draft(&state, draft(&request, None), None).await;
     assert_eq!(again.unwrap().status_code, 200);
+
+    // An agent-touched request whose main URL is declared, but whose OAuth2 access_token_url
+    // points to an undeclared host, still requires confirmation naming the token endpoint host.
+    let mut oauth_req = save(
+        &format!("{closed}/x"),
+        false,
+        true,
+        Some(closed_host.as_str()),
+    );
+    oauth_req.auth = AuthConfig::OAuth2 {
+        grant_type: spanbay_model::OAuth2GrantType::ClientCredentials,
+        access_token_url: "https://undeclared-idp.example/oauth/token".into(),
+        client_id: "cid".into(),
+        client_secret_ref: "csec".into(),
+        username: String::new(),
+        password_ref: String::new(),
+        scope: String::new(),
+        authorization_url: String::new(),
+        redirect_port: None,
+        client_auth: Default::default(),
+        extra_params: Vec::new(),
+    };
+    state
+        .db()
+        .write(|tx| {
+            workspace::save_request(tx, &oauth_req)?;
+            workspace::mark_request_agent_touched(tx, "ws_ag", "r_ag", 1)
+        })
+        .unwrap();
+    let oauth_err = request_execute_draft(&state, draft(&oauth_req, None), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        oauth_err.code(),
+        Some(spanbay_base::error::ErrorCode::AgentTouchedSecret)
+    );
+    assert!(
+        oauth_err.message().contains("undeclared-idp.example"),
+        "{oauth_err}"
+    );
 }
 
 #[tokio::test]

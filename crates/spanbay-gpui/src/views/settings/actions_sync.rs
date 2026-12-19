@@ -3,18 +3,32 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    SyncFolderKind, inspect_sync_folder, remove_secrets_from_folder, reveal_path, sync_export,
-    sync_import, sync_preview,
+    SyncFolderKind, inspect_sync_folder, remove_secrets_from_folder, reveal_path, settings_get,
+    sync_export, sync_import, sync_preview,
 };
 use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
 use spanbay_desktop::core::sync::SyncImportOptions;
+use spanbay_desktop::theme::ThemePreferences;
 
+use crate::bridge::runtime;
 use crate::ui::Tone;
 
 use super::SettingsView;
 use super::state_inputs::SettingsModal;
 
 impl SettingsView {
+    pub fn take_pending_theme_prefs(&self) -> Option<ThemePreferences> {
+        self.pending_theme_prefs.take()
+    }
+
+    pub fn take_pending_back(&self) -> bool {
+        self.pending_back.replace(false)
+    }
+
+    pub fn take_pending_sync_imported(&self) -> bool {
+        self.pending_sync_imported.replace(false)
+    }
+
     pub fn reveal_sync_dir(&mut self, cx: &mut Context<Self>) {
         let path = self.settings.sync.directory.trim().to_owned();
         if path.is_empty() {
@@ -238,7 +252,16 @@ impl SettingsView {
                                 ),
                             cx,
                         );
+                        let latest = settings_get(runtime(cx).state());
+                        this.apply_updated_settings(latest, cx);
+                        this.reload_aux(cx);
+                        this.refresh_agent_mcp(cx);
+                        if let Some(cat) = &this.catalog_view {
+                            cat.update(cx, |v, cx| v.reload_all(cx));
+                        }
                         this.refresh_data_and_sync(cx);
+                        this.pending_sync_imported.set(true);
+                        cx.notify();
                     }
                     Err(err) => this.set_flash(Tone::Danger, err.message().to_owned(), cx),
                 }

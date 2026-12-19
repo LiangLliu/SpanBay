@@ -200,7 +200,7 @@ pub(super) async fn build_reply(
             let mut reply = serve_route(config, request, route, response, &context, file_body);
             reply.selection = Some(selection);
             (reply.callbacks, reply.callback_results) =
-                prepare_callbacks(config, response, &context);
+                prepare_callbacks(config, response, &context, &request.headers, state.bound);
             return reply;
         }
         if let Some((route, item_id)) = find_crud_route(config, &request.method, path) {

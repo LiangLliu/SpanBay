@@ -96,9 +96,10 @@ pub use flow_service::{
 };
 pub use global_context_service::{
     AppGlobalsDto, GlobalContextSnapshotDto, GlobalKeyUsageDto, GlobalProfileDto, GlobalRefItemDto,
-    SaveAppGlobalsInput, SaveGlobalProfileInput, app_global_secret_copy, app_globals_save,
-    current_global_scopes, global_context_get, global_profile_activate, global_profile_delete,
-    global_profile_save, notify_global_context_changed, scan_global_references,
+    SaveAppGlobalsInput, SaveGlobalProfileInput, affected_provider_hosts, app_global_secret_copy,
+    app_globals_save, changed_global_keys, current_global_scopes, global_context_get,
+    global_profile_activate, global_profile_delete, global_profile_save,
+    notify_global_context_changed, scan_global_references, sync_runtime_after_global_change,
 };
 #[cfg(test)]
 pub(crate) use history_cookies_service::history_export_har;

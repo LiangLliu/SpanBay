@@ -59,8 +59,8 @@ pub use composer_triggers::{
 };
 pub use dag_canvas::{DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, process_stage_canvas};
 pub use data::{
-    choice_chip, currency_symbol, data_row, format_bytes, format_tokens, kpi_card, kv_line,
-    table_header,
+    ProxyModeChoice, auth_summary_label, choice_chip, currency_symbol, data_row, format_bytes,
+    format_tokens, kpi_card, kv_line, table_header,
 };
 pub use dialog::{
     DialogFocus, danger_confirm_modal, mcp_modal_dialog, modal_dialog, modal_dialog_tracked,

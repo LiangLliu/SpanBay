@@ -221,11 +221,12 @@ window.PD = window.PD || {};
         };
       }
     } else {
+      const linCanonical = canonical.replace(/(^|-)secondary(?=-)/g, "$1ctrl");
       const linBlock = new Set([
         "ctrl-alt-delete", "ctrl-alt-backspace", "alt-tab", "alt-shift-tab",
-        "alt-f4", "alt-space", "secondary-shift-u", "ctrl-shift-u",
+        "alt-f4", "alt-space", "ctrl-shift-u",
       ]);
-      if (canonical.startsWith("super-") || canonical.startsWith("win-") || linBlock.has(canonical)) {
+      if (linCanonical.startsWith("super-") || linCanonical.startsWith("win-") || linBlock.has(linCanonical)) {
         return {
           level: "bad",
           msg: isEn
@@ -233,7 +234,7 @@ window.PD = window.PD || {};
             : `${formatKey(canonical, platform)} 为 Linux 系统保留键（窗口管理器 / Super / IBus Unicode 输入），禁止占用。`,
         };
       }
-      if (canonical.startsWith("ctrl-alt-") || canonical === "ctrl-space") {
+      if (linCanonical.startsWith("ctrl-alt-") || linCanonical === "ctrl-space") {
         return {
           level: "warn",
           msg: isEn
@@ -306,7 +307,7 @@ window.PD = window.PD || {};
     if (isMac && e.ctrlKey) mods.push("ctrl");
     if (!isMac && e.metaKey) mods.push("super");
     if (e.altKey) mods.push("alt");
-    if (e.shiftKey) mods.push("shift");
+    if (e.shiftKey && rawKey !== "+") mods.push("shift");
 
     const keyNorm = (() => {
       if (rawKey === " ") return "space";

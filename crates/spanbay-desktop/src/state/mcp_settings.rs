@@ -77,10 +77,6 @@ pub enum McpModal {
 /// Validation failure for form fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpValidationError {
-    EmptyName,
-    EmptyCommand,
-    InvalidUrl,
-    InvalidCwd,
     TimeoutOutOfRange,
 }
 

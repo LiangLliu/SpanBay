@@ -983,7 +983,7 @@ pub fn diff_lines_preview(text: &str, max_lines: usize, cx: &App) -> Div {
     let p = palette(cx);
     let cfg = super::code_editor::code_editor_config(cx);
     let code_px = f32::from(cfg.font_size_px);
-    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
+    let tab_spaces = " ".repeat(usize::from(cfg.editor.tab_size));
     let line_height = cfg.line_height_ratio();
     let mut box_el = v_col()
         .w_full()
@@ -1067,7 +1067,7 @@ pub fn code_lines_preview(
     let p = palette(cx);
     let cfg = super::code_editor::code_editor_config(cx);
     let code_px = f32::from(cfg.font_size_px);
-    let tab_spaces = " ".repeat(usize::from(cfg.tab_size));
+    let tab_spaces = " ".repeat(usize::from(cfg.editor.tab_size));
     let border = if is_error {
         to_hsla(p.bad_line.composite_over(p.pane))
     } else {
@@ -1078,7 +1078,7 @@ pub fn code_lines_preview(
     } else {
         to_hsla(p.ink_2)
     };
-    let has_gutter = cfg.line_numbers && lines.iter().any(|l| l.line_no.is_some());
+    let has_gutter = cfg.editor.line_numbers && lines.iter().any(|l| l.line_no.is_some());
 
     let mut box_el = v_col().w_full();
 

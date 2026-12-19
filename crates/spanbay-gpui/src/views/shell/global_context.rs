@@ -9,15 +9,15 @@ use spanbay_desktop::state::{EnvironmentResourceTarget, NavModule, SettingsSecti
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    Anchor, Disableable as _, Popover, StatusShape, Tone, UiIcon, badge, btn_primary,
-    btn_secondary, h_row, icon_xs, menu_divider, menu_item, menu_option, palette, popover,
-    popover_header, settings_sub_well, spinner_xs, status_indicator, tab_bar_segmented, tab_item,
-    text_input, titlebar_icon_btn, titlebar_pill_btn, to_hsla, tr, v_col,
+    Anchor, Disableable as _, Popover, ProxyModeChoice, StatusShape, Tone, UiIcon, badge,
+    btn_primary, btn_secondary, h_row, icon_xs, menu_divider, menu_item, menu_option, palette,
+    popover, popover_header, settings_sub_well, spinner_xs, status_indicator, tab_bar_segmented,
+    tab_item, text_input, titlebar_icon_btn, titlebar_pill_btn, to_hsla, tr, v_col,
 };
 use crate::views::global_ref_picker::{env_color_dot, env_color_hsla};
 
 use super::AppShell;
-use super::titlebar::{GlobalProxyMode, compact_proxy_host};
+use super::titlebar::compact_proxy_host;
 
 impl AppShell {
     /// Reloads the app-global profiles & vault snapshot used by the titlebar switcher.
@@ -114,10 +114,10 @@ impl AppShell {
 }
 
 fn describe_network_label(effective_proxy: &str, sh: spanbay_desktop::i18n::Shell) -> String {
-    match GlobalProxyMode::from_url(effective_proxy) {
-        GlobalProxyMode::System => sh.global_network_system().to_owned(),
-        GlobalProxyMode::Direct => sh.global_network_direct().to_owned(),
-        GlobalProxyMode::Custom => compact_proxy_host(effective_proxy),
+    match ProxyModeChoice::from_proxy_url(effective_proxy) {
+        ProxyModeChoice::System => sh.global_network_system().to_owned(),
+        ProxyModeChoice::Direct => sh.global_network_direct().to_owned(),
+        ProxyModeChoice::Custom => compact_proxy_host(effective_proxy),
     }
 }
 
@@ -164,8 +164,8 @@ pub(super) fn render_global_profile_popover(
     let tooltip_text = sh.global_tooltip(&profile_label, &net_label);
     let show_pill_text = has_active_profile
         || !matches!(
-            GlobalProxyMode::from_url(effective_proxy),
-            GlobalProxyMode::System
+            ProxyModeChoice::from_proxy_url(effective_proxy),
+            ProxyModeChoice::System
         );
 
     let trigger_el = if show_pill_text {
@@ -177,10 +177,10 @@ pub(super) fn render_global_profile_popover(
         let dot = if has_active_profile {
             Some(env_color_hsla(pill_color, cx))
         } else {
-            Some(match GlobalProxyMode::from_url(effective_proxy) {
-                GlobalProxyMode::Custom => to_hsla(palette(cx).ok),
-                GlobalProxyMode::Direct => to_hsla(palette(cx).warn),
-                GlobalProxyMode::System => to_hsla(palette(cx).muted),
+            Some(match ProxyModeChoice::from_proxy_url(effective_proxy) {
+                ProxyModeChoice::Custom => to_hsla(palette(cx).ok),
+                ProxyModeChoice::Direct => to_hsla(palette(cx).warn),
+                ProxyModeChoice::System => to_hsla(palette(cx).muted),
             })
         };
         titlebar_pill_btn("tb-proxy-trigger", dot, label, has_active_profile, cx)
@@ -222,7 +222,8 @@ pub(super) fn render_global_profile_popover(
                 let active_id = snap
                     .and_then(|g| g.active_profile.as_ref())
                     .map(|p| p.id.clone());
-                let settings_mode = GlobalProxyMode::from_url(&s.state.settings.network.proxy_url);
+                let settings_mode =
+                    ProxyModeChoice::from_proxy_url(&s.state.settings.network.proxy_url);
                 let no_proxy_count = s.state.settings.network.no_proxy.len();
                 (
                     profiles,
@@ -405,9 +406,9 @@ pub(super) fn render_global_profile_popover(
             let e_cus = shell_ent.clone();
             let e_tst = shell_ent.clone();
             let mode_idx = match settings_mode {
-                GlobalProxyMode::System => 0,
-                GlobalProxyMode::Direct => 1,
-                GlobalProxyMode::Custom => 2,
+                ProxyModeChoice::System => 0,
+                ProxyModeChoice::Direct => 1,
+                ProxyModeChoice::Custom => 2,
             };
             let quick_mode_seg = tab_bar_segmented("tb-proxy-mode-seg")
                 .selected_index(mode_idx)
@@ -442,7 +443,7 @@ pub(super) fn render_global_profile_popover(
                                     .child(sh.global_quick_proxy()),
                             )
                             .children(
-                                (settings_mode == GlobalProxyMode::Custom)
+                                (settings_mode == ProxyModeChoice::Custom)
                                     .then(|| badge(c.active(), Tone::Accent, pop_cx)),
                             ),
                     )
@@ -469,9 +470,9 @@ pub(super) fn render_global_profile_popover(
                                     .gap(px(5.0))
                                     .child(status_indicator(
                                         match settings_mode {
-                                            GlobalProxyMode::System => StatusShape::Ok,
-                                            GlobalProxyMode::Custom => StatusShape::Live,
-                                            GlobalProxyMode::Direct => StatusShape::Idle,
+                                            ProxyModeChoice::System => StatusShape::Ok,
+                                            ProxyModeChoice::Custom => StatusShape::Live,
+                                            ProxyModeChoice::Direct => StatusShape::Idle,
                                         },
                                         pop_cx,
                                     ))

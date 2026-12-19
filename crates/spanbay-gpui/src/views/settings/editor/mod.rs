@@ -34,7 +34,7 @@ impl SettingsView {
             CodeEditorConfig::from_settings(&self.settings.editor, &self.settings.appearance, cx);
         cfg.font_size_px =
             (self.inputs.mono_font_slider.read(cx).value().end().round() as u8).clamp(10, 24);
-        cfg.line_height_percent = (self
+        cfg.editor.line_height_percent = (self
             .inputs
             .line_height_slider
             .read(cx)
@@ -42,7 +42,7 @@ impl SettingsView {
             .end()
             .round() as u8)
             .clamp(120, 200);
-        cfg.tab_size =
+        cfg.editor.tab_size =
             (self.inputs.tab_size_slider.read(cx).value().end().round() as u8).clamp(1, 8);
         cfg
     }
@@ -100,9 +100,15 @@ pub fn render_preview_dock(
         syntax_theme_name(active_st, cx),
         active_st.variant_pair(p.is_dark)
     ));
-    let indent_tag = match live_cfg.indent_style {
-        IndentStyle::Spaces => format!("{} {}", live_cfg.tab_size, tr_set.appearance_spaces()),
-        IndentStyle::Tabs => format!("Tab ({})", live_cfg.tab_size),
+    let indent_tag = match live_cfg.editor.indent_style {
+        IndentStyle::Spaces => {
+            format!(
+                "{} {}",
+                live_cfg.editor.tab_size,
+                tr_set.appearance_spaces()
+            )
+        }
+        IndentStyle::Tabs => format!("Tab ({})", live_cfg.editor.tab_size),
     };
     let meta_summary = SharedString::from(format!(
         "{} · {} px · {:.2}× · {}",

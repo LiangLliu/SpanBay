@@ -256,20 +256,27 @@ pub(super) fn handle_operation(
                 .get("key")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if let Ok(mut url) = url::Url::parse(&host.request.url) {
-                let pairs = url
-                    .query_pairs()
-                    .filter(|(existing, _)| existing != key)
-                    .map(|(existing, value)| (existing.into_owned(), value.into_owned()))
-                    .collect::<Vec<_>>();
-                url.set_query(None);
-                if !pairs.is_empty() {
-                    let mut query = url.query_pairs_mut();
-                    for (existing, value) in pairs {
-                        query.append_pair(&existing, &value);
-                    }
-                }
-                host.request.url = url.to_string();
+            let (before_hash, hash_suffix) = match host.request.url.find('#') {
+                Some(pos) => host.request.url.split_at(pos),
+                None => (host.request.url.as_str(), ""),
+            };
+            if let Some((base, query)) = before_hash.split_once('?') {
+                let kept: Vec<&str> = query
+                    .split('&')
+                    .filter(|seg| !seg.is_empty())
+                    .filter(|seg| {
+                        let raw_key = seg.split('=').next().unwrap_or(seg);
+                        let decoded = url::form_urlencoded::parse(raw_key.as_bytes())
+                            .next()
+                            .map(|(k, _)| k.into_owned());
+                        raw_key != key && decoded.as_deref() != Some(key)
+                    })
+                    .collect();
+                host.request.url = if kept.is_empty() {
+                    format!("{base}{hash_suffix}")
+                } else {
+                    format!("{base}?{}{hash_suffix}", kept.join("&"))
+                };
             }
             host.request.query_params.retain(|param| param.key != key);
             Ok("null".to_owned())

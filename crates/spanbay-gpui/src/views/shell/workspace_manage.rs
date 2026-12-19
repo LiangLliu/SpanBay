@@ -203,7 +203,7 @@ impl AppShell {
         }
     }
 
-    fn reload_workspaces(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_workspaces(&mut self, cx: &mut Context<Self>) {
         self.pending_tasks
             .spawn_blocking(cx, workspace_list, |this, res, cx| {
                 if let Ok(list) = res {

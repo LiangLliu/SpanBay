@@ -101,6 +101,7 @@ impl SqliteSecretStore {
     ///
     /// # Errors
     /// [`AppError::Database`] when SQLite cannot open the in-memory database.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> Result<Self, AppError> {
         Ok(Self::new(Db::open_in_memory()?))
     }

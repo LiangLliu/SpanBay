@@ -329,12 +329,6 @@ impl Drop for Flight {
     }
 }
 
-fn with_bearer(request: &Request, token: String) -> Request {
-    let mut request = request.clone();
-    request.auth = AuthConfig::Bearer { token_ref: token };
-    request
-}
-
 /// The OAuth 2.0 token a send carries, and the configuration it came from.
 pub(super) struct OAuthToken {
     target: OAuthTarget,
@@ -356,9 +350,9 @@ pub(super) async fn oauth2_token(
 }
 
 impl OAuthToken {
-    /// `request` carrying this token as its bearer credential.
-    pub(super) fn apply(&self, request: &Request) -> Request {
-        with_bearer(request, self.token.clone())
+    /// Raw access token returned by the token endpoint or card store.
+    pub(super) fn token(&self) -> &str {
+        &self.token
     }
 
     /// After the server refused this token (401): a different token, refreshed or fetched, when

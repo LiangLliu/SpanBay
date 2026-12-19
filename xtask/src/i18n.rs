@@ -289,6 +289,133 @@ fn contains_cjk(s: &str) -> bool {
     s.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "precompiled regexes and lookup maps are passed in to avoid recompiling per file"
+)]
+fn collect_scoped_dot_calls(
+    code: &str,
+    bind_area_re: &Regex,
+    param_area_re: &Regex,
+    let_shadow_re: &Regex,
+    for_shadow_re: &Regex,
+    dot_call_re: &Regex,
+    dir_lookup: &BTreeMap<&'static str, &'static str>,
+    struct_to_area: &BTreeMap<&'static str, &'static str>,
+    used_by_area: &mut BTreeMap<&'static str, BTreeSet<String>>,
+) {
+    type ScopeFrame = BTreeMap<String, Option<BTreeSet<&'static str>>>;
+    let mut scopes: Vec<ScopeFrame> = vec![BTreeMap::new()];
+    let mut stmt = String::new();
+    let mut pending_shadow: Option<String> = None;
+    let mut pending_params: Vec<(String, &'static str)> = Vec::new();
+
+    let flush_stmt =
+        |stmt: &str,
+         scopes: &mut [ScopeFrame],
+         pending_shadow: &mut Option<String>,
+         pending_params: &mut Vec<(String, &'static str)>,
+         delim: Option<char>,
+         used_by_area: &mut BTreeMap<&'static str, BTreeSet<String>>| {
+            if scopes.iter().any(|frame| !frame.is_empty()) {
+                for cap in dot_call_re.captures_iter(stmt) {
+                    if let (Some(var_m), Some(method_m)) = (cap.get(1), cap.get(2))
+                        && let Some(Some(areas)) = scopes
+                            .iter()
+                            .rev()
+                            .find_map(|frame| frame.get(var_m.as_str()))
+                    {
+                        for &area_key in areas {
+                            if let Some(set) = used_by_area.get_mut(area_key) {
+                                set.insert(method_m.as_str().to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            if delim == Some(';') {
+                if let Some(cap) = bind_area_re.captures(stmt) {
+                    if let (Some(var_m), Some(area_m)) = (cap.get(1), cap.get(2))
+                        && let Some(&area_key) = dir_lookup.get(area_m.as_str())
+                        && let Some(top) = scopes.last_mut()
+                    {
+                        let entry = top
+                            .entry(var_m.as_str().to_owned())
+                            .or_insert_with(|| Some(BTreeSet::new()));
+                        let set = entry.get_or_insert_with(BTreeSet::new);
+                        set.insert(area_key);
+                    }
+                } else if let Some(cap) = let_shadow_re.captures(stmt)
+                    && let Some(var_m) = cap.get(1)
+                    && let Some(top) = scopes.last_mut()
+                {
+                    top.insert(var_m.as_str().to_owned(), None);
+                }
+            } else if delim == Some('{') {
+                if let Some(cap) = let_shadow_re.captures(stmt)
+                    && let Some(var_m) = cap.get(1)
+                    && let Some(top) = scopes.last_mut()
+                {
+                    top.insert(var_m.as_str().to_owned(), None);
+                }
+                if let Some(cap) = for_shadow_re.captures(stmt)
+                    && let Some(var_m) = cap.get(1)
+                {
+                    *pending_shadow = Some(var_m.as_str().to_owned());
+                }
+                for cap in param_area_re.captures_iter(stmt) {
+                    if let (Some(var_m), Some(struct_m)) = (cap.get(1), cap.get(2))
+                        && let Some(&area_key) = struct_to_area.get(struct_m.as_str())
+                    {
+                        pending_params.push((var_m.as_str().to_owned(), area_key));
+                    }
+                }
+            }
+        };
+
+    for ch in code.chars() {
+        match ch {
+            ';' | '{' | '}' => {
+                flush_stmt(
+                    &stmt,
+                    &mut scopes,
+                    &mut pending_shadow,
+                    &mut pending_params,
+                    Some(ch),
+                    used_by_area,
+                );
+                stmt.clear();
+                if ch == '{' {
+                    let mut frame = BTreeMap::new();
+                    if let Some(var) = pending_shadow.take() {
+                        frame.insert(var, None);
+                    }
+                    for (var, area_key) in pending_params.drain(..) {
+                        let entry = frame.entry(var).or_insert_with(|| Some(BTreeSet::new()));
+                        if let Some(set) = entry {
+                            set.insert(area_key);
+                        }
+                    }
+                    scopes.push(frame);
+                } else if ch == '}' && scopes.len() > 1 {
+                    scopes.pop();
+                }
+            }
+            _ => stmt.push(ch),
+        }
+    }
+    if !stmt.trim().is_empty() {
+        flush_stmt(
+            &stmt,
+            &mut scopes,
+            &mut pending_shadow,
+            &mut pending_params,
+            None,
+            used_by_area,
+        );
+    }
+}
+
 fn collect_source_usage_and_check_hardcoding(
     root: &Path,
     problems: &mut Vec<String>,
@@ -305,9 +432,17 @@ fn collect_source_usage_and_check_hardcoding(
     ))
     .map_err(|e| format!("internal regex error: {e}"))?;
     let bind_area_re = Regex::new(&format!(
-        r"\blet\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*[^;{{}}]*?\.({area_pat})\s*\(\s*\)\s*;"
+        r"(?:^|\n)\s*let\s+(?:mut\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*[\s\S]*?\.({area_pat})\s*\(\s*\)\s*$"
     ))
     .map_err(|e| format!("internal regex error: {e}"))?;
+    let param_area_re = Regex::new(&format!(
+        r"\b([a-z_][a-zA-Z0-9_]*)\s*:\s*(?:&(?:'[a-zA-Z0-9_]+\s+)?|\s)*(?:[a-zA-Z0-9_]+::)+({struct_pat})\b"
+    ))
+    .map_err(|e| format!("internal regex error: {e}"))?;
+    let let_shadow_re = Regex::new(r"(?:^|\n)\s*let\s+(?:mut\s+)?([a-z_][a-zA-Z0-9_]*)\b")
+        .map_err(|e| format!("internal regex error: {e}"))?;
+    let for_shadow_re = Regex::new(r"\bfor\s+([a-z_][a-zA-Z0-9_]*)\s+in\b")
+        .map_err(|e| format!("internal regex error: {e}"))?;
     let alias_re = Regex::new(&format!(
         r"\b({struct_pat})\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\b"
     ))
@@ -401,30 +536,17 @@ fn collect_source_usage_and_check_hardcoding(
             }
         }
 
-        let mut var_areas: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
-        for cap in bind_area_re.captures_iter(&scanned.code) {
-            if let (Some(var_m), Some(area_m)) = (cap.get(1), cap.get(2))
-                && let Some(&area_key) = dir_lookup.get(area_m.as_str())
-            {
-                var_areas
-                    .entry(var_m.as_str().to_owned())
-                    .or_default()
-                    .insert(area_key);
-            }
-        }
-        if !var_areas.is_empty() {
-            for cap in dot_call_re.captures_iter(&scanned.code) {
-                if let (Some(var_m), Some(method_m)) = (cap.get(1), cap.get(2))
-                    && let Some(areas) = var_areas.get(var_m.as_str())
-                {
-                    for &area_key in areas {
-                        if let Some(set) = used_by_area.get_mut(area_key) {
-                            set.insert(method_m.as_str().to_owned());
-                        }
-                    }
-                }
-            }
-        }
+        collect_scoped_dot_calls(
+            &scanned.code,
+            &bind_area_re,
+            &param_area_re,
+            &let_shadow_re,
+            &for_shadow_re,
+            &dot_call_re,
+            &dir_lookup,
+            &struct_to_area,
+            &mut used_by_area,
+        );
 
         let mut symbol_to_area: BTreeMap<String, &'static str> = struct_to_area
             .iter()
@@ -707,5 +829,74 @@ if zh { let x = '中'; }
         assert!(!contains_cjk(&scanned.strings[0].1));
         assert!(contains_cjk(&scanned.strings[1].1));
         assert!(contains_cjk(&scanned.strings[2].1));
+    }
+
+    #[test]
+    fn scoped_var_areas_does_not_leak_across_functions_or_shadows() {
+        let dir_lookup: BTreeMap<&'static str, &'static str> =
+            AREAS.iter().map(|a| (a.dir, a.dir)).collect();
+        let area_pat = AREAS.iter().map(|a| a.dir).collect::<Vec<_>>().join("|");
+        let struct_pat = AREAS
+            .iter()
+            .map(|a| a.struct_name)
+            .collect::<Vec<_>>()
+            .join("|");
+        let struct_to_area: BTreeMap<&'static str, &'static str> =
+            AREAS.iter().map(|a| (a.struct_name, a.dir)).collect();
+        let bind_area_re = Regex::new(&format!(
+            r"(?:^|\n)\s*let\s+(?:mut\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*[\s\S]*?\.({area_pat})\s*\(\s*\)\s*$"
+        ))
+        .unwrap();
+        let param_area_re = Regex::new(&format!(
+            r"\b([a-z_][a-zA-Z0-9_]*)\s*:\s*(?:&(?:'[a-zA-Z0-9_]+\s+)?|\s)*(?:[a-zA-Z0-9_]+::)+({struct_pat})\b"
+        ))
+        .unwrap();
+        let let_shadow_re =
+            Regex::new(r"(?:^|\n)\s*let\s+(?:mut\s+)?([a-z_][a-zA-Z0-9_]*)\b").unwrap();
+        let for_shadow_re = Regex::new(r"\bfor\s+([a-z_][a-zA-Z0-9_]*)\s+in\b").unwrap();
+        let dot_call_re =
+            Regex::new(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\.\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(").unwrap();
+        let mut used: BTreeMap<&'static str, BTreeSet<String>> =
+            AREAS.iter().map(|a| (a.dir, BTreeSet::new())).collect();
+
+        let src = r#"
+fn first(cx: &App) {
+    let p = tr(cx).providers();
+    let _ = p.real_key();
+    let _ = helper(|| { p.closure_key() });
+    for p in items {
+        p.loop_shadow_key();
+    }
+    let p = palette(cx);
+    let _ = p.local_shadow_key();
+}
+fn second(p: &Palette) {
+    let _ = p.leaked_key();
+}
+fn third(cx: &App) {
+    let r = crate::ui::tr(cx)
+        .requests();
+    let _ = r.multiline_key();
+}
+"#;
+        let scanned = scan_rust_source(src);
+        collect_scoped_dot_calls(
+            &scanned.code,
+            &bind_area_re,
+            &param_area_re,
+            &let_shadow_re,
+            &for_shadow_re,
+            &dot_call_re,
+            &dir_lookup,
+            &struct_to_area,
+            &mut used,
+        );
+        let prov = &used["providers"];
+        assert!(prov.contains("real_key"));
+        assert!(prov.contains("closure_key"));
+        assert!(!prov.contains("loop_shadow_key"));
+        assert!(!prov.contains("local_shadow_key"));
+        assert!(!prov.contains("leaked_key"));
+        assert!(used["requests"].contains("multiline_key"));
     }
 }

@@ -261,3 +261,62 @@ async fn scheduler_tick_and_balance_off_respect_settings_and_provider_state() {
     start_balance_scheduler(&state).expect("start");
     stop_balance_scheduler(&state);
 }
+
+#[test]
+fn endpoint_origins_include_enabled_as_typed_full_urls() {
+    use spanbay_llm::llm::wire::{EndpointUrlMode, Protocol, ProviderEndpoint};
+
+    let state = open();
+    let mut provider = add_provider(&state, "MultiOrigin", "https://api.example.com", None);
+    provider.endpoints = vec![
+        ProviderEndpoint {
+            protocol: Protocol::OpenaiChat,
+            path_prefix: "https://chat.example.net/v1/chat/completions".to_owned(),
+            auth: None,
+            url_mode: EndpointUrlMode::AsTyped,
+            enabled: true,
+        },
+        ProviderEndpoint {
+            protocol: Protocol::OpenaiResponses,
+            path_prefix: "https://disabled.example.net/v1/responses".to_owned(),
+            auth: None,
+            url_mode: EndpointUrlMode::AsTyped,
+            enabled: false,
+        },
+        ProviderEndpoint {
+            protocol: Protocol::Gemini,
+            path_prefix: "https://ignored-standard.example.net/v1beta".to_owned(),
+            auth: None,
+            url_mode: EndpointUrlMode::Standard,
+            enabled: true,
+        },
+        ProviderEndpoint {
+            protocol: Protocol::AnthropicMessages,
+            path_prefix: "/custom/messages".to_owned(),
+            auth: None,
+            url_mode: EndpointUrlMode::AsTyped,
+            enabled: true,
+        },
+    ];
+    let loaded = Loaded {
+        provider,
+        keys: Vec::new(),
+        custom: None,
+    };
+    let run = Run {
+        state: &state,
+        loaded: &loaded,
+        origin: "https://api.example.com".to_owned(),
+        trigger: RefreshTrigger::Manual,
+        interval_min: 0,
+        cancel: &CancelToken::new(),
+        now_ms: NOW,
+    };
+    assert_eq!(
+        run.endpoint_origins(),
+        vec![
+            "https://api.example.com".to_owned(),
+            "https://chat.example.net".to_owned(),
+        ]
+    );
+}

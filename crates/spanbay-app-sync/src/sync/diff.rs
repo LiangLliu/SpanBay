@@ -12,9 +12,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::Value;
 
 use spanbay_app_state::settings_service::keep_local_fields;
-use spanbay_model::MockServer;
 use spanbay_model::settings::policy::local_only_fields;
 use spanbay_model::settings::{Settings, SettingsSection, put_path};
+use spanbay_model::variables::{VariableScopes, global_scopes, resolve_global_template_lenient};
+use spanbay_model::{EnvironmentVariable, MockServer};
 
 use super::docs::{Doc, MockBody, syncable_section};
 use super::secrets;
@@ -341,55 +342,104 @@ fn origin_label(url: &str) -> String {
     origin_of(url).unwrap_or_else(|| format!("unreadable URL {url}"))
 }
 
+fn doc_variables(doc: Option<&Doc>, pointer: &str) -> Vec<EnvironmentVariable> {
+    doc.and_then(|doc| doc.body.pointer(pointer))
+        .and_then(|val| serde_json::from_value::<Vec<EnvironmentVariable>>(val.clone()).ok())
+        .unwrap_or_default()
+}
+
 /// The origins of a provider document's outbound URLs: the base URL and the custom balance URL,
-/// the set the store's `outbound_hosts` compares before it asks to confirm a move.
-fn outbound_origins(doc: &Doc) -> BTreeSet<String> {
+/// resolved against `scopes`.
+fn outbound_origins(doc: &Doc, scopes: &VariableScopes) -> BTreeSet<String> {
     ["/provider/base_url", "/provider/custom_balance/url"]
         .iter()
         .filter_map(|pointer| doc.body.pointer(pointer).and_then(Value::as_str))
-        .map(origin_label)
+        .map(|raw| origin_label(&resolve_global_template_lenient(raw, scopes)))
         .collect()
 }
 
-/// A provider that the incoming document moves to another origin (scheme, host or port) of its
-/// base URL, adds an outbound origin (a custom balance URL on a new host), or moves to another
-/// proxy than the local one (a proxy set where there was none included). An unreadable incoming
-/// URL counts as a move.
-fn host_change(local: Option<&Doc>, incoming: &Doc) -> Option<HostChange> {
-    if incoming.kind != SyncKind::LlmProvider {
-        return None;
-    }
-    let local = local?;
-    let url = |doc: &Doc, field: &str| {
+/// A provider that moves to another origin (scheme, host or port) of its base URL, adds an
+/// outbound origin (a custom balance URL on a new host), or moves to another proxy than the local
+/// one when resolved against `before` and `after` global scopes.
+fn provider_doc_host_change(
+    local: &Doc,
+    incoming: &Doc,
+    before: &VariableScopes,
+    after: &VariableScopes,
+) -> Option<HostChange> {
+    let url = |doc: &Doc, field: &str, scopes: &VariableScopes| {
         doc.body
             .pointer(&format!("/provider/{field}"))
             .and_then(Value::as_str)
-            .map(str::to_owned)
+            .map(|raw| resolve_global_template_lenient(raw, scopes))
     };
-    if let (Some(from), Some(to)) = (url(local, "base_url"), url(incoming, "base_url")) {
+    if let (Some(from), Some(to)) = (
+        url(local, "base_url", before),
+        url(incoming, "base_url", after),
+    ) {
         let (from_host, to_host) = (origin_label(&from), origin_label(&to));
         if from_host != to_host {
             return Some(HostChange { from_host, to_host });
         }
     }
-    let known = outbound_origins(local);
-    if let Some(to_host) = outbound_origins(incoming)
+    let known = outbound_origins(local, before);
+    if let Some(to_host) = outbound_origins(incoming, after)
         .into_iter()
         .find(|origin| !known.contains(origin))
     {
         let from_host = known.into_iter().collect::<Vec<_>>().join(", ");
         return Some(HostChange { from_host, to_host });
     }
-    let proxy = |doc: &Doc| {
-        url(doc, "proxy_url")
+    let proxy = |doc: &Doc, scopes: &VariableScopes| {
+        url(doc, "proxy_url", scopes)
             .filter(|text| !text.is_empty())
             .map_or_else(
                 || "no proxy".to_owned(),
                 |text| format!("proxy {}", origin_label(&text)),
             )
     };
-    let (from_host, to_host) = (proxy(local), proxy(incoming));
+    let (from_host, to_host) = (proxy(local, before), proxy(incoming, after));
     (from_host != to_host).then_some(HostChange { from_host, to_host })
+}
+
+fn host_change(
+    local_docs: &[Doc],
+    local: Option<&Doc>,
+    incoming: &Doc,
+    local_app_globals: &[EnvironmentVariable],
+    incoming_app_globals: &[EnvironmentVariable],
+) -> Option<HostChange> {
+    match incoming.kind {
+        SyncKind::LlmProvider => {
+            let local = local?;
+            let before = global_scopes(Vec::new(), local_app_globals.to_vec());
+            let after = global_scopes(Vec::new(), incoming_app_globals.to_vec());
+            provider_doc_host_change(local, incoming, &before, &after)
+        }
+        SyncKind::AppGlobals => {
+            let before = global_scopes(Vec::new(), local_app_globals.to_vec());
+            let after = global_scopes(Vec::new(), doc_variables(Some(incoming), "/variables"));
+            local_docs
+                .iter()
+                .filter(|doc| doc.kind == SyncKind::LlmProvider)
+                .find_map(|prov| provider_doc_host_change(prov, prov, &before, &after))
+        }
+        SyncKind::GlobalProfile => {
+            let before = global_scopes(
+                doc_variables(local, "/profile/variables"),
+                local_app_globals.to_vec(),
+            );
+            let after = global_scopes(
+                doc_variables(Some(incoming), "/profile/variables"),
+                incoming_app_globals.to_vec(),
+            );
+            local_docs
+                .iter()
+                .filter(|doc| doc.kind == SyncKind::LlmProvider)
+                .find_map(|prov| provider_doc_host_change(prov, prov, &before, &after))
+        }
+        _ => None,
+    }
 }
 
 /// The command line of a stdio MCP server document (`command` and `args`), if it is one.
@@ -491,6 +541,15 @@ pub(crate) fn compare(
         .iter()
         .map(|doc| ((doc.kind, doc.key.as_str()), doc))
         .collect();
+    let local_app_globals = doc_variables(
+        by_key.get(&(SyncKind::AppGlobals, "app_globals")).copied(),
+        "/variables",
+    );
+    let incoming_app_globals = incoming
+        .iter()
+        .find(|doc| doc.kind == SyncKind::AppGlobals)
+        .map(|doc| doc_variables(Some(doc), "/variables"))
+        .unwrap_or_else(|| local_app_globals.clone());
     let mut seen: HashSet<(SyncKind, String)> = HashSet::new();
     let mut items = Vec::new();
     let mut warnings = Vec::new();
@@ -499,11 +558,11 @@ pub(crate) fn compare(
         seen.insert((doc.kind, doc.key.clone()));
         let mine = by_key.get(&(doc.kind, doc.key.as_str())).copied();
         let label = format!("{} {}", kind_label(doc.kind), doc.name);
-        let moved = host_change(mine, &doc);
+        let moved = host_change(local, mine, &doc, &local_app_globals, &incoming_app_globals);
         let keep_keys = keep_key_providers.contains(&doc.key);
         // Local secrets never follow a provider to a host the user did not approve.
-        let fill_from = match (&moved, keep_keys) {
-            (Some(_), false) => None,
+        let fill_from = match (doc.kind, &moved, keep_keys) {
+            (SyncKind::LlmProvider, Some(_), false) => None,
             _ => mine.map(|local| &local.body),
         };
         secrets::fill(doc.kind, &label, &mut doc.body, fill_from, &mut warnings);

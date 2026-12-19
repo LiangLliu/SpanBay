@@ -570,3 +570,38 @@ async fn sigv4_signs_the_streamed_bytes_of_binary_and_multipart_bodies() {
         assert!(head.contains(&format!("content-length: {}\r\n", body.len())));
     }
 }
+
+#[test]
+fn auth_templates_includes_enabled_oauth2_extra_params() {
+    let auth = AuthConfig::OAuth2 {
+        grant_type: spanbay_model::OAuth2GrantType::ClientCredentials,
+        access_token_url: "https://{{IDP_HOST}}/token".into(),
+        client_id: "cid".into(),
+        client_secret_ref: "{{CLIENT_SECRET}}".into(),
+        username: String::new(),
+        password_ref: String::new(),
+        scope: String::new(),
+        authorization_url: String::new(),
+        redirect_port: None,
+        client_auth: Default::default(),
+        extra_params: vec![
+            KeyValue {
+                key: "{{EXTRA_KEY}}".into(),
+                value: "{{EXTRA_SECRET}}".into(),
+                enabled: true,
+                description: None,
+            },
+            KeyValue {
+                key: "{{DISABLED_KEY}}".into(),
+                value: "{{DISABLED_SECRET}}".into(),
+                enabled: false,
+                description: None,
+            },
+        ],
+    };
+    let templates = crate::executor::auth_templates(&auth);
+    assert!(templates.contains(&"{{EXTRA_KEY}}"));
+    assert!(templates.contains(&"{{EXTRA_SECRET}}"));
+    assert!(!templates.contains(&"{{DISABLED_KEY}}"));
+    assert!(!templates.contains(&"{{DISABLED_SECRET}}"));
+}

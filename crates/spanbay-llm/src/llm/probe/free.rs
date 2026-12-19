@@ -4,12 +4,11 @@
 
 use serde_json::json;
 
-use super::http::{list_model_ids, list_protocol, read_capped};
+use super::http::{list_model_ids, list_protocol};
 use super::{Ctx, Outcome, chat, fail, pass, rejected, set_tokens, user_request};
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::HubRequest;
 use crate::llm::probe::ProbeResult;
-use crate::llm::upstream::AttemptError;
 use crate::llm::wire::{models_url, request_headers};
 
 /// The one-token chat that tests a key when the provider has no model list endpoint.
@@ -41,19 +40,10 @@ pub(super) async fn test_auth(ctx: &Ctx<'_>, result: &mut ProbeResult) -> Outcom
         let url = models_url(&ctx.target.base_url, endpoint);
         let response = ctx
             .get("models", ctx.timeouts.auth)
-            .raw(&url, &headers)
+            .raw_unless(&url, &headers, rejected)
             .await?;
         let status = response.status().as_u16();
         result.status = Some(status);
-        if rejected(status) {
-            let retry_after_ms = crate::llm::upstream::retry_after_ms(response.headers());
-            let body = read_capped(response, ctx.cancel).await;
-            return Err(AttemptError::Status {
-                status,
-                body,
-                retry_after_ms,
-            });
-        }
         let message = if response.status().is_success() {
             "the key is accepted".to_owned()
         } else {

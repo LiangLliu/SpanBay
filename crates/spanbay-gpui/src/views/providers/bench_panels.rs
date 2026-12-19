@@ -212,7 +212,6 @@ pub(super) fn render_probe_options_popover(
 ) -> impl gpui_kit::IntoElement + use<> {
     let timeout_in = view.probe_timeout_input.clone();
     let prompt_in = view.probe_prompt_input.clone();
-    let err_msg = view.probe_options_error.clone();
     let trigger_lbl = crate::ui::tr(cx).providers().prov_bench_options_btn();
 
     popover("bench-opts-pop")
@@ -222,6 +221,7 @@ pub(super) fn render_probe_options_popover(
             let pop_p = palette(pop_cx);
             let pr = crate::ui::tr(pop_cx).providers();
             let cm = crate::ui::tr(pop_cx).common();
+            let err_msg = ent.read(pop_cx).probe_options_error.clone();
             let e_save = ent.clone();
             let e_reset = ent.clone();
             let ph_save = pop_cx.entity().clone();
@@ -252,7 +252,7 @@ pub(super) fn render_probe_options_popover(
                         )
                         .child(text_input(&prompt_in)),
                 )
-                .children(err_msg.clone().map(|err| {
+                .children(err_msg.map(|err| {
                     div()
                         .text_xs()
                         .text_color(to_hsla(pop_p.bad))

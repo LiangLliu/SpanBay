@@ -88,11 +88,15 @@ impl ChatView {
             }
             return;
         }
+        let sid_check = sid.clone();
         let cid = call_id.clone();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| agent_tool_output_read(state, &sid, &cid, 0, 32_768),
             move |this, res, cx| {
+                if this.thread.session_id != sid_check {
+                    return;
+                }
                 match res {
                     Ok(chunk) => {
                         let cleaned = clean_tool_output_for_modal(&tool_name, &chunk.text);
@@ -412,6 +416,7 @@ impl ChatView {
         let Some(cursor) = self.trash_next_cursor.clone() else {
             return;
         };
+        let epoch = self.trash_epoch;
         self.trash_loading_more = true;
         cx.notify();
         self.pending_tasks.spawn_blocking(
@@ -423,19 +428,27 @@ impl ChatView {
                 };
                 agent_session_list(state, Some(filter), Some(50), Some(cursor))
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.trash_epoch != epoch {
+                    return;
+                }
                 this.trash_loading_more = false;
-                if let Ok(page) = res {
-                    for s in page.sessions {
-                        if !this
-                            .trash_sessions
-                            .iter()
-                            .any(|existing| existing.id == s.id)
-                        {
-                            this.trash_sessions.push(s);
+                match res {
+                    Ok(page) => {
+                        for s in page.sessions {
+                            if !this
+                                .trash_sessions
+                                .iter()
+                                .any(|existing| existing.id == s.id)
+                            {
+                                this.trash_sessions.push(s);
+                            }
                         }
+                        this.trash_next_cursor = page.next_cursor;
                     }
-                    this.trash_next_cursor = page.next_cursor;
+                    Err(e) => {
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },

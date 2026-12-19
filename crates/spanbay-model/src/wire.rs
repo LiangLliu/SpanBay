@@ -316,7 +316,7 @@ pub enum EndpointUrlMode {
 impl EndpointUrlMode {
     /// Whether this is [`EndpointUrlMode::Standard`] (serde skips the default).
     #[must_use]
-    pub const fn is_standard(&self) -> bool {
+    const fn is_standard(&self) -> bool {
         matches!(self, Self::Standard)
     }
 }

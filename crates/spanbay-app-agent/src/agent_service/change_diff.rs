@@ -59,6 +59,7 @@ fn after_bytes(
                 && other.folder == row.folder
                 && other.status != FileChangeStatus::Undone
                 && other.before_sha256.is_some()
+                && other.before_sha256 == row.after_sha256
         });
     if let Some(sha256) = later.and_then(|other| other.before_sha256.as_deref()) {
         return agent_blob_read(state, sha256);
@@ -174,12 +175,30 @@ pub fn agent_change_net_diff(
     if rows.len() != change_ids.len() {
         return Err(AppError::not_found("change not found"));
     }
-    if rows.iter().any(|row| {
-        row.session_id != first.session_id || row.path != first.path || row.folder != first.folder
-    }) {
+    if rows
+        .iter()
+        .any(|row| row.path != first.path || row.folder != first.folder)
+    {
         return Err(AppError::validation(
             "A combined diff needs changes of one file in one chat",
         ));
+    }
+    if rows.iter().any(|row| row.session_id != first.session_id) {
+        let conn = state.db().conn()?;
+        let root_chat = |session_id: &str| -> Result<String, AppError> {
+            let session = agent::get_agent_session(&conn, session_id)?.ok_or_else(|| {
+                AppError::not_found(format!("chat session {session_id} not found"))
+            })?;
+            Ok(session.parent_session_id.unwrap_or(session.id))
+        };
+        let first_chat = root_chat(&first.session_id)?;
+        for row in &rows {
+            if row.session_id != first.session_id && root_chat(&row.session_id)? != first_chat {
+                return Err(AppError::validation(
+                    "A combined diff needs changes of one file in one chat",
+                ));
+            }
+        }
     }
     if super::request_changes::is_request_change(first) {
         return Err(AppError::validation(
@@ -364,5 +383,61 @@ mod tests {
             agent_change_net_diff(&fx.state, &[second, "nope".to_owned()]),
             Err(AppError::NotFound { .. })
         ));
+    }
+
+    #[test]
+    fn mismatched_later_before_sha256_does_not_mask_external_edit_and_net_diff_spans_child_chat() {
+        let fx = Fixture::new();
+        std::fs::write(fx.root.join("a.txt"), "v3\n").unwrap();
+        let e1 = fx.change("e1", "a.txt", Some(b"v1\n"), b"v2\n", 1);
+        // External edit happened before e2, so e2.before_sha256 != e1.after_sha256.
+        fx.change("e2", "a.txt", Some(b"external\n"), b"v3\n", 2);
+        assert!(matches!(
+            agent_change_diff(&fx.state, &e1),
+            Err(AppError::Conflict { .. })
+        ));
+
+        let mut child = agent_session_create(
+            &fx.state,
+            AgentSessionInput {
+                workspace_dir: Some(fx.root.to_string_lossy().into_owned()),
+                ..AgentSessionInput::default()
+            },
+        )
+        .unwrap();
+        child.id = "s_child".to_owned();
+        child.parent_session_id = Some(fx.session_id.clone());
+        fx.state
+            .db()
+            .write(|tx| agent::save_agent_session(tx, &child))
+            .unwrap();
+        std::fs::write(fx.root.join("shared.txt"), "step2\n").unwrap();
+        let parent_edit = fx.change("p1", "shared.txt", Some(b"base\n"), b"step1\n", 3);
+        let child_row = FileChange {
+            id: "c_child".to_owned(),
+            session_id: child.id,
+            run_id: "run_child".to_owned(),
+            call_id: "call_child".to_owned(),
+            path: "shared.txt".to_owned(),
+            folder: Some(fx.root.to_string_lossy().into_owned()),
+            kind: FileChangeKind::Edit,
+            before_sha256: Some(agent_blob_put(&fx.state, b"step1\n").unwrap()),
+            after_sha256: Some(sha256_hex(b"step2\n")),
+            added: 1,
+            removed: 1,
+            status: FileChangeStatus::Pending,
+            created_at_ms: 4,
+        };
+        fx.state
+            .db()
+            .write(|tx| agent::insert_file_change(tx, &child_row))
+            .unwrap();
+
+        let net = agent_change_net_diff(&fx.state, &[parent_edit, child_row.id]).unwrap();
+        assert!(
+            net.unified_diff.contains("-base\n+step2\n"),
+            "{}",
+            net.unified_diff
+        );
     }
 }

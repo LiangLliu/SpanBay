@@ -4,27 +4,13 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as
 use spanbay_desktop::core::app::EnvironmentVariableDto;
 
 use crate::ui::{
-    ScrollableElement as _, Tone, UiIcon, badge, btn_icon, btn_primary, btn_secondary, checkbox,
-    code_editor, field_row, h_row, icon_xs, multiline_input, palette, section_heading,
-    tab_bar_segmented, tab_bar_underline, tab_item, text_input, to_hsla, v_col,
+    ScrollableElement as _, Tone, UiIcon, auth_summary_label, badge, btn_icon, btn_primary,
+    btn_secondary, checkbox, code_editor, field_row, h_row, icon_xs, multiline_input, palette,
+    section_heading, tab_bar_segmented, tab_bar_underline, tab_item, text_input, to_hsla, v_col,
 };
 
 use super::model::{AuthKind, ContainerSection, OpenTab, ScriptSubTab};
 use super::{RequestsView, default_auth_for_kind};
-
-fn auth_summary_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
-    use spanbay_desktop::core::model::AuthConfig;
-    match auth {
-        AuthConfig::Inherit => "Inherit",
-        AuthConfig::None => "None",
-        AuthConfig::Bearer { .. } => "Bearer",
-        AuthConfig::Basic { .. } => "Basic",
-        AuthConfig::ApiKey { .. } => "API Key",
-        AuthConfig::OAuth2 { .. } => "OAuth 2.0",
-        AuthConfig::Digest { .. } => "Digest",
-        AuthConfig::AwsSignatureV4 { .. } => "AWS SigV4",
-    }
-}
 
 pub fn render_container_settings_tab(
     view: &RequestsView,

@@ -396,7 +396,7 @@ pub fn skills_prompt_section(skills: &[SkillInfo]) -> String {
 /// Most of one skill's text inlined into a message (32 KiB).
 pub const SKILL_INLINE_MAX_BYTES: usize = 32 * 1024;
 /// Most skill text inlined into one message in total (64 KiB).
-pub const SKILLS_INLINE_TOTAL_BYTES: usize = 64 * 1024;
+const SKILLS_INLINE_TOTAL_BYTES: usize = 64 * 1024;
 
 /// An attached skill's text, or why it could not be read.
 pub type SkillBody = (String, Result<String, SkillUndeliveredReason>);

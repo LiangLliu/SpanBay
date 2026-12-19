@@ -10,7 +10,8 @@ use spanbay_base::url_encode::encode_path_segment;
 #[cfg(test)]
 use spanbay_model::Environment;
 use spanbay_model::{
-    HttpMethod, KeyValue, Request, VariableResolutionError, VariableScopes, resolve_template,
+    AuthConfig, HttpMethod, KeyValue, Request, VariableResolutionError, VariableScopes,
+    resolve_template,
 };
 use url::Url;
 
@@ -105,6 +106,7 @@ pub(super) fn build_request_builder(
     url: &Url,
     method: Method,
     policy: RedirectHeaderPolicy,
+    oauth_token: Option<&str>,
 ) -> Result<(RequestBuilder, Option<String>, bool, Vec<ExecutionHeader>), ExecutionError> {
     let mut builder = client.request(method, url.clone());
     if let Some(version) = http_version(request.network_options.http_version) {
@@ -148,15 +150,31 @@ pub(super) fn build_request_builder(
     // `follow_auth_header` keeps it (the explicit Authorization header is stripped by
     // the same flag).
     if !policy.strip_authorization {
-        for (key, value) in auth_header_pairs(&request.auth, scopes, &explicit_header_names)? {
-            let header_name = HeaderName::from_bytes(key.as_bytes()).map_err(|error| {
-                ExecutionError::InvalidHeader {
-                    key: key.clone(),
-                    message: error.to_string(),
-                }
-            })?;
-            builder = builder.header(header_name, value.clone());
-            sent_headers.push(ExecutionHeader { key, value });
+        if matches!(request.auth, AuthConfig::OAuth2 { .. })
+            && let Some(token) = oauth_token
+        {
+            let has_explicit_auth = explicit_header_names
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case("authorization"));
+            if !token.is_empty() && !has_explicit_auth {
+                let value = format!("Bearer {token}");
+                builder = builder.header(reqwest::header::AUTHORIZATION, value.clone());
+                sent_headers.push(ExecutionHeader {
+                    key: "Authorization".to_owned(),
+                    value,
+                });
+            }
+        } else {
+            for (key, value) in auth_header_pairs(&request.auth, scopes, &explicit_header_names)? {
+                let header_name = HeaderName::from_bytes(key.as_bytes()).map_err(|error| {
+                    ExecutionError::InvalidHeader {
+                        key: key.clone(),
+                        message: error.to_string(),
+                    }
+                })?;
+                builder = builder.header(header_name, value.clone());
+                sent_headers.push(ExecutionHeader { key, value });
+            }
         }
     }
 

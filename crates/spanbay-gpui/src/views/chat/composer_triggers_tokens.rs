@@ -148,7 +148,8 @@ impl ChatView {
         self.submitting_sessions.contains(&self.thread.session_id)
     }
 
-    /// Returns `true` when there is nothing to submit (text, diff comments, attachments, contexts, skills).
+    /// Returns `true` when there is nothing to submit (text, diff comments, attachments, contexts,
+    /// skills, or hand-off context).
     #[must_use]
     pub fn is_submit_empty(
         &self,
@@ -161,6 +162,7 @@ impl ChatView {
             && self.pending_attachments.is_empty()
             && contexts.is_empty()
             && skills.is_empty()
+            && self.handoff_context.is_none()
     }
 
     /// Captures current composer text + tokens as a [`PendingComposerDraft`].

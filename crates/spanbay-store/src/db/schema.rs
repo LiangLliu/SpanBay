@@ -589,6 +589,7 @@ CREATE UNIQUE INDEX uq_llm_request_log_request_id
     ON llm_request_log(request_id)
     WHERE request_id IS NOT NULL;
 CREATE INDEX idx_llm_request_log_ts ON llm_request_log(ts_ms DESC);
+CREATE INDEX idx_llm_request_log_source_ts ON llm_request_log(source, ts_ms DESC);
 CREATE INDEX idx_llm_request_log_run ON llm_request_log(run_id) WHERE run_id IS NOT NULL;
 
 CREATE TABLE llm_debug_captures (

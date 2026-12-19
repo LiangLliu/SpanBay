@@ -18,7 +18,7 @@ use spanbay_base::id::random_bytes;
 
 /// The characters treated as hidden, except `\n` and `\t`: `\p{Cc}` is removed, the rest is
 /// written as `⟦U+XXXX⟧`.
-pub const HIDDEN_CLASS: &str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]";
+const HIDDEN_CLASS: &str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]";
 #[expect(
     clippy::expect_used,
     reason = "a constant pattern; the parity test compiles it"

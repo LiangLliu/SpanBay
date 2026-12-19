@@ -39,7 +39,7 @@ use crate::agent_service::request_changes::{RequestChangeKey, journal_request_wr
 pub const CREATE_REQUEST: &str = "create_request";
 
 /// Shortest known secret value refused as a literal; shorter ones are common words.
-const MIN_LITERAL_SECRET: usize = 8;
+const MIN_LITERAL_SECRET: usize = 4;
 const CREATE_REQUEST_RESULT_CAP_BYTES: usize = 4 * 1024;
 /// Longest body shown in the approval diff.
 const DIFF_BODY_CHARS: usize = 2_000;

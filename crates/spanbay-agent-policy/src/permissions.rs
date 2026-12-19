@@ -481,6 +481,18 @@ fn mode_decision(query: &PermissionQuery<'_>) -> PermissionDecision {
 /// subject. A shell prefix matches any segment here so a compound command that contains the
 /// prefix reaches the re-check and gets its "not used" reason.
 fn matches_query(rule: &PermissionRule, query: &PermissionQuery<'_>) -> bool {
+    let subject_matches = |pattern: &str, subject: &str| {
+        if query.tool_name == SHELL {
+            scope::shell_pattern_covers(pattern, subject)
+        } else if query.tool_name == "fetch_url"
+            && !pattern.contains('*')
+            && !pattern.contains("://")
+        {
+            scope::fetch_host_matches(pattern, subject)
+        } else {
+            glob_match(pattern, subject) || pattern.trim_matches('*').is_empty()
+        }
+    };
     rule.session_id
         .as_deref()
         .is_none_or(|session| session == query.session_id)
@@ -493,22 +505,20 @@ fn matches_query(rule: &PermissionRule, query: &PermissionQuery<'_>) -> bool {
         })
         && glob_match(&rule.tool_pattern, query.tool_name)
         && rule.arg_pattern.as_deref().is_none_or(|pattern| {
-            query
+            let primary = query
                 .inspection
                 .arg_subject
                 .as_deref()
-                .is_some_and(|subject| {
-                    if query.tool_name == SHELL {
-                        scope::shell_pattern_covers(pattern, subject)
-                    } else if query.tool_name == "fetch_url"
-                        && !pattern.contains('*')
-                        && !pattern.contains("://")
-                    {
-                        scope::fetch_host_matches(pattern, subject)
-                    } else {
-                        glob_match(pattern, subject) || pattern.trim_matches('*').is_empty()
-                    }
-                })
+                .is_some_and(|subject| subject_matches(pattern, subject));
+            if primary {
+                return true;
+            }
+            rule.action != PermissionAction::Allow
+                && query
+                    .inspection
+                    .writes
+                    .iter()
+                    .any(|path| subject_matches(pattern, path))
         })
 }
 

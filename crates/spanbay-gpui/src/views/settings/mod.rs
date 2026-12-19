@@ -111,6 +111,7 @@ pub struct SettingsView {
     last_agent_chrome_state: Option<(bool, bool, usize, Option<String>)>,
     pending_theme_prefs: Cell<Option<ThemePreferences>>,
     pub(super) pending_back: Cell<bool>,
+    pub(super) pending_sync_imported: Cell<bool>,
     _subscriptions: Vec<Subscription>,
     _settings_stream_task: Task<()>,
     pub(super) aux_reload_task: Option<Task<()>>,
@@ -327,6 +328,7 @@ impl SettingsView {
             last_agent_chrome_state: None,
             pending_theme_prefs: Cell::new(None),
             pending_back: Cell::new(false),
+            pending_sync_imported: Cell::new(false),
             _subscriptions: subscriptions,
             _settings_stream_task: settings_task,
             aux_reload_task: None,
@@ -356,6 +358,8 @@ impl SettingsView {
         ));
     }
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        let reselected_catalog =
+            self.active == SettingsSection::Catalog && section == SettingsSection::Catalog;
         self.active = section;
         self.shortcut_recorder = None;
         self.routing_ui.field_errors.clear();
@@ -368,7 +372,13 @@ impl SettingsView {
         if section == SettingsSection::Catalog
             && let Some(cat) = &self.catalog_view
         {
-            cat.update(cx, |v, cx| v.reload_all(cx));
+            cat.update(cx, |v, cx| {
+                if reselected_catalog && v.is_sub_route() {
+                    v.back_to_list(cx);
+                } else {
+                    v.reload_all(cx);
+                }
+            });
         }
         if section.group() == SettingsGroup::Agent
             && let Some(ag) = &self.agent_view
@@ -382,15 +392,9 @@ impl SettingsView {
     }
 
     pub fn has_pending_shell_signal(&self) -> bool {
-        self.pending_theme_prefs.get().is_some() || self.pending_back.get()
-    }
-
-    pub fn take_pending_theme_prefs(&self) -> Option<ThemePreferences> {
-        self.pending_theme_prefs.take()
-    }
-
-    pub fn take_pending_back(&self) -> bool {
-        self.pending_back.replace(false)
+        self.pending_theme_prefs.get().is_some()
+            || self.pending_back.get()
+            || self.pending_sync_imported.get()
     }
 
     pub fn open_catalog_target(

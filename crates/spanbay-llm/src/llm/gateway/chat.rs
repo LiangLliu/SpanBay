@@ -35,7 +35,7 @@ use crate::llm::client::recover::{cache_refused, refuse_cache, refuses_cache_hin
 use crate::llm::client::{capped_output, encode_for};
 use crate::llm::failover::enables_reasoning;
 use crate::llm::hub::{CacheBreakpoint, CacheHint, HubEvent, HubRequest, HubUsage};
-use crate::llm::router::{PlanError, RequestNeeds, Target};
+use crate::llm::router::{RequestNeeds, Target};
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{
     AttemptError, Call, UpstreamStream, bad_body, carries_content, parse_json, read_body,
@@ -43,7 +43,7 @@ use crate::llm::upstream::{
 };
 use crate::llm::wire::{Protocol, rewrite_model};
 
-use super::ending::{exhausted, fail, plan_failed, stopped};
+use super::ending::{exhausted, fail, stopped};
 use super::exchange::Sent;
 use super::fields::{
     BETA_HEADER, conform, dropped_header, drops, feature_of_error, refusal, refusal_message,
@@ -56,7 +56,7 @@ use super::passthrough::{
 use super::pump::Pump;
 use super::reply::{bytes_response, with_dropped};
 use super::server::{Context, GatewayBody, status_of};
-use super::walk::{Gate, PrepCache, Refusal, Spent, Stop, Walk};
+use super::walk::{Gate, PrepCache, Refusal, Spent, Stop};
 
 /// The Messages API version header a passthrough forwards as the client sent it.
 pub(super) const VERSION_HEADER: &str = "anthropic-version";
@@ -488,7 +488,6 @@ enum Delivered {
 pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<GatewayBody> {
     let protocol = inbound.protocol;
     let requested = inbound.requested();
-    let route_name = inbound.route_name();
     let stream = inbound.hint.stream
         || inbound
             .json
@@ -512,55 +511,16 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
         let kind = crate::llm::failure::FailureKind::Unknown;
         return fail(&mut journal, protocol, 500, message, None, kind);
     };
-    let snapshot = match context.llm.snapshot().await {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            let kind = crate::llm::failure::FailureKind::Unknown;
-            return fail(
-                &mut journal,
-                protocol,
-                status_of(&error),
-                error.message(),
-                None,
-                kind,
-            );
-        }
-    };
     let mut hint = inbound.hint.clone();
     hint.stream = stream;
     // Extract routing needs directly from the already-parsed wire JSON so same-protocol
     // passthrough skips full Hub decoding (and multi-MiB payload cloning).
     let needs = RequestNeeds::from_wire(protocol, &inbound.json);
-    let identity = context.identity();
-    let scope = |name: &str| identity.allows(name);
-    let planned = match &inbound.pin {
-        Some((provider, model)) => snapshot.plan_pinned_explained(
-            provider,
-            inbound.pin_key.as_deref(),
-            model,
-            &needs,
-            &context.llm.health,
-            &context.llm.keys,
-        ),
-        None => snapshot.plan_explained(
-            &route_name,
-            &needs,
-            Some(&scope),
-            &context.llm.health,
-            &context.llm.keys,
-        ),
-    };
-    let plan = match planned {
-        Ok(plan) => plan,
-        Err(failure) => {
-            let close = match &failure.error {
-                PlanError::UnknownModel(name) => snapshot.close_names(name),
-                _ => Vec::new(),
-            };
-            return plan_failed(&mut journal, protocol, &failure, &close);
-        }
-    };
-    journal.planned(&plan);
+    let (mut walk, groups) =
+        match super::calls::plan_inbound(context, &inbound, &needs, &mut journal).await {
+            Ok(planned) => planned,
+            Err(response) => return response,
+        };
     let failover = context.shared.failover();
     let first_byte = if enables_reasoning(protocol, &inbound.json) {
         failover
@@ -569,7 +529,6 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
     } else {
         failover.first_byte
     };
-    let max_retries = u8::try_from(failover.max_attempts.saturating_sub(1)).unwrap_or(u8::MAX);
     let mut gate = Preparer {
         llm: &context.llm,
         inbound: &inbound,
@@ -579,9 +538,8 @@ pub(super) async fn chat(context: &Context, inbound: Inbound) -> Response<Gatewa
         stream,
         capture: journal.capturing(),
         wants_hub: journal.wants_hub(),
-        cache: PrepCache::new(plan.groups.len()),
+        cache: PrepCache::new(groups),
     };
-    let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();
     // The attempt to send once more, without cache hints, to the upstream that refused them.
     let mut again = None;

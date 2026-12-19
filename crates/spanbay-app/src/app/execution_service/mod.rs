@@ -42,16 +42,11 @@ pub use pipeline::response_cookie_entries;
 #[cfg(test)]
 pub(crate) use pipeline::store_response_cookies;
 pub use pipeline::{Persistence, execute_request_pipeline, execute_request_pipeline_traced};
-pub(crate) use pipeline::{
-    persist_failure, run_pipeline, save_execution_history_if_workspace_exists,
-};
+pub(crate) use pipeline::{run_pipeline, save_execution_history_if_workspace_exists};
 pub use runner::run_collection;
+pub(crate) use scripts::{ScriptDiagnostics, script_sources};
 #[cfg(test)]
-pub(crate) use scripts::persist_script_state;
-pub(crate) use scripts::{
-    ScriptDiagnostics, apply_script_variables, persist_script_cookies, persist_variables_blocking,
-    run_script_phase, script_input, script_sources,
-};
+pub(crate) use scripts::{apply_script_variables, persist_script_state, script_input};
 
 /// Whether sending `request` in `context` runs any pre-request script (collection, folders or
 /// its own), which may send requests of its own (`pm.sendRequest`).
@@ -245,19 +240,43 @@ fn review_agent_request_with_declared(
     if !untrusted.contains(request.id.as_str()) {
         return AgentReview::Untouched;
     }
-    let scopes = context.scopes();
-    let target = host_of_url(&resolve_template_lenient(&request.url, &scopes));
-    if target
-        .as_deref()
-        .is_some_and(|target| host_listed(declared, target))
-    {
+    if request.is_provider_target() {
         return AgentReview::Declared;
     }
+    let scopes = context.scopes();
     let auth = effective_auth(request, context.collection.as_ref(), &context.folders);
+    let target = host_of_url(&resolve_template_lenient(&request.url, &scopes));
+    let target_declared = target
+        .as_deref()
+        .is_some_and(|target| host_listed(declared, target));
+    let undeclared_token_host = match &auth {
+        spanbay_model::AuthConfig::OAuth2 {
+            access_token_url, ..
+        } if !access_token_url.trim().is_empty() => {
+            let token_host = host_of_url(&resolve_template_lenient(access_token_url, &scopes));
+            if token_host
+                .as_deref()
+                .is_some_and(|host| host_listed(declared, host))
+            {
+                None
+            } else {
+                Some(token_host)
+            }
+        }
+        _ => None,
+    };
+    if target_declared && undeclared_token_host.is_none() {
+        return AgentReview::Declared;
+    }
+    let undeclared_host = if !target_declared {
+        target
+    } else {
+        undeclared_token_host.flatten()
+    };
     match carried_secret_with_auth(request, &auth, &scopes) {
         Some(carried) => AgentReview::Carries {
             carried,
-            host: target,
+            host: undeclared_host,
         },
         None => AgentReview::Undeclared,
     }
@@ -275,7 +294,7 @@ fn review_agent_request_with_declared(
 /// targets the host this send goes to. A send that carries nothing to an undeclared host goes out
 /// without a question and leaves the marker, so a request the agent wrote cannot make its host a
 /// declared one through a click on Send.
-async fn confirm_agent_request(
+pub(crate) async fn confirm_agent_request(
     state: &AppState,
     request: &Request,
     context: &ExecutionContext,
@@ -290,7 +309,23 @@ async fn confirm_agent_request(
         let clears = || -> Result<bool, AppError> {
             let stored =
                 workspace::get_request(&*state.db().conn()?, &request.workspace_id, &request.id)?;
-            Ok(stored.is_some_and(|stored| host_of_url(&stored.url) == host_of_url(&request.url)))
+            Ok(stored.is_some_and(|stored| {
+                if stored.is_provider_target() && request.is_provider_target() {
+                    return true;
+                }
+                let stored_auth =
+                    effective_auth(&stored, context.collection.as_ref(), &context.folders);
+                let current_auth =
+                    effective_auth(&request, context.collection.as_ref(), &context.folders);
+                let token_host_of = |auth: &spanbay_model::AuthConfig| match auth {
+                    spanbay_model::AuthConfig::OAuth2 {
+                        access_token_url, ..
+                    } if !access_token_url.trim().is_empty() => host_of_url(access_token_url),
+                    _ => None,
+                };
+                host_of_url(&stored.url) == host_of_url(&request.url)
+                    && token_host_of(&stored_auth) == token_host_of(&current_auth)
+            }))
         };
         match review_agent_request(state, &request, &context, &untrusted)? {
             AgentReview::Untouched | AgentReview::Undeclared => Ok(false),
@@ -476,7 +511,7 @@ pub(crate) fn hydrate_draft_proxy(
 
 /// A request the user sent from the UI is no longer "touched by the agent": its host counts as
 /// declared again. Storage errors are logged, never fail the send.
-async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: String) {
+pub(crate) async fn clear_agent_marker(state: &AppState, workspace_id: String, request_id: String) {
     let cleared = blocking(state, {
         let request_id = request_id.clone();
         move |state| {

@@ -795,6 +795,19 @@ fn a_stale_environment_save_is_refused_and_keeps_the_script_value() {
 #[test]
 fn a_stale_globals_save_is_refused() {
     let state = state();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_seen = std::sync::Arc::clone(&seen);
+    let sink: std::sync::Arc<
+        dyn spanbay_model::events::EventSink<
+                spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>,
+            >,
+    > = std::sync::Arc::new(
+        move |ev: spanbay_model::events::Sequenced<spanbay_llm::llm::events::LlmEvent>| {
+            sink_seen.lock().unwrap().push(ev.event);
+            true
+        },
+    );
+    state.llm.events().subscribe_live(sink).expect("subscribe");
     let save = |rows, base: Option<String>| {
         globals_save(
             &state,
@@ -806,6 +819,11 @@ fn a_stale_globals_save_is_refused() {
         )
     };
     let page = save(vec![row("a", Some("1"), false)], None).unwrap();
+    assert!(seen.lock().unwrap().iter().any(|ev| matches!(
+        ev,
+        spanbay_llm::llm::events::LlmEvent::EnvironmentsChanged { workspace_id, ids, .. }
+            if workspace_id == "ws1" && *ids == ["ws1"]
+    )));
     assert_eq!(globals_get(&state, "ws1".into()).unwrap(), page);
     let mut globals = workspace::list_global_variables(&state.db().conn().unwrap(), "ws1").unwrap();
     globals.push(EnvironmentVariable::plain("token", "from-script").unwrap());

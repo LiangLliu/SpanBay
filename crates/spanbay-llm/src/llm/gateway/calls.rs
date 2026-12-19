@@ -112,6 +112,67 @@ impl<F: FnMut(&Target) -> Result<Option<Prepared>, AppError> + Send> Gate for Pr
     }
 }
 
+/// Loads the routing snapshot, plans `inbound` for `needs` (honouring any resource pin and the
+/// caller's model scope), records the plan on `journal`, and returns `(Walk, group_count)` or
+/// the protocol-shaped failure response (with close-name suggestions on `UnknownModel`).
+pub(super) async fn plan_inbound(
+    context: &Context,
+    inbound: &Inbound,
+    needs: &RequestNeeds,
+    journal: &mut Journal,
+) -> Result<(Walk, usize), Response<GatewayBody>> {
+    let protocol = inbound.protocol;
+    let snapshot = match context.llm.snapshot().await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return Err(fail(
+                journal,
+                protocol,
+                status_of(&error),
+                error.message(),
+                None,
+                FailureKind::Unknown,
+            ));
+        }
+    };
+    let identity = context.identity();
+    let scope = |name: &str| identity.allows(name);
+    let route_name = inbound.route_name();
+    // A follow-up on a resource this gateway made goes to the key that made it, nowhere else.
+    let planned = match (&inbound.pin, &inbound.pin_key) {
+        (Some((provider, model)), key) => snapshot.plan_pinned_explained(
+            provider,
+            key.as_deref(),
+            model,
+            needs,
+            &context.llm.health,
+            &context.llm.keys,
+        ),
+        (None, _) => snapshot.plan_explained(
+            &route_name,
+            needs,
+            Some(&scope),
+            &context.llm.health,
+            &context.llm.keys,
+        ),
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(failure) => {
+            let close = match &failure.error {
+                PlanError::UnknownModel(name) => snapshot.close_names(name),
+                _ => Vec::new(),
+            };
+            return Err(plan_failed(journal, protocol, &failure, &close));
+        }
+    };
+    let groups = plan.groups.len();
+    journal.planned(&plan);
+    let failover = context.shared.failover();
+    let max_retries = u8::try_from(failover.max_attempts.saturating_sub(1)).unwrap_or(u8::MAX);
+    Ok((Walk::new(plan, max_retries, failover.circuit), groups))
+}
+
 /// Runs one JSON-only call over the targets of `inbound`'s model. `convert` turns an upstream
 /// answer into the client's body (and says what it used); a verbatim forward keeps the bytes.
 async fn run(
@@ -135,7 +196,6 @@ async fn run_then(
 ) -> Response<GatewayBody> {
     let protocol = inbound.protocol;
     let requested = inbound.requested();
-    let route_name = inbound.route_name();
     let mut journal = Journal::new(context, inbound, &requested, false, capture_wanted(context));
     if requested.trim().is_empty() {
         let message = "the request has no model";
@@ -148,58 +208,15 @@ async fn run_then(
             FailureKind::Unknown,
         );
     }
-    let snapshot = match context.llm.snapshot().await {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            return fail(
-                &mut journal,
-                protocol,
-                status_of(&error),
-                error.message(),
-                None,
-                FailureKind::Unknown,
-            );
-        }
+    let (mut walk, groups) = match plan_inbound(context, inbound, &needs, &mut journal).await {
+        Ok(planned) => planned,
+        Err(response) => return response,
     };
-    let identity = context.identity();
-    let scope = |name: &str| identity.allows(name);
-    // A follow-up on a resource this gateway made goes to the key that made it, nowhere else.
-    let planned = match (&inbound.pin, &inbound.pin_key) {
-        (Some((provider, model)), key) => snapshot.plan_pinned_explained(
-            provider,
-            key.as_deref(),
-            model,
-            &needs,
-            &context.llm.health,
-            &context.llm.keys,
-        ),
-        (None, _) => snapshot.plan_explained(
-            &route_name,
-            &needs,
-            Some(&scope),
-            &context.llm.health,
-            &context.llm.keys,
-        ),
-    };
-    let plan = match planned {
-        Ok(plan) => plan,
-        Err(failure) => {
-            let close = match &failure.error {
-                PlanError::UnknownModel(name) => snapshot.close_names(name),
-                _ => Vec::new(),
-            };
-            return plan_failed(&mut journal, protocol, &failure, &close);
-        }
-    };
-    journal.planned(&plan);
-    let failover = context.shared.failover();
-    let max_retries = u8::try_from(failover.max_attempts.saturating_sub(1)).unwrap_or(u8::MAX);
     let mut gate = Preparer {
         prepare,
         capture: journal.capturing(),
-        cache: PrepCache::new(plan.groups.len()),
+        cache: PrepCache::new(groups),
     };
-    let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();
     loop {
         let permitted = match walk.next(context, &mut journal, cancel, &mut gate).await {

@@ -130,6 +130,20 @@ enum Step {
 }
 
 impl Run<'_> {
+    fn endpoint_origins(&self) -> Vec<String> {
+        let mut origins = vec![self.origin.clone()];
+        for ep in &self.loaded.provider.endpoints {
+            if ep.enabled
+                && ep.url_mode == spanbay_llm::llm::wire::EndpointUrlMode::AsTyped
+                && let Ok(ep_origin) = origin_of(&ep.path_prefix)
+                && !origins.contains(&ep_origin)
+            {
+                origins.push(ep_origin);
+            }
+        }
+        origins
+    }
+
     fn target<'a>(&'a self, key: &'a ResolvedKey, origins: &'a [String]) -> BalanceTarget<'a> {
         let provider = &self.loaded.provider;
         BalanceTarget {
@@ -215,7 +229,7 @@ impl Run<'_> {
 
     /// Everything one key needs that sends nothing: no adapter, not due, throttled.
     async fn prepare(&self, key: &ResolvedKey) -> Result<Step, AppError> {
-        let origins = [self.origin.clone()];
+        let origins = self.endpoint_origins();
         let target = self.target(key, &origins);
         if select_adapter(&target).is_none() {
             // The query or adapter that produced a stored value is gone: drop it.
@@ -267,7 +281,7 @@ impl Run<'_> {
         http: &dyn SafeHttp,
         key: &ResolvedKey,
     ) -> Result<(KeyBalanceResultDto, bool), AppError> {
-        let origins = [self.origin.clone()];
+        let origins = self.endpoint_origins();
         let target = self.target(key, &origins);
         let outcome = query_balance(http, &target, self.cancel, self.now_ms).await;
         if matches!(&outcome, BalanceOutcome::Failed { error, .. } if error.kind == BalanceErrorKind::Cancelled)

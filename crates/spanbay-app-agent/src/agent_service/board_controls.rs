@@ -162,31 +162,39 @@ pub async fn agent_board_stop(state: &AppState, session_id: &str) -> Result<bool
 pub async fn agent_board_resume(state: &AppState, session_id: &str) -> Result<bool, AppError> {
     let sid = session_id.to_owned();
     let (resumed, old) = blocking(state, move |state| {
-        let board = agent::load_board(&*state.db().conn()?, &sid)?;
-        if let Some(board) = &board {
-            ensure_chat_model_for(state, &sid, unfinished_nodes(board, None))?;
-        }
-        let mut boards = live(state);
-        let resumable = matches!(
-            agent::load_board(&*state.db().conn()?, &sid)?.map(|board| board.status),
-            Some(BoardStatus::Paused | BoardStatus::Interrupted | BoardStatus::Error)
-        );
-        if !resumable {
+        let Some(board) = agent::load_board(&*state.db().conn()?, &sid)? else {
             return Ok::<_, AppError>((false, None));
+        };
+        if !matches!(
+            board.status,
+            BoardStatus::Paused | BoardStatus::Interrupted | BoardStatus::Error
+        ) {
+            return Ok((false, None));
         }
+        ensure_chat_model_for(state, &sid, unfinished_nodes(&board, None))?;
+        let mut boards = live(state);
         let old = detach_cancelled(&mut boards, &sid);
-        state.db().write(|tx| -> Result<(), AppError> {
+        let resumed = state.db().write(|tx| -> Result<bool, AppError> {
+            let Some(current) = agent::load_board(tx, &sid)? else {
+                return Ok(false);
+            };
+            if !matches!(
+                current.status,
+                BoardStatus::Paused | BoardStatus::Interrupted | BoardStatus::Error
+            ) {
+                return Ok(false);
+            }
             let now = time::now_ms();
-            repend(
+            repend_board(
                 tx,
-                &sid,
+                &current,
                 &[BoardTaskStatus::Paused, BoardTaskStatus::Cancelled],
                 now,
             )?;
             agent::set_board_status(tx, &sid, BoardStatus::Running, now)?;
-            Ok(())
+            Ok(true)
         })?;
-        Ok((true, old))
+        Ok((resumed, old))
     })
     .await??;
     end_detached(state, old);
@@ -208,6 +216,15 @@ fn repend(
     let Some(board) = agent::load_board(tx, session_id)? else {
         return Ok(());
     };
+    repend_board(tx, &board, statuses, now)
+}
+
+fn repend_board(
+    tx: &spanbay_store::Tx<'_>,
+    board: &Board,
+    statuses: &[BoardTaskStatus],
+    now: i64,
+) -> Result<(), AppError> {
     for task in board.stages.iter().flat_map(|stage| &stage.tasks) {
         if task.status == BoardTaskStatus::Running || statuses.contains(&task.status) {
             agent::set_board_task_progress(tx, &task.id, 0, now)?;

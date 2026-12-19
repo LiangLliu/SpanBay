@@ -865,6 +865,27 @@ fn chat_failed_enqueue_queue_edit_and_gate_steer_restore_input_and_comments(
         assert_eq!(view.read(cx).diff_comments[0].comment, "keep on gate steer");
     });
 
+    // 5. Pure handoff_context (with empty text and no diff comments) counts as non-empty for
+    //    steer_active_run and is restored cleanly when steer fails.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.diff_comments.clear();
+            v.composer.update(cx, |c, cx| c.set_value("", window, cx));
+            v.handoff_context = Some(crate::views::chat::HandoffContext {
+                label: "GET /health".into(),
+                reference: crate::views::chat::facts_context("GET /health", &[], None),
+            });
+            assert!(!v.is_submit_empty("", &[], &[]));
+            v.status_msg = None;
+            v.steer_active_run(window, cx);
+            assert!(v.handoff_context.is_none());
+        });
+    });
+    assert!(
+        wait_for(visual, &|cx| view.read(cx).handoff_context.is_some()),
+        "failed steer_active_run must restore handoff_context"
+    );
+
     rt.shutdown_blocking();
 }
 

@@ -20,7 +20,6 @@ use spanbay_desktop::shortcuts::contexts;
 use spanbay_desktop::state::{PaletteAction, PaletteCategory, PaletteDynamicItems, PaletteEngine};
 
 use crate::app::actions::{PaletteConfirm, PaletteDismiss, PaletteNext, PalettePrev};
-use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, ScrollableElement as _, Tone, UiIcon, active_language, card, h_row,
     icon, inline_tag, kbd_chip, menu_option, method_badge, palette, section_heading, text_input,
@@ -350,8 +349,9 @@ impl Render for CommandPaletteView {
 
 impl super::AppShell {
     /// Snapshots dynamic workspace & shared-AI entities for the `⌘K` Command Palette.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn collect_palette_dynamic_items(&self, cx: &App) -> PaletteDynamicItems {
-        let rt = runtime(cx);
+        let rt = crate::bridge::runtime(cx);
         Self::collect_palette_dynamic_items_from_state(
             rt.state(),
             self.state.active_workspace_id.as_deref(),

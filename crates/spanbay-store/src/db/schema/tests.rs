@@ -26,6 +26,14 @@ fn fresh_database_initializes_schema_and_reopens_cleanly() {
     ] {
         assert!(table_exists(&store, table).unwrap(), "{table}");
     }
+    let has_source_idx: bool = store
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_llm_request_log_source_ts')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(has_source_idx);
     drop(store);
 
     let reopened = Db::open(&db.path).unwrap().conn().unwrap();

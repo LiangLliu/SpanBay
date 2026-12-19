@@ -456,6 +456,7 @@ impl ChatView {
             && indices_match_core
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn can_revert_hunk_in_current_view(&self, path: &str) -> bool {
         self.grouped_review_files()
@@ -523,7 +524,7 @@ impl ChatView {
             self.clear_review_diff_cache();
             return;
         };
-        let tab_size = crate::ui::code_editor_config(cx).tab_size;
+        let tab_size = crate::ui::code_editor_config(cx).editor.tab_size;
         let use_net = self.review_diff_mode == ReviewDiffMode::Net && ids_for_net.len() > 1;
         let Some(cache_key) = self.expected_review_diff_key(selected, tab_size) else {
             return;

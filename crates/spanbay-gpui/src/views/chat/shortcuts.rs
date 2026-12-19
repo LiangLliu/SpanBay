@@ -306,7 +306,7 @@ impl ChatView {
             self.send_message(window, cx);
             return;
         }
-        let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
+        let (raw_text, skills, mut contexts, draft_backup) = self.extract_composer_payload(cx);
         if self.is_submit_empty(&raw_text, &skills, &contexts) {
             return;
         }
@@ -319,11 +319,17 @@ impl ChatView {
         let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
         let atts_backup = std::mem::take(&mut self.pending_attachments);
         let attachment_ids: Vec<String> = atts_backup.iter().map(|a| a.id.clone()).collect();
+        let handoff = self.handoff_context.take();
+        if let Some(h) = &handoff
+            && !contexts.contains(&h.reference)
+        {
+            contexts.push(h.reference.clone());
+        }
         let backup = ComposerSubmitBackup {
             draft: draft_backup,
             attachments: atts_backup,
             diff_comments: diff_comments_backup,
-            handoff: None,
+            handoff,
         };
         let active_run_id = self
             .thread

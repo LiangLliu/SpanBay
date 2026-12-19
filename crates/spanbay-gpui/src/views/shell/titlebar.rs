@@ -9,7 +9,6 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use spanbay_desktop::core::proxy_url;
 use spanbay_desktop::shortcuts::shortcut_label;
 
 use super::AppShell;
@@ -18,27 +17,6 @@ use crate::app::actions::current_shortcut_os;
 use crate::ui::{
     UiIcon, app_title_bar, palette, titlebar_icon_btn, to_hsla, tr, track_test_bounds,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GlobalProxyMode {
-    System,
-    Custom,
-    Direct,
-}
-
-impl GlobalProxyMode {
-    #[must_use]
-    pub(crate) fn from_url(raw: &str) -> Self {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            Self::System
-        } else if trimmed.eq_ignore_ascii_case(proxy_url::DIRECT) {
-            Self::Direct
-        } else {
-            Self::Custom
-        }
-    }
-}
 
 /// Formats a compact host:port preview for custom proxy URLs so the top bar pill stays crisp.
 pub(crate) fn compact_proxy_host(raw: &str) -> String {

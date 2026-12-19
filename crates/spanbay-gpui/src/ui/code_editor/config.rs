@@ -111,27 +111,12 @@ pub fn resolve_mono_font(requested: &str, cx: &App) -> SharedString {
 pub struct CodeEditorConfig {
     /// Verified installed monospace font family applied to GPUI elements.
     pub font_family: SharedString,
-    /// Raw persisted preference (`""` means System default).
-    pub requested_font_family: String,
     /// Verified platform default mono font name (for `"System default (Menlo)"` display).
     pub system_mono_font: SharedString,
     /// Monospace font size in logical pixels (`10..=24`).
     pub font_size_px: u8,
-    /// Line-height percentage (`120..=200`, e.g. `150` = `1.50×`).
-    pub line_height_percent: u8,
-    /// Columns per indent level (`1..=8`).
-    pub tab_size: u8,
-    /// Spaces or hard Tab characters.
-    pub indent_style: IndentStyle,
-    pub soft_wrap: bool,
-    pub line_numbers: bool,
-    pub indent_guides: bool,
-    pub code_folding: bool,
-    pub highlight_active_line: bool,
-    pub show_whitespace: bool,
-    pub auto_close_brackets: bool,
-    pub smart_indent: bool,
-    pub scroll_beyond_last_line: bool,
+    /// Clamped editor settings backing indentation, line height, wrapping, and gutter options.
+    pub editor: EditorSettings,
 }
 
 impl CodeEditorConfig {
@@ -144,23 +129,14 @@ impl CodeEditorConfig {
     ) -> Self {
         let sys_mono = system_mono_font(cx);
         let font_family = resolve_mono_font(&editor.font_family, cx);
+        let mut resolved = editor.clone();
+        resolved.line_height_percent = resolved.line_height_percent.clamp(120, 200);
+        resolved.tab_size = resolved.tab_size.clamp(1, 8);
         Self {
             font_family,
-            requested_font_family: editor.font_family.clone(),
             system_mono_font: sys_mono,
             font_size_px: appearance.mono_font_size.clamp(10, 24),
-            line_height_percent: editor.line_height_percent.clamp(120, 200),
-            tab_size: editor.tab_size.clamp(1, 8),
-            indent_style: editor.indent_style,
-            soft_wrap: editor.soft_wrap,
-            line_numbers: editor.line_numbers,
-            indent_guides: editor.indent_guides,
-            code_folding: editor.code_folding,
-            highlight_active_line: editor.highlight_active_line,
-            show_whitespace: editor.show_whitespace,
-            auto_close_brackets: editor.auto_close_brackets,
-            smart_indent: editor.smart_indent,
-            scroll_beyond_last_line: editor.scroll_beyond_last_line,
+            editor: resolved,
         }
     }
 
@@ -168,24 +144,21 @@ impl CodeEditorConfig {
     #[must_use]
     pub fn tab_config(&self) -> TabSize {
         TabSize {
-            tab_size: usize::from(self.tab_size.clamp(1, 8)),
-            hard_tabs: self.indent_style == IndentStyle::Tabs,
+            tab_size: usize::from(self.editor.tab_size.clamp(1, 8)),
+            hard_tabs: self.editor.indent_style == IndentStyle::Tabs,
         }
     }
 
     /// One indentation level string for pretty-printers and live specimens.
     #[must_use]
     pub fn indent_unit(&self) -> String {
-        match self.indent_style {
-            IndentStyle::Spaces => " ".repeat(usize::from(self.tab_size.clamp(1, 8))),
-            IndentStyle::Tabs => "\t".to_owned(),
-        }
+        self.editor.indent_unit()
     }
 
     /// Relative line-height multiplier (`1.20..=2.00`).
     #[must_use]
     pub fn line_height_ratio(&self) -> f32 {
-        f32::from(self.line_height_percent.clamp(120, 200)) / 100.0
+        self.editor.line_height_ratio()
     }
 
     /// Applies all stateful editor preferences onto a live [`EditorState`].
@@ -197,18 +170,18 @@ impl CodeEditorConfig {
         window: &mut Window,
         cx: &mut Context<EditorState>,
     ) {
-        let wrap = wrap_override.unwrap_or(self.soft_wrap);
-        let line_numbers = line_numbers_override.unwrap_or(self.line_numbers);
+        let wrap = wrap_override.unwrap_or(self.editor.soft_wrap);
+        let line_numbers = line_numbers_override.unwrap_or(self.editor.line_numbers);
         ed.set_tab_size(self.tab_config(), cx);
         ed.set_soft_wrap(wrap, window, cx);
         ed.set_line_number(line_numbers, window, cx);
-        ed.set_indent_guides(self.indent_guides, window, cx);
-        ed.set_folding(self.code_folding, window, cx);
-        ed.set_show_whitespaces(self.show_whitespace, window, cx);
-        ed.set_auto_close(self.auto_close_brackets, window, cx);
-        ed.set_smart_indent(self.smart_indent, window, cx);
+        ed.set_indent_guides(self.editor.indent_guides, window, cx);
+        ed.set_folding(self.editor.code_folding, window, cx);
+        ed.set_show_whitespaces(self.editor.show_whitespace, window, cx);
+        ed.set_auto_close(self.editor.auto_close_brackets, window, cx);
+        ed.set_smart_indent(self.editor.smart_indent, window, cx);
         ed.set_scroll_beyond_last_line(
-            if self.scroll_beyond_last_line {
+            if self.editor.scroll_beyond_last_line {
                 None
             } else {
                 Some(0)
@@ -266,21 +239,9 @@ pub fn code_editor_config(cx: &App) -> CodeEditorConfig {
         .map_or_else(|| system_mono_font(cx), |t| t.mono_font_family.clone());
     CodeEditorConfig {
         font_family: font.clone(),
-        requested_font_family: String::new(),
         system_mono_font: font,
         font_size_px: AppearanceSettings::default().mono_font_size,
-        line_height_percent: EditorSettings::default().line_height_percent,
-        tab_size: EditorSettings::default().tab_size,
-        indent_style: EditorSettings::default().indent_style,
-        soft_wrap: EditorSettings::default().soft_wrap,
-        line_numbers: EditorSettings::default().line_numbers,
-        indent_guides: EditorSettings::default().indent_guides,
-        code_folding: EditorSettings::default().code_folding,
-        highlight_active_line: EditorSettings::default().highlight_active_line,
-        show_whitespace: EditorSettings::default().show_whitespace,
-        auto_close_brackets: EditorSettings::default().auto_close_brackets,
-        smart_indent: EditorSettings::default().smart_indent,
-        scroll_beyond_last_line: EditorSettings::default().scroll_beyond_last_line,
+        editor: EditorSettings::default(),
     }
 }
 
@@ -304,14 +265,14 @@ pub fn new_code_editor_state(
     cx.new(|cx| {
         let mut ed = EditorState::new(window, cx)
             .searchable(true)
-            .soft_wrap(cfg.soft_wrap)
-            .line_number(cfg.line_numbers)
-            .indent_guides(cfg.indent_guides)
-            .folding(cfg.code_folding)
-            .show_whitespaces(cfg.show_whitespace)
-            .auto_close(cfg.auto_close_brackets)
-            .smart_indent(cfg.smart_indent)
-            .scroll_beyond_last_line(if cfg.scroll_beyond_last_line {
+            .soft_wrap(cfg.editor.soft_wrap)
+            .line_number(cfg.editor.line_numbers)
+            .indent_guides(cfg.editor.indent_guides)
+            .folding(cfg.editor.code_folding)
+            .show_whitespaces(cfg.editor.show_whitespace)
+            .auto_close(cfg.editor.auto_close_brackets)
+            .smart_indent(cfg.editor.smart_indent)
+            .scroll_beyond_last_line(if cfg.editor.scroll_beyond_last_line {
                 None
             } else {
                 Some(0)

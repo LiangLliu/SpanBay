@@ -154,3 +154,88 @@ fn callback_results_land_on_the_log_row_and_the_live_stream() {
     });
     assert!(streamed.lock().unwrap().iter().all(|(id, _)| id == &row.id));
 }
+
+#[test]
+fn self_and_cyclic_callbacks_stop_without_looping() {
+    let port = free_port();
+    let mut self_cfg = server(vec![{
+        let mut r = route(
+            "route_self",
+            "GET",
+            "/loop",
+            vec![response("resp_self", 200, "ok", vec![])],
+        );
+        r.responses[0].callback_ids = vec!["cb_self".into()];
+        r
+    }]);
+    self_cfg.port = port;
+    self_cfg.callbacks = vec![MockCallback {
+        id: "cb_self".into(),
+        name: "self".into(),
+        documentation: String::new(),
+        method: HttpMethod::Get,
+        url: format!("http://127.0.0.1:{port}/loop"),
+        delay_ms: 0,
+        headers: Vec::new(),
+        body: String::new(),
+    }];
+    let self_mgr = MockServerManager::new();
+    let self_bound = self_mgr.start(self_cfg).expect("self server starts");
+    assert_eq!(get(self_bound, "/loop").2, "ok");
+    let self_logs = self_mgr.logs("mock_flow");
+    assert_eq!(self_logs.len(), 1);
+    assert!(
+        self_logs[0].callbacks[0]
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("callback loop"))
+    );
+
+    // Two servers calling each other bounce up to MAX_PROXY_HOPS (3) then stop.
+    let port_a = free_port();
+    let port_b = free_port();
+    let make_peer = |id: &str, p: u16, target_p: u16| {
+        let mut cfg = server(vec![{
+            let mut r = route(
+                "route_ping",
+                "GET",
+                "/ping",
+                vec![response("resp_ping", 200, "pong", vec![])],
+            );
+            r.responses[0].callback_ids = vec!["cb_peer".into()];
+            r
+        }]);
+        cfg.id = id.into();
+        cfg.port = p;
+        cfg.callbacks = vec![MockCallback {
+            id: "cb_peer".into(),
+            name: "peer".into(),
+            documentation: String::new(),
+            method: HttpMethod::Get,
+            url: format!("http://127.0.0.1:{target_p}/ping"),
+            delay_ms: 0,
+            headers: Vec::new(),
+            body: String::new(),
+        }];
+        cfg
+    };
+    let mgr_a = MockServerManager::new();
+    let mgr_b = MockServerManager::new();
+    let bound_a = mgr_a
+        .start(make_peer("mock_a", port_a, port_b))
+        .expect("a starts");
+    let _bound_b = mgr_b
+        .start(make_peer("mock_b", port_b, port_a))
+        .expect("b starts");
+
+    assert_eq!(get(bound_a, "/ping").2, "pong");
+    wait_until("cycle stops at hop limit", || {
+        mgr_b
+            .logs("mock_b")
+            .iter()
+            .any(|row| row.callbacks.iter().any(|cb| cb.error.is_some()))
+    });
+    // A(0)->B(1)->A(2)->B(3, stopped): 2 hits on A and 2 hits on B.
+    assert_eq!(mgr_a.logs("mock_a").len(), 2);
+    assert_eq!(mgr_b.logs("mock_b").len(), 2);
+}

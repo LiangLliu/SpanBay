@@ -82,6 +82,165 @@ impl ScriptDiagnostics {
             self.next_request = output.next_request.take();
         }
     }
+
+    /// Applies `output`'s variable and cookie changes to `context` and the store, and merges
+    /// its diagnostics.
+    pub(crate) async fn apply_output(
+        &mut self,
+        state: &AppState,
+        workspace_id: &WorkspaceId,
+        before: ExecutionContext,
+        context: &mut ExecutionContext,
+        output: &mut ScriptOutput,
+        store_cookies: bool,
+    ) -> Result<(), AppError> {
+        apply_script_variables(context, output);
+        persist_script_cookies(state, workspace_id, output, store_cookies).await;
+        let saved =
+            persist_variables_blocking(state, workspace_id, before, context, &output.mutations)
+                .await;
+        self.merge(output);
+        saved
+    }
+
+    /// Runs `pre_scripts`, persists variable and cookie mutations, updates `request`, and
+    /// returns `Ok(Ok(()))` on success, `Err` when cancelled or refused by confirmation, or
+    /// `Ok(Err(script_err))` when a script or variable persistence failed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pre-script orchestration binds state, scripts, request, context, meta, cancel, limits, and cookie persistence"
+    )]
+    pub(crate) async fn run_pre_request(
+        &mut self,
+        state: &AppState,
+        pre_scripts: Vec<ScriptSource>,
+        request: &mut Request,
+        context: &mut ExecutionContext,
+        meta: &ExecutionMeta,
+        cancel: Option<&CancelToken>,
+        limits: ScriptLimits,
+        store_cookies: bool,
+    ) -> Result<Result<(), AppError>, AppError> {
+        let before = context.variable_scopes();
+        let input = script_input(
+            ScriptPhase::PreRequest,
+            pre_scripts,
+            request,
+            None,
+            context,
+            meta,
+            cancel,
+            limits,
+        );
+        let mut output = run_script_phase(input, cancel).await?;
+        let refused = output.confirmation_required.take();
+        let saved = self
+            .apply_output(
+                state,
+                &request.workspace_id,
+                before,
+                context,
+                &mut output,
+                store_cookies && request.network_options.send_cookies,
+            )
+            .await;
+        *request = output.request;
+        if let Some(message) = refused {
+            return Err(AppError::confirmation_required(message));
+        }
+        if let Some(error) = self.error.take() {
+            let message = format!(
+                "pre-request script failed in {}: {}",
+                error.source, error.message
+            );
+            let message = match saved {
+                Ok(()) => message,
+                Err(persist_err) => {
+                    format!("{message}; failed to persist pre-request variables: {persist_err}")
+                }
+            };
+            return Ok(Err(AppError::validation(message).coded(
+                spanbay_base::error::ErrorCode::ScriptFailed,
+                error.source,
+            )));
+        }
+        if let Err(error) = saved {
+            let message = format!("failed to persist pre-request variables: {error}");
+            return Ok(Err(super::pipeline::persist_failure(&error, message)));
+        }
+        Ok(Ok(()))
+    }
+
+    /// Runs `post_scripts` on `response` (with optional `ai` payload), persists variable and
+    /// cookie mutations, records any persistence failure into `self`, and returns the updated
+    /// response.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "post-script orchestration binds state, scripts, request, response, ai payload, context, meta, cancel, limits, and cookie persistence"
+    )]
+    pub(crate) async fn run_post_response(
+        &mut self,
+        state: &AppState,
+        post_scripts: Vec<ScriptSource>,
+        request: &Request,
+        mut response: ExecutionResult,
+        ai: Option<spanbay_model::ai_request::AiScriptResult>,
+        context: &mut ExecutionContext,
+        meta: &ExecutionMeta,
+        cancel: Option<&CancelToken>,
+        limits: ScriptLimits,
+        store_cookies: bool,
+    ) -> Result<ExecutionResult, AppError> {
+        let before = context.variable_scopes();
+        let mut input = script_input(
+            ScriptPhase::PostResponse,
+            post_scripts,
+            request,
+            Some(response),
+            context,
+            meta,
+            cancel,
+            limits,
+        );
+        input.ai = ai;
+        let mut output = run_script_phase(input, cancel).await?;
+        response = output
+            .response
+            .take()
+            .ok_or_else(|| AppError::internal("post-response script runtime lost the response"))?;
+        let saved = self
+            .apply_output(
+                state,
+                &request.workspace_id,
+                before,
+                context,
+                &mut output,
+                store_cookies && request.network_options.send_cookies,
+            )
+            .await;
+        if let Err(error) = saved {
+            let message = format!("failed to persist post-response variables: {error}");
+            let source = "Script variable persistence".to_owned();
+            self.console.push(ConsoleEntry {
+                level: spanbay_model::script_result::ConsoleLevel::Error,
+                message: message.clone(),
+                source: source.clone(),
+            });
+            if self.error.is_none() {
+                self.error = Some(ScriptError { source, message });
+            }
+        }
+        Ok(response)
+    }
+
+    /// Applies `setNextRequest` run-control state onto `response`.
+    pub(crate) fn apply_next_request(&self, response: &mut ExecutionResult) {
+        match &self.next_request {
+            Some(Some(name)) => response.next_request = Some(name.clone()),
+            Some(None) => response.stop_run = true,
+            None => {}
+        }
+    }
 }
 
 /// Runs one script phase on a worker thread; [`AppError::Cancelled`] when `cancel` fires first.

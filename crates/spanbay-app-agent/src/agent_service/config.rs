@@ -569,6 +569,17 @@ pub fn agent_mcp_server_delete(state: &AppState, server_id: &str) -> Result<usiz
     Ok(policies)
 }
 
+async fn blocking<T, F>(state: &AppState, work: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
+{
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || work(&state))
+        .await
+        .map_err(|error| AppError::internal(format!("blocking task failed: {error}")))?
+}
+
 /// Stops a server, reconnects it and returns its status: the way out of an `Error` or
 /// `NeedsAuth` after fixing the cause. A disabled server or one that needs review is refused.
 ///
@@ -579,23 +590,28 @@ pub async fn agent_mcp_server_restart(
     state: &AppState,
     server_id: &str,
 ) -> Result<McpServerStatusDto, AppError> {
-    let server = agent::list_agent_mcp_servers(&*state.db().conn()?)?
-        .into_iter()
-        .find(|server| server.id == server_id)
-        .ok_or_else(|| AppError::not_found(format!("MCP server {server_id} not found")))?;
-    let proxy = app_proxy(state);
-    let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
-    match server_status(state, &server, global_scopes.as_ref()) {
-        McpServerStatus::Disabled => {
-            return Err(AppError::validation("the MCP server is switched off"));
+    let id = server_id.to_owned();
+    let (server, proxy, global_scopes) = blocking(state, move |state| {
+        let server = agent::list_agent_mcp_servers(&*state.db().conn()?)?
+            .into_iter()
+            .find(|server| server.id == id)
+            .ok_or_else(|| AppError::not_found(format!("MCP server {id} not found")))?;
+        let proxy = app_proxy(state);
+        let global_scopes = spanbay_app::app::current_global_scopes(state).ok();
+        match server_status(state, &server, global_scopes.as_ref()) {
+            McpServerStatus::Disabled => {
+                return Err(AppError::validation("the MCP server is switched off"));
+            }
+            McpServerStatus::NeedsReview => {
+                return Err(AppError::validation(
+                    "the MCP server's configuration changed: review and save it first",
+                ));
+            }
+            _ => {}
         }
-        McpServerStatus::NeedsReview => {
-            return Err(AppError::validation(
-                "the MCP server's configuration changed: review and save it first",
-            ));
-        }
-        _ => {}
-    }
+        Ok((server, proxy, global_scopes))
+    })
+    .await?;
     state.agent.mcp.restart(server_id);
     let outcome = async {
         let transport =
@@ -609,13 +625,16 @@ pub async fn agent_mcp_server_restart(
     .await;
     // A failed reconnect is a status, not an error of this use-case.
     drop(outcome);
-    let counts = state.agent.mcp.tool_counts(&server);
-    Ok(McpServerStatusDto {
-        server_id: server.id.clone(),
-        status: server_status(state, &server, global_scopes.as_ref()),
-        tool_count: counts.0,
-        read_only_count: counts.1,
+    blocking(state, move |state| {
+        let counts = state.agent.mcp.tool_counts(&server);
+        Ok(McpServerStatusDto {
+            server_id: server.id.clone(),
+            status: server_status(state, &server, global_scopes.as_ref()),
+            tool_count: counts.0,
+            read_only_count: counts.1,
+        })
     })
+    .await
 }
 
 /// The last 200 redacted log lines of an MCP server (stdio stderr plus `[spanbay]` connection and
@@ -870,55 +889,60 @@ pub async fn agent_tool_list(
     state: &AppState,
     session_id: Option<&str>,
 ) -> Result<Vec<AgentToolInfo>, AppError> {
-    let settings = state.settings();
-    let session = session_id
-        .map(|id| super::sessions::load_session(state, id))
-        .transpose()?;
-    let workspace = session
-        .as_ref()
-        .and_then(|session| session.workspace_dir.as_deref().map(Path::new));
-    let mut skills = enabled_skills(state, &settings, workspace)?;
-    if let Some(session) = &session {
-        skills.retain(|skill| !session.disabled_skills.contains(&skill.name));
-    }
-    let available = builtin_available(&skills);
-    let mut tools: Vec<AgentToolInfo> = builtin_specs()
-        .into_iter()
-        .map(|spec| AgentToolInfo {
-            policy_key: None,
-            available: available[&spec.name],
-            needs_workspace: crate::agent_tools::spanbay::WORKSPACE_SCOPED
-                .contains(&spec.name.as_str()),
-            name: spec.name,
-            description: spec.description,
-            read_only: spec.read_only,
-            destructive: spec.destructive,
-            source: "builtin".to_owned(),
-        })
-        .collect();
-    let servers: Vec<AgentMcpServer> = agent::list_agent_mcp_servers(&*state.db().conn()?)?
-        .into_iter()
-        .filter(|server| server.enabled)
-        .collect();
-    for (server, listed) in list_mcp_tools(state, servers) {
-        let drifted = drifted_tools(state, &server, &listed);
-        for tool in listed {
-            let (read_only, destructive) = if drifted.contains(&tool.name) {
-                (false, true)
-            } else {
-                effective_hints(&server, &tool)
-            };
-            tools.push(AgentToolInfo {
-                policy_key: Some(mcp_policy_key(&server.id, &tool.name)),
-                name: mcp_tool_name(&server.name, &tool.name),
-                description: tool.description,
-                read_only,
-                destructive,
-                source: server.name.clone(),
-                available: true,
-                needs_workspace: false,
-            });
+    let session_id = session_id.map(str::to_owned);
+    blocking(state, move |state| {
+        let settings = state.settings();
+        let session = session_id
+            .as_deref()
+            .map(|id| super::sessions::load_session(state, id))
+            .transpose()?;
+        let workspace = session
+            .as_ref()
+            .and_then(|session| session.workspace_dir.as_deref().map(Path::new));
+        let mut skills = enabled_skills(state, &settings, workspace)?;
+        if let Some(session) = &session {
+            skills.retain(|skill| !session.disabled_skills.contains(&skill.name));
         }
-    }
-    Ok(tools)
+        let available = builtin_available(&skills);
+        let mut tools: Vec<AgentToolInfo> = builtin_specs()
+            .into_iter()
+            .map(|spec| AgentToolInfo {
+                policy_key: None,
+                available: available[&spec.name],
+                needs_workspace: crate::agent_tools::spanbay::WORKSPACE_SCOPED
+                    .contains(&spec.name.as_str()),
+                name: spec.name,
+                description: spec.description,
+                read_only: spec.read_only,
+                destructive: spec.destructive,
+                source: "builtin".to_owned(),
+            })
+            .collect();
+        let servers: Vec<AgentMcpServer> = agent::list_agent_mcp_servers(&*state.db().conn()?)?
+            .into_iter()
+            .filter(|server| server.enabled)
+            .collect();
+        for (server, listed) in list_mcp_tools(state, servers) {
+            let drifted = drifted_tools(state, &server, &listed);
+            for tool in listed {
+                let (read_only, destructive) = if drifted.contains(&tool.name) {
+                    (false, true)
+                } else {
+                    effective_hints(&server, &tool)
+                };
+                tools.push(AgentToolInfo {
+                    policy_key: Some(mcp_policy_key(&server.id, &tool.name)),
+                    name: mcp_tool_name(&server.name, &tool.name),
+                    description: tool.description,
+                    read_only,
+                    destructive,
+                    source: server.name.clone(),
+                    available: true,
+                    needs_workspace: false,
+                });
+            }
+        }
+        Ok(tools)
+    })
+    .await
 }

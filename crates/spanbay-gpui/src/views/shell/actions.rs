@@ -22,16 +22,30 @@ use crate::views::gateway::GatewayTab;
 use crate::views::settings::catalog::CatalogTab;
 
 impl ModuleHost {
-    /// Polls settings view for theme-preference, back-button, or cross-module jump signals.
+    /// Polls settings view for theme-preference, back-button, or sync-import reload signals.
     pub fn poll_settings_signals<V: 'static>(
         &self,
         cx: &Context<V>,
-    ) -> (Option<ThemePreferences>, bool) {
+    ) -> (Option<ThemePreferences>, bool, bool) {
         let Some(v) = &self.settings else {
-            return (None, false);
+            return (None, false, false);
         };
         let s = v.read(cx);
-        (s.take_pending_theme_prefs(), s.take_pending_back())
+        (
+            s.take_pending_theme_prefs(),
+            s.take_pending_back(),
+            s.take_pending_sync_imported(),
+        )
+    }
+
+    pub fn refresh_after_sync_import<V: 'static>(&mut self, cx: &mut Context<V>) {
+        self.refresh_after_context_change(true, true, cx);
+        if let Some(v) = &self.mock {
+            v.update(cx, |m, cx| m.refresh_catalog(cx));
+        }
+        if let Some(v) = &self.chat {
+            v.update(cx, |c, cx| c.refresh_catalog(cx));
+        }
     }
     pub fn refresh_after_context_change<V: 'static>(
         &mut self,

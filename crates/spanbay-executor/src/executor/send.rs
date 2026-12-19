@@ -154,32 +154,59 @@ async fn execute_request_with_body_kind(
     let Some(token) =
         within_deadline(request, deadline, oauth2_token(request, scopes, options)).await?
     else {
-        return send_once(request, scopes, options, kind, deadline).await;
+        return send_once(request, scopes, options, kind, deadline, None).await;
     };
-    let result = send_once(&token.apply(request), scopes, options, kind, deadline).await?;
+    let result = send_once(
+        request,
+        scopes,
+        options,
+        kind,
+        deadline,
+        Some(token.token()),
+    )
+    .await?;
     // A refused token is dropped and the send retried once with a new one.
     if result.status_code == 401
         && let Some(fresh) = within_deadline(request, deadline, token.renewed(options)).await?
     {
-        return send_once(&fresh.apply(request), scopes, options, kind, deadline).await;
+        return send_once(
+            request,
+            scopes,
+            options,
+            kind,
+            deadline,
+            Some(fresh.token()),
+        )
+        .await;
     }
     Ok(result)
 }
 
-/// One send of `request` (its auth already resolved) with redirects and a Digest answer.
+/// One send of `request` (with optional already-fetched OAuth 2.0 token) with redirects and Digest.
 async fn send_once(
     request: &Request,
     scopes: &VariableScopes,
     options: &ExecutorOptions,
     body_kind: BodyKind,
     deadline: Option<tokio::time::Instant>,
+    oauth_token: Option<&str>,
 ) -> Result<ExecutionResult, ExecutionError> {
     let method = match body_kind {
         BodyKind::HttpRest => request_method(request.method),
         BodyKind::Graphql => Method::POST,
     };
     let url = request_url(request, scopes)?;
-    send_with_redirects(request, scopes, options, method, url, body_kind, deadline).await
+    send_with_redirects(
+        request,
+        scopes,
+        options,
+        method,
+        url,
+        body_kind,
+        deadline,
+        oauth_token,
+    )
+    .await
 }
 
 /// Names of the `sent` headers that no enabled editor row set (body Content-Type, auth, jar
@@ -214,6 +241,10 @@ fn implicit_header_names(
 /// Sends the request and follows redirects, capturing timing, trace, cookies and the final response.
 /// `deadline` is the whole execution's total limit (set by [`execute_request_with_scopes`]); the
 /// client's own timeouts are idle ones.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "redirect loop carries initial method, URL, body kind, deadline, and OAuth token"
+)]
 pub(super) async fn send_with_redirects(
     request: &Request,
     scopes: &VariableScopes,
@@ -222,6 +253,7 @@ pub(super) async fn send_with_redirects(
     initial_url: Url,
     body_kind: BodyKind,
     deadline: Option<tokio::time::Instant>,
+    oauth_token: Option<&str>,
 ) -> Result<ExecutionResult, ExecutionError> {
     let started_at = Instant::now();
     let total_limit = request
@@ -262,6 +294,7 @@ pub(super) async fn send_with_redirects(
                 &url,
                 method.clone(),
                 policy,
+                oauth_token,
             )?;
 
         let use_jar_cookies = request.network_options.send_cookies

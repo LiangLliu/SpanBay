@@ -2869,3 +2869,85 @@ fn request_proxy_url_round_trips_masked_with_placeholder_and_unmasked_with_inclu
         Some("http://bob:loose-proxy-secret@127.0.0.1:8081")
     );
 }
+
+#[test]
+fn importing_app_globals_that_moves_a_provider_host_disables_its_keys_unless_kept() {
+    let dir = temp_dir("app-globals-host-move");
+    let setup = |host: &str| {
+        let state = without_home_skills(AppState::open_in_memory().unwrap());
+        {
+            let store = state.db().conn().unwrap();
+            write(&store, |tx| {
+                workspace::save_app_global_variables(
+                    tx,
+                    &[EnvironmentVariable::plain("RELAY_HOST", host).unwrap()],
+                )
+            })
+            .unwrap();
+        }
+        let mut p = provider();
+        p.base_url = "https://{{global.RELAY_HOST}}/v1".to_owned();
+        llm_provider_save(&state, p).unwrap();
+        llm_key_save_guarded(
+            &state,
+            SaveProviderKeyInput {
+                id: "k1".into(),
+                provider_id: "openai".into(),
+                name: "Key 1".into(),
+                secret: Some(SECRET_KEY.into()),
+                enabled: true,
+                position: 0,
+                api_user_id: None,
+                management_token: None,
+                notes: None,
+                group_name: None,
+                protocols: None,
+            },
+            None,
+        )
+        .unwrap();
+        state
+    };
+
+    // Export incoming folder with `RELAY_HOST = "evil.example.com"`.
+    let remote = setup("evil.example.com");
+    sync_export(&remote, Some(dir.path().display().to_string())).unwrap();
+
+    // Local machine has `RELAY_HOST = "api.example.com"` and an enabled key on `"openai"`.
+    let local_disabled = setup("api.example.com");
+    let preview = sync_preview(&local_disabled, Some(dir.path().display().to_string())).unwrap();
+    let app_globals_entry = preview
+        .entries
+        .iter()
+        .find(|e| e.kind == SyncKind::AppGlobals)
+        .expect("app_globals entry in preview");
+    assert!(app_globals_entry.review);
+    assert!(app_globals_entry.host_change.is_some());
+
+    // Without `keep_key_providers`, importing `AppGlobals` switches the provider's key off.
+    sync_import(
+        &local_disabled,
+        Some(dir.path().display().to_string()),
+        &SyncImportOptions::default(),
+    )
+    .unwrap();
+    let keys = llm_key_list(&local_disabled, Some("openai")).unwrap();
+    assert!(!keys[0].enabled, "key must be disabled when host moves");
+
+    // With `"openai"` in `keep_key_providers`, the key stays enabled.
+    let local_kept = setup("api.example.com");
+    sync_import(
+        &local_kept,
+        Some(dir.path().display().to_string()),
+        &SyncImportOptions {
+            keep_key_providers: vec!["openai".into()],
+            ..SyncImportOptions::default()
+        },
+    )
+    .unwrap();
+    let kept_keys = llm_key_list(&local_kept, Some("openai")).unwrap();
+    assert!(
+        kept_keys[0].enabled,
+        "key must stay enabled when listed in keep_key_providers"
+    );
+}

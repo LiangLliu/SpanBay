@@ -119,7 +119,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn on_settings_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn on_settings_changed(&mut self, cx: &mut Context<Self>) {
         let next = settings_get(runtime(cx).state());
         let prev_sidebar = self.state.settings.appearance.sidebar;
         let prev_shortcuts = self.state.settings.shortcuts.overrides.clone();

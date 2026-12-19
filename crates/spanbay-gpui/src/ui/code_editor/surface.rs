@@ -351,23 +351,25 @@ impl RenderOnce for CodeEditorSurface {
             } else {
                 tr_set.editor_mode_edit()
             };
-            let indent_lbl = match effective_cfg.indent_style {
+            let indent_lbl = match effective_cfg.editor.indent_style {
                 IndentStyle::Spaces => {
                     format!(
                         "{}: {}",
                         tr_set.editor_indent_spaces(),
-                        effective_cfg.tab_size
+                        effective_cfg.editor.tab_size
                     )
                 }
                 IndentStyle::Tabs => {
                     format!(
                         "{}: {}",
                         tr_set.editor_indent_tabs(),
-                        effective_cfg.tab_size
+                        effective_cfg.editor.tab_size
                     )
                 }
             };
-            let wrap_eff = self.soft_wrap_override.unwrap_or(effective_cfg.soft_wrap);
+            let wrap_eff = self
+                .soft_wrap_override
+                .unwrap_or(effective_cfg.editor.soft_wrap);
             let wrap_lbl = if wrap_eff {
                 tr_set.editor_wrap_on()
             } else {

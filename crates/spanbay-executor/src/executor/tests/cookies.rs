@@ -10,6 +10,7 @@ use spanbay_model::{CookieJarEntry, HttpMethod, KeyValue, ProtocolKind, Request,
 use super::support::{TestServer, TestServerAction};
 use crate::executor::cookies::{
     capture_hop_cookies, cookie_header_for_url, cookie_is_expired, cookie_matches_url,
+    parse_set_cookie_header,
 };
 use crate::executor::send::execute_request;
 use crate::executor::types::CookieRejectReason;
@@ -488,4 +489,37 @@ fn a_sent_cookie_header_keeps_names_and_masks_values() {
         mask_cookie_header("session=abc123; theme=dark=1;  ; flag"),
         format!("session={REDACTED}; theme={REDACTED}; {REDACTED}")
     );
+}
+
+#[test]
+fn fallback_set_cookie_parser_preserves_attributes_and_rejects_foreign_domain() {
+    // Leading vertical tab triggers `Cookie::parse` error -> fallback path.
+    let raw = "\x0b__Secure-sid=abc; Expires=InvalidDate; Domain=other.example.com; Path=/admin; Max-Age=60; Secure; HttpOnly; SameSite=Strict";
+    assert!(cookie::Cookie::parse(raw).is_err());
+
+    let parsed = parse_set_cookie_header(raw);
+    assert_eq!(parsed.name, "__Secure-sid");
+    assert_eq!(parsed.value, "abc");
+    assert_eq!(parsed.domain.as_deref(), Some("other.example.com"));
+    assert_eq!(parsed.path.as_deref(), Some("/admin"));
+    assert_eq!(parsed.expires.as_deref(), Some("InvalidDate"));
+    assert_eq!(parsed.max_age.as_deref(), Some("60"));
+    assert!(parsed.secure);
+    assert!(parsed.http_only);
+    assert_eq!(parsed.same_site.as_deref(), Some("Strict"));
+
+    let url = Url::parse("https://app.example.com/login").unwrap();
+    let mut headers = HeaderMap::new();
+    headers.append(
+        SET_COOKIE,
+        HeaderValue::from_static(
+            "__Secure-sid=abc; Expires=InvalidDate; Domain=other.example.com; Path=/admin; Max-Age=60; Secure; HttpOnly; SameSite=Strict",
+        ),
+    );
+    let (mut captured, mut session, mut rejected) = (Vec::new(), Vec::new(), Vec::new());
+    capture_hop_cookies(&headers, &url, &mut captured, &mut session, &mut rejected);
+    assert!(captured.is_empty());
+    assert!(session.is_empty());
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].reason, CookieRejectReason::ForeignDomain);
 }

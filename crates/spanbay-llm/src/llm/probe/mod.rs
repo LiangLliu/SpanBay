@@ -51,7 +51,9 @@ use crate::llm::hub::{HubRequest, HubResponse, HubUsage};
 use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::store::new_request_id;
-use crate::llm::upstream::{AttemptError, Call, read_json, remaining_timeout, send_measured};
+use crate::llm::upstream::{
+    AttemptError, Call, read_json, redact_echo, remaining_timeout, send_measured,
+};
 use crate::llm::wire::Protocol;
 
 #[cfg(test)]
@@ -113,12 +115,7 @@ impl RequestLog {
             output_tokens: usage.and_then(|usage| usage.output_tokens),
             cached_input_tokens: usage.and_then(|usage| usage.cached_input_tokens),
             failure_kind: error.map(AttemptError::kind),
-            error: error.map(|error| {
-                preview(
-                    &redact_secrets(&error.message(), std::slice::from_ref(&target.secret)),
-                    300,
-                )
-            }),
+            error: error.map(|error| preview(&redact_echo(&error.message(), target), 300)),
             stream,
             request_id: new_request_id(),
         });

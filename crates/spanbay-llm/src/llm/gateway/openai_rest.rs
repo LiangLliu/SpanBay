@@ -24,24 +24,24 @@ use crate::llm::adapters::codec;
 use crate::llm::capture::{BoundedBody, bound_body};
 use crate::llm::failure::FailureKind;
 use crate::llm::hub::{HubEvent, HubUsage};
-use crate::llm::router::{PlanError, RequestNeeds, Target};
+use crate::llm::router::{RequestNeeds, Target};
 use crate::llm::upstream::{
     Call, UpstreamStream, carries_content, read_body, remaining_timeout, send_measured_bytes,
 };
 use crate::llm::wire::Protocol;
 
 use super::bindings;
-use super::calls::sibling_url;
+use super::calls::{plan_inbound, sibling_url};
 use super::chat::{Inbound, capture_wanted, with_headers};
-use super::ending::{exhausted, fail, plan_failed, stopped};
+use super::ending::{exhausted, fail, stopped};
 use super::exchange::Sent;
 use super::journal::{Ended, Journal};
 use super::multipart;
 use super::passthrough::with_stream_usage;
 use super::pump::Pump;
 use super::reply::bytes_response;
-use super::server::{Context, GatewayBody, status_of};
-use super::walk::{Gate, PrepCache, Refusal, Spent, Stop, Walk};
+use super::server::{Context, GatewayBody};
+use super::walk::{Gate, PrepCache, Refusal, Spent, Stop};
 
 /// OpenAI chat protocol only: every OpenAI REST path hangs next to its chat endpoint.
 const OPENAI: &[Protocol] = &[Protocol::OpenaiChat];
@@ -315,46 +315,15 @@ pub(super) async fn create(
             FailureKind::Unknown,
         );
     }
-    let snapshot = match context.llm.snapshot().await {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            let status = status_of(&error);
-            return fail(
-                &mut journal,
-                protocol,
-                status,
-                error.message(),
-                None,
-                FailureKind::Unknown,
-            );
-        }
-    };
     let needs = RequestNeeds {
         endpoints: OPENAI,
         ..RequestNeeds::default()
     };
-    let identity = context.identity();
-    let scope = |name: &str| identity.allows(name);
-    let planned = snapshot.plan_explained(
-        &inbound.route_name(),
-        &needs,
-        Some(&scope),
-        &context.llm.health,
-        &context.llm.keys,
-    );
-    let plan = match planned {
-        Ok(plan) => plan,
-        Err(failure) => {
-            let close = match &failure.error {
-                PlanError::UnknownModel(name) => snapshot.close_names(name),
-                _ => Vec::new(),
-            };
-            return plan_failed(&mut journal, protocol, &failure, &close);
-        }
+    let (mut walk, groups) = match plan_inbound(context, &inbound, &needs, &mut journal).await {
+        Ok(planned) => planned,
+        Err(response) => return response,
     };
-    journal.planned(&plan);
     let failover = context.shared.failover();
-    let max_retries = u8::try_from(failover.max_attempts.saturating_sub(1)).unwrap_or(u8::MAX);
     // A multipart body names its boundary in the content type: the upstream needs that header.
     let headers: Vec<(String, String)> = form_boundary(&inbound)
         .and(inbound.header("content-type"))
@@ -365,9 +334,8 @@ pub(super) async fn create(
         path,
         stream,
         capture: journal.capturing(),
-        cache: PrepCache::new(plan.groups.len()),
+        cache: PrepCache::new(groups),
     };
-    let mut walk = Walk::new(plan, max_retries, failover.circuit);
     let cancel = inbound.cancel.as_ref();
     loop {
         let permitted = match walk.next(context, &mut journal, cancel, &mut gate).await {

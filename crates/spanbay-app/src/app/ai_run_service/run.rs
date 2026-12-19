@@ -21,7 +21,6 @@ use spanbay_llm::llm::ai_run::{AiResultDto, AiRunEvent, AiRunStatus, run_ai_requ
 use spanbay_model::ai_request::{ScriptRequestPolicy, ensure_sendable};
 use spanbay_model::events::{EventSink, NoEvents};
 use spanbay_model::prod_guard::guard_request;
-use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
 use spanbay_model::{HistoryOrigin, HttpMethod, Request, effective_auth};
 
 use super::AiRequestRunInput;
@@ -31,9 +30,8 @@ use super::history::{
 };
 use super::prepare::{Loaded, load, make_spec, resolve_call};
 use crate::app::execution_service::{
-    ExecutionContext, ExecutionMeta, Persistence, ScriptDiagnostics, apply_script_variables,
-    blocking, persist_failure, persist_script_cookies, persist_variables_blocking,
-    run_script_phase, save_execution_history_if_workspace_exists, script_input, script_sources,
+    ExecutionContext, ExecutionMeta, Persistence, ScriptDiagnostics, blocking, clear_agent_marker,
+    confirm_agent_request, save_execution_history_if_workspace_exists, script_sources,
 };
 use crate::app::new_run_id;
 
@@ -75,11 +73,16 @@ pub async fn ai_request_run(
     })
     .await?;
     ensure_sendable(&request)?;
+    let clears_marker = confirm_agent_request(state, &request, &context, input.confirmed).await?;
     guard_request(
         context.environment.as_ref(),
         HttpMethod::Post,
         input.confirmed,
     )?;
+    let ids = (
+        request.workspace_id.as_str().to_owned(),
+        request.id.as_str().to_owned(),
+    );
     let recording = Recording {
         origin: &HistoryOrigin::request(),
         keep_exchange: input.keep_exchange,
@@ -97,6 +100,9 @@ pub async fn ai_request_run(
         sink,
     )
     .await?;
+    if clears_marker {
+        clear_agent_marker(state, ids.0, ids.1).await;
+    }
     Ok(finished.dto)
 }
 
@@ -262,54 +268,22 @@ async fn execute(
             }
         };
 
-    if !pre.is_empty() {
-        let before = context.variable_scopes();
-        let input = script_input(
-            ScriptPhase::PreRequest,
-            pre,
-            &request,
-            None,
-            context,
-            meta,
-            Some(cancel),
-            limits.clone(),
-        );
-        let mut output = run_script_phase(input, Some(cancel)).await?;
-        let refused = output.confirmation_required.take();
-        apply_script_variables(context, &output);
-        persist_script_cookies(
-            state,
-            &request.workspace_id,
-            &output,
-            cookies && request.network_options.send_cookies,
-        )
-        .await;
-        let saved = persist_variables_blocking(
-            state,
-            &request.workspace_id,
-            before,
-            context,
-            &output.mutations,
-        )
-        .await;
-        diagnostics.merge(&mut output);
-        request = output.request;
-        if let Some(message) = refused {
-            return Err(AppError::confirmation_required(message));
-        }
-        if let Some(error) = diagnostics.error.take() {
-            let message = format!(
-                "pre-request script failed in {}: {}",
-                error.source, error.message
-            );
-            let unsaved = refuse(&request, context, "ScriptError", &message).await;
-            return Err(AppError::validation(message).with_history_unsaved(unsaved));
-        }
-        if let Err(error) = saved {
-            let message = format!("failed to persist pre-request variables: {error}");
-            let unsaved = refuse(&request, context, "ScriptError", &message).await;
-            return Err(persist_failure(&error, message).with_history_unsaved(unsaved));
-        }
+    if !pre.is_empty()
+        && let Err(script_err) = diagnostics
+            .run_pre_request(
+                state,
+                pre,
+                &mut request,
+                context,
+                meta,
+                Some(cancel),
+                limits.clone(),
+                cookies,
+            )
+            .await?
+    {
+        let unsaved = refuse(&request, context, "ScriptError", script_err.message()).await;
+        return Err(script_err.with_history_unsaved(unsaved));
     }
     // The destination of a provider target is the core's: whatever a script changed is undone.
     let dropped = ScriptRequestPolicy::for_request(&original).enforce(&original, &mut request);
@@ -336,65 +310,27 @@ async fn execute(
     diagnostics.console.push(console_entry(&dto));
     let mut response = execution_result(&dto, &outcome.raw_body);
     if !post.is_empty() {
-        let before = context.variable_scopes();
-        let mut input = script_input(
-            ScriptPhase::PostResponse,
-            post,
-            &request,
-            Some(response),
-            context,
-            meta,
-            Some(cancel),
-            limits,
-        );
-        input.ai = Some(script_result(&dto));
-        let mut output = run_script_phase(input, Some(cancel)).await?;
-        response = output
-            .response
-            .take()
-            .ok_or_else(|| AppError::internal("post-response script runtime lost the response"))?;
-        apply_script_variables(context, &output);
-        persist_script_cookies(
-            state,
-            &request.workspace_id,
-            &output,
-            cookies && request.network_options.send_cookies,
-        )
-        .await;
-        let saved = persist_variables_blocking(
-            state,
-            &request.workspace_id,
-            before,
-            context,
-            &output.mutations,
-        )
-        .await;
-        diagnostics.merge(&mut output);
-        if let Err(error) = saved {
-            let message = format!("failed to persist post-response variables: {error}");
-            let source = "Script variable persistence".to_owned();
-            diagnostics.console.push(ConsoleEntry {
-                level: ConsoleLevel::Error,
-                message: message.clone(),
-                source: source.clone(),
-            });
-            if diagnostics.error.is_none() {
-                diagnostics.error = Some(ScriptError { source, message });
-            }
-        }
+        response = diagnostics
+            .run_post_response(
+                state,
+                post,
+                &request,
+                response,
+                Some(script_result(&dto)),
+                context,
+                meta,
+                Some(cancel),
+                limits,
+                cookies,
+            )
+            .await?;
     }
     dto.assertion_results =
         evaluate_assertions_with_ai(&request.assertions, &response, Some(&view(&dto)));
+    diagnostics.apply_next_request(&mut response);
     dto.script_tests = diagnostics.tests;
     dto.console = diagnostics.console;
     dto.script_error = diagnostics.error;
-
-    // `setNextRequest` steers a collection run like after an HTTP send.
-    match diagnostics.next_request {
-        Some(Some(name)) => response.next_request = Some(name),
-        Some(None) => response.stop_run = true,
-        None => {}
-    }
 
     dto.history_id = if history {
         record(state, &request, context, &dto, origin).await

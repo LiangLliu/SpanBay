@@ -646,7 +646,7 @@ impl PayloadViewer {
     pub fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cur = self
             .soft_wrap_override
-            .unwrap_or_else(|| code_editor_config(cx).soft_wrap);
+            .unwrap_or_else(|| code_editor_config(cx).editor.soft_wrap);
         let next = !cur;
         self.soft_wrap_override = Some(next);
         self.editor
@@ -859,7 +859,7 @@ impl Render for PayloadViewer {
 
         let effective_wrap = self
             .soft_wrap_override
-            .unwrap_or_else(|| code_editor_config(cx).soft_wrap);
+            .unwrap_or_else(|| code_editor_config(cx).editor.soft_wrap);
         let mut left = h_row().gap(px(6.0)).flex_wrap();
         left = left.child(payload_format_picker(
             self.id_prefix,

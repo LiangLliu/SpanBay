@@ -370,6 +370,12 @@ pub fn globals_save(state: &AppState, input: GlobalsSaveInput) -> Result<Globals
         Ok(variables)
     })?;
     state.sync.notify_changed();
+    crate::app::environment_service::notify_environments_changed(
+        state,
+        workspace_id.as_str(),
+        vec![workspace_id.as_str().to_owned()],
+        "ui",
+    );
     Ok(globals_dto(&workspace_id, &variables))
 }
 

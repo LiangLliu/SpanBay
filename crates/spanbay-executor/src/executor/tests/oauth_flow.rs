@@ -104,6 +104,54 @@ async fn a_401_drops_the_fetched_token_and_retries_once_with_a_new_one() {
     assert_eq!(body.matches("client_id=").count(), 1, "{body}");
 }
 
+#[tokio::test]
+async fn oauth2_preserves_call_chain_auth_and_skips_token_interpolation() {
+    let idp = TestServer::spawn_sequence(vec![grant("tok-{{raw_token}}")]);
+    let api = TestServer::spawn_sequence(vec![respond("200 OK", "{}")]);
+    let mut request = oauth_request(
+        &api.base_url,
+        &idp.base_url,
+        OAuth2GrantType::ClientCredentials,
+        "client-trace",
+    );
+    if let AuthConfig::OAuth2 {
+        client_secret_ref, ..
+    } = &mut request.auth
+    {
+        *client_secret_ref = "{{CLIENT_SECRET}}".into();
+    }
+    let scopes = spanbay_model::VariableScopes::new().with_environment_vars(vec![
+        spanbay_model::EnvironmentVariable::plain("CLIENT_SECRET", "s3cr3t").unwrap(),
+    ]);
+    let result =
+        crate::executor::execute_request_with_scopes(&request, scopes, ExecutorOptions::default())
+            .await
+            .expect("OAuth2 token containing {{...}} must not be interpolated");
+
+    assert_eq!(result.call_chain.auth.auth_type, "oauth2");
+    assert!(
+        result
+            .call_chain
+            .auth
+            .details
+            .iter()
+            .any(|d| d.key == "grant_type" && d.value == "client_credentials"),
+        "{:?}",
+        result.call_chain.auth
+    );
+    assert!(
+        result
+            .call_chain
+            .variables
+            .iter()
+            .any(|v| v.name == "CLIENT_SECRET"),
+        "{:?}",
+        result.call_chain.variables
+    );
+    let sent = api.received_requests(1);
+    assert_eq!(bearer(&sent[0]), Some("tok-{{raw_token}}"));
+}
+
 /// The card's store: one stored token, a refresh token, and what the executor did with them.
 #[derive(Default)]
 struct CardStore {

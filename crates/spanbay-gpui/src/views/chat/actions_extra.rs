@@ -154,6 +154,8 @@ impl ChatView {
     }
 
     pub fn load_trash(&mut self, cx: &mut Context<Self>) {
+        self.trash_epoch = self.trash_epoch.wrapping_add(1);
+        let epoch = self.trash_epoch;
         self.trash_loading_more = false;
         self.pending_tasks.spawn_blocking(
             cx,
@@ -164,7 +166,10 @@ impl ChatView {
                 };
                 agent_session_list(state, Some(filter), Some(50), None)
             },
-            |this, res, cx| {
+            move |this, res, cx| {
+                if this.trash_epoch != epoch {
+                    return;
+                }
                 if let Ok(page) = res {
                     this.trash_sessions = page.sessions;
                     this.trash_next_cursor = page.next_cursor;
@@ -333,18 +338,24 @@ impl ChatView {
         else {
             return;
         };
-        let (raw_text, skills, contexts, draft_backup) = self.extract_composer_payload(cx);
+        let (raw_text, skills, mut contexts, draft_backup) = self.extract_composer_payload(cx);
         if self.is_submit_empty(&raw_text, &skills, &contexts) {
             return;
         }
         let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
         let atts = std::mem::take(&mut self.pending_attachments);
         let att_ids: Vec<String> = atts.iter().map(|a| a.id.clone()).collect();
+        let handoff = self.handoff_context.take();
+        if let Some(h) = &handoff
+            && !contexts.contains(&h.reference)
+        {
+            contexts.push(h.reference.clone());
+        }
         let backup = ComposerSubmitBackup {
             draft: draft_backup,
             attachments: atts,
             diff_comments: diff_comments_backup,
-            handoff: None,
+            handoff,
         };
         self.close_trigger_popup(false, cx);
         self.plan_revising = false;

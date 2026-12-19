@@ -261,7 +261,7 @@ where
             if matches!(step.step_kind, FlowStepKind::Condition | FlowStepKind::Join)
                 && !request_wave.is_empty()
             {
-                break;
+                continue;
             }
             match step.step_kind {
                 FlowStepKind::Request => request_wave.push(idx),

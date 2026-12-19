@@ -16,7 +16,7 @@ use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::upstream::{
     AttemptError, ERROR_READ_TIMEOUT, ERROR_TOTAL_TIMEOUT, map_reqwest, read_json, read_text,
-    remaining_timeout,
+    redact_echo, remaining_timeout,
 };
 use crate::llm::wire::{Protocol, models_url, request_headers};
 
@@ -48,16 +48,43 @@ impl Get<'_> {
         url: &str,
         headers: &[(String, String)],
     ) -> Result<reqwest::Response, AttemptError> {
+        self.raw_unless(url, headers, |_| false).await
+    }
+
+    /// GETs `url`, turning statuses matched by `reject` into [`AttemptError::Status`] before
+    /// recording the request log entry.
+    pub(super) async fn raw_unless(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        reject: impl FnOnce(u16) -> bool,
+    ) -> Result<reqwest::Response, AttemptError> {
         let started_ms = now_ms();
         let started = Instant::now();
-        let outcome = raw_get(
-            self.runtime,
-            &self.target.proxy_url,
-            self.cancel,
-            url,
-            headers,
-            self.timeout,
-        )
+        let mut status_code = None;
+        let outcome = async {
+            let response = raw_get(
+                self.runtime,
+                &self.target.proxy_url,
+                self.cancel,
+                url,
+                headers,
+                self.timeout,
+            )
+            .await?;
+            let status = response.status().as_u16();
+            status_code = Some(status);
+            if reject(status) {
+                let retry_after_ms = crate::llm::upstream::retry_after_ms(response.headers());
+                let body = redact_echo(&read_capped(response, self.cancel).await, self.target);
+                return Err(AttemptError::Status {
+                    status,
+                    body,
+                    retry_after_ms,
+                });
+            }
+            Ok(response)
+        }
         .await;
         if let Some(log) = self.log {
             log.record(
@@ -65,10 +92,7 @@ impl Get<'_> {
                 self.endpoint,
                 started_ms,
                 started,
-                outcome
-                    .as_ref()
-                    .ok()
-                    .map(|response| response.status().as_u16()),
+                status_code,
                 None,
                 outcome.as_ref().err(),
                 false,
@@ -79,24 +103,51 @@ impl Get<'_> {
 
     /// GETs a JSON document; a non-2xx status is an [`AttemptError::Status`].
     async fn json(&self, url: &str, headers: &[(String, String)]) -> Result<Value, AttemptError> {
+        let started_ms = now_ms();
         let started = Instant::now();
-        let response = self.raw(url, headers).await?;
-        let status = response.status();
-        if !status.is_success() {
-            let retry_after_ms = crate::llm::upstream::retry_after_ms(response.headers());
-            let body = read_capped(response, self.cancel).await;
-            return Err(AttemptError::Status {
-                status: status.as_u16(),
-                body,
-                retry_after_ms,
-            });
+        let mut status_code = None;
+        let outcome = async {
+            let response = raw_get(
+                self.runtime,
+                &self.target.proxy_url,
+                self.cancel,
+                url,
+                headers,
+                self.timeout,
+            )
+            .await?;
+            let status = response.status();
+            status_code = Some(status.as_u16());
+            if !status.is_success() {
+                let retry_after_ms = crate::llm::upstream::retry_after_ms(response.headers());
+                let body = redact_echo(&read_capped(response, self.cancel).await, self.target);
+                return Err(AttemptError::Status {
+                    status: status.as_u16(),
+                    body,
+                    retry_after_ms,
+                });
+            }
+            read_json(
+                response,
+                remaining_timeout(self.timeout, started),
+                self.cancel,
+            )
+            .await
         }
-        read_json(
-            response,
-            remaining_timeout(self.timeout, started),
-            self.cancel,
-        )
-        .await
+        .await;
+        if let Some(log) = self.log {
+            log.record(
+                self.target,
+                self.endpoint,
+                started_ms,
+                started,
+                status_code,
+                None,
+                outcome.as_ref().err(),
+                false,
+            );
+        }
+        outcome
     }
 }
 

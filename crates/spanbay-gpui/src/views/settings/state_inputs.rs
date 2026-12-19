@@ -12,6 +12,7 @@ use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::SettingsSection;
 use spanbay_desktop::state::contains_case_insensitive;
 
+pub use crate::ui::ProxyModeChoice;
 use crate::ui::{InputState, SliderState};
 
 use super::SettingsView;
@@ -28,28 +29,6 @@ pub struct RoutingUiState {
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
-
-/// User-facing proxy mode on Settings › Network (`system`, `custom`, `direct`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProxyModeChoice {
-    System,
-    Custom,
-    Direct,
-}
-
-impl ProxyModeChoice {
-    #[must_use]
-    pub fn from_proxy_url(raw: &str) -> Self {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            Self::System
-        } else if trimmed.eq_ignore_ascii_case(proxy_url::DIRECT) {
-            Self::Direct
-        } else {
-            Self::Custom
-        }
-    }
-}
 
 /// Active confirmation / preview dialog owned by [`SettingsView`].
 #[derive(Debug, Clone)]

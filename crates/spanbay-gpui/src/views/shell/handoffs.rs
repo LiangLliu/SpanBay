@@ -275,13 +275,19 @@ impl AppShell {
 
     /// Polls all mounted modules for cross-module navigation, handoffs, and shared environment changes.
     pub fn poll_all_handoffs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (pending_theme, pending_back) = self.modules.poll_settings_signals(cx);
+        let (pending_theme, pending_back, pending_sync_imported) =
+            self.modules.poll_settings_signals(cx);
         if let Some(prefs) = pending_theme {
             self.set_theme_prefs(prefs, cx);
         }
         if pending_back {
             self.state.leave_settings();
             self.persist_local(cx);
+        }
+        if pending_sync_imported {
+            self.on_settings_changed(cx);
+            self.reload_workspaces(cx);
+            self.modules.refresh_after_sync_import(cx);
         }
 
         // Active environment sync from EnvironmentsView

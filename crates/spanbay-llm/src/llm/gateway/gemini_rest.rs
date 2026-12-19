@@ -18,6 +18,7 @@ use crate::llm::upstream::Call;
 use crate::llm::wire::Protocol;
 
 use super::bindings;
+use super::errors::error_response;
 use super::handlers::{Route, percent_decode};
 use super::server::{Context, GatewayBody};
 
@@ -89,9 +90,17 @@ pub(super) fn route(method: &Method, full: &str) -> Option<Route> {
         None => (path, None),
     };
     let segments: Vec<&str> = resource.split('/').collect();
-    let bound = || Route::GeminiBound {
-        method: method.clone(),
-        path: path.to_owned(),
+    let bound = || {
+        let decoded: Vec<String> = segments.iter().map(|s| percent_decode(s)).collect();
+        let joined = decoded.join("/");
+        let path = match action {
+            Some(act) => format!("{joined}:{}", percent_decode(act)),
+            None => joined,
+        };
+        Route::GeminiBound {
+            method: method.clone(),
+            path,
+        }
     };
     Some(match (segments.as_slice(), action) {
         (["models", model], None) if beta && *method == Method::GET => {
@@ -161,11 +170,15 @@ pub(super) fn create_request(
     raw: &[u8],
 ) -> Option<(String, Bytes)> {
     let model = target.model.trim_start_matches("models/");
+    if !valid_model_segment(model) {
+        return None;
+    }
     match action {
-        Some(action) => Some((
+        Some(action) if bindings::valid_id(action) => Some((
             resource_url(target, &format!("models/{model}:{action}"), None)?,
             Bytes::copy_from_slice(raw),
         )),
+        Some(_) => None,
         None => {
             let body = super::passthrough::with_model(raw, &format!("models/{model}"))?;
             Some((
@@ -173,6 +186,31 @@ pub(super) fn create_request(
                 Bytes::from(body),
             ))
         }
+    }
+}
+
+fn valid_model_segment(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 256
+        && !model.contains("..")
+        && model
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+fn valid_bound_path(path: &str) -> bool {
+    let (resource, action) = match path.split_once(':') {
+        Some((resource, action)) => (resource, Some(action)),
+        None => (path, None),
+    };
+    if action.is_some_and(|act| !bindings::valid_id(act)) {
+        return false;
+    }
+    let segments: Vec<&str> = resource.split('/').collect();
+    match segments.as_slice() {
+        ["cachedContents" | "batches" | "operations", id] => bindings::valid_id(id),
+        ["models", model, "operations", id] => valid_model_segment(model) && bindings::valid_id(id),
+        _ => false,
     }
 }
 
@@ -185,11 +223,7 @@ pub(super) fn remember(context: &Context, target: &Target, answer: &[u8]) {
     let Some(name) = answer.get("name").and_then(Value::as_str) else {
         return;
     };
-    let resource = ["batches/", "cachedContents/", "operations/"]
-        .iter()
-        .any(|kind| name.starts_with(kind))
-        || name.contains("/operations/");
-    if resource {
+    if valid_bound_path(name) {
         context.shared.gemini.bind(context, name, target);
     }
 }
@@ -214,6 +248,9 @@ pub(super) async fn follow_up(
     body: Bytes,
 ) -> Response<GatewayBody> {
     let family = Some(Protocol::Gemini);
+    if !valid_bound_path(path) {
+        return error_response(family, 400, "invalid resource id", "invalid_request_error");
+    }
     let name = path.split_once(':').map_or(path, |(name, _)| name);
     let Some(binding) = context.shared.gemini.lookup(context, name) else {
         return bindings::unknown(family, name);
@@ -311,5 +348,13 @@ mod tests {
             Some(Route::GeminiUnsupported(OTHER))
         );
         assert_eq!(route(&post, "/v1beta/nope"), None);
+        assert!(valid_bound_path("operations/op_123"));
+        assert!(valid_bound_path(
+            "models/gemini-2.5-flash/operations/op_123"
+        ));
+        assert!(valid_bound_path("batches/b1:cancel"));
+        assert!(!valid_bound_path("operations/../../evil"));
+        assert!(!valid_bound_path("operations/bad.id"));
+        assert!(!valid_bound_path("models/..%2Fevil/operations/op_123"));
     }
 }

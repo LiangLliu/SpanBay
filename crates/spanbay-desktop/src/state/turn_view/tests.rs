@@ -1172,3 +1172,124 @@ fn non_user_initial_message_and_context_compacted_keep_turn_cache_consistent() {
         ]
     ));
 }
+
+#[test]
+fn completed_latest_turn_gets_untracked_paths_while_earlier_turns_stay_empty() {
+    use std::collections::BTreeMap;
+
+    use spanbay_core::model::agent::{AgentEnvelope, AgentEvent};
+
+    use super::super::chat_reducer::ChatNotice;
+
+    let mut thread = ChatThreadState::new("s-1", "Untracked");
+    let u1 = mk_msg("u-1", 1, AgentRole::User, vec![HubPart::text("First")]);
+    let a1 = mk_msg(
+        "a-1",
+        2,
+        AgentRole::Assistant,
+        vec![HubPart::text("Done 1")],
+    );
+    let u2 = mk_msg("u-2", 3, AgentRole::User, vec![HubPart::text("Second")]);
+    let a2 = mk_msg(
+        "a-2",
+        4,
+        AgentRole::Assistant,
+        vec![HubPart::text("Done 2")],
+    );
+
+    let mut args = BTreeMap::new();
+    args.insert("paths".to_owned(), "notes.md, tmp/out.txt".to_owned());
+    thread.notices.push(ChatNotice {
+        code: Some("untracked_changes".to_owned()),
+        args,
+        text: "Modified outside file tools".to_owned(),
+    });
+    let _ = thread.apply_batch([
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 1,
+            seq: 1,
+            ts_ms: 100,
+            event: AgentEvent::UserMessage {
+                message: Box::new(u1),
+                skills_undelivered: Vec::new(),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 2,
+            seq: 2,
+            ts_ms: 101,
+            event: AgentEvent::MessageSaved {
+                message: Box::new(a1),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-2".into(),
+            first_seq: 1,
+            seq: 1,
+            ts_ms: 200,
+            event: AgentEvent::UserMessage {
+                message: Box::new(u2),
+                skills_undelivered: Vec::new(),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-2".into(),
+            first_seq: 2,
+            seq: 2,
+            ts_ms: 201,
+            event: AgentEvent::MessageSaved {
+                message: Box::new(a2),
+            },
+        },
+    ]);
+
+    let entries = build_thread_turn_entries(
+        &thread,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    let turns: Vec<_> = entries
+        .iter()
+        .filter_map(|e| match e {
+            ThreadTurnEntry::AssistantTurn(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns.len(), 2);
+    assert!(!turns[0].is_latest_turn);
+    assert!(turns[0].untracked_paths.is_empty());
+    assert!(!turns[1].is_live);
+    assert!(turns[1].is_latest_turn);
+    assert_eq!(turns[1].untracked_paths, vec!["notes.md", "tmp/out.txt"]);
+
+    let mut cache = TurnViewCache::default();
+    let cached = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    let cached_turns: Vec<_> = cached
+        .iter()
+        .filter_map(|e| match e {
+            ThreadTurnEntry::AssistantTurn(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cached_turns.len(), 2);
+    assert!(cached_turns[0].untracked_paths.is_empty());
+    assert_eq!(
+        cached_turns[1].untracked_paths,
+        vec!["notes.md", "tmp/out.txt"]
+    );
+}

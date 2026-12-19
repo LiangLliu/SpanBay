@@ -689,3 +689,77 @@ async fn a_bad_attachment_reference_is_refused_and_nothing_is_sent() {
     }
     assert_eq!(fake.count(), 0);
 }
+
+#[tokio::test]
+async fn an_agent_touched_ai_request_requires_review_and_clears_its_marker_on_ai_request_run() {
+    let fake = upstream(Protocol::OpenaiChat, pong()).await;
+    let fx = Fx::new();
+    let col = spanbay_model::Collection::new("col_ai", WS, "AI").unwrap();
+    fx.state
+        .db()
+        .write(|tx| workspace::save_collection(tx, &col))
+        .unwrap();
+    let mut request = fx
+        .custom_request(
+            "r_touched",
+            &format!("http://127.0.0.1:{}/v1/chat/completions", fake.port),
+            Protocol::OpenaiChat,
+            "m",
+            &body_for(Protocol::OpenaiChat, "m", false),
+        )
+        .with_collection("col_ai")
+        .unwrap();
+    request.auth = AuthConfig::Bearer {
+        token_ref: "custom-secret-token".to_owned(),
+    };
+    fx.save(&request);
+    fx.state
+        .db()
+        .write(|tx| workspace::mark_request_agent_touched(tx, WS, "r_touched", 100))
+        .unwrap();
+
+    // Unconfirmed `ai_request_run` asks to confirm the agent-touched target.
+    let unconfirmed = fx.run_with("r_touched", None, None, true).await;
+    assert_eq!(
+        unconfirmed.result.unwrap_err().code(),
+        Some(spanbay_base::error::ErrorCode::AgentTouchedSecret)
+    );
+    assert_eq!(fake.count(), 0);
+
+    // Collection run is refused while the request is still unreviewed.
+    let col_err = crate::app::run_collection(
+        &fx.state,
+        crate::app::RunCollectionInput {
+            workspace_id: WS.to_owned(),
+            collection_id: "col_ai".to_owned(),
+            ..Default::default()
+        },
+        None,
+        &|_| true,
+    )
+    .await
+    .unwrap_err();
+    assert!(col_err.message().contains("r_touched") || col_err.message().contains("agent"));
+
+    // Confirmed `ai_request_run` executes and clears `agent_touched_ms`, unblocking collection runs.
+    let confirmed = fx.run_with("r_touched", None, Some(true), true).await;
+    assert_eq!(confirmed.ok().status, AiRunStatus::Done);
+    assert!(
+        workspace::agent_touched_request_ids(&fx.state.db().conn().unwrap(), WS)
+            .unwrap()
+            .is_empty()
+    );
+    let col_ok = crate::app::run_collection(
+        &fx.state,
+        crate::app::RunCollectionInput {
+            workspace_id: WS.to_owned(),
+            collection_id: "col_ai".to_owned(),
+            ..Default::default()
+        },
+        None,
+        &|_| true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(col_ok.passed, 1);
+}

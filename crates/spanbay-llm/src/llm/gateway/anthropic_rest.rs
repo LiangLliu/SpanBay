@@ -245,6 +245,9 @@ async fn follow_up(
     tail: Tail,
 ) -> Response<GatewayBody> {
     let family = Some(Protocol::AnthropicMessages);
+    if !bindings::valid_id(id) {
+        return error_response(family, 400, "invalid resource id", "invalid_request_error");
+    }
     let Some(binding) = context.shared.anthropic.lookup(context, id) else {
         return bindings::unknown(family, id);
     };
@@ -278,6 +281,7 @@ pub(super) fn remember(context: &Context, target: &Target, answer: &[u8]) {
     if let Some(id) = serde_json::from_slice::<Value>(answer)
         .ok()
         .and_then(|answer| answer.get("id")?.as_str().map(str::to_owned))
+        .filter(|id| bindings::valid_id(id))
     {
         context.shared.anthropic.bind(context, &id, target);
     }

@@ -503,6 +503,13 @@ pub async fn ai_compare_run(
     })
     .await?;
     ensure_sendable(&request)?;
+    let clears_marker = crate::app::execution_service::confirm_agent_request(
+        state,
+        &request,
+        &context,
+        single.confirmed,
+    )
+    .await?;
     guard_request(
         context.environment.as_ref(),
         HttpMethod::Post,
@@ -554,6 +561,14 @@ pub async fn ai_compare_run(
         request_body,
         rows,
     };
+    if clears_marker {
+        crate::app::execution_service::clear_agent_marker(
+            state,
+            request.workspace_id.as_str().to_owned(),
+            request.id.as_str().to_owned(),
+        )
+        .await;
+    }
     let _ = frames.emit_event(AiCompareEvent::Done {
         result: Box::new(result.clone()),
     });

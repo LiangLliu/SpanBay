@@ -20,12 +20,18 @@ use super::template::{TemplateContext, render};
 /// Route id recorded for proxied transactions.
 const PROXY_ROUTE_ID: &str = "proxy";
 
-/// Header counting how many spanbay proxies a request has already crossed.
-const HOPS_HEADER: &str = "x-spanbay-hops";
+/// Header counting how many spanbay proxies or callbacks a request has already crossed.
+pub(super) const HOPS_HEADER: &str = "x-spanbay-hops";
 
-/// A request that arrives having crossed this many proxies is refused, which ends every
-/// proxy cycle (a server proxying to itself, or two servers proxying to each other).
-const MAX_PROXY_HOPS: u32 = 3;
+/// A request that arrives having crossed this many proxies or callbacks is refused, ending cycles
+/// (a server pointing to itself or two servers forwarding to each other).
+pub(super) const MAX_PROXY_HOPS: u32 = 3;
+
+pub(super) fn incoming_hops(headers: &[(String, String)]) -> u32 {
+    header_value(headers, HOPS_HEADER)
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+}
 
 /// Relays one request to `proxy_base_url` and returns the upstream response.
 ///
@@ -41,9 +47,7 @@ pub(super) async fn proxy_reply(
     context: &TemplateContext<'_>,
     bound: SocketAddr,
 ) -> MockReply {
-    let hops = header_value(&request.headers, HOPS_HEADER)
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .unwrap_or(0);
+    let hops = incoming_hops(&request.headers);
     if hops >= MAX_PROXY_HOPS {
         return proxy_failure("proxy loop: the request crossed too many mock proxies");
     }
@@ -223,7 +227,7 @@ fn is_proxy_reserved_response_header(name: &str) -> bool {
 
 /// Whether `url` points back at the server listening on `bound`: its port and a loopback host
 /// (`127.x`, `::1`, an unspecified address, or `localhost`).
-fn targets_bound_address(url: &Url, bound: SocketAddr) -> bool {
+pub(super) fn targets_bound_address(url: &Url, bound: SocketAddr) -> bool {
     url.port_or_known_default() == Some(bound.port())
         && match url.host() {
             Some(Host::Domain(domain)) => domain

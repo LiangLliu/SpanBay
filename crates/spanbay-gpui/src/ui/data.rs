@@ -188,6 +188,44 @@ pub fn format_tokens(n: u64) -> String {
     spanbay_desktop::state::format_tokens_compact(Some(n))
 }
 
+/// Short display label for an [`AuthConfig`] scheme.
+#[must_use]
+pub const fn auth_summary_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
+    use spanbay_desktop::core::model::AuthConfig;
+    match auth {
+        AuthConfig::Inherit => "Inherit",
+        AuthConfig::None => "None",
+        AuthConfig::Bearer { .. } => "Bearer",
+        AuthConfig::Basic { .. } => "Basic",
+        AuthConfig::ApiKey { .. } => "API Key",
+        AuthConfig::OAuth2 { .. } => "OAuth 2.0",
+        AuthConfig::Digest { .. } => "Digest",
+        AuthConfig::AwsSignatureV4 { .. } => "AWS SigV4",
+    }
+}
+
+/// User-facing outbound proxy mode (`system`, `custom`, `direct`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyModeChoice {
+    System,
+    Custom,
+    Direct,
+}
+
+impl ProxyModeChoice {
+    #[must_use]
+    pub fn from_proxy_url(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Self::System
+        } else if trimmed.eq_ignore_ascii_case(spanbay_desktop::core::proxy_url::DIRECT) {
+            Self::Direct
+        } else {
+            Self::Custom
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{currency_symbol, format_bytes, format_tokens};

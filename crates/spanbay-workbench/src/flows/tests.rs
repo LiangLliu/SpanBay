@@ -1713,4 +1713,54 @@ async fn dag_honours_max_steps_branch_predecessors_and_request_halt_before_condi
     assert_eq!(cond_calls.load(Ordering::SeqCst), 0);
     assert_eq!(wave_res.steps.len(), 1);
     assert_eq!(wave_res.steps[0].step_id, "fail_req");
+
+    // 4. A ready Condition between two ready Requests still batches both Requests in the first wave before Condition runs.
+    let mut mixed_requests = requests.clone();
+    mixed_requests.insert(
+        "req_b".to_owned(),
+        request("req_b", "http://stub/y".into(), vec![]),
+    );
+    let req_0 = step("req_0", "req_a", 0);
+    let cond_1 = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        branches: vec![FlowBranch {
+            id: "b_default".into(),
+            label: "default".into(),
+            expression: String::new(),
+            target_step_ids: Vec::new(),
+        }],
+        ..step("cond_1", "", 1)
+    };
+    let req_2 = step("req_2", "req_b", 2);
+    let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let order_exec = std::sync::Arc::clone(&order);
+    let order_cond = std::sync::Arc::clone(&order);
+    let mixed_flow = flow("dag_mixed_wave", vec![req_0, cond_1, req_2]);
+    let mixed_res = run_flow(
+        &mixed_flow,
+        &mixed_requests,
+        &FlowRunInput::default(),
+        &run,
+        move |req, vars| {
+            if req.is_none() {
+                order_cond.lock().unwrap().push("cond_1".to_owned());
+            }
+            direct_scopes(req, vars)
+        },
+        move |req, _, _: Option<()>| {
+            let order_exec = std::sync::Arc::clone(&order_exec);
+            let name = req.name.clone();
+            async move {
+                order_exec.lock().unwrap().push(name);
+                Ok(exec(200, "ok"))
+            }
+        },
+    )
+    .await;
+    assert!(mixed_res.passed);
+    let seen_order = order.lock().unwrap().clone();
+    assert_eq!(seen_order.len(), 3);
+    assert!(seen_order[..2].contains(&"req_a".to_owned()));
+    assert!(seen_order[..2].contains(&"req_b".to_owned()));
+    assert_eq!(seen_order[2], "cond_1");
 }

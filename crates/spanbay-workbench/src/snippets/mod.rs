@@ -33,9 +33,12 @@ use spanbay_executor::executor::{substitute_path_variables, with_default_scheme}
 use spanbay_model::models::{HttpVersionPreference, NetworkField, NetworkOptions};
 use spanbay_model::url_sync::{encode_component, map_outside_tokens};
 use spanbay_model::{
-    ApiKeyLocation, AuthConfig, HttpMethod, KeyValue, ProtocolKind, Request, RequestBody,
-    VariableScopes,
+    ApiKeyLocation, AuthConfig, HttpMethod, KeyValue, ProtocolKind, RawLanguage, Request,
+    RequestBody, VariableScopes,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// Where a provider-target snippet puts the key: the shell variable the gateway log uses,
 /// never the key itself.
@@ -409,7 +412,10 @@ fn prepare_body(request: &Request) -> (Body, Option<String>) {
     match &request.body {
         RequestBody::None => (Body::None, None),
         RequestBody::Json { content } => text(content.clone(), "application/json"),
-        RequestBody::RawText { content, .. } => text(content.clone(), "text/plain; charset=utf-8"),
+        RequestBody::RawText { content, language } => text(
+            content.clone(),
+            language.unwrap_or(RawLanguage::Text).content_type(),
+        ),
         RequestBody::FormUrlEncoded { fields } => text(
             fields
                 .iter()

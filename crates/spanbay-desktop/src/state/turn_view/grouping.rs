@@ -135,7 +135,7 @@ pub fn build_thread_turn_entries(
     };
     let mut entries =
         build_thread_turn_entries_range_indexed(&inputs, 0..thread.messages.len(), true, density);
-    finalize_latest_turn_collapse(&mut entries, density);
+    finalize_latest_turn_collapse(&mut entries, thread, density);
     entries
 }
 
@@ -306,6 +306,7 @@ const fn compute_auto_collapsed(
 
 pub(super) fn finalize_latest_turn_collapse(
     entries: &mut [ThreadTurnEntry],
+    thread: &ChatThreadState,
     density: TranscriptDensity,
 ) {
     if let Some(ThreadTurnEntry::AssistantTurn(last_arc)) = entries
@@ -315,6 +316,9 @@ pub(super) fn finalize_latest_turn_collapse(
     {
         let last_turn = Arc::make_mut(last_arc);
         last_turn.is_latest_turn = true;
+        if last_turn.untracked_paths.is_empty() {
+            last_turn.untracked_paths = extract_untracked_paths(thread, true);
+        }
         last_turn.auto_collapsed = compute_auto_collapsed(last_turn, true, density);
     }
 }

@@ -131,6 +131,18 @@ const MIN_HOLD: usize = 1024;
 /// How far an unfinished line may outgrow the hold-back window before a piece is released.
 const MAX_HOLD_SLACK: usize = 8 * 1024;
 
+/// Byte offset of the last `"-----BEGIN "` in `text` that has no subsequent closing
+/// `"-----END ...-----"` in `text`, so a multi-line PEM block is held back until its `END` line
+/// arrives (or the bounded hold window overflows).
+fn unclosed_pem_start(text: &str) -> Option<usize> {
+    let start = text.rfind("-----BEGIN ")?;
+    let after_begin = &text[start + "-----BEGIN ".len()..];
+    let closed = after_begin
+        .find("-----END ")
+        .is_some_and(|end_idx| after_begin[end_idx + "-----END ".len()..].contains("-----"));
+    (!closed).then_some(start)
+}
+
 /// Maximum byte length a needle may span after URL or JSON escaping (`\u00XX` is 6 bytes per
 /// byte), minus one byte, so any incomplete prefix stays inside the held-back tail.
 fn needle_overlap_bytes(needles: &[String]) -> usize {
@@ -204,13 +216,19 @@ impl StreamRedactor {
         self.ensure_forms(needles);
         let overlap = self.cached_overlap;
         let hold = overlap.saturating_add(1).max(MIN_HOLD);
+        let max_hold = hold.saturating_add(MAX_HOLD_SLACK);
         let max_cut = self
             .carry
             .floor_char_boundary(self.carry.len().saturating_sub(overlap));
         let mut cut = self.carry[..max_cut]
             .rfind(['\n', '\r'])
             .map_or(0, |at| at + 1);
-        if self.carry.len() - cut > hold.saturating_add(MAX_HOLD_SLACK) {
+        if let Some(pem_start) = unclosed_pem_start(&self.carry[..cut])
+            && self.carry.len() - pem_start <= max_hold
+        {
+            cut = pem_start;
+        }
+        if self.carry.len() - cut > max_hold {
             cut = self
                 .carry
                 .floor_char_boundary(self.carry.len().saturating_sub(hold));
@@ -541,5 +559,37 @@ mod tests {
         out2.push_str(&stream2.finish(&needles));
         assert!(!out2.contains("00000000"));
         assert!(out2.ends_with("000"));
+    }
+
+    #[test]
+    fn a_stream_redactor_redacts_multiline_pem_private_key_streamed_line_by_line() {
+        let begin = format!("-----BEGIN {}-----\n", "RSA PRIVATE KEY");
+        let end = format!("-----END {}-----\n", "RSA PRIVATE KEY");
+        let lines = [
+            "before key\n",
+            begin.as_str(),
+            "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg5\n",
+            "QvW8J9s2Z1tK4wXyL0mNpQrStUvWxYz0123456789abcdef==\n",
+            end.as_str(),
+            "after key\n",
+        ];
+        let full_input = lines.concat();
+        let needles = expand_needles(vec!["tok_Live/4+x9=Zq".to_owned()]);
+        let expected = spanbay_base::secrets::redact_secrets(&full_input, &needles);
+
+        let mut stream = StreamRedactor::default();
+        let mut emitted = String::new();
+        for line in lines {
+            let chunk = stream.push(line, &needles);
+            assert!(
+                !chunk.contains("MIIEpAIBAAKCAQEA") && !chunk.contains("QvW8J9s2Z1tK4wXy"),
+                "PEM body leaked during line-by-line push: {chunk}"
+            );
+            emitted.push_str(&chunk);
+        }
+        emitted.push_str(&stream.finish(&needles));
+        assert_eq!(emitted, expected);
+        assert!(!emitted.contains("MIIEpAIBAAKCAQEA"));
+        assert!(emitted.contains(spanbay_base::secrets::REDACTED));
     }
 }

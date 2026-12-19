@@ -402,7 +402,7 @@ impl TurnViewCache {
             let mut combined = Vec::with_capacity(self.prefix_entries.len() + tail.len());
             combined.extend(self.prefix_entries.iter().cloned());
             combined.append(&mut tail);
-            grouping::finalize_latest_turn_collapse(&mut combined, density);
+            grouping::finalize_latest_turn_collapse(&mut combined, thread, density);
             combined
         } else {
             self.prefix_key = None;
@@ -413,7 +413,7 @@ impl TurnViewCache {
                 true,
                 density,
             );
-            grouping::finalize_latest_turn_collapse(&mut entries, density);
+            grouping::finalize_latest_turn_collapse(&mut entries, thread, density);
             entries
         };
 

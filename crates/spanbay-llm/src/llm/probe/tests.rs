@@ -480,6 +480,31 @@ async fn cancellation_timeouts_request_logging_and_429_retries() {
     );
     assert_eq!(rt.health.failure_rate("k1", "m"), 0.0);
 
+    // Rejected GET in Auth and Models probes records `failure_kind` on the `ProbeRequest` and
+    // redacts echoed secrets.
+    for test_kind in [ProbeTest::Auth, ProbeTest::Models] {
+        let mut opts_with_models = opts();
+        opts_with_models.models_endpoint = Some("/v1/models".to_owned());
+        let get_out = run_timed(
+            &rt,
+            &t,
+            test_kind,
+            &opts_with_models,
+            &CheckTimeouts::default(),
+            None,
+        )
+        .await;
+        assert!(!get_out.result.ok);
+        assert_eq!(get_out.requests[0].failure_kind, Some(FailureKind::Auth));
+        assert!(
+            !get_out.requests[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("sk-secret")
+        );
+    }
+
     // Short 429 Retry-After is waited out once; long Retry-After returns immediately.
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&calls);

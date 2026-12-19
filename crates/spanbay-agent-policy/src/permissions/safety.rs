@@ -144,12 +144,25 @@ pub fn stdin_targets_reason(command: &str) -> Option<&'static str> {
 }
 
 /// Why `command` asks in every mode when the lexer cannot safely bound its structure (unclosed
-/// quote or command-substitution nesting past the depth cap): fail closed rather than allowing.
+/// quote, command-substitution nesting past the depth cap, or a command whose executable name is
+/// itself a command substitution): fail closed rather than allowing.
 #[must_use]
 pub(super) fn unparseable_reason(command: &str) -> Option<&'static str> {
-    command::analyze(command).unparseable.then_some(
-        "this command has unclosed quotes or deep nesting that the safety rules cannot parse",
-    )
+    let analysis = command::analyze(command);
+    if analysis.unparseable {
+        return Some(
+            "this command has unclosed quotes or deep nesting that the safety rules cannot parse",
+        );
+    }
+    if analysis.elements.iter().any(|argv| {
+        let stripped = command::strip_wrappers(argv);
+        first(&stripped).contains("$()")
+    }) {
+        return Some(
+            "this command computes the program name dynamically, so the safety rules cannot check it",
+        );
+    }
+    None
 }
 
 /// Programs whose purpose is to contact a remote host given on the command line.
@@ -161,38 +174,24 @@ const NETWORK_CLIENTS: [&str; 15] = [
 const URL_CLIENTS: [&str; 5] = ["curl", "wget", "http", "https", "xh"];
 /// Clients whose first operand is a host name.
 const HOST_CLIENTS: [&str; 7] = ["nc", "ncat", "netcat", "telnet", "ftp", "ssh", "sftp"];
-/// Options of the URL clients whose value is the next word (a file, a header, a body), never a
-/// host.
-const VALUE_OPTIONS: [&str; 30] = [
-    "-o",
-    "-O",
+/// Long options of the URL clients whose value is the next word (a file, a header, a body), never
+/// a host.
+const LONG_VALUE_OPTIONS: [&str; 16] = [
     "--output",
-    "-d",
     "--data",
     "--data-raw",
     "--data-binary",
     "--data-urlencode",
-    "-H",
     "--header",
-    "-X",
     "--request",
-    "-u",
     "--user",
-    "-A",
     "--user-agent",
-    "-e",
     "--referer",
-    "-F",
     "--form",
-    "-T",
     "--upload-file",
-    "-w",
     "--write-out",
-    "-b",
     "--cookie",
-    "-c",
     "--cookie-jar",
-    "-P",
     "--output-document",
 ];
 /// `git` global options whose value is the next argument (`git -C dir push`).
@@ -209,9 +208,14 @@ const GIT_VALUE_OPTIONS: [&str; 9] = [
 ];
 /// `git` subcommands that talk to a remote.
 const GIT_REMOTE: [&str; 5] = ["push", "fetch", "pull", "clone", "ls-remote"];
-/// Short options of URL clients that consume a value (next arg when at end of cluster, rest of
-/// token otherwise), stopping short-cluster scans so glued values never mimic rerouting flags.
-const URL_SHORT_VALUE_FLAGS: [char; 13] = [
+/// Short options of `curl` (and other non-`wget` URL clients) that consume a value (next arg when
+/// at end of cluster, rest of token otherwise). Note `-O` (`--remote-name`) and `-i` (`--include`)
+/// are boolean flags in `curl`, whereas `-e` (`--referer`) takes a value.
+const CURL_SHORT_VALUE_FLAGS: [char; 13] = [
+    'o', 'd', 'H', 'X', 'u', 'A', 'F', 'T', 'w', 'b', 'c', 'P', 'e',
+];
+/// Short options of `wget` that consume a value (`-O <file>` is `--output-document`).
+const WGET_SHORT_VALUE_FLAGS: [char; 13] = [
     'o', 'd', 'H', 'X', 'u', 'A', 'F', 'T', 'w', 'b', 'c', 'P', 'O',
 ];
 /// Short options of `ssh`/`sftp`/`scp` whose value is never a host operand.
@@ -247,7 +251,7 @@ fn scan_short_cluster(arg: &str, rerouting: &[char], value_taking: &[char]) -> (
     let mut chars = arg.strip_prefix('-').unwrap_or("").chars();
     while let Some(c) = chars.next() {
         if rerouting.contains(&c) {
-            return (true, false);
+            return (true, chars.next().is_none());
         }
         if value_taking.contains(&c) {
             return (false, chars.next().is_none());
@@ -256,8 +260,16 @@ fn scan_short_cluster(arg: &str, rerouting: &[char], value_taking: &[char]) -> (
     (false, false)
 }
 
+fn url_short_flags(cmd: &str) -> (&'static [char], &'static [char]) {
+    if cmd == "wget" {
+        (&['x', 'K', 'i', 'e'], &WGET_SHORT_VALUE_FLAGS)
+    } else {
+        (&['x', 'K'], &CURL_SHORT_VALUE_FLAGS)
+    }
+}
+
 /// Whether `arg` is a `curl`/`wget` option that reroutes or supplies extra targets/config.
-fn is_url_rerouting_option(arg: &str) -> bool {
+fn is_url_rerouting_option(cmd: &str, arg: &str) -> bool {
     if arg.starts_with("--") {
         return arg == "--url"
             || arg.starts_with("--url=")
@@ -269,7 +281,18 @@ fn is_url_rerouting_option(arg: &str) -> bool {
                             .is_some_and(|rest| rest.starts_with('=')))
             });
     }
-    scan_short_cluster(arg, &['x', 'K', 'i', 'e'], &URL_SHORT_VALUE_FLAGS).0
+    let (rerouting, value_taking) = url_short_flags(cmd);
+    scan_short_cluster(arg, rerouting, value_taking).0
+}
+
+/// Whether `arg` is a `curl`/`wget` option whose value is the next argument.
+fn is_url_value_option(cmd: &str, arg: &str) -> bool {
+    if arg.starts_with("--") {
+        return !arg.contains('=')
+            && (LONG_VALUE_OPTIONS.contains(&arg) || REROUTING_OPTIONS.contains(&arg));
+    }
+    let (rerouting, value_taking) = url_short_flags(cmd);
+    scan_short_cluster(arg, rerouting, value_taking).1
 }
 
 /// How an operand may name a host.
@@ -324,13 +347,10 @@ pub fn remote_hosts(command: &str) -> Option<Vec<String>> {
             }
             if arg.starts_with('-') {
                 if URL_CLIENTS.contains(&name) {
-                    if is_url_rerouting_option(arg) {
+                    if is_url_rerouting_option(name, arg) {
                         unknown_remote = true;
-                    } else if arg.starts_with("--") {
-                        skip = VALUE_OPTIONS.contains(&arg.as_str());
-                    } else {
-                        skip = scan_short_cluster(arg, &[], &URL_SHORT_VALUE_FLAGS).1;
                     }
+                    skip = is_url_value_option(name, arg);
                 } else if is_ssh && !arg.starts_with("--") {
                     let (reroute, takes_next) =
                         scan_short_cluster(arg, &SSH_SHORT_REROUTING_FLAGS, &SSH_SHORT_VALUE_FLAGS);
@@ -425,7 +445,7 @@ const REROUTING_OPTIONS: [&str; 15] = [
 /// `127.0.0.0/8`, `::1`): every operand must read as one, and no option may reroute the request.
 /// An operand the rules cannot read (a variable, an unknown option's value) keeps the call a
 /// remote contact.
-fn loopback_only(args: &[String]) -> bool {
+fn loopback_only(cmd: &str, args: &[String]) -> bool {
     let mut skip = false;
     let mut named = false;
     for arg in args {
@@ -433,10 +453,10 @@ fn loopback_only(args: &[String]) -> bool {
             continue;
         }
         if arg.starts_with('-') {
-            if is_url_rerouting_option(arg) {
+            if is_url_rerouting_option(cmd, arg) {
                 return false;
             }
-            skip = VALUE_OPTIONS.contains(&arg.as_str());
+            skip = is_url_value_option(cmd, arg);
             continue;
         }
         let loopback = arg_host(arg, HostForm::Url).is_some_and(|host| {
@@ -911,7 +931,7 @@ fn high_segment(argv: &[String], ctx: &SafetyContext<'_>) -> Option<&'static str
         "chmod" | "chown" => Some("changes permissions or owner"),
         "kill" | "pkill" => Some("stops processes"),
         "docker" | "kubectl" => Some("controls containers or clusters"),
-        "curl" | "wget" if loopback_only(args) => None,
+        "curl" | "wget" if loopback_only(name, args) => None,
         "curl" | "wget" | "nc" | "ncat" | "netcat" | "socat" | "telnet" | "ftp" | "ssh" | "scp"
         | "sftp" => Some("contacts a remote host"),
         "mv" if args
