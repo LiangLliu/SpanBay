@@ -278,4 +278,32 @@ fn flow_issues_cover_every_rule_and_match_the_save_error() {
     );
     let error = flow_save(&state, flow).unwrap_err();
     assert_eq!(error.message(), "flow name cannot be blank");
+
+    // Dangling `depends_on`, dangling `target_step_ids`, and self-dependencies are rejected.
+    let mut bad_dag = Flow {
+        id: "f_dag_bad".into(),
+        workspace_id: spanbay_model::WorkspaceId::new("ws_1").expect("id"),
+        name: "DAG".into(),
+        description: String::new(),
+        steps: vec![step("s1", 0)],
+        updated_at_ms: 0,
+        options: Default::default(),
+    };
+    bad_dag.steps[0].depends_on = vec!["missing_dep".into(), "s1".into()];
+    bad_dag.steps[0].branches = vec![spanbay_model::items::FlowBranch {
+        id: "b1".into(),
+        label: " route ".into(),
+        expression: String::new(),
+        target_step_ids: vec!["missing_target".into()],
+    }];
+    let dag_issues = validate_flow(&bad_dag);
+    let dag_fields: Vec<_> = dag_issues.iter().map(|i| i.field.as_str()).collect();
+    assert_eq!(
+        dag_fields,
+        [
+            "steps[0].depends_on",
+            "steps[0].branches[0].target_step_ids",
+            "steps",
+        ]
+    );
 }

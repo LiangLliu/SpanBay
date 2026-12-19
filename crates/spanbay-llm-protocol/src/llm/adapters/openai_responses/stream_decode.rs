@@ -82,6 +82,8 @@ struct SummaryCursor {
 pub(super) struct ResponsesDecoder {
     calls: Vec<CallSlot>,
     summary: Option<SummaryCursor>,
+    /// Reasoning item ids that already emitted summary text via deltas.
+    summary_item_ids: Vec<String>,
     /// Any event arrived: a stream that closes without one is empty, not truncated.
     started: bool,
     /// A terminal or error event arrived; `finish` adds nothing more.
@@ -216,6 +218,9 @@ impl ResponsesDecoder {
                 });
             }
         }
+        if !self.summary_item_ids.iter().any(|seen| seen == item_id) {
+            self.summary_item_ids.push(item_id.to_owned());
+        }
         events.push(HubEvent::ReasoningDelta { text });
         events
     }
@@ -259,13 +264,21 @@ impl ResponsesDecoder {
                 late_delta(index, &mut item)
             }
             Some("reasoning") => {
+                let item_id = str_of(&item, "id").unwrap_or_default();
+                let had_summary_delta = self.summary_item_ids.iter().any(|seen| seen == item_id);
+                let summary_text = (!had_summary_delta)
+                    .then(|| super::decode_items::reasoning_text(&item))
+                    .filter(|text| !text.is_empty());
                 let id = take_str(&mut item, "id");
                 let encrypted = take_str(&mut item, "encrypted_content");
-                if reasoning_origin(id.as_deref(), encrypted.as_deref()).is_some() {
-                    vec![HubEvent::ReasoningItem { id, encrypted }]
-                } else {
-                    Vec::new()
+                let mut events = Vec::new();
+                if let Some(text) = summary_text {
+                    events.push(HubEvent::ReasoningDelta { text });
                 }
+                if reasoning_origin(id.as_deref(), encrypted.as_deref()).is_some() {
+                    events.push(HubEvent::ReasoningItem { id, encrypted });
+                }
+                events
             }
             _ => Vec::new(),
         })

@@ -512,6 +512,7 @@ pub fn list_session_chat_runs(
 }
 
 /// Lists a chat's top-level (`main`) runs, newest start first, at most `limit`.
+#[cfg(any(test, feature = "test-support"))]
 pub fn list_session_main_runs(
     connection: &Connection,
     session_id: &str,

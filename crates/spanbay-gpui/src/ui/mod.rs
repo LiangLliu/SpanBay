@@ -57,9 +57,7 @@ pub use composer_triggers::{
     trigger_empty_state, trigger_folder_crumb_bar, trigger_group_header, trigger_loading_bar,
     trigger_no_dir_banner, trigger_popup_frame, trigger_popup_row, user_message_context_chip,
 };
-pub use dag_canvas::{
-    DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, dag_edge_canvas, process_stage_canvas,
-};
+pub use dag_canvas::{DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, process_stage_canvas};
 pub use data::{
     choice_chip, currency_symbol, data_row, format_bytes, format_tokens, kpi_card, kv_line,
     table_header,
@@ -115,8 +113,8 @@ pub use process_chrome::{
 };
 use spanbay_desktop::state::{contains_ascii_case_insensitive, contains_case_insensitive};
 pub use status::{
-    WaitKind, run_status_meta, status_badge, status_label, status_row, status_row_wait,
-    status_visual, status_word_color, wait_kind,
+    WaitKind, status_badge, status_label, status_row, status_row_wait, status_visual,
+    status_word_color, wait_kind,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use theme::apply_palette;

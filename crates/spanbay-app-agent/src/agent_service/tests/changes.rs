@@ -497,6 +497,58 @@ async fn revert_hunk_reverts_one_hunk_of_multi_hunk_change_and_rejects_conflict_
         .find(|r| r.id == deleted_row.id)
         .unwrap();
     assert_eq!(del_stored.status, FileChangeStatus::Pending);
+
+    // Later active edit on the same file blocks hunk revert without corrupting status to Conflict;
+    // once the later edit is undone, reverting a hunk of the earlier edit updates its diff cleanly.
+    let v0 = "line1\nold_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nold_bot\nline12\n";
+    let v1 = "line1\nnew_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nnew_bot\nline12\n";
+    let v2 = "line1\nnew_top\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\nlater_bot\nline12\n";
+    fs::write(workspace.path().join("chained.txt"), v2).unwrap();
+    let e1 = edit_row(
+        &world.state,
+        &session,
+        "fc-chain-1",
+        session.workspace_dir.clone(),
+        "chained.txt",
+        v0.as_bytes(),
+        sha256_hex(v1.as_bytes()),
+    );
+    let e2 = edit_row(
+        &world.state,
+        &session,
+        "fc-chain-2",
+        session.workspace_dir.clone(),
+        "chained.txt",
+        v1.as_bytes(),
+        sha256_hex(v2.as_bytes()),
+    );
+    let blocked = agent_change_revert_hunk(&world.state, &e1.id, 0).unwrap_err();
+    assert!(matches!(blocked, AppError::Conflict { .. }));
+    let e1_stored = agent_changes_list(&world.state, &session.id)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.id == e1.id)
+        .unwrap();
+    assert_eq!(
+        e1_stored.status,
+        FileChangeStatus::Pending,
+        "must not corrupt e1 to Conflict when a later edit is active"
+    );
+
+    super::super::agent_change_undo(&world.state, std::slice::from_ref(&e2.id), false).unwrap();
+    let reverted = agent_change_revert_hunk(&world.state, &e1.id, 0).unwrap();
+    assert_eq!(reverted.status, FileChangeStatus::Pending);
+    let diff = super::super::agent_change_diff(&world.state, &e1.id).unwrap();
+    assert!(
+        !diff.unified_diff.contains("new_top"),
+        "{}",
+        diff.unified_diff
+    );
+    assert!(
+        diff.unified_diff.contains("+new_bot\n"),
+        "{}",
+        diff.unified_diff
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

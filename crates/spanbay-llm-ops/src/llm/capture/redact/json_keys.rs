@@ -88,9 +88,13 @@ pub(super) fn mask_json_keys(text: &str, escaped: bool, removed: &mut u32) -> Op
             continue;
         }
         i = colon + 1;
-        if !REDACT_JSON_KEYS.contains(&&text[start..end]) {
+        let key = &text[start..end];
+        if !spanbay_base::secrets::is_credential_key_name(key)
+            && !REDACT_JSON_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
+        {
             continue;
         }
+
         let value = skip_ws(bytes, i);
         if quote_at(bytes, value, escaped) {
             let value_start = value + quote.len();

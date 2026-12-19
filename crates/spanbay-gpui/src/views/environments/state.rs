@@ -262,6 +262,8 @@ pub struct EnvironmentsView {
     pub env_draft_revision: Option<String>,
     pub env_dirty: bool,
     pub env_undo: Option<(UndoToken, String)>,
+    pub(super) env_undo_timer: Option<Task<()>>,
+    pub(super) pending_transition: Option<PendingNavTransition>,
 
     // Analysis caches
     pub resolved_vars: Vec<ResolvedVariable>,
@@ -547,6 +549,8 @@ impl EnvironmentsView {
         self.env_draft_vars.clear();
         self.env_dirty = false;
         self.env_undo = None;
+        self.env_undo_timer = None;
+        self.pending_transition = None;
         self.resolved_vars.clear();
         self.unresolved_vars.clear();
         self.declared_hosts.clear();

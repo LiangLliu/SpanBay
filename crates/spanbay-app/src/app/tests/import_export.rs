@@ -723,7 +723,7 @@ fn a_collection_name_clash_follows_the_conflict_choice() {
 
 #[test]
 fn an_environment_name_clash_follows_the_conflict_choice() {
-    use crate::app::ImportConflict::{KeepBoth, Replace, Skip};
+    use crate::app::ImportConflict::{KeepBoth, Replace, Skip, Update};
     let state = spanbay_app_state::AppState::open_in_memory().unwrap();
     crate::app::workspace_create(&state, "ws_envc".into(), "Env".into()).unwrap();
     let import = |payload: &str, on_conflict| {
@@ -735,6 +735,18 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
         {"key":"token","value":"original-secret-value","type":"secret"},
         {"key":"gone","value":"x"}]}"#;
     let first = import(original, KeepBoth);
+    // Attach color, proxy_url, local_value, and note to the existing environment.
+    {
+        let store = state.db().conn().unwrap();
+        let mut env = workspace::list_environments(&store, "ws_envc")
+            .unwrap()
+            .remove(0);
+        env.color = spanbay_model::models::EnvColor::Green;
+        env.proxy_url = "http://user:pw@127.0.0.1:8080".to_owned();
+        env.variables[0].local_value = Some("https://local-override.test".to_owned());
+        env.variables[0].note = "kept note".to_owned();
+        spanbay_store::write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
+    }
 
     // Skip answers with the existing environment and writes nothing.
     let skipped = import(r#"{"name":"local","values":[]}"#, Skip);
@@ -746,7 +758,31 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
         1
     );
 
-    // Replace: same id and name, the file's variables, the blank secret keeps its stored value.
+    // Update: retains variables missing from the file (`gone`), preserves `color`, `proxy_url`,
+    // `local_value`, and `note`.
+    let updated = import(
+        r#"{"name":"LOCAL","values":[
+            {"key":"base","value":"https://updated.test"},
+            {"key":"added","value":"z"}]}"#,
+        Update,
+    );
+    assert_eq!(updated.id, first.id);
+    assert_eq!(updated.color, spanbay_model::models::EnvColor::Green);
+    assert_eq!(updated.proxy_url, "http://user:****@127.0.0.1:8080");
+    let updated_keys: Vec<_> = updated
+        .variables
+        .iter()
+        .map(|variable| variable.key.as_str())
+        .collect();
+    assert_eq!(updated_keys, ["base", "added", "token", "gone"]);
+    assert_eq!(
+        updated.variables[0].local_value.as_deref(),
+        Some("https://local-override.test")
+    );
+    assert_eq!(updated.variables[0].note, "kept note");
+
+    // Replace: same id, name, color, and proxy_url; only the file's variables stay, keeping
+    // `local_value`, `note`, and blank secret's stored value.
     let replaced = import(
         r#"{"name":"LOCAL","_spanbay":{"confirm_before_send":true},"values":[
             {"key":"base","value":"https://two.test"},
@@ -758,7 +794,15 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
         (replaced.id.as_str(), replaced.name.as_str()),
         (first.id.as_str(), "Local")
     );
+    assert_eq!(replaced.color, spanbay_model::models::EnvColor::Green);
+    assert_eq!(replaced.proxy_url, "http://user:****@127.0.0.1:8080");
     assert!(replaced.confirm_before_send);
+    assert!(replaced.guard_changed_at.is_some());
+    assert_eq!(
+        replaced.variables[0].local_value.as_deref(),
+        Some("https://local-override.test")
+    );
+    assert_eq!(replaced.variables[0].note, "kept note");
     let keys: Vec<_> = replaced
         .variables
         .iter()
@@ -768,6 +812,7 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
     let store = state.db().conn().unwrap();
     let stored = workspace::list_environments(&store, "ws_envc").unwrap();
     assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].proxy_url, "http://user:pw@127.0.0.1:8080");
     let value = |key: &str| {
         stored[0]
             .variables

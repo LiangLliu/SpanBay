@@ -408,6 +408,7 @@ impl FlowsView {
         };
         let flow_id = flow.id.clone();
         let env_id = self.selected_env_id.clone();
+        let sent_draft = flow.clone();
         let dirty_save = self.dirty.then_some(flow.clone());
         let token = prefixed_uuid("flow_cancel");
 
@@ -498,7 +499,10 @@ impl FlowsView {
                 }
                 match res {
                     Ok(run) => {
-                        this.dirty = false;
+                        this.snapshot_inputs(cx);
+                        if this.draft.as_ref() == Some(&sent_draft) {
+                            this.dirty = false;
+                        }
                         let summary_msg = if run.cancelled {
                             Tr(this.lang)
                                 .flows()

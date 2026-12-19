@@ -17,7 +17,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use spanbay_base::error::AppError;
 use spanbay_store::{Tx, workspace};
@@ -56,21 +55,13 @@ pub(crate) struct Ledger {
     pub(crate) status: Option<StoredStatus>,
 }
 
-fn kind_name(kind: SyncKind) -> String {
-    match serde_json::to_value(kind) {
-        Ok(Value::String(name)) => name,
-        _ => format!("{kind:?}"),
-    }
-}
-
 fn entity_path((kind, key): &EntityId) -> String {
-    format!("{ENTITY_PREFIX}{}/{key}", kind_name(*kind))
+    format!("{ENTITY_PREFIX}{}/{key}", kind.as_str())
 }
 
 fn parse_entity(path: &str) -> Option<EntityId> {
     let (kind, key) = path.strip_prefix(ENTITY_PREFIX)?.split_once('/')?;
-    let kind = serde_json::from_value(Value::String(kind.to_owned())).ok()?;
-    Some((kind, key.to_owned()))
+    Some((SyncKind::from_str(kind)?, key.to_owned()))
 }
 
 /// The key the ledger rows of `dir` are filed under.

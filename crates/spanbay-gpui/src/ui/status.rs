@@ -7,8 +7,7 @@ use gpui_kit::{
     SharedString, Stateful, Styled as _, div, px,
 };
 use spanbay_desktop::core::agent::dto::BoardWait;
-use spanbay_desktop::core::model::agent::AgentRunStatus;
-use spanbay_desktop::state::{GraphNodeStatus, map_run_status};
+use spanbay_desktop::state::GraphNodeStatus;
 
 use super::primitives::{Tone, h_row};
 use super::theme::{palette, to_hsla};
@@ -82,23 +81,6 @@ pub fn status_label(status: GraphNodeStatus, wait: Option<WaitKind>, cx: &App) -
         GraphNodeStatus::Expired => ch.run_status_expired(),
         GraphNodeStatus::Superseded => ch.run_status_superseded(),
     }
-}
-
-/// A run's shape, word tone and word, waiting reason included (run rows, headers, feeds).
-#[must_use]
-pub fn run_status_meta(
-    status: AgentRunStatus,
-    wait: Option<BoardWait>,
-    status_detail: Option<&str>,
-    cx: &App,
-) -> (StatusShape, Tone, &'static str) {
-    let s = map_run_status(status);
-    let (shape, tone) = status_visual(s);
-    (
-        shape,
-        tone,
-        status_label(s, Some(wait_kind(wait, status_detail)), cx),
-    )
 }
 
 /// Colour of a status word: tinted only for warnings and errors.

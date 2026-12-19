@@ -227,21 +227,6 @@ async fn play(script: &Script) -> Vec<String> {
         .collect()
 }
 
-fn sort_json_keys(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map
-                .into_iter()
-                .map(|(k, v)| (k, sort_json_keys(v)))
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().collect())
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_json_keys).collect()),
-        other => other,
-    }
-}
-
 /// Compares the transcript of `script` with its fixture, or writes it under
 /// `UPDATE_AGENT_TRANSCRIPTS`. Every event of a run's hub takes the next `seq` from 1.
 async fn verify(name: &str, note: &str, script: Script) {
@@ -251,8 +236,9 @@ async fn verify(name: &str, note: &str, script: Script) {
         .enumerate()
         .map(|(index, kind)| json!({ "seq": index + 1, "kind": kind }))
         .collect();
-    let payload =
-        sort_json_keys(json!({ "name": name, "note": note, "script": script, "events": events }));
+    let payload = spanbay_base::canonicalize_json_keys(
+        json!({ "name": name, "note": note, "script": script, "events": events }),
+    );
     let rendered = format!("{}\n", serde_json::to_string_pretty(&payload).unwrap());
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/agent-transcripts")

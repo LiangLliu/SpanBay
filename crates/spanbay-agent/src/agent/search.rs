@@ -177,6 +177,7 @@ pub fn http_client_with_ca(
         builder = builder.add_root_certificate(root);
     }
     let proxy = proxy.map(str::trim).filter(|proxy| !proxy.is_empty());
+    let mut proxied = false;
     if proxy.is_some_and(|proxy| proxy.eq_ignore_ascii_case(spanbay_base::proxy_url::DIRECT)) {
         // Settings › Network "None": not even the system proxy.
         builder = builder.no_proxy();
@@ -184,6 +185,10 @@ pub fn http_client_with_ca(
         let proxy = reqwest::Proxy::all(proxy)
             .map_err(|_| AppError::validation("the network proxy URL is invalid"))?;
         builder = builder.proxy(proxy);
+        proxied = true;
+    }
+    if !proxied {
+        builder = builder.dns_resolver(std::sync::Arc::new(crate::agent::mcp::GuardedResolver));
     }
     builder.build().map_err(|error| {
         AppError::network(format!(
@@ -274,8 +279,13 @@ async fn search(
                 ));
             }
             let host = url.host_str().unwrap_or_default();
-            let port = url.port_or_known_default().unwrap_or(80);
-            spanbay_base::net_guard::resolve_with(host, port, true, true).await?;
+            if spanbay_base::net_guard::classify_host_literal(host)
+                == Some(spanbay_base::net_guard::HostClass::LinkLocalOrMetadata)
+            {
+                return Err(AppError::validation(format!(
+                    "refusing to connect to {host}: link-local, cloud metadata, multicast, unspecified and reserved addresses are never allowed"
+                )));
+            }
             let value = send_json(client.get(url), "SearXNG").await?;
             Ok(parse_hits(&value["results"], "content", limit, false))
         }

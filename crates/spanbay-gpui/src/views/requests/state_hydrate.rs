@@ -2,7 +2,6 @@
 
 use gpui_kit::{Context, SharedString, Window};
 use spanbay_desktop::core::model::{AuthConfig, NetworkField, RequestBody};
-use spanbay_desktop::core::proxy_url;
 
 use super::RequestsView;
 use super::model::OpenTab;
@@ -27,7 +26,7 @@ impl RequestsView {
                 self.docs_input.update(cx, |e, cx| {
                     e.set_value(tab.draft.description.clone(), window, cx)
                 });
-                self.hydrate_auth_inputs(&tab.draft.auth, window, cx);
+                self.hydrate_auth_inputs_inner(&tab.draft.auth, window, cx);
                 self.hydrate_network_inputs_inner(&tab.draft.network_options, window, cx);
                 if tab.is_ai() {
                     let model = tab
@@ -153,6 +152,7 @@ impl RequestsView {
                 self.container_post_editor.update(cx, |e, cx| {
                     e.set_value(container.test_script.clone(), window, cx)
                 });
+                self.hydrate_auth_inputs_inner(&container.auth, window, cx);
             }
             None => {}
         }
@@ -215,12 +215,7 @@ impl RequestsView {
             net.max_redirects
         };
         let proxy = if net.inherit.contains(&NetworkField::ProxyUrl) {
-            let trimmed = global.proxy_url.trim();
-            if trimmed.is_empty() {
-                String::new()
-            } else {
-                proxy_url::mask(trimmed)
-            }
+            String::new()
         } else {
             net.proxy_url.clone().unwrap_or_default()
         };
@@ -244,6 +239,18 @@ impl RequestsView {
     }
 
     pub fn hydrate_auth_inputs(
+        &mut self,
+        auth: &AuthConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.hydrating;
+        self.hydrating = true;
+        self.hydrate_auth_inputs_inner(auth, window, cx);
+        self.hydrating = prev;
+    }
+
+    fn hydrate_auth_inputs_inner(
         &self,
         auth: &AuthConfig,
         window: &mut Window,

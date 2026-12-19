@@ -130,6 +130,22 @@ impl ProvidersView {
                     _ => {}
                 }
                 this.providers = snap.providers;
+                if this.provider_tab != ProviderTab::Config
+                    && let Some(form) = &this.config_form
+                {
+                    let (form_pid, form_updated) = {
+                        let f = form.read(cx);
+                        (f.provider_id().to_owned(), f.view.provider.updated_at_ms)
+                    };
+                    let stale = this
+                        .providers
+                        .iter()
+                        .find(|p| p.provider.id == form_pid)
+                        .is_none_or(|p| p.provider.updated_at_ms > form_updated);
+                    if stale {
+                        this.config_form = None;
+                    }
+                }
                 this.keys = snap.keys;
                 this.models = snap.models;
                 this.presets = snap.presets;
@@ -181,9 +197,10 @@ impl ProvidersView {
         self.reload_status_task = Some(status_task);
     }
 
-    pub fn select_provider(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.selection = LeftSelection::Provider(id.clone());
+    pub fn select_provider(&mut self, id: String, _window: &mut Window, cx: &mut Context<Self>) {
+        self.selection = LeftSelection::Provider(id);
         self.provider_tab = ProviderTab::Overview;
+        self.config_form = None;
         self.selected_models.clear();
         self.adding_key_open = false;
         self.adding_model_open = false;
@@ -194,7 +211,6 @@ impl ProvidersView {
         self.refreshing_balance = false;
         self.refreshing_models = false;
         self.models_page = 0;
-        self.ensure_config_form(&id, window, cx);
         self.reload_all(cx);
     }
 

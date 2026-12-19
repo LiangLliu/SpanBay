@@ -44,7 +44,7 @@ use sse::SseTransport;
 use stdio::StdioTransport;
 
 pub use credentials::config_fingerprint;
-pub(crate) use http::is_auth_rejection;
+pub(crate) use http::{GuardedResolver, is_auth_rejection};
 #[cfg(test)]
 pub use stdio::check_stdio_executable;
 pub use stdio::{BASE_ENV, LogSink};

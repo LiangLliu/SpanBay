@@ -229,8 +229,9 @@ pub fn format_response_bytes_with_indent(
 
 /// Formats `body_text` for `format` using the default 2-space indentation; text views of bodies
 /// over `max_bytes` come back unchanged.
+#[cfg(test)]
 #[must_use]
-pub fn format_response_body(
+pub(crate) fn format_response_body(
     body_text: &str,
     format: ResponseBodyFormat,
     max_bytes: usize,

@@ -60,17 +60,6 @@ pub struct ProcessGuideDraw {
     pub color: Hsla,
 }
 
-/// Renders only dependency edges and port dots into an absolutely positioned full-canvas GPU layer.
-#[must_use]
-pub fn dag_edge_canvas(
-    edges: Vec<DagEdgeDraw>,
-    width_px: f32,
-    height_px: f32,
-    scale: f32,
-) -> AnyElement {
-    process_stage_canvas(Vec::new(), Vec::new(), edges, width_px, height_px, scale)
-}
-
 /// Renders swimlane bands, alignment guides, dependency curves, ports, and arrows in a single
 /// GPU-accelerated full-canvas pass.
 #[must_use]

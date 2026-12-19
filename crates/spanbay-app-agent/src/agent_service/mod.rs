@@ -58,7 +58,6 @@ pub use board_controls::{
     BoardView, agent_board_cards, agent_board_get, agent_board_node_changes,
     agent_board_node_confirm, agent_board_node_retry, agent_board_node_skip, agent_board_node_stop,
     agent_board_pause, agent_board_resume, agent_board_stop, agent_board_subscribe,
-    agent_board_unsubscribe,
 };
 pub use catalog::tool_entries;
 pub use catalog::{

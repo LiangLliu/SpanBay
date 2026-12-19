@@ -75,11 +75,6 @@ pub fn agent_board_subscribe(
     hub.subscribe(Some(from_seq.unwrap_or_else(|| hub.last_seq())), sink)
 }
 
-/// Ends a board subscription; `false` when it was not there.
-pub fn agent_board_unsubscribe(state: &AppState, subscription_id: u64) -> bool {
-    state.agent.board_hub.unsubscribe(subscription_id)
-}
-
 /// Pauses chat `session_id`'s running board: its running nodes stop and go back to pending,
 /// finished ones stay. Returns whether the board was running.
 ///

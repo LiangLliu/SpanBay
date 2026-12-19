@@ -81,6 +81,49 @@ pub enum SyncKind {
     Settings,
 }
 
+impl SyncKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::AppGlobals => "app_globals",
+            Self::GlobalProfile => "global_profile",
+            Self::Workspace => "workspace",
+            Self::Collection => "collection",
+            Self::LooseRequests => "loose_requests",
+            Self::Environment => "environment",
+            Self::Globals => "globals",
+            Self::Mock => "mock",
+            Self::Flow => "flow",
+            Self::LlmProvider => "llm_provider",
+            Self::LlmCustomModels => "llm_custom_models",
+            Self::LlmPricing => "llm_pricing",
+            Self::McpServer => "mcp_server",
+            Self::Skills => "skills",
+            Self::Settings => "settings",
+        }
+    }
+
+    pub(crate) fn from_str(name: &str) -> Option<Self> {
+        match name {
+            "app_globals" => Some(Self::AppGlobals),
+            "global_profile" => Some(Self::GlobalProfile),
+            "workspace" => Some(Self::Workspace),
+            "collection" => Some(Self::Collection),
+            "loose_requests" => Some(Self::LooseRequests),
+            "environment" => Some(Self::Environment),
+            "globals" => Some(Self::Globals),
+            "mock" => Some(Self::Mock),
+            "flow" => Some(Self::Flow),
+            "llm_provider" => Some(Self::LlmProvider),
+            "llm_custom_models" => Some(Self::LlmCustomModels),
+            "llm_pricing" => Some(Self::LlmPricing),
+            "mcp_server" => Some(Self::McpServer),
+            "skills" => Some(Self::Skills),
+            "settings" => Some(Self::Settings),
+            _ => None,
+        }
+    }
+}
+
 /// How an entity differs between the files and the local data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

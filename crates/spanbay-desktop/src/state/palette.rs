@@ -93,6 +93,7 @@ pub struct PaletteEngine {
 }
 
 impl PaletteEngine {
+    #[cfg(test)]
     #[must_use]
     pub fn build_full(
         lang: Language,

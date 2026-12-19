@@ -28,6 +28,7 @@ use spanbay_llm::llm::{
     },
     store,
 };
+use spanbay_model::agent_target::AgentTarget;
 
 use super::balance::llm_balance_refresh_if_due;
 use super::models::llm_models_refresh;
@@ -36,10 +37,14 @@ use super::{check_id, next_provider_position, unique_provider_id};
 
 /// The text of a preset category as stored in `llm_providers.category`.
 pub(super) fn category_text(category: PresetCategory) -> String {
-    serde_json::to_value(category)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "official".to_owned())
+    match category {
+        PresetCategory::Official => "official",
+        PresetCategory::Aggregator => "aggregator",
+        PresetCategory::Local => "local",
+        PresetCategory::Cloud => "cloud",
+        PresetCategory::Decision => "decision",
+    }
+    .to_owned()
 }
 
 // Presets
@@ -238,10 +243,15 @@ pub fn llm_provider_save_guarded(
 /// Clears `ai.agent.default_target` when `names_it` says it points at what was just deleted (a
 /// provider): a dangling default would fail every new chat. A failed settings write is logged,
 /// never fatal: the deletion already happened.
-fn clear_default_target(state: &AppState, names_it: impl Fn(&serde_json::Value) -> bool) {
-    let current = serde_json::to_value(&state.settings().ai.agent.default_target)
-        .unwrap_or(serde_json::Value::Null);
-    if names_it(&current)
+fn clear_default_target(state: &AppState, names_it: impl Fn(&AgentTarget) -> bool) {
+    let matches = state
+        .settings()
+        .ai
+        .agent
+        .default_target
+        .as_ref()
+        .is_some_and(names_it);
+    if matches
         && let Err(error) = spanbay_app_state::settings_update(
             state,
             spanbay_model::settings::SettingsSection::Ai,
@@ -322,12 +332,9 @@ pub fn llm_provider_delete(state: &AppState, id: &str) -> Result<(), AppError> {
     let purged = state.db().write(|tx| store::delete_provider(tx, id))?;
     let touched = purged.chains;
     let prefix = format!("{id}/");
-    clear_default_target(state, |target| {
-        (target["kind"] == "pinned" && target["provider_id"] == id)
-            || (target["kind"] == "named"
-                && target["name"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with(&prefix)))
+    clear_default_target(state, |target| match target {
+        AgentTarget::Pinned { provider_id, .. } => provider_id == id,
+        AgentTarget::Named { name } => name.starts_with(&prefix),
     });
     drop_agent_fallbacks_to(state, |model| model.starts_with(&prefix));
     if !purged.clients.is_empty() {

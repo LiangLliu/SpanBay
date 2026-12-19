@@ -464,17 +464,9 @@ fn keep_data_bindings_of(next: &mut Settings, from: &Settings) {
     next.sync.auto_export = from.sync.auto_export;
 }
 
-/// Writes `previous` (a [`Settings`] the page read before a reset) back in one write: the Undo of
-/// a reset. Every section is validated first; the search-key hints stay as they are.
-///
-/// # Errors
-/// A validation error when a section of `previous` is not valid any more.
-pub fn settings_restore(state: &AppState, previous: &Settings) -> Result<Settings, AppError> {
-    let _updating = state.settings.lock_updates();
-    restore_locked(state, previous)
-}
-
-/// [`settings_restore`] for a caller that holds the update lock.
+/// Writes `previous` (a [`Settings`] snapshot captured before a reset) back in one write while
+/// the caller holds the update lock. Every section is validated first; the search-key hints stay
+/// as they are.
 fn restore_locked(state: &AppState, previous: &Settings) -> Result<Settings, AppError> {
     let current = state.settings();
     let mut previous = previous.clone();

@@ -38,8 +38,13 @@ pub fn render_container_settings_tab(
     let section = c.section;
     let ent = cx.entity().clone();
 
+    let selected_idx = if !is_col && section == ContainerSection::Scripts {
+        2
+    } else {
+        section.index()
+    };
     let mut tabs = tab_bar_underline("container-set-tabs")
-        .selected_index(section.index())
+        .selected_index(selected_idx)
         .child(tab_item(
             crate::ui::tr(cx).requests().container_settings_general(),
         ))
@@ -91,9 +96,12 @@ pub fn render_container_settings_tab(
         ContainerSection::Auth => {
             let auth_kind = AuthKind::from_auth(&c.auth);
             let ent_a = cx.entity().clone();
-            v_col()
+            let col = v_col()
+                .size_full()
+                .w_full()
                 .gap(px(10.0))
                 .p(px(14.0))
+                .overflow_y_scrollbar()
                 .child(section_heading(
                     crate::ui::tr(cx)
                         .requests()
@@ -115,13 +123,15 @@ pub fn render_container_settings_tab(
                         .child(tab_item("OAuth 2.0"))
                         .child(tab_item("Digest"))
                         .child(tab_item("SigV4"))
-                        .on_click(move |idx, _, cx| {
+                        .on_click(move |idx, window, cx| {
                             let next = default_auth_for_kind(AuthKind::from_index(*idx));
                             ent_a.update(cx, |this, cx| {
+                                this.snapshot_active_tab(cx);
                                 if let Some(OpenTab::Container(st)) = this.active_tab_mut() {
-                                    st.auth = next;
+                                    st.auth = next.clone();
                                     st.dirty = true;
                                 }
+                                this.hydrate_auth_inputs(&next, window, cx);
                                 cx.notify();
                             });
                         }),
@@ -135,7 +145,8 @@ pub fn render_container_settings_tab(
                                 .requests()
                                 .container_current_auth(auth_summary_label(&c.auth)),
                         )),
-                )
+                );
+            super::editor_auth::append_auth_scheme_fields(col, view, &c.auth, false, cx)
                 .into_any_element()
         }
         ContainerSection::Variables => {

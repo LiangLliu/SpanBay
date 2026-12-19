@@ -88,7 +88,10 @@ pub struct ScriptInput {
     pub cancel: Option<CancelToken>,
     pub collection_variables: Vec<EnvironmentVariable>,
     pub globals: Vec<EnvironmentVariable>,
+    pub global_profile_vars: Vec<EnvironmentVariable>,
+    pub app_globals: Vec<EnvironmentVariable>,
     pub local: BTreeMap<String, String>,
+    pub local_secrets: BTreeSet<String>,
     pub iteration_data: BTreeMap<String, String>,
     /// The workspace cookie jar the request sends from: `pm.cookies` reads it and
     /// `pm.cookies.jar()` reads and writes it (see `cookies`).

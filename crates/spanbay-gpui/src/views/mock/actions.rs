@@ -394,6 +394,8 @@ impl MockView {
         if !running && self.dirty {
             self.snapshot_inputs(cx);
         }
+        let saved_version = self.draft_version;
+        let saved_snapshot = self.draft.clone();
         let draft_to_save = (!running && self.dirty)
             .then(|| self.draft.clone())
             .flatten();
@@ -402,29 +404,56 @@ impl MockView {
         self.run_blocking(
             cx,
             move |state| {
-                if let Some(d) = draft_to_save {
-                    let _ = mock_server_save(state, d)?;
-                }
-                if running {
-                    mock_server_stop(state, ws_id, sid)
+                let saved_server = if let Some(d) = draft_to_save {
+                    Some(mock_server_save(state, d)?)
                 } else {
-                    mock_server_start(state, ws_id, sid)
-                }
+                    None
+                };
+                let status = if running {
+                    mock_server_stop(state, ws_id, sid)?
+                } else {
+                    mock_server_start(state, ws_id, sid)?
+                };
+                Ok::<_, AppError>((saved_server, status))
             },
             move |this, res, cx| {
                 if this.workspace_id.as_deref() != Some(expected_ws.as_str()) {
                     return;
+                }
+                if let Ok((Some(saved), _)) = &res {
+                    if let Some(slot) = this.servers.iter_mut().find(|s| s.id == saved.id) {
+                        *slot = saved.clone();
+                    } else {
+                        this.servers.push(saved.clone());
+                    }
                 }
                 if this.selected_id.as_deref() != Some(sid_ret.as_str()) {
                     this.refresh_statuses(expected_ws, cx);
                     return;
                 }
                 match res {
-                    Ok(status) => {
+                    Ok((saved_server, status)) => {
                         let now_running = status.running;
                         this.statuses.insert(status.server_id.clone(), status);
                         if now_running {
-                            this.dirty = false;
+                            let edited_during_start =
+                                this.draft_version != saved_version || this.draft != saved_snapshot;
+                            if let Some(saved) = saved_server {
+                                if edited_during_start {
+                                    if let Some(cur) = this.draft.as_mut()
+                                        && cur.id == saved.id
+                                    {
+                                        cur.updated_at_ms = saved.updated_at_ms;
+                                    }
+                                    this.dirty = true;
+                                } else {
+                                    this.draft = Some(saved);
+                                    this.dirty = false;
+                                    this.pending_sync = true;
+                                }
+                            } else if !edited_during_start {
+                                this.dirty = false;
+                            }
                             this.attach_live_server(&sid_ret, cx);
                             this.status_msg = Some((
                                 Tone::Success,

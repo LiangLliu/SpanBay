@@ -27,7 +27,9 @@ use super::run_status::GraphNodeStatus;
 use super::tool_trace::ToolTracePresentation;
 
 pub use explore::{is_readonly_explore_tool, is_search_explore_tool};
-pub use grouping::{build_thread_turn_entries, compute_saved_call_status};
+#[cfg(test)]
+pub use grouping::build_thread_turn_entries;
+pub use grouping::compute_saved_call_status;
 pub use metrics::{extract_inline_thinking_text, extract_message_reasoning_parts};
 
 /// Transcript density mode (`⌃O` / header menu).

@@ -12,9 +12,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::StreamExt;
+use futures_util::stream::BoxStream;
+use futures_util::{Stream, StreamExt};
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Frame;
 use hyper::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
@@ -226,17 +228,42 @@ pub(super) async fn send(
     }
 }
 
+/// Per-chunk idle limit for relayed pass-through bodies (file contents, batch results, resumed
+/// event streams), matching the default stream idle timeout so stalled sockets do not hang.
+const RELAY_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Whether `id` can be placed in an upstream resource path verbatim.
+pub(super) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn relay_frames<E>(
+    stream: BoxStream<'static, Result<Bytes, E>>,
+    idle_timeout: Duration,
+) -> impl Stream<Item = Result<Frame<Bytes>, Infallible>> + Send + 'static
+where
+    E: Send + 'static,
+{
+    futures_util::stream::unfold(stream, move |mut stream| async move {
+        match tokio::time::timeout(idle_timeout, stream.next()).await {
+            Ok(Some(Ok(bytes))) => Some((Ok(Frame::data(bytes)), stream)),
+            Ok(Some(Err(_))) | Ok(None) | Err(_) => None,
+        }
+    })
+}
+
 /// The upstream's answer relayed to the client as it arrives (batch results, file contents and
 /// resumed event streams may be large or long), with its status, content type and length; a
-/// transfer error ends the body, so a client that checks the length sees the cut.
+/// transfer error or idle timeout ends the body, so a client that checks the length sees the cut.
 pub(super) fn relayed(upstream: reqwest::Response) -> Response<GatewayBody> {
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let content_type = upstream.headers().get(CONTENT_TYPE).cloned();
     let length = upstream.headers().get(CONTENT_LENGTH).cloned();
-    let frames = upstream
-        .bytes_stream()
-        .scan((), |(), chunk| std::future::ready(chunk.ok()))
-        .map(|bytes| Ok::<_, Infallible>(Frame::data(bytes)));
+    let frames = relay_frames(upstream.bytes_stream().boxed(), RELAY_IDLE_TIMEOUT);
     let mut response = Response::new(StreamBody::new(frames).boxed_unsync());
     *response.status_mut() = status;
     let headers = response.headers_mut();
@@ -309,5 +336,45 @@ mod tests {
             with_query("https://u/v1/x?api-version=1".into(), Some("limit=2")),
             "https://u/v1/x?api-version=1&limit=2"
         );
+    }
+
+    #[test]
+    fn valid_id_rejects_empty_oversized_or_path_characters() {
+        assert!(valid_id("resp_01-AZ"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("a.b"));
+        assert!(!valid_id("a/b"));
+        assert!(!valid_id(&"x".repeat(257)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_frames_ends_cleanly_on_error_and_idle_timeout() {
+        let with_err = futures_util::stream::iter([
+            Ok(Bytes::from_static(b"a")),
+            Err("boom"),
+            Ok(Bytes::from_static(b"b")),
+        ])
+        .boxed();
+        let collected: Vec<Bytes> = relay_frames(with_err, RELAY_IDLE_TIMEOUT)
+            .filter_map(|res| std::future::ready(res.ok().and_then(|f| f.into_data().ok())))
+            .collect()
+            .await;
+        assert_eq!(collected, vec![Bytes::from_static(b"a")]);
+
+        let stalled = futures_util::stream::unfold(0u8, |state| async move {
+            if state == 0 {
+                Some((Ok::<Bytes, ()>(Bytes::from_static(b"first")), 1))
+            } else {
+                std::future::pending().await
+            }
+        })
+        .boxed();
+        let start = tokio::time::Instant::now();
+        let collected: Vec<Bytes> = relay_frames(stalled, RELAY_IDLE_TIMEOUT)
+            .filter_map(|res| std::future::ready(res.ok().and_then(|f| f.into_data().ok())))
+            .collect()
+            .await;
+        assert_eq!(collected, vec![Bytes::from_static(b"first")]);
+        assert!(start.elapsed() >= RELAY_IDLE_TIMEOUT);
     }
 }

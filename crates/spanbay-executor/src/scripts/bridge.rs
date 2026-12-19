@@ -679,7 +679,14 @@ pub(super) fn host_scopes(host: &HostState) -> VariableScopes {
     let local = host
         .local
         .iter()
-        .filter_map(|(key, value)| EnvironmentVariable::plain(key, value.clone()).ok())
+        .filter_map(|(key, value)| {
+            EnvironmentVariable::plain(key, value.clone())
+                .ok()
+                .map(|variable| EnvironmentVariable {
+                    is_secret: host.local_secrets.contains(&variable.key),
+                    ..variable
+                })
+        })
         .collect::<Vec<_>>();
     let environment = host
         .environment
@@ -688,6 +695,8 @@ pub(super) fn host_scopes(host: &HostState) -> VariableScopes {
         .unwrap_or_default();
 
     VariableScopes::new()
+        .with_app_globals(host.app_globals.clone())
+        .with_global_profile_vars(host.global_profile_vars.clone())
         .with_globals(host.globals.clone())
         .with_collection_vars(host.collection_variables.clone())
         .with_environment_vars(environment)

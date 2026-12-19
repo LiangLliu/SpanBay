@@ -16,12 +16,13 @@ use spanbay_llm::llm::capture::{
     FallbackDiag, GatewayDiag, LogSummaryDiag, ProviderDiag, RowDiag, redact_text,
 };
 use spanbay_llm::llm::gateway::GatewayState;
-use spanbay_llm::llm::status::provider_status;
+use spanbay_llm::llm::status::{ProviderStatus, provider_status};
 use spanbay_llm::llm::{
     providers::Provider,
     records::{GatewayClient, LogPage, MAX_LOG_PAGE, ModelRef, RequestLogEntry},
     store,
 };
+use spanbay_model::settings::{Language, LanguagePreference};
 
 use super::logs::DiagnosticsBundleInput;
 
@@ -38,6 +39,31 @@ fn state_word(state: GatewayState) -> &'static str {
         GatewayState::Starting => "starting",
         GatewayState::Stopping => "stopping",
         GatewayState::Error => "error",
+    }
+}
+
+const fn provider_status_word(status: ProviderStatus) -> &'static str {
+    match status {
+        ProviderStatus::Healthy => "healthy",
+        ProviderStatus::NeedsAttention => "needs_attention",
+        ProviderStatus::Unreachable => "unreachable",
+        ProviderStatus::Unverified => "unverified",
+        ProviderStatus::Disabled => "disabled",
+    }
+}
+
+const fn language_str(lang: Language) -> &'static str {
+    match lang {
+        Language::ZhCn => "zh-CN",
+        Language::En => "en",
+    }
+}
+
+const fn language_pref_str(lang: LanguagePreference) -> &'static str {
+    match lang {
+        LanguagePreference::System => "system",
+        LanguagePreference::ZhCn => "zh-CN",
+        LanguagePreference::En => "en",
     }
 }
 
@@ -191,12 +217,8 @@ fn provider_diags(
     let models = store::list_models(connection, None)?;
     let mut status: BTreeMap<String, String> = BTreeMap::new();
     for inputs in store::provider_status_facts(connection, now_ms)? {
-        let word = serde_json::to_value(provider_status(&inputs, now_ms).status)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned));
-        if let Some(word) = word {
-            status.insert(inputs.provider_id.clone(), word);
-        }
+        let word = provider_status_word(provider_status(&inputs, now_ms).status);
+        status.insert(inputs.provider_id.clone(), word.to_owned());
     }
     let count = |matching: usize| u32::try_from(matching).unwrap_or(u32::MAX);
     Ok(providers
@@ -276,10 +298,11 @@ pub fn llm_diagnostics_bundle(
             arch: std::env::consts::ARCH.to_owned(),
             language: input
                 .language
-                .and_then(|lang| serde_json::to_value(lang).ok())
-                .or_else(|| serde_json::to_value(settings.general.language).ok())
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+                .map_or_else(
+                    || language_pref_str(settings.general.language),
+                    language_str,
+                )
+                .to_owned(),
         },
         gateway: GatewayDiag {
             state: state_word(status.state).to_owned(),

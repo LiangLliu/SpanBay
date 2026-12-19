@@ -32,6 +32,12 @@ pub fn render_modal(
     let entity = cx.entity().clone();
     let on_close = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         entity.update(cx, |this, cx| {
+            if matches!(
+                this.active_modal,
+                Some(EnvModal::ConfirmGlobalHostChange { .. } | EnvModal::UnsavedGuard { .. })
+            ) {
+                this.pending_transition = None;
+            }
             this.active_modal = None;
             cx.notify();
         });

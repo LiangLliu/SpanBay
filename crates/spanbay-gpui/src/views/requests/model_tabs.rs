@@ -335,6 +335,20 @@ pub struct ContainerSettingsTabState {
     pub script_sub: ScriptSubTab,
     pub dirty: bool,
     pub saving: bool,
+    pub close_after_save: bool,
+}
+
+impl ContainerSettingsTabState {
+    #[must_use]
+    pub(super) fn matches_editable_fields(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.description == other.description
+            && self.auth == other.auth
+            && self.variables == other.variables
+            && self.pending_var_values == other.pending_var_values
+            && self.pre_request_script == other.pre_request_script
+            && self.test_script == other.test_script
+    }
 }
 
 /// Any open document tab in the Requests module tab bar.
@@ -482,9 +496,9 @@ pub enum ActiveModal {
 
 #[cfg(test)]
 mod apply_saved_tests {
-    use spanbay_desktop::core::model::Request;
+    use spanbay_desktop::core::model::{AuthConfig, Request};
 
-    use super::RequestTabState;
+    use super::{ContainerSection, ContainerSettingsTabState, RequestTabState, ScriptSubTab};
 
     #[test]
     fn finished_save_keeps_edits_made_while_it_was_in_flight() {
@@ -509,5 +523,37 @@ mod apply_saved_tests {
         tab.apply_saved(&sent, &saved);
         assert_eq!(tab.draft, saved);
         assert!(!tab.dirty);
+    }
+
+    #[test]
+    fn container_matches_editable_fields_detects_concurrent_edits() {
+        let base = ContainerSettingsTabState {
+            tab_id: "col-settings-c1".into(),
+            is_collection: true,
+            id: "c1".into(),
+            collection_id: "c1".into(),
+            parent_folder_id: None,
+            name: "Core".into(),
+            description: String::new(),
+            auth: AuthConfig::None,
+            variables: Vec::new(),
+            pending_var_values: Vec::new(),
+            pre_request_script: String::new(),
+            test_script: String::new(),
+            position: 0,
+            revision: Some("r1".into()),
+            section: ContainerSection::Auth,
+            script_sub: ScriptSubTab::Pre,
+            dirty: false,
+            saving: false,
+            close_after_save: false,
+        };
+        let mut edited = base.clone();
+        assert!(edited.matches_editable_fields(&base));
+
+        edited.auth = AuthConfig::Bearer {
+            token_ref: "{{tok}}".into(),
+        };
+        assert!(!edited.matches_editable_fields(&base));
     }
 }

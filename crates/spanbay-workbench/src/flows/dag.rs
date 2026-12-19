@@ -16,8 +16,10 @@ use spanbay_base::error::AppError;
 use spanbay_model::items::{Flow, FlowRunInput, FlowRunResult, FlowStep, FlowStepKind};
 use spanbay_model::{EnvironmentVariable, KeyValue, Request, VariableScopes};
 
+use std::collections::BTreeMap;
+
 use super::condition::evaluate_condition;
-use super::eval::{apply_local, render_condition, set_variable};
+use super::eval::{apply_local_diff, render_condition, set_variable};
 use super::{
     FlowRun, SingleStepOutcome, StepOutput, blank_result, elapsed_ms, execute_single_request_step,
     record, step_name,
@@ -369,6 +371,10 @@ where
                 break;
             }
             let vars_snapshot = flow_variables.clone();
+            let snapshot_local: BTreeMap<String, String> = vars_snapshot
+                .iter()
+                .filter_map(|variable| Some((variable.key.clone(), variable.value.clone()?)))
+                .collect();
             let futs = chunk.iter().map(|&idx| {
                 let vars = vars_snapshot.clone();
                 let step = steps[idx];
@@ -397,7 +403,7 @@ where
                         extracted,
                     } => {
                         if let Some(local) = local_updates {
-                            apply_local(&mut flow_variables, local);
+                            apply_local_diff(&mut flow_variables, &snapshot_local, local);
                         }
                         for (k, v, is_secret) in extracted {
                             set_variable(&mut flow_variables, &k, &v, is_secret);

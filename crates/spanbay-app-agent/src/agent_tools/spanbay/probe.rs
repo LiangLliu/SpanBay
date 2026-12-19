@@ -9,7 +9,7 @@
 //! spends counts against the run's cost cap as the estimate's share of the finished cells. Results
 //! are never applied.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -41,6 +41,8 @@ const PROBES_PER_RUN: u32 = 3;
 const MAX_MODELS: usize = 8;
 /// Longest a probe runs.
 const PROBE_TIMEOUT_SECS: u64 = 60;
+/// Approval keys kept across inspections so abandoned calls cannot grow without bound.
+const RUNS_KEPT: usize = 256;
 /// Output tokens from which a tokens-per-second figure is meaningful.
 const TPS_MIN_TOKENS: u64 = 300;
 const RUN_PROBE_RESULT_CAP_BYTES: usize = 16 * 1024;
@@ -63,8 +65,16 @@ const CHECKS: [&str; 9] = [
 pub struct RunProbeTool {
     spec: ToolSpec,
     limit: RunLimit,
-    /// Call ids whose estimate needed the cost dialog and went to an approval card.
-    shown: Mutex<HashSet<String>>,
+    /// `(call_id, canonical_args)` keys whose estimate needed the cost dialog and went to an
+    /// approval card.
+    shown: Mutex<VecDeque<String>>,
+}
+
+fn approval_key(call_id: &str, arguments: &Value) -> String {
+    format!(
+        "{call_id}\n{}",
+        spanbay_base::canonicalize_json_keys(arguments.clone())
+    )
 }
 
 impl RunProbeTool {
@@ -90,7 +100,7 @@ impl RunProbeTool {
                 }),
             ),
             limit: RunLimit::new(RUN_PROBE, PROBES_PER_RUN),
-            shown: Mutex::new(HashSet::new()),
+            shown: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -183,9 +193,15 @@ fn bench_input(
     ))
 }
 
-/// The estimate of `input` from a synchronous caller: [`AgentTool::inspect`] is not async, so the
-/// use case runs on a thread of its own with a small runtime.
+/// The estimate of `input` from a synchronous caller: reuses the active multi-thread Tokio
+/// runtime when called from `spawn_blocking` (or `block_in_place`), falling back to a dedicated
+/// thread when no multi-thread runtime is active.
 fn estimate_blocking(state: &AppState, input: ProbeRunInput) -> Result<ProbeEstimateDto, AppError> {
+    if let Ok(handle) = tokio::runtime::Handle::try_current()
+        && handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+    {
+        return tokio::task::block_in_place(|| handle.block_on(llm_probe_estimate(state, input)));
+    }
     let state = state.clone();
     std::thread::Builder::new()
         .name("spanbay-probe-estimate".to_owned())
@@ -248,13 +264,18 @@ fn charge_probe(ctx: &ToolContext<'_>, estimate: &ProbeEstimateDto, done: u32, t
 async fn run(
     tool: &RunProbeTool,
     ctx: &ToolContext<'_>,
+    arguments: &Value,
     args: &ProbeArgs,
 ) -> Result<ToolOutput, AppError> {
-    let approved = tool
-        .shown
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(ctx.call_id);
+    let key = approval_key(ctx.call_id, arguments);
+    let approved = {
+        let mut shown = tool.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown
+            .iter()
+            .position(|existing| *existing == key)
+            .map(|index| shown.remove(index))
+            .is_some()
+    };
     let args = args.clone();
     let (input, (provider, provider_id), secrets) =
         crate::agent_service::host::blocking(crate::agent_tools::app_state(ctx), move |state| {
@@ -344,10 +365,13 @@ impl AgentTool for RunProbeTool {
         );
         let estimate = estimate_blocking(crate::agent_tools::app_state(ctx), input)?;
         let always_ask = estimate.needs_confirmation.then(|| {
-            self.shown
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(ctx.call_id.to_owned());
+            let key = approval_key(ctx.call_id, arguments);
+            let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            shown.retain(|existing| *existing != key);
+            if shown.len() >= RUNS_KEPT {
+                shown.pop_front();
+            }
+            shown.push_back(key);
             format!(
                 "Asks because: real requests cost money ({})",
                 estimate.summary
@@ -377,7 +401,7 @@ impl AgentTool for RunProbeTool {
                 Ok(args) => args,
                 Err(error) => return error_output(&error, &[]),
             };
-            run(self, ctx, &args)
+            run(self, ctx, &arguments, &args)
                 .await
                 .unwrap_or_else(|error| error_output(&error, &[]))
         })

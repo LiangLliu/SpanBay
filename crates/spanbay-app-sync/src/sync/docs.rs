@@ -191,6 +191,39 @@ fn set_nested_proxy_url(
     }
 }
 
+/// Extracts `requests[i].network_options.proxy_url` from a raw JSON document before `typed`
+/// re-serializes `NetworkOptions` (which would mask `{{secret:...}}` placeholders or passwords).
+fn raw_requests_proxy_urls(raw: &Value) -> Vec<Option<String>> {
+    raw.get("requests")
+        .and_then(Value::as_array)
+        .map(|requests| {
+            requests
+                .iter()
+                .map(|request| {
+                    request
+                        .pointer("/network_options/proxy_url")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Writes unmasked `proxy_url` values back into `body["requests"][i]["network_options"]`.
+fn restore_requests_proxy_urls(body: &mut Value, proxy_urls: Vec<Option<String>>) {
+    if let Some(Value::Array(requests)) = body.get_mut("requests") {
+        for (request, proxy_url) in requests.iter_mut().zip(proxy_urls) {
+            if let Some(Value::Object(net)) = request.get_mut("network_options") {
+                net.insert(
+                    "proxy_url".to_owned(),
+                    proxy_url.map_or(Value::Null, Value::String),
+                );
+            }
+        }
+    }
+}
+
 fn validate_custom_models_doc(raw: Value) -> Result<Value, String> {
     let parsed: CustomModelsBody =
         serde_json::from_value(raw).map_err(|error| error.to_string())?;
@@ -354,9 +387,11 @@ impl Doc {
                 doc(workspace.id.as_str(), &workspace.name, None, body)
             }
             SyncKind::Collection => {
-                let (parsed, body) = typed::<CollectionBody>(raw)?;
+                let proxy_urls = raw_requests_proxy_urls(&raw);
+                let (parsed, mut body) = typed::<CollectionBody>(raw)?;
                 let collection = parsed.collection;
                 blank("collection name", &collection.name)?;
+                restore_requests_proxy_urls(&mut body, proxy_urls);
                 doc(
                     collection.id.as_str(),
                     &collection.name,
@@ -365,7 +400,9 @@ impl Doc {
                 )
             }
             SyncKind::LooseRequests => {
-                let (parsed, body) = typed::<LooseBody>(raw)?;
+                let proxy_urls = raw_requests_proxy_urls(&raw);
+                let (parsed, mut body) = typed::<LooseBody>(raw)?;
+                restore_requests_proxy_urls(&mut body, proxy_urls);
                 doc(
                     &parsed.workspace_id,
                     "requests without a collection",
@@ -613,6 +650,10 @@ pub(crate) fn collect_local(
             by_position(&mut members, |request| {
                 (request.position, request.id.as_str().to_owned())
             });
+            let proxy_urls: Vec<Option<String>> = members
+                .iter()
+                .map(|request| request.network_options.proxy_url.clone())
+                .collect();
             let id = collection.id.as_str().to_owned();
             let name = collection.name.clone();
             let updated = [
@@ -623,7 +664,7 @@ pub(crate) fn collect_local(
             .into_iter()
             .filter_map(|map| map.get(id.as_str()).copied())
             .max();
-            docs.push(Doc::local(
+            let mut doc = Doc::local(
                 SyncKind::Collection,
                 &id,
                 &name,
@@ -634,7 +675,9 @@ pub(crate) fn collect_local(
                     requests: members,
                 },
                 updated,
-            )?);
+            )?;
+            restore_requests_proxy_urls(&mut doc.body, proxy_urls);
+            docs.push(doc);
         }
 
         let mut loose = requests_by_collection.remove(&None).unwrap_or_default();
@@ -642,7 +685,11 @@ pub(crate) fn collect_local(
             by_position(&mut loose, |request| {
                 (request.position, request.id.as_str().to_owned())
             });
-            docs.push(Doc::local_with_row_time(
+            let proxy_urls: Vec<Option<String>> = loose
+                .iter()
+                .map(|request| request.network_options.proxy_url.clone())
+                .collect();
+            let mut doc = Doc::local_with_row_time(
                 SyncKind::LooseRequests,
                 wid,
                 "requests without a collection",
@@ -652,7 +699,9 @@ pub(crate) fn collect_local(
                     requests: loose,
                 },
                 stamps.loose_requests.get(wid).copied(),
-            )?);
+            )?;
+            restore_requests_proxy_urls(&mut doc.body, proxy_urls);
+            docs.push(doc);
         }
 
         for environment in workspace::list_environments(store, wid).map_err(storage)? {

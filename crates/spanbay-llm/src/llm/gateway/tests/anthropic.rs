@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::{Canned, Fake, Harness, Reply, TOKEN, canned_json};
+use super::{Canned, Fake, Harness, Reply, Step, TOKEN, canned_json};
 use crate::llm::wire::Protocol;
 
 const MSG: Protocol = Protocol::AnthropicMessages;
@@ -288,4 +288,28 @@ async fn citations_the_gateway_rendered_are_stripped_before_an_anthropic_upstrea
         &json!([{"type": "web_search_result_location", "url": "https://b.test", "title": "B",
                  "cited_text": "x", "encrypted_index": "Eo8BCioIAhgB"}])
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_returns_502_when_upstream_body_cuts_off() {
+    let msg = Fake::always(Reply::Sse(vec![Step::Die])).await;
+    let h = Harness::start(|_| {});
+    h.add_provider("a", msg.port, &[MSG], &["ka"], &["claude-x"]);
+    let bearer = bearer();
+    let boundary = "XyZ";
+    let multipart = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\nabc\r\n--{boundary}--\r\n"
+    );
+    let content_type = format!("multipart/form-data; boundary={boundary}");
+    let headers = [
+        ("authorization", bearer.as_str()),
+        VERSION,
+        ("content-type", content_type.as_str()),
+    ];
+    let r = h
+        .send_raw("POST", "/v1/files", &headers, Some(multipart.into_bytes()))
+        .await;
+    assert_eq!(r.status, 502, "{}", r.text());
+    assert_eq!(r.json()["error"]["type"], "api_error");
 }

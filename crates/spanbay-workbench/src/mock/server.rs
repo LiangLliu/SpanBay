@@ -430,6 +430,10 @@ impl MockServerManager {
             }
         }
         buckets.retain(|id| server.data_buckets.iter().any(|bucket| bucket.id == id));
+        lock(&running.state.counters)
+            .retain(|id, _| server.routes.iter().any(|route| route.id == *id));
+        lock(&running.state.route_hits)
+            .retain(|id, _| server.routes.iter().any(|route| route.id == *id));
         *config = Arc::new(server);
         true
     }

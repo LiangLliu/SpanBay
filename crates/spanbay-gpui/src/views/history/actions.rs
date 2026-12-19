@@ -25,7 +25,7 @@ use spanbay_desktop::services::{FileFilter, SaveFileSpec};
 use spanbay_desktop::state::models_settings::MODELS_SEARCH_DEBOUNCE_MS;
 
 use super::state::{HistoryHandoff, HistoryModal, HistoryView};
-use crate::bridge::{runtime, spawn_blocking_into};
+use crate::bridge::{runtime, spawn_blocking_into, spawn_undo_timer};
 use crate::ui::Tone;
 
 impl HistoryView {
@@ -358,6 +358,13 @@ impl HistoryView {
                             }
                         }
                         this.last_undo = rm.undo_token.map(|tok| (tok, count));
+                        this.undo_timer = this.last_undo.as_ref().map(|_| {
+                            spawn_undo_timer(cx, |this, cx| {
+                                this.last_undo = None;
+                                this.undo_timer = None;
+                                cx.notify();
+                            })
+                        });
                         this.status_msg = Some((
                             Tone::Neutral,
                             Tr(this.lang).history().actions_deleted_history_entry(count),
@@ -376,6 +383,7 @@ impl HistoryView {
         else {
             return;
         };
+        self.undo_timer = None;
         self.run_blocking(
             cx,
             move |state| history_entries_undo(state, ws_id, token),
@@ -423,6 +431,7 @@ impl HistoryView {
                     Ok(removed) => {
                         this.active_modal = None;
                         this.last_undo = None;
+                        this.undo_timer = None;
                         this.selected_id = None;
                         this.selected_entry = None;
                         this.run_children.clear();

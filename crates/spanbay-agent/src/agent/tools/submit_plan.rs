@@ -64,8 +64,11 @@ pub fn plan_outcome_line(outcome: PlanOutcomeKind, mode: Option<ToolApproval>) -
     };
     let mode = mode
         .filter(|_| outcome == PlanOutcomeKind::Approved)
-        .and_then(|mode| serde_json::to_value(mode).ok())
-        .and_then(|value| value.as_str().map(str::to_owned));
+        .map(|mode| match mode {
+            ToolApproval::Ask => "ask",
+            ToolApproval::AutoReadOnly => "auto_read_only",
+            ToolApproval::AutoAll => "auto_all",
+        });
     match mode {
         Some(mode) => format!(r#"{{"plan":{{"outcome":"{name}","mode":"{mode}"}}}}"#),
         None => format!(r#"{{"plan":{{"outcome":"{name}"}}}}"#),

@@ -852,3 +852,212 @@ fn global_context_profiles_vault_inline_dotenv_and_unsaved_guard_lifecycle(
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn environments_unsaved_guard_save_and_switch_async_and_host_confirm(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::{
+        EnvironmentVariableInput, SaveAppGlobalsInput, app_globals_save,
+    };
+    use spanbay_desktop::core::llm::wire::AuthStyle;
+
+    use crate::views::environments::EnvironmentsView;
+    use crate::views::environments::state::{EnvModal, EnvResourceTab, PendingNavTransition};
+
+    let rt = open_runtime(cx);
+    workspace_create(rt.state(), "ws-guard-10".into(), "Guard WS".into()).expect("create ws");
+    let _env = seed_environment(&rt, "env-10", "ws-guard-10", "Staging", None);
+    app_globals_save(
+        rt.state(),
+        SaveAppGlobalsInput {
+            variables: vec![EnvironmentVariableInput {
+                id: None,
+                key: "GUARD_HOST".into(),
+                value: Some("https://host-a.example.com".into()),
+                local_value: None,
+                is_secret: false,
+                enabled: true,
+                note: String::new(),
+            }],
+            base_revision: None,
+            confirm_host_change: false,
+        },
+    )
+    .expect("seed initial GUARD_HOST");
+    seed_openai_provider(
+        &rt,
+        "GuardRelay",
+        "custom",
+        "{{global.GUARD_HOST}}",
+        AuthStyle::Bearer,
+    );
+
+    let (view, visual) = cx.add_window_view(|window, cx| {
+        EnvironmentsView::new(Some("ws-guard-10".into()), window, cx)
+    });
+    assert!(
+        wait_for(visual, &|cx| !view.read(cx).environments.is_empty()),
+        "environment should load"
+    );
+
+    let click_btn = |visual: &mut gpui_kit::VisualTestContext, selector: &str| {
+        let pt = test_bounds(visual, selector)
+            .unwrap_or_else(|| panic!("missing bounds for {selector}"))
+            .center();
+        visual.simulate_mouse_down(pt, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+        visual.simulate_mouse_up(pt, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+        draw(visual);
+    };
+
+    // 1. Blank environment name fails validation: Save & Switch must stay on Environments draft.
+    visual.update(|window, cx| {
+        let name_inp = view.read(cx).env_name_input.clone();
+        name_inp.update(cx, |i, cx| i.set_value("", window, cx));
+        view.update(cx, |v, cx| {
+            v.env_dirty = true;
+            v.request_transition(
+                PendingNavTransition::ResourceTab(EnvResourceTab::Globals),
+                cx,
+            );
+        });
+        redraw(window, cx);
+    });
+    click_btn(visual, "env-unsaved-save");
+    visual.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.resource_tab, EnvResourceTab::Environments);
+        assert!(v.env_dirty);
+    });
+
+    // 2. Valid edit: Save & Switch saves asynchronously and switches to Globals only after Ok.
+    visual.update(|window, cx| {
+        let name_inp = view.read(cx).env_name_input.clone();
+        name_inp.update(cx, |i, cx| i.set_value("StagingSaved", window, cx));
+        view.update(cx, |v, cx| {
+            v.request_transition(
+                PendingNavTransition::ResourceTab(EnvResourceTab::Globals),
+                cx,
+            );
+        });
+        redraw(window, cx);
+    });
+    click_btn(visual, "env-unsaved-save");
+    assert!(
+        wait_for(visual, &|cx| {
+            let v = view.read(cx);
+            !v.env_dirty && v.resource_tab == EnvResourceTab::Globals
+        }),
+        "Save & Switch must transition to Globals after save completes"
+    );
+    visual.update(|_, cx| {
+        assert_eq!(view.read(cx).environments[0].name, "StagingSaved");
+    });
+
+    // 3. GlobalVault host change needs confirmation: Cancel clears pending transition; Confirm completes it.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_resource_tab(EnvResourceTab::GlobalVault, cx);
+        });
+        window.refresh();
+    });
+    assert!(
+        wait_for(visual, &|cx| {
+            view.read(cx)
+                .app_globals_draft
+                .iter()
+                .any(|r| r.key == "GUARD_HOST")
+        }),
+        "initial GUARD_HOST should load into GlobalVault draft"
+    );
+
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            if let Some(row) = v
+                .app_globals_draft
+                .iter_mut()
+                .find(|r| r.key == "GUARD_HOST")
+            {
+                row.value = Some("https://host-b.example.org".into());
+            }
+            v.app_globals_dirty = true;
+            v.request_transition(
+                PendingNavTransition::ResourceTab(EnvResourceTab::Cookies),
+                cx,
+            );
+        });
+        redraw(window, cx);
+    });
+    click_btn(visual, "env-unsaved-save");
+    assert!(
+        wait_for(visual, &|cx| {
+            matches!(
+                view.read(cx).active_modal,
+                Some(EnvModal::ConfirmGlobalHostChange { for_profile: false })
+            )
+        }),
+        "HostChangeNeedsConfirm must open while staying on GlobalVault"
+    );
+    visual.update(|_, cx| {
+        assert_eq!(view.read(cx).resource_tab, EnvResourceTab::GlobalVault);
+    });
+
+    // Canceling host-change confirmation clears pending transition so a later manual save stays put.
+    click_btn(visual, "glob-host-cancel");
+    visual.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.active_modal.is_none());
+        assert_eq!(v.resource_tab, EnvResourceTab::GlobalVault);
+        view.update(cx, |v, cx| v.save_app_globals(true, cx));
+    });
+    assert!(
+        wait_for(visual, &|cx| !view.read(cx).app_globals_dirty),
+        "manual confirmed save after cancel must succeed"
+    );
+    visual.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).resource_tab,
+            EnvResourceTab::GlobalVault,
+            "canceled pending transition must not fire on later manual save"
+        );
+    });
+
+    // Now repeat Save & Switch and confirm host change -> saves and switches to Cookies!
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            if let Some(row) = v
+                .app_globals_draft
+                .iter_mut()
+                .find(|r| r.key == "GUARD_HOST")
+            {
+                row.value = Some("https://host-c.example.net".into());
+            }
+            v.app_globals_dirty = true;
+            v.request_transition(
+                PendingNavTransition::ResourceTab(EnvResourceTab::Cookies),
+                cx,
+            );
+        });
+        redraw(window, cx);
+    });
+    click_btn(visual, "env-unsaved-save");
+    assert!(
+        wait_for(visual, &|cx| {
+            matches!(
+                view.read(cx).active_modal,
+                Some(EnvModal::ConfirmGlobalHostChange { for_profile: false })
+            )
+        }),
+        "HostChangeNeedsConfirm must re-open"
+    );
+    click_btn(visual, "glob-host-confirm");
+    assert!(
+        wait_for(visual, &|cx| {
+            let v = view.read(cx);
+            !v.app_globals_dirty
+                && v.active_modal.is_none()
+                && v.resource_tab == EnvResourceTab::Cookies
+        }),
+        "confirming HostChangeNeedsConfirm must complete Save & Switch transition to Cookies"
+    );
+
+    rt.shutdown_blocking();
+}

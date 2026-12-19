@@ -744,3 +744,65 @@ fn reasoning_item_with_id_and_no_encrypted_content_preserves_upstream_id() {
         json!({"id": "rs_upstream", "summary": [], "type": "reasoning"})
     );
 }
+
+#[test]
+fn non_delta_reasoning_summary_on_item_done_emits_reasoning_delta_before_item() {
+    let out = decode(&data_frames(&[
+        json!({
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {"id": "rs_1", "type": "reasoning", "summary": []}
+        }),
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "id": "rs_1",
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "thought via done"}],
+                "encrypted_content": "enc_1"
+            }
+        }),
+        json!({"type": "response.completed", "response": {"status": "completed"}}),
+    ]));
+    assert!(out.iter().any(|event| matches!(
+        event,
+        HubEvent::ReasoningDelta { text } if text == "thought via done"
+    )));
+    let delta_pos = out
+        .iter()
+        .position(|e| matches!(e, HubEvent::ReasoningDelta { .. }))
+        .unwrap();
+    let item_pos = out
+        .iter()
+        .position(|e| matches!(e, HubEvent::ReasoningItem { .. }))
+        .unwrap();
+    assert!(delta_pos < item_pos);
+
+    let without_dup = decode(&data_frames(&[
+        json!({
+            "type": "response.reasoning_summary_text.delta",
+            "item_id": "rs_2",
+            "summary_index": 0,
+            "delta": "streamed thought"
+        }),
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "id": "rs_2",
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "streamed thought"}]
+            }
+        }),
+        json!({"type": "response.completed", "response": {"status": "completed"}}),
+    ]));
+    let deltas: Vec<&str> = without_dup
+        .iter()
+        .filter_map(|e| match e {
+            HubEvent::ReasoningDelta { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deltas, vec!["streamed thought"]);
+}

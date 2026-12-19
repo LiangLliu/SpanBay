@@ -17,8 +17,9 @@ use spanbay_desktop::i18n::resolve_language;
 use spanbay_desktop::services::clipboard;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
 
-use super::state::{EditableVarRow, EnvModal, EnvironmentsView};
-use crate::bridge::{runtime, spawn_blocking_into};
+use super::state::{EnvModal, EnvironmentsView};
+use super::var_row::row_to_input;
+use crate::bridge::{runtime, spawn_blocking_into, spawn_undo_timer};
 use crate::ui::Tone;
 
 impl EnvironmentsView {
@@ -266,10 +267,12 @@ impl EnvironmentsView {
     pub fn save_env(&mut self, cx: &mut Context<Self>) {
         let (Some(ws_id), Some(env_id)) = (self.workspace_id.clone(), self.selected_env_id.clone())
         else {
+            self.pending_transition = None;
             return;
         };
         let (name, proxy_url, ..) = self.env_draft_snapshot(cx);
         if name.is_empty() {
+            self.pending_transition = None;
             self.status_msg = Some((
                 Tone::Warning,
                 Tr(self.lang)
@@ -333,8 +336,12 @@ impl EnvironmentsView {
                                 .to_owned(),
                         ));
                         this.reload_environments(ws_id, cx);
+                        this.complete_pending_transition(this.env_dirty, cx);
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        this.pending_transition = None;
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },
@@ -388,6 +395,11 @@ impl EnvironmentsView {
                             this.env_dirty = false;
                         }
                         this.env_undo = Some((token, name));
+                        this.env_undo_timer = Some(spawn_undo_timer(cx, |this, cx| {
+                            this.env_undo = None;
+                            this.env_undo_timer = None;
+                            cx.notify();
+                        }));
                         this.reload_environments(ws_reload, cx);
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
@@ -402,6 +414,7 @@ impl EnvironmentsView {
         else {
             return;
         };
+        self.env_undo_timer = None;
         let ws_reload = ws_id.clone();
         self.run_blocking_for_ws(
             cx,
@@ -576,25 +589,5 @@ impl EnvironmentsView {
                 },
             );
         });
-    }
-}
-
-pub fn row_to_input(row: &EditableVarRow) -> EnvironmentVariableInput {
-    EnvironmentVariableInput {
-        id: row.id.clone(),
-        key: row.key.clone(),
-        value: if row.is_secret {
-            row.value.clone().filter(|v| !v.is_empty())
-        } else {
-            Some(row.value.clone().unwrap_or_default())
-        },
-        local_value: if row.is_secret {
-            None
-        } else {
-            row.local_value.clone().filter(|v| !v.is_empty())
-        },
-        is_secret: row.is_secret,
-        enabled: row.enabled,
-        note: row.note.clone(),
     }
 }

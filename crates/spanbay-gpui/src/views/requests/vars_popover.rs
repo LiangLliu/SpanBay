@@ -152,12 +152,6 @@ impl RequestsView {
         cache.as_ref().map_or(empty, read)
     }
 
-    /// Returns unresolved `{{var}}` names referenced by the active request.
-    #[must_use]
-    pub fn active_unresolved_var_names(&self, _cx: &Context<Self>) -> Vec<String> {
-        self.with_unresolved(Vec::new(), |cached| cached.footer.clone())
-    }
-
     pub(super) fn unresolved_count(&self) -> usize {
         self.with_unresolved(0, |cached| cached.footer.len())
     }

@@ -131,12 +131,6 @@ impl SettingsView {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn agent_view_entity(&self) -> Option<Entity<agent::AgentSettingsView>> {
-        self.agent_view.clone()
-    }
-
     pub fn new(
         initial_section: SettingsSection,
         theme_prefs: ThemePreferences,

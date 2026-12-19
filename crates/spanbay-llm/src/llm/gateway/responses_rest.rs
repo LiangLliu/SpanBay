@@ -92,15 +92,6 @@ impl Unsupported {
     }
 }
 
-/// Whether `id` can be put in an upstream path as it is.
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
 /// The call for a method and path (trailing `/` already trimmed); `None` for any other path.
 pub(super) fn route(method: &Method, path: &str) -> Option<ResponsesCall> {
     if path == "/v1/conversations" || path.starts_with("/v1/conversations/") {
@@ -114,7 +105,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<ResponsesCall> {
     let post = method == Method::POST;
     let get = method == Method::GET;
     let by_id = |action: ById, id: &str| {
-        valid_id(id).then(|| ResponsesCall::ById {
+        bindings::valid_id(id).then(|| ResponsesCall::ById {
             action,
             id: id.to_owned(),
         })
@@ -157,7 +148,7 @@ fn stored(json: &Value) -> bool {
 
 /// Records that `target` created response `id` for the calling client.
 fn bind(context: &Context, id: &str, target: &Target) {
-    if valid_id(id) {
+    if bindings::valid_id(id) {
         context.shared.responses.bind(context, id, target);
     }
 }

@@ -206,7 +206,7 @@ impl Persistence {
     }
 
     /// Whether response cookies are persisted to the jar.
-    fn stores_cookies(&self) -> bool {
+    pub(crate) fn stores_cookies(&self) -> bool {
         matches!(self, Self::Record(origin) if origin.source != HistorySource::Agent)
     }
 }

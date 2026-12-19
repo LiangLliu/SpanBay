@@ -124,7 +124,10 @@ pub(crate) fn script_input(
             .map(|collection| collection.variables.clone())
             .unwrap_or_default(),
         globals: context.globals.clone(),
+        global_profile_vars: context.global_profile_vars.clone(),
+        app_globals: context.app_globals.clone(),
         local: context.local.clone(),
+        local_secrets: context.local_secrets.clone(),
         cancel: cancel.cloned(),
         iteration_data: meta.data.clone(),
         cookie_jar: context.cookie_jar.clone(),
@@ -236,6 +239,7 @@ fn merge_script_variables(
 }
 
 /// Persists collection, environment and global variable changes made by a script.
+#[cfg(test)]
 pub(crate) fn persist_script_state(
     state: &AppState,
     request: &Request,
@@ -265,7 +269,7 @@ fn changes_variables(mutations: &ScriptMutations) -> bool {
 
 /// [`persist_variables`] on a blocking worker; nothing is read or written when the script
 /// changed no variable. `before` and `after` come from [`ExecutionContext::variable_scopes`].
-pub(super) async fn persist_variables_blocking(
+pub(crate) async fn persist_variables_blocking(
     state: &AppState,
     workspace_id: &WorkspaceId,
     before: ExecutionContext,

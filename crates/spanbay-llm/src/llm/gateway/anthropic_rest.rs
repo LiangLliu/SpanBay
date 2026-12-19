@@ -19,7 +19,7 @@ use hyper::{Method, Response};
 use serde_json::Value;
 
 use crate::llm::router::{RequestNeeds, Target};
-use crate::llm::upstream::Call;
+use crate::llm::upstream::{AttemptError, Call, read_body};
 use crate::llm::wire::Protocol;
 
 use super::bindings::{self, Binding};
@@ -445,16 +445,25 @@ pub(super) async fn upload(context: &Context, parts: &Parts, body: Bytes) -> Res
         match sent {
             Ok(response) => {
                 let status = response.status().as_u16();
-                let answer = match response.bytes().await {
+                let answer = match read_body(response, REST_TIMEOUT, None).await {
                     Ok(answer) => answer,
+                    Err(AttemptError::Timeout) => {
+                        return error_response(
+                            family,
+                            504,
+                            "the upstream did not answer in time",
+                            "timeout_error",
+                        );
+                    }
                     Err(error) => {
-                        let text = super::ending::redacted(context, &error.to_string()).await;
+                        let text = super::ending::redacted(context, &error.message()).await;
                         return error_response(family, 502, &text, "api_error");
                     }
                 };
                 remember(context, target, &answer);
                 return super::reply::bytes_response(status, "application/json", answer);
             }
+
             Err(response) => {
                 let retry = response.status().is_server_error()
                     || matches!(response.status().as_u16(), 401 | 403 | 429);

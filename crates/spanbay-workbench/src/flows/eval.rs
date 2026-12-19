@@ -125,3 +125,22 @@ pub(super) fn apply_local(
         }
     }
 }
+
+/// Applies one parallel wave step's script-local changes relative to the pre-wave `before`
+/// snapshot, so sibling steps in the same wave do not wipe each other's additions or extractions.
+pub(super) fn apply_local_diff(
+    variables: &mut Vec<EnvironmentVariable>,
+    before: &BTreeMap<String, String>,
+    local: BTreeMap<String, String>,
+) {
+    variables.retain(|variable| {
+        !before.contains_key(&variable.key) || local.contains_key(&variable.key)
+    });
+    for (key, value) in local {
+        if before.get(&key) != Some(&value)
+            && EnvironmentVariable::plain(&key, value.clone()).is_ok()
+        {
+            set_variable(variables, &key, &value, false);
+        }
+    }
+}

@@ -135,7 +135,7 @@ pub(super) fn route(method: &Method, path: &str) -> Option<OpenaiCall> {
         } else {
             [Method::GET, Method::POST, Method::DELETE].contains(method)
         };
-        return (allowed && valid_id(id)).then(|| OpenaiCall::Stored {
+        return (allowed && bindings::valid_id(id)).then(|| OpenaiCall::Stored {
             method: method.clone(),
             id: id.to_owned(),
             messages,
@@ -145,15 +145,6 @@ pub(super) fn route(method: &Method, path: &str) -> Option<OpenaiCall> {
     UNROUTED_PREFIXES
         .contains(&family)
         .then_some(OpenaiCall::Unsupported(UNROUTED))
-}
-
-/// A stored completion id as OpenAI mints it (`chatcmpl-…`): nothing that could leave the path.
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 256
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 // Request body
@@ -544,7 +535,7 @@ fn event_stream(body: GatewayBody) -> Response<GatewayBody> {
 
 /// Records that `target` stored chat completion `id` for the calling client.
 fn bind(context: &Context, inbound: &Inbound, target: &Target, id: &str) {
-    if inbound.json.get("store").and_then(Value::as_bool) == Some(true) && valid_id(id) {
+    if inbound.json.get("store").and_then(Value::as_bool) == Some(true) && bindings::valid_id(id) {
         context.shared.openai.bind(context, id, target);
     }
 }

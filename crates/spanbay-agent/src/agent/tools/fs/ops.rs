@@ -604,9 +604,19 @@ pub(super) fn list_dir(
             continue;
         };
         if kind.is_symlink() {
-            let target = fs::read_link(&entry_path)
-                .map(|target| target.display().to_string())
-                .unwrap_or_default();
+            let target = match fs::canonicalize(&entry_path) {
+                Ok(canonical)
+                    if spanbay_agent_policy::path_guard::path_starts_with(
+                        &canonical,
+                        &env.workspace,
+                    ) && !env.guard.denies(&canonical) =>
+                {
+                    fs::read_link(&entry_path)
+                        .map(|target| target.display().to_string())
+                        .unwrap_or_default()
+                }
+                _ => "[outside workspace]".to_owned(),
+            };
             files.push((name.clone(), format!("{name} -> {target}")));
         } else if kind.is_dir() {
             dirs.push((name.clone(), format!("{name}/")));

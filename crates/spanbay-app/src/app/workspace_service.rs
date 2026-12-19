@@ -38,25 +38,6 @@ const NON_CONTENT_FIELDS: [&str; 9] = [
     "revision",
 ];
 
-/// Sorts JSON object keys recursively so [`content_revision`] is deterministic regardless of
-/// `serde_json/preserve_order` feature unification (where `Map::remove` uses `swap_remove`).
-fn canonicalize_json(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(map) => {
-            let mut entries: Vec<(String, serde_json::Value)> = map
-                .into_iter()
-                .map(|(k, v)| (k, canonicalize_json(v)))
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            serde_json::Value::Object(entries.into_iter().collect())
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(canonicalize_json).collect())
-        }
-        other => other,
-    }
-}
-
 /// The first 8 bytes (hex) of the SHA-256 of `item`'s JSON without [`NON_CONTENT_FIELDS`]. Stable
 /// across launches (a restored tab keeps a valid revision) and equal for equal content. A request
 /// or folder holds nothing the UI does not already see, so a plain digest reveals nothing.
@@ -67,7 +48,7 @@ fn content_revision(item: &impl serde::Serialize) -> String {
             fields.remove(key);
         }
     }
-    let canonical = canonicalize_json(value);
+    let canonical = spanbay_base::canonicalize_json_keys(value);
     hex_lower(&sha256(canonical.to_string().as_bytes())[..8])
 }
 
@@ -242,11 +223,8 @@ pub fn collection_save_checked(
             ensure_revision(Some(&collection_revision(stored)), base, "collection")?;
         }
         let stored_variables = stored.as_ref().map_or(&[][..], |stored| &stored.variables);
-        collection.variables = input
-            .variables
-            .into_iter()
-            .map(|row| row.into_domain(collection.id.as_str(), stored_variables))
-            .collect::<Result<Vec<_>, _>>()?;
+        collection.variables =
+            variables_from_rows(input.variables, collection.id.as_str(), stored_variables)?;
         Ok(workspace::save_collection(tx, &collection)?)
     })?;
     state.sync.notify_changed();

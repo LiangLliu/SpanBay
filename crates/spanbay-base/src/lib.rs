@@ -24,6 +24,7 @@ pub mod crypto;
 pub mod diff;
 pub mod error;
 pub mod id;
+pub mod json;
 pub mod logging;
 pub mod net_guard;
 pub mod platform;
@@ -35,3 +36,5 @@ pub mod test_support;
 pub mod time;
 pub mod url_encode;
 pub mod yaml;
+
+pub use json::canonicalize_json_keys;

@@ -13,11 +13,11 @@ use spanbay_desktop::services::clipboard;
 use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
-use super::actions::row_to_input;
 pub use super::global_panels::{
     render_color_picker, render_global_profiles_panel, render_global_vault_panel,
 };
 use super::state::{EditableVarRow, EnvModal, EnvResourceTab, EnvironmentsView, VarEditTarget};
+use super::var_row::row_to_input;
 
 impl EnvironmentsView {
     pub fn reload_global_context(&mut self, cx: &mut Context<Self>) {
@@ -144,6 +144,7 @@ impl EnvironmentsView {
 
     pub fn save_profile(&mut self, confirm_host_change: bool, cx: &mut Context<Self>) {
         let Some(pid) = self.selected_profile_id.clone() else {
+            self.pending_transition = None;
             return;
         };
         let (name, proxy_url, no_proxy_raw, ca_raw) = if self.pending_sync {
@@ -166,6 +167,7 @@ impl EnvironmentsView {
             )
         };
         if name.is_empty() {
+            self.pending_transition = None;
             self.status_msg = Some((
                 Tone::Warning,
                 Tr(self.lang)
@@ -256,12 +258,16 @@ impl EnvironmentsView {
                                 .to_owned(),
                         ));
                         this.reload_global_context(cx);
+                        this.complete_pending_transition(this.profile_dirty, cx);
                     }
                     Err(e) if e.code() == Some(ErrorCode::HostChangeNeedsConfirm) => {
                         this.active_modal =
                             Some(EnvModal::ConfirmGlobalHostChange { for_profile: true });
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        this.pending_transition = None;
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },
@@ -355,12 +361,16 @@ impl EnvironmentsView {
                             Tr(this.lang).environments().global_vault_saved().to_owned(),
                         ));
                         this.refresh_env_analysis(cx);
+                        this.complete_pending_transition(this.app_globals_dirty, cx);
                     }
                     Err(e) if e.code() == Some(ErrorCode::HostChangeNeedsConfirm) => {
                         this.active_modal =
                             Some(EnvModal::ConfirmGlobalHostChange { for_profile: false });
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        this.pending_transition = None;
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },

@@ -9,7 +9,7 @@ fn serve_once(status: &str, body: &str) -> (String, mpsc::Receiver<String>) {
 }
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder().no_proxy().build().unwrap()
+    http_client(Some(spanbay_base::proxy_url::DIRECT)).unwrap()
 }
 
 fn config(backend: SearchBackend, url: &str) -> SearchConfig {
@@ -568,5 +568,25 @@ async fn search_rejects_redirects_oversized_json_and_metadata_searxng() {
     assert!(
         matches!(meta_err, AppError::Validation { .. }),
         "{meta_err:?}"
+    );
+
+    // With an explicit proxy, SearXNG domain names that do not resolve locally are forwarded to
+    // the proxy rather than failing in local DNS resolution.
+    let (proxy_url, proxy_req) = serve_once(
+        "200 OK",
+        r#"{"results":[{"title":"P","url":"https://p.test","content":"ok"}]}"#,
+    );
+    let proxied_client = http_client(Some(&proxy_url)).unwrap();
+    let mut proxied_cfg = config(SearchBackend::Searxng, "http://searxng.invalid");
+    proxied_cfg.searxng_base_url = "http://searxng.invalid".to_owned();
+    let hits = web_search(&proxied_cfg, &proxied_client, "q", 1, None)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(
+        proxy_req
+            .recv()
+            .unwrap()
+            .starts_with("GET http://searxng.invalid/search?q=q&format=json ")
     );
 }

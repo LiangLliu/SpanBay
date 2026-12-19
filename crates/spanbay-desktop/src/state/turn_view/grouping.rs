@@ -112,6 +112,7 @@ struct TurnSliceMaps<'a> {
 }
 
 /// Builds the full list of [`ThreadTurnEntry`] items from a [`ChatThreadState`] and its persisted side tables.
+#[cfg(test)]
 #[must_use]
 pub fn build_thread_turn_entries(
     thread: &ChatThreadState,

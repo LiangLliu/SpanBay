@@ -523,6 +523,26 @@ impl FakeHost {
         self
     }
 
+    /// A parallel-safe tool whose verdict depends on the call.
+    pub(super) fn parallel_tool_with(
+        mut self,
+        name: &str,
+        class: ToolClass,
+        verdict: impl Fn(&ToolCall) -> Verdict + Send + Sync + 'static,
+        behavior: Behavior,
+    ) -> Self {
+        self.tools.insert(
+            name.to_owned(),
+            FakeTool {
+                class,
+                parallel_safe: true,
+                verdict: Arc::new(verdict),
+                behavior,
+            },
+        );
+        self
+    }
+
     pub(super) fn approve_with(self, outcome: ApprovalOutcome) -> Self {
         self.approvals.lock().unwrap().push_back(outcome);
         self

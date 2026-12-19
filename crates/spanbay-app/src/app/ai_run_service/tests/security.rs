@@ -357,6 +357,73 @@ async fn a_guarded_environment_sends_nothing_without_confirmation_and_one_confir
 }
 
 #[tokio::test]
+async fn ai_run_forwards_confirmation_to_scripts_persists_script_cookies_and_inherits_env_proxy() {
+    let fake = upstream(Protocol::OpenaiChat, pong()).await;
+    let hook = Fake::always(Reply::Json(200, json!({"ok": true}))).await;
+    let fx = Fx::new();
+    let provider = fx.chat_provider("Relay", fake.port);
+    let mut request = fx.provider_request(
+        "r1",
+        &provider,
+        Protocol::OpenaiChat,
+        "m",
+        &body_for(Protocol::OpenaiChat, "m", false),
+    );
+    request.url = "https://relay.test/v1/chat/completions".to_owned();
+    request.pre_request_script = format!(
+        r#"
+        pm.cookies.jar().set("https://relay.test", "ai_sid", "s_pre");
+        pm.sendRequest({{ url: "http://127.0.0.1:{}/hook", method: "POST" }});
+        "#,
+        hook.port
+    );
+    fx.save(&request);
+
+    let mut environment = Environment::new("env_guard", WS, "Guarded").unwrap();
+    environment.confirm_before_send = true;
+    fx.state
+        .db()
+        .write(|tx| workspace::save_environment(tx, &environment))
+        .unwrap();
+
+    // Confirmed AI run passes `confirmed = true` to pre-request `pm.sendRequest` and persists cookies.
+    let run = fx.run_with("r1", Some("env_guard"), Some(true), true).await;
+    assert_eq!(run.ok().status, AiRunStatus::Done);
+    assert_eq!(hook.count(), 1);
+    let cookies = crate::app::cookie_jar_list(&fx.state, WS.to_owned()).unwrap();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.name == "ai_sid" && c.value == "s_pre"),
+        "{cookies:?}"
+    );
+
+    // Custom target inheriting `ProxyUrl` uses the environment's `proxy_url` for non-local hosts.
+    environment.proxy_url = "http://127.0.0.1:1".to_owned();
+    let mut custom = fx.custom_request(
+        "r_custom",
+        "https://custom-llm.example/v1/chat/completions",
+        Protocol::OpenaiChat,
+        "m",
+        &body_for(Protocol::OpenaiChat, "m", false),
+    );
+    custom
+        .network_options
+        .inherit
+        .push(spanbay_model::models::NetworkField::ProxyUrl);
+    let call = super::super::prepare::resolve_call(
+        &custom,
+        &crate::app::ExecutionContext {
+            environment: Some(environment),
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(call.proxy, "http://127.0.0.1:1");
+}
+
+#[tokio::test]
 async fn the_provider_key_placeholder_blocks_sending_in_both_modes() {
     let fake = upstream(Protocol::OpenaiChat, pong()).await;
     let fx = Fx::new();

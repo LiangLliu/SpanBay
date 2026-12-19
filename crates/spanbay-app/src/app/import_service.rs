@@ -16,7 +16,7 @@ use spanbay_model::{
     WorkspaceId,
 };
 use spanbay_store::{workspace, write};
-use spanbay_workbench::importers::merge::{MergeMode, count_matches, plan_merge};
+use spanbay_workbench::importers::merge::{MergeMode, count_matches, merge_variables, plan_merge};
 use spanbay_workbench::mock::import_mockoon_environment;
 
 use super::PostmanImportResult;
@@ -508,29 +508,24 @@ pub(super) fn import_environment_text(
         return Ok(EnvironmentDto::from(&existing));
     }
 
-    // Replace: same id and name, the file's variables; a secret the file blanks keeps its value.
-    for variable in &mut environment.variables {
-        let Some(stored) = existing
-            .variables
-            .iter()
-            .find(|stored| stored.key == variable.key)
-        else {
-            continue;
-        };
-        variable.id.clone_from(&stored.id);
-        if variable.is_secret
-            && stored.is_secret
-            && variable.value.as_deref().is_none_or(str::is_empty)
-        {
-            variable.value.clone_from(&stored.value);
-        }
-    }
+    let mode = if on_conflict == ImportConflict::Update {
+        MergeMode::Update
+    } else {
+        MergeMode::Replace
+    };
+    environment.variables = merge_variables(environment.variables, &existing.variables, mode);
     environment.id = existing.id.clone();
     environment.name = existing.name.clone();
+    environment.color = existing.color;
+    environment.proxy_url = existing.proxy_url.clone();
     environment.declared_hosts = existing.declared_hosts.clone();
-    state
-        .db()
-        .write(|tx| save_environment_unique(tx, &environment))?;
+    state.db().write(|tx| -> Result<(), AppError> {
+        save_environment_unique(tx, &environment)?;
+        environment.guard_changed_at =
+            workspace::get_environment(tx, &environment.workspace_id, &environment.id)?
+                .and_then(|saved| saved.guard_changed_at);
+        Ok(())
+    })?;
     state.sync.notify_changed();
     Ok(EnvironmentDto::from(&environment))
 }

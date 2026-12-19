@@ -190,7 +190,7 @@ impl RequestsView {
     }
 
     /// Closes `tab_id`; without a window the next render hydrates the newly active tab.
-    fn close_tab_inner(
+    pub(super) fn close_tab_inner(
         &mut self,
         tab_id: &str,
         window: Option<&mut Window>,
@@ -270,6 +270,9 @@ impl RequestsView {
                 });
                 match res {
                     Ok(saved) => {
+                        if this.active_tab_id.as_deref() == Some(tid.as_str()) {
+                            this.snapshot_active_tab(cx);
+                        }
                         let (mut close, mut save_again) = (false, false);
                         if let Some(t) = this.tab_req_mut(&tid) {
                             t.apply_saved(&sent, &saved);
@@ -354,6 +357,9 @@ impl RequestsView {
                 }
                 match res {
                     Ok(saved) => {
+                        if this.active_tab_id.as_deref() == Some(tid.as_str()) {
+                            this.snapshot_active_tab(cx);
+                        }
                         if let Some(t) = this.tab_req_mut(&tid) {
                             t.apply_saved(&sent, &saved);
                         }

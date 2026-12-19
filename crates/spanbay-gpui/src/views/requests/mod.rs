@@ -72,9 +72,9 @@ use crate::ui::{
     no_workspace_state, palette, resizable_panel, to_hsla, v_col, v_resizable,
 };
 
+use editor_auth::default_auth_for_kind;
 pub use model::{ActiveModal, NewMenuEntry, NewRequestKind, OpenTab, RequestsHandoff};
 use model::{ConsoleRecord, RequestTabState};
-use state_sync::default_auth_for_kind;
 
 pub struct RequestsView {
     pub workspace_id: Option<String>,

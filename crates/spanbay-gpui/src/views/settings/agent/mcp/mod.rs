@@ -21,9 +21,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, Task, Window, div, px, relative,
 };
-use spanbay_desktop::core::agent::mcp::{
-    AgentMcpServerView, McpServerStatus, McpStreamEvent, McpTrustState,
-};
+use spanbay_desktop::core::agent::mcp::{AgentMcpServerView, McpServerStatus, McpStreamEvent};
 use spanbay_desktop::core::app::{
     AgentToolEntry, AppState, agent_mcp_last_seq, agent_mcp_subscribe, agent_mcp_unsubscribe,
     settings_get,
@@ -360,23 +358,6 @@ impl McpSettingsView {
         self.testing_id = None;
         self.test_error = None;
         cx.notify();
-    }
-
-    /// Counts enabled MCP servers requiring attention (auth, review, drifted tools, or error).
-    #[must_use]
-    pub fn attention_count(&self) -> usize {
-        self.servers
-            .iter()
-            .filter(|v| {
-                v.server.enabled
-                    && (matches!(
-                        v.status,
-                        McpServerStatus::NeedsAuth
-                            | McpServerStatus::NeedsReview
-                            | McpServerStatus::Error { .. }
-                    ) || v.trust_state == Some(McpTrustState::NeedsReview))
-            })
-            .count()
     }
 
     /// Returns the trailing breadcrumb label for in-place `New` / `Detail` pages.

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 
 use spanbay_base::secrets::{REDACTED, redact_secrets};
 
@@ -192,30 +192,28 @@ fn mask_secret_values(text: &str, secrets: &[NamedSecret]) -> String {
     if forms.is_empty() {
         return text.to_owned();
     }
-    // Longest first: at one position the regex alternation tries the longest form first.
+    // Longest first: at any start offset the longest matching form wins in a single pass.
     forms.sort_by_key(|(form, _)| std::cmp::Reverse(form.len()));
-    let lookup: std::collections::HashMap<&str, &str> = forms
-        .iter()
-        .map(|(form, ph)| (form.as_str(), ph.as_str()))
-        .collect();
-    let pattern = forms
-        .iter()
-        .map(|(form, _)| regex::escape(form))
-        .collect::<Vec<_>>()
-        .join("|");
-    match RegexBuilder::new(&pattern).size_limit(64 << 20).build() {
-        Ok(regex) => regex
-            .replace_all(text, |found: &regex::Captures<'_>| {
-                lookup.get(&found[0]).copied().unwrap_or("")
-            })
-            .into_owned(),
-        // Never fail open: without the combined pattern, replace form by form.
-        Err(_) => forms
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while cursor < text.len() {
+        let next = forms
             .iter()
-            .fold(text.to_owned(), |text, (form, placeholder)| {
-                text.replace(form.as_str(), placeholder)
-            }),
+            .enumerate()
+            .filter_map(|(idx, (form, ph))| {
+                memchr::memmem::find(&text_bytes[cursor..], form.as_bytes())
+                    .map(|off| (cursor + off, idx, form.len(), ph.as_str()))
+            })
+            .min_by_key(|&(start, idx, _, _)| (start, idx));
+        let Some((start, _, len, ph)) = next else {
+            break;
+        };
+        out.push_str(&text[cursor..start]);
+        out.push_str(ph);
+        cursor = start + len;
     }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// Every spelling of `value` a server, a URL or a JSON document may echo back.

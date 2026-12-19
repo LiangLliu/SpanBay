@@ -54,8 +54,8 @@ window.PD = window.PD || {};
     { id: "edit.new", group: "editing", scope: "global", mac: "secondary-n", linux: "secondary-n", rebindable: true, zh: "新建当前模块对象", en: "New Item (Active Module)", zhDesc: "按模块新建主对象：请求新建菜单 / 新对话 / 新 Mock / 新流程 / 新环境 / 新服务商。", enDesc: "Create primary item in current module (requests new menu, new chat, mock, flow, env, provider)." },
     { id: "edit.save", group: "editing", scope: "global", mac: "secondary-s", linux: "secondary-s", rebindable: true, zh: "保存当前文档", en: "Save Active Document", zhDesc: "跨模块统一保存请求、环境或立即落盘当前配置更改。", enDesc: "Save active request/environment or flush pending config edits." },
     { id: "edit.find", group: "editing", scope: "global", mac: "secondary-f", linux: "secondary-f", rebindable: true, zh: "页内查找 / 聚焦筛选", en: "Find in View / Focus Filter", zhDesc: "聚焦当前模块搜索筛选框；焦点在代码/响应编辑器内时优先打开编辑器查找。", enDesc: "Focus module filter bar, or open in-editor search when a code/response editor is focused." },
-    { id: "edit.duplicate", group: "editing", scope: "non_input", mac: "secondary-d", linux: "secondary-d", rebindable: true, zh: "复制选中条目", en: "Duplicate Selected Item", zhDesc: "复制当前选中的请求、Mock 路由、流程或环境（仅非输入焦点生效）。", enDesc: "Duplicate selected request, mock route, flow, or environment (non-input focus)." },
-    { id: "edit.rename", group: "editing", scope: "non_input", mac: "f2", linux: "f2", rebindable: true, zh: "重命名选中条目", en: "Rename Selected Item", zhDesc: "就地编辑选中条目标题，避开裸 Enter 与打开/发送的冲突。", enDesc: "Inline rename selected item without colliding with Enter." },
+    { id: "edit.duplicate", group: "editing", scope: "dup_modules", mac: "secondary-d", linux: "secondary-d", rebindable: true, zh: "复制选中条目", en: "Duplicate Selected Item", zhDesc: "复制当前选中的请求、Mock 路由、流程或环境（仅非输入焦点生效）。", enDesc: "Duplicate selected request, mock route, flow, or environment (non-input focus)." },
+    { id: "edit.rename", group: "editing", scope: "rename_modules", mac: "f2", linux: "f2", rebindable: true, zh: "重命名选中条目", en: "Rename Selected Item", zhDesc: "就地编辑选中条目标题，避开裸 Enter 与打开/发送的冲突。", enDesc: "Inline rename selected item without colliding with Enter." },
     { id: "run.primary", group: "editing", scope: "req_flows", mac: "secondary-enter", linux: "secondary-enter", rebindable: true, zh: "发送请求 / 运行流程", en: "Send Request / Run Flow", zhDesc: "请求页发送请求、流程页运行流程；Mock 与本地网关启停不绑此键以防误断在线客户端（对话页由 ⌘↵ 引导独立承接）。", enDesc: "Send request (Requests) or run flow (Flows); Mock/Gateway start-stop stays on explicit buttons + ⌘K." },
     { id: "run.stop", group: "editing", scope: "stop_modules", mac: "secondary-.", linux: "secondary-.", rebindable: true, zh: "停止运行中的任务", en: "Stop Active Execution", zhDesc: "无歧义取消在途 HTTP 请求、停止流程运行或中断 AI 生成（保留输入草稿）。", enDesc: "Cancel in-flight request, stop flow, or stop AI generation while preserving draft." },
 
@@ -252,7 +252,10 @@ window.PD = window.PD || {};
       if (s === "requests_chat") return ["requests", "chat"];
       if (s === "req_flows") return ["requests", "flows"];
       if (s === "stop_modules") return ["requests", "flows", "chat"];
-      if (s === "non_input") return ["requests", "mock", "flows", "environments", "chat"];
+      if (s === "dup_modules") return ["requests", "mock", "flows", "environments"];
+      if (s === "rename_modules" || s === "non_input") {
+        return ["requests", "mock", "flows", "environments", "chat"];
+      }
       return [s];
     };
     const sa = expand(a);
@@ -373,6 +376,8 @@ window.PD = window.PD || {};
         requests_chat: isEn ? "Requests · Chat" : "请求 · 对话",
         req_flows: isEn ? "Requests · Flows" : "请求 · 流程",
         stop_modules: isEn ? "Req · Flow · Chat" : "请求·流程·对话",
+        dup_modules: isEn ? "Non-input" : "非输入态",
+        rename_modules: isEn ? "Non-input" : "非输入态",
         non_input: isEn ? "Non-input" : "非输入态",
       };
       return map[spec.scope] || (isEn ? "Global" : "全局");

@@ -16,8 +16,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::model::settings::IndentStyle;
 
-use crate::ui::icons::{UiIcon, icon_xs};
-use crate::ui::primitives::{Tone, badge, btn_ghost, h_row, ime_escape_guarded, v_col};
+use crate::ui::primitives::{Tone, badge, h_row, ime_escape_guarded, v_col};
 use crate::ui::theme::{palette, to_hsla, ui_px};
 
 use super::config::{CodeEditorConfig, code_prefs_snapshot};
@@ -30,8 +29,6 @@ pub struct CodeSurfaceHeader {
     pub language_badge: Option<SharedString>,
     pub extra_left: Vec<AnyElement>,
     pub extra_right: Vec<AnyElement>,
-    pub copy_id: Option<SharedString>,
-    pub copy_text: Option<String>,
 }
 
 impl CodeSurfaceHeader {
@@ -61,13 +58,6 @@ impl CodeSurfaceHeader {
     #[must_use]
     pub fn right_item(mut self, el: impl IntoElement) -> Self {
         self.extra_right.push(el.into_any_element());
-        self
-    }
-
-    #[must_use]
-    pub fn copy_action(mut self, id: impl Into<SharedString>, text: impl Into<String>) -> Self {
-        self.copy_id = Some(id.into());
-        self.copy_text = Some(text.into());
         self
     }
 }
@@ -319,17 +309,6 @@ impl RenderOnce for CodeEditorSurface {
             let mut right = h_row().gap(px(6.0)).flex_shrink_0().flex_wrap();
             for el in hdr.extra_right {
                 right = right.child(el);
-            }
-            if let (Some(copy_id), Some(copy_text)) = (hdr.copy_id, hdr.copy_text) {
-                let copy_lbl = crate::ui::tr(cx).exchange().payload_copy();
-                right = right.child(
-                    btn_ghost(copy_id, copy_lbl)
-                        .icon(icon_xs(UiIcon::Copy))
-                        .on_click(move |_, _, cx| {
-                            let msg = crate::ui::tr(cx).common().copied();
-                            crate::ui::copy_with_feedback(&copy_text, msg, cx);
-                        }),
-                );
             }
 
             frame = frame.child(

@@ -93,9 +93,11 @@ pub use tool_trace::{
     ToolPreviewBody, ToolTracePresentation, classify_tool, clean_tool_output_for_modal,
     format_human_bytes, format_mcp_tool_name, format_tool_trace, plan_outcome,
 };
+#[cfg(test)]
+pub use turn_view::build_thread_turn_entries;
 pub use turn_view::{
     AssistantTurnView, ExploreGroupView, ThreadTurnEntry, TranscriptDensity, TurnActivityItem,
     TurnFileChangeSummary, TurnFoldStats, TurnMetricsSummary, TurnToolCallItem, TurnViewCache,
-    build_thread_turn_entries, compute_saved_call_status, extract_inline_thinking_text,
-    extract_message_reasoning_parts, is_readonly_explore_tool, is_search_explore_tool,
+    compute_saved_call_status, extract_inline_thinking_text, extract_message_reasoning_parts,
+    is_readonly_explore_tool, is_search_explore_tool,
 };

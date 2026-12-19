@@ -370,6 +370,46 @@ async fn read_key_list(
     Ok(list)
 }
 
+const fn error_code_str(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::UnresolvedVariable => "unresolved_variable",
+        ErrorCode::InvalidUrl => "invalid_url",
+        ErrorCode::ClientBuild => "client_build",
+        ErrorCode::BodyRead => "body_read",
+        ErrorCode::InvalidHeader => "invalid_header",
+        ErrorCode::MultipartRead => "multipart_read",
+        ErrorCode::GraphqlVariables => "graphql_variables",
+        ErrorCode::GraphqlSerialize => "graphql_serialize",
+        ErrorCode::OauthToken => "oauth_token",
+        ErrorCode::RedirectRefused => "redirect_refused",
+        ErrorCode::GuardRefused => "guard_refused",
+        ErrorCode::RequestTooLarge => "request_too_large",
+        ErrorCode::ScriptFailed => "script_failed",
+        ErrorCode::UnsupportedProtocol => "unsupported_protocol",
+        ErrorCode::UnsupportedMethod => "unsupported_method",
+        ErrorCode::UnsupportedBody => "unsupported_body",
+        ErrorCode::StaleWrite => "stale_write",
+        ErrorCode::HostChangeNeedsConfirm => "host_change_needs_confirm",
+        ErrorCode::GatewayTokenRequired => "gateway_token_required",
+        ErrorCode::NoModel => "no_model",
+        ErrorCode::ModelListUnauthorized => "model_list_unauthorized",
+        ErrorCode::ModelListNotFound => "model_list_not_found",
+        ErrorCode::ModelListHtml => "model_list_html",
+        ErrorCode::ModelListTimeout => "model_list_timeout",
+        ErrorCode::ModelListTransport => "model_list_transport",
+        ErrorCode::ProviderNotFound => "provider_not_found",
+        ErrorCode::KeyStoreUnavailable => "key_store_unavailable",
+        ErrorCode::NameTaken => "name_taken",
+        ErrorCode::NameHasSlash => "name_has_slash",
+        ErrorCode::AgentTouchedSecret => "agent_touched_secret",
+        ErrorCode::AgentTouchedSecretGuarded => "agent_touched_secret_guarded",
+        ErrorCode::WorkspaceNotFound => "workspace_not_found",
+        ErrorCode::DatabaseBusy => "database_busy",
+        ErrorCode::DiskFull => "disk_full",
+        ErrorCode::PermissionDenied => "permission_denied",
+    }
+}
+
 /// Records how reading `key_id`'s list ended: a success or a cancel forgets the key, a failure
 /// keeps its code for the key's `models_listing`.
 fn note_listing(state: &AppState, key_id: &str, error: Option<&AppError>) {
@@ -383,9 +423,9 @@ fn note_listing(state: &AppState, key_id: &str, error: Option<&AppError>) {
         Some(error) => {
             let code = error
                 .code()
-                .and_then(|code| serde_json::to_value(code).ok())
-                .and_then(|value| value.as_str().map(str::to_owned))
-                .unwrap_or_default();
+                .map(error_code_str)
+                .unwrap_or_default()
+                .to_owned();
             listing.insert(key_id.to_owned(), Some(code));
         }
         None => {

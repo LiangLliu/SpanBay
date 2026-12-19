@@ -22,7 +22,9 @@ use spanbay_model::{Request, RequestBody, RequestId, VariableScopes, WorkspaceId
 use spanbay_store::workspace;
 
 use crate::app::dto::SaveRequestInput;
-use crate::app::execution_service::{ExecutionContext, execution_context};
+use crate::app::execution_service::{
+    ExecutionContext, blocking, execution_context, hydrate_draft_proxy,
+};
 use crate::app::request_from_input;
 
 /// Timeout of a request that has none (the 120 s of the chat presets).
@@ -46,14 +48,19 @@ pub(super) fn load(
     draft: Option<SaveRequestInput>,
     environment_id: Option<&str>,
 ) -> Result<Loaded, AppError> {
+    let store = state.db().conn()?;
     let mut request = match (request_id, draft) {
         (Some(id), None) => {
             let workspace = WorkspaceId::new(workspace_id)?;
             let request_id = RequestId::new(id)?;
-            workspace::get_request(&*state.db().conn()?, &workspace, &request_id)?
+            workspace::get_request(&store, &workspace, &request_id)?
                 .ok_or_else(|| AppError::not_found(format!("request {id} not found")))?
         }
-        (None, Some(draft)) => request_from_input(draft)?,
+        (None, Some(draft)) => {
+            let mut request = request_from_input(draft)?;
+            hydrate_draft_proxy(&store, &mut request)?;
+            request
+        }
         _ => {
             return Err(AppError::validation(
                 "give either a saved request id or a draft request",
@@ -66,18 +73,14 @@ pub(super) fn load(
         ));
     }
     state
-        .settings()
-        .network
+        .effective_api_network()
         .apply_inherited(&mut request.network_options);
     if request.mode != RequestMode::AiApi || request.ai.is_none() {
         return Err(AppError::validation(
             "this request is not in AI API mode; send it with the HTTP commands",
         ));
     }
-    let context = {
-        let store = state.db().conn()?;
-        execution_context(&store, &request, environment_id)?
-    };
+    let context = execution_context(&store, &request, environment_id)?;
     Ok(Loaded { request, context })
 }
 
@@ -199,13 +202,17 @@ pub(super) fn resolve_call(
             (
                 None,
                 Some(url.to_string()),
-                // An inherited proxy follows the Settings rule (no_proxy, local hosts).
+                // An inherited proxy follows the environment proxy first, then the global outbound rule.
                 if request
                     .network_options
                     .inherit
                     .contains(&spanbay_model::models::NetworkField::ProxyUrl)
                 {
-                    String::new()
+                    context
+                        .environment
+                        .as_ref()
+                        .map(|env| env.proxy_url.trim().to_owned())
+                        .unwrap_or_default()
                 } else {
                     request
                         .network_options
@@ -290,11 +297,15 @@ pub(super) async fn make_spec(
             let price = if let Some(book) = state.llm.cached_price_book() {
                 book.resolve_price(provider_id, &call.model)
             } else {
-                let store = state.db().conn()?;
-                state
-                    .llm
-                    .price_book_with(&store)?
-                    .resolve_price(provider_id, &call.model)
+                let (provider_id, model) = (provider_id.clone(), call.model.clone());
+                blocking(state, move |state| {
+                    let store = state.db().conn()?;
+                    Ok(state
+                        .llm
+                        .price_book_with(&store)?
+                        .resolve_price(&provider_id, &model))
+                })
+                .await?
             };
             (Destination::Provider(Box::new(target)), price)
         }

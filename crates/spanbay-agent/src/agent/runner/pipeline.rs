@@ -276,7 +276,6 @@ pub(super) async fn execute_calls<H: RunHost>(
 ) -> Result<bool, AppError> {
     let (host, cancel) = (run.host, run.cancel);
     let mut index = 0;
-    let mut lookahead: Option<(usize, ToolPlan)> = None;
     while index < calls.len() {
         if cancel.is_cancelled() {
             // A quit leaves the calls not run yet with their placeholders, for a resume.
@@ -292,10 +291,7 @@ pub(super) async fn execute_calls<H: RunHost>(
             return Ok(false);
         }
         let call = &calls[index];
-        let plan = match lookahead.take() {
-            Some((at, plan)) if at == index => plan,
-            _ => host.plan_call(call).await,
-        };
+        let plan = host.plan_call(call).await;
         run.record(call, &plan, "input-available").await;
         if plan.verdict == Verdict::Run && plan.parallel_safe {
             let mut batch = vec![(call, plan)];
@@ -305,8 +301,6 @@ pub(super) async fn execute_calls<H: RunHost>(
             {
                 let planned = host.plan_call(candidate).await;
                 if planned.verdict != Verdict::Run || !planned.parallel_safe {
-                    // Preserve the already-computed plan so the next iteration does not plan twice.
-                    lookahead = Some((next, planned));
                     break;
                 }
                 run.record(candidate, &planned, "input-available").await;

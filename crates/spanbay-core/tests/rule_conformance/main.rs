@@ -36,26 +36,12 @@ fn fixture_path(rule: &str) -> PathBuf {
         .join(format!("{rule}.json"))
 }
 
-fn sort_json_keys(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map
-                .into_iter()
-                .map(|(k, v)| (k, sort_json_keys(v)))
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().collect())
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_json_keys).collect()),
-        other => other,
-    }
-}
-
 /// Compares the rendered fixture of `rule` with the file, or writes it under
 /// `UPDATE_RULE_CONFORMANCE`.
 pub fn verify(rule: &str, note: &str, setup: Value, cases: Vec<Value>) {
-    let payload =
-        sort_json_keys(json!({ "rule": rule, "note": note, "setup": setup, "cases": cases }));
+    let payload = spanbay_base::canonicalize_json_keys(
+        json!({ "rule": rule, "note": note, "setup": setup, "cases": cases }),
+    );
     let rendered = format!("{}\n", serde_json::to_string_pretty(&payload).unwrap());
     let path = fixture_path(rule);
     if fs::read_to_string(&path).ok().as_deref() == Some(rendered.as_str()) {

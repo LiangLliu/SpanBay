@@ -4,10 +4,9 @@
 use std::path::Path;
 
 use spanbay_desktop::core::app::{
-    AgentPageRequest, agent_change_keep, agent_change_undo, agent_changes_list,
-    agent_context_compact, agent_process_kill, agent_process_list, agent_queue_clear,
-    agent_queue_remove, agent_session_delete_message, agent_session_get, agent_session_list,
-    agent_tool_output_read, open_path,
+    AgentPageRequest, agent_change_keep, agent_changes_list, agent_context_compact,
+    agent_queue_clear, agent_queue_remove, agent_session_delete_message, agent_session_get,
+    agent_session_list, agent_tool_output_read, open_path,
 };
 use spanbay_desktop::core::model::agent::AgentSessionFilter;
 use spanbay_desktop::services::resolve_workspace_open_target;
@@ -212,60 +211,6 @@ impl ChatView {
                         }
                     }
                     Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn undo_change(&mut self, change_id: String, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        let sid_check = sid.clone();
-        self.pending_tasks.spawn_blocking(
-            cx,
-            move |state| {
-                agent_change_undo(state, &[change_id], false)?;
-                agent_changes_list(state, &sid)
-            },
-            move |this, res, cx| {
-                if this.thread.session_id != sid_check {
-                    return;
-                }
-                match res {
-                    Ok(list) => {
-                        this.persisted_changes = list;
-                        this.turn_inputs_version = this.turn_inputs_version.wrapping_add(1);
-                        this.clear_review_diff_cache();
-                        if this.review_open {
-                            this.load_review_diff(cx);
-                        }
-                        this.status_msg = Some((
-                            Tone::Success,
-                            crate::ui::tr(cx).chat().act_reverted_change().into(),
-                        ));
-                    }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn kill_process(&mut self, process_id: String, cx: &mut Context<Self>) {
-        let sid = self.thread.session_id.clone();
-        let sid_check = sid.clone();
-        self.pending_tasks.spawn_blocking(
-            cx,
-            move |state| {
-                agent_process_kill(state, &process_id)?;
-                agent_process_list(state, Some(&sid))
-            },
-            move |this, res, cx| {
-                if this.thread.session_id != sid_check {
-                    return;
-                }
-                if let Ok(procs) = res {
-                    this.processes = procs;
                 }
                 cx.notify();
             },

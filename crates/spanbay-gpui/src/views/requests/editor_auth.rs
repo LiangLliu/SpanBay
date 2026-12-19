@@ -2,15 +2,17 @@
 
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use spanbay_desktop::core::app::AuthSource;
-use spanbay_desktop::core::model::{ApiKeyLocation, AuthConfig, OAuth2ClientAuth, OAuth2GrantType};
+use spanbay_desktop::core::model::{
+    ApiKeyLocation, AuthConfig, KeyValue, OAuth2ClientAuth, OAuth2GrantType,
+};
 
 use crate::ui::{
     ScrollableElement as _, Tone, badge, btn_ghost, btn_secondary, card, field_row, h_row, palette,
     section_heading, tab_bar_segmented, tab_item, text_input, to_hsla, v_col,
 };
 
-use super::model::AuthKind;
-use super::{RequestsView, default_auth_for_kind};
+use super::RequestsView;
+use super::model::{AuthKind, OpenTab};
 
 pub fn render_auth_tab(
     view: &RequestsView,
@@ -130,7 +132,17 @@ pub fn render_auth_tab(
         }
     }
 
-    match &tab.draft.auth {
+    append_auth_scheme_fields(col, view, &tab.draft.auth, true, cx).into_any_element()
+}
+
+pub(super) fn append_auth_scheme_fields<E: gpui_kit::ParentElement>(
+    mut col: E,
+    view: &RequestsView,
+    auth: &AuthConfig,
+    include_oauth_card: bool,
+    cx: &mut Context<RequestsView>,
+) -> E {
+    match auth {
         AuthConfig::Inherit | AuthConfig::None => {}
         AuthConfig::Bearer { .. } => {
             col = col.child(field_row(
@@ -187,18 +199,30 @@ pub fn render_auth_tab(
                             crate::ui::tr(cx).requests().editor_auth_loc_query(),
                         ))
                         .on_click(move |idx, _, cx| {
+                            let next_loc = if *idx == 1 {
+                                ApiKeyLocation::Query
+                            } else {
+                                ApiKeyLocation::Header
+                            };
                             ent_l.update(cx, |this, cx| {
-                                if let Some(t) = this.active_req_mut()
-                                    && let AuthConfig::ApiKey { location, .. } = &mut t.draft.auth
-                                {
-                                    *location = if *idx == 1 {
-                                        ApiKeyLocation::Query
-                                    } else {
-                                        ApiKeyLocation::Header
-                                    };
-                                    t.recompute_dirty();
+                                match this.active_tab_mut() {
+                                    Some(OpenTab::Request(t)) => {
+                                        if let AuthConfig::ApiKey { location, .. } =
+                                            &mut t.draft.auth
+                                        {
+                                            *location = next_loc;
+                                            t.recompute_dirty();
+                                        }
+                                        this.refresh_effective_auth(cx);
+                                    }
+                                    Some(OpenTab::Container(c)) => {
+                                        if let AuthConfig::ApiKey { location, .. } = &mut c.auth {
+                                            *location = next_loc;
+                                            c.dirty = true;
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                                this.refresh_effective_auth(cx);
                                 cx.notify();
                             });
                         }),
@@ -239,16 +263,28 @@ pub fn render_auth_tab(
                                 .editor_auth_grant_auth_code_pkce(),
                         ))
                         .on_click(move |idx, _, cx| {
+                            let next_grant = match *idx {
+                                1 => OAuth2GrantType::Password,
+                                2 => OAuth2GrantType::AuthorizationCodePkce,
+                                _ => OAuth2GrantType::ClientCredentials,
+                            };
                             ent_g.update(cx, |this, cx| {
-                                if let Some(t) = this.active_req_mut()
-                                    && let AuthConfig::OAuth2 { grant_type, .. } = &mut t.draft.auth
-                                {
-                                    *grant_type = match *idx {
-                                        1 => OAuth2GrantType::Password,
-                                        2 => OAuth2GrantType::AuthorizationCodePkce,
-                                        _ => OAuth2GrantType::ClientCredentials,
-                                    };
-                                    t.recompute_dirty();
+                                match this.active_tab_mut() {
+                                    Some(OpenTab::Request(t)) => {
+                                        if let AuthConfig::OAuth2 { grant_type, .. } =
+                                            &mut t.draft.auth
+                                        {
+                                            *grant_type = next_grant;
+                                            t.recompute_dirty();
+                                        }
+                                    }
+                                    Some(OpenTab::Container(c)) => {
+                                        if let AuthConfig::OAuth2 { grant_type, .. } = &mut c.auth {
+                                            *grant_type = next_grant;
+                                            c.dirty = true;
+                                        }
+                                    }
+                                    _ => {}
                                 }
                                 cx.notify();
                             });
@@ -309,24 +345,36 @@ pub fn render_auth_tab(
                             crate::ui::tr(cx).requests().editor_auth_client_auth_basic(),
                         ))
                         .on_click(move |idx, _, cx| {
+                            let next_ca = if *idx == 1 {
+                                OAuth2ClientAuth::Basic
+                            } else {
+                                OAuth2ClientAuth::Body
+                            };
                             ent_ca.update(cx, |this, cx| {
-                                if let Some(t) = this.active_req_mut()
-                                    && let AuthConfig::OAuth2 { client_auth, .. } =
-                                        &mut t.draft.auth
-                                {
-                                    *client_auth = if *idx == 1 {
-                                        OAuth2ClientAuth::Basic
-                                    } else {
-                                        OAuth2ClientAuth::Body
-                                    };
-                                    t.recompute_dirty();
+                                match this.active_tab_mut() {
+                                    Some(OpenTab::Request(t)) => {
+                                        if let AuthConfig::OAuth2 { client_auth, .. } =
+                                            &mut t.draft.auth
+                                        {
+                                            *client_auth = next_ca;
+                                            t.recompute_dirty();
+                                        }
+                                    }
+                                    Some(OpenTab::Container(c)) => {
+                                        if let AuthConfig::OAuth2 { client_auth, .. } = &mut c.auth
+                                        {
+                                            *client_auth = next_ca;
+                                            c.dirty = true;
+                                        }
+                                    }
+                                    _ => {}
                                 }
                                 cx.notify();
                             });
                         }),
                     cx,
                 ))
-                .child(render_oauth_token_card(view, cx));
+                .children(include_oauth_card.then(|| render_oauth_token_card(view, cx)));
         }
         AuthConfig::AwsSignatureV4 { .. } => {
             col = col
@@ -363,7 +411,7 @@ pub fn render_auth_tab(
         }
     }
 
-    col.into_any_element()
+    col
 }
 
 fn render_oauth_token_card(view: &RequestsView, cx: &mut Context<RequestsView>) -> gpui_kit::Div {
@@ -454,4 +502,48 @@ fn render_oauth_token_card(view: &RequestsView, cx: &mut Context<RequestsView>) 
                     .child(SharedString::from(format!("Scope: {}", i.scope)))
             })),
     )
+}
+
+/// Ensures default `AuthConfig` struct for switching between the 8 auth schemes.
+pub(super) fn default_auth_for_kind(kind: AuthKind) -> AuthConfig {
+    match kind {
+        AuthKind::Inherit => AuthConfig::Inherit,
+        AuthKind::None => AuthConfig::None,
+        AuthKind::Bearer => AuthConfig::Bearer {
+            token_ref: "{{token}}".into(),
+        },
+        AuthKind::Basic => AuthConfig::Basic {
+            username: String::new(),
+            password_ref: String::new(),
+        },
+        AuthKind::ApiKey => AuthConfig::ApiKey {
+            key: "X-API-Key".into(),
+            value_ref: "{{api_key}}".into(),
+            location: ApiKeyLocation::Header,
+        },
+        AuthKind::OAuth2 => AuthConfig::OAuth2 {
+            grant_type: OAuth2GrantType::ClientCredentials,
+            access_token_url: String::new(),
+            client_id: String::new(),
+            client_secret_ref: String::new(),
+            username: String::new(),
+            password_ref: String::new(),
+            scope: String::new(),
+            authorization_url: String::new(),
+            redirect_port: None,
+            client_auth: OAuth2ClientAuth::Body,
+            extra_params: Vec::<KeyValue>::new(),
+        },
+        AuthKind::Digest => AuthConfig::Digest {
+            username: String::new(),
+            password_ref: None,
+        },
+        AuthKind::AwsSigV4 => AuthConfig::AwsSignatureV4 {
+            access_key: String::new(),
+            secret_key_ref: None,
+            region: "us-east-1".into(),
+            service: "execute-api".into(),
+            session_token_ref: None,
+        },
+    }
 }

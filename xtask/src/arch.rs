@@ -8,7 +8,8 @@
 //!      `package = "…"` entries included; `rfd` / `arboard` still pull `objc2` in on macOS).
 //!   3. Inside `spanbay-gpui/src/`: `gpui_kit::component` / `gpui_component` is quarantined
 //!      inside `src/ui/` (and `src/app/` bootstrap); `src/views/` never imports `gpui_kit::component`,
-//!      `spanbay_core::store`, uses any `tokio` path, or calls `.db()` / `.db_blocking()`.
+//!      and neither `src/views/` nor `src/ui/` imports `spanbay_core::store`, `spanbay_desktop::core::store`,
+//!      `core::store`, `spanbay_store::`, uses any `tokio` path, or calls `.db()` / `.db_blocking()`.
 //!   4. Non-test view source files under `crates/spanbay-gpui/src/views/` stay <= 600 lines.
 //!   5. `spanbay-app-state` (the composition root) and `spanbay-app-llm` never depend on the
 //!      request use-cases of `spanbay-app`, nor the root on any use-case crate.
@@ -395,12 +396,22 @@ pub(crate) fn code_lines_before_tests(content: &str) -> usize {
 }
 
 fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
-    let code_lines = code_lines_before_tests(content);
-    if code_lines > MAX_VIEW_LINES {
-        problems.push(format!(
-            "{}: {code_lines} non-test lines exceeds limit {MAX_VIEW_LINES}",
-            rel.display()
-        ));
+    check_gpui_source(rel, content, true, problems);
+}
+
+fn check_ui_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
+    check_gpui_source(rel, content, false, problems);
+}
+
+fn check_gpui_source(rel: &Path, content: &str, is_view: bool, problems: &mut Vec<String>) {
+    if is_view {
+        let code_lines = code_lines_before_tests(content);
+        if code_lines > MAX_VIEW_LINES {
+            problems.push(format!(
+                "{}: {code_lines} non-test lines exceeds limit {MAX_VIEW_LINES}",
+                rel.display()
+            ));
+        }
     }
     let prod = product_lines(content);
     for &(line_no, line) in &prod {
@@ -408,38 +419,46 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
         if trimmed.starts_with("//") {
             continue;
         }
+        if is_view {
+            for (needle, reason) in [
+                (
+                    "gpui_kit::component",
+                    "views must use `crate::ui::*` adapter instead of `gpui_kit::component` directly",
+                ),
+                (
+                    "gpui_component::",
+                    "views must use `crate::ui::*` adapter instead of `gpui_component` directly",
+                ),
+            ] {
+                if trimmed.contains(needle) {
+                    problems.push(format!("{}:{line_no}: {reason}", rel.display()));
+                }
+            }
+        }
         for (needle, reason) in [
             (
-                "gpui_kit::component",
-                "views must use `crate::ui::*` adapter instead of `gpui_kit::component` directly",
-            ),
-            (
-                "gpui_component::",
-                "views must use `crate::ui::*` adapter instead of `gpui_component` directly",
-            ),
-            (
                 "spanbay_core::store",
-                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_core::store`",
+                "UI/views must go through `spanbay_desktop::core::app::*` instead of `spanbay_core::store`",
             ),
             (
                 "spanbay_desktop::core::store",
-                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_desktop::core::store`",
+                "UI/views must go through `spanbay_desktop::core::app::*` instead of `spanbay_desktop::core::store`",
             ),
             (
                 "core::store",
-                "views must go through `spanbay_desktop::core::app::*` instead of `core::store`",
+                "UI/views must go through `spanbay_desktop::core::app::*` instead of `core::store`",
             ),
             (
                 "spanbay_store::",
-                "views must go through `spanbay_desktop::core::app::*` instead of `spanbay_store`",
+                "UI/views must go through `spanbay_desktop::core::app::*` instead of `spanbay_store`",
             ),
             (
                 ".db()",
-                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db()` directly",
+                "UI/views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db()` directly",
             ),
             (
                 ".db_blocking(",
-                "views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db_blocking()` directly",
+                "UI/views must go through `crate::bridge` / `spanbay_desktop::core::app::*` instead of accessing `.db_blocking()` directly",
             ),
         ] {
             if trimmed.contains(needle) {
@@ -447,10 +466,10 @@ fn check_view_source(rel: &Path, content: &str, problems: &mut Vec<String>) {
             }
         }
         // Any `tokio` path (`tokio::spawn`, `tokio::task::spawn`, `use tokio::{spawn}`, aliases):
-        // views schedule async work only through `crate::bridge` / `spanbay_desktop`.
+        // UI/views schedule async work only through `crate::bridge` / `spanbay_desktop`.
         if contains_ident_token(trimmed.split("//").next().unwrap_or(trimmed), "tokio") {
             problems.push(format!(
-                "{}:{line_no}: views must schedule async work through `crate::bridge` / `spanbay_desktop` instead of using `tokio` directly",
+                "{}:{line_no}: UI/views must schedule async work through `crate::bridge` / `spanbay_desktop` instead of using `tokio` directly",
                 rel.display(),
             ));
         }
@@ -827,20 +846,28 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
         }
     }
 
-    // Enforce source-level boundaries inside `crates/spanbay-gpui/src/views`.
-    let views_dir = crates_dir.join("spanbay-gpui/src/views");
-    if views_dir.exists() {
-        let mut files = Vec::new();
-        collect_rs_files(&views_dir, &mut files);
-        for file in files
-            .iter()
-            .filter(|file| !is_test_file(file.strip_prefix(&views_dir).unwrap_or(file)))
-        {
-            let Ok(content) = fs::read_to_string(file) else {
-                continue;
-            };
-            let rel = file.strip_prefix(root).unwrap_or(file);
-            check_view_source(rel, &content, &mut problems);
+    // Enforce source-level boundaries inside `crates/spanbay-gpui/src/{views,ui}`.
+    for (sub_dir, is_view) in [
+        (crates_dir.join("spanbay-gpui/src/views"), true),
+        (crates_dir.join("spanbay-gpui/src/ui"), false),
+    ] {
+        if sub_dir.exists() {
+            let mut files = Vec::new();
+            collect_rs_files(&sub_dir, &mut files);
+            for file in files
+                .iter()
+                .filter(|file| !is_test_file(file.strip_prefix(&sub_dir).unwrap_or(file)))
+            {
+                let Ok(content) = fs::read_to_string(file) else {
+                    continue;
+                };
+                let rel = file.strip_prefix(root).unwrap_or(file);
+                if is_view {
+                    check_view_source(rel, &content, &mut problems);
+                } else {
+                    check_ui_source(rel, &content, &mut problems);
+                }
+            }
         }
     }
 
@@ -1046,6 +1073,37 @@ fn f(rt: &Runtime, cx: &App) {
         assert!(
             !problems.iter().any(|p| p.contains(":4:")),
             "got: {problems:?}"
+        );
+    }
+
+    #[test]
+    fn ui_boundary_allows_component_and_size_but_blocks_store_db_and_tokio() {
+        let mut long_ok = String::from("use gpui_kit::component::Sizable;\n");
+        for _ in 0..(MAX_VIEW_LINES + 10) {
+            long_ok.push_str("// padding line\n");
+        }
+        let mut ok_problems = Vec::new();
+        check_ui_source(Path::new("ui/ok.rs"), &long_ok, &mut ok_problems);
+        assert!(ok_problems.is_empty(), "got: {ok_problems:?}");
+
+        let bad = r#"use gpui_kit::component::Sizable;
+use tokio::spawn;
+use spanbay_desktop::core::{app::AppState, store};
+fn leak(rt: &Runtime) {
+    let _ = rt.state().db();
+}
+"#;
+        let mut bad_problems = Vec::new();
+        check_ui_source(Path::new("ui/bad.rs"), bad, &mut bad_problems);
+        for line in [":2:", ":3:", ":5:"] {
+            assert!(
+                bad_problems.iter().any(|p| p.contains(line)),
+                "{line}: {bad_problems:?}"
+            );
+        }
+        assert!(
+            !bad_problems.iter().any(|p| p.contains(":1:")),
+            "ui/ must allow gpui_kit::component, got: {bad_problems:?}"
         );
     }
 

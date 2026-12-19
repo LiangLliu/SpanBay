@@ -46,9 +46,11 @@ pub(crate) use pipeline::{
     persist_failure, run_pipeline, save_execution_history_if_workspace_exists,
 };
 pub use runner::run_collection;
+#[cfg(test)]
+pub(crate) use scripts::persist_script_state;
 pub(crate) use scripts::{
-    ScriptDiagnostics, apply_script_variables, persist_script_state, run_script_phase,
-    script_input, script_sources,
+    ScriptDiagnostics, apply_script_variables, persist_script_cookies, persist_variables_blocking,
+    run_script_phase, script_input, script_sources,
 };
 
 /// Whether sending `request` in `context` runs any pre-request script (collection, folders or
@@ -455,7 +457,7 @@ pub(crate) fn refuse_unreviewed_agent_step(
 /// echoes the masked URL of the saved request (`user:****@host`), and sending it as is would
 /// authenticate with the literal mask. The same holds for a history snapshot re-sent as a
 /// draft.
-fn hydrate_draft_proxy(
+pub(crate) fn hydrate_draft_proxy(
     store: &spanbay_store::DbConnection,
     request: &mut Request,
 ) -> Result<(), AppError> {

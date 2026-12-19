@@ -328,3 +328,34 @@ fn an_error_ends_the_stream_without_usage_or_done() {
     );
     assert!(encoder.finish().is_empty());
 }
+
+#[test]
+fn delayed_tool_name_emits_tool_call_start_with_name_from_later_chunk() {
+    let out = decode_chunks(&[
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"","arguments":""}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":"{\"path\":\"a\"}"}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ]);
+    assert!(out.iter().any(|event| matches!(
+        event,
+        HubEvent::ToolCallStart { index: 0, id, name, .. }
+            if id == "call_1" && name == "read_file"
+    )));
+    assert_eq!(
+        collect_events(&out).unwrap().tool_calls(),
+        vec![("call_1", "read_file", "{\"path\":\"a\"}")]
+    );
+}
+
+#[test]
+fn pending_tool_without_later_name_or_arguments_flushes_before_finish() {
+    let out = decode_chunks(&[
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_empty","function":{"name":"","arguments":""}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ]);
+    assert_eq!(
+        collect_events(&out).unwrap().tool_calls(),
+        vec![("call_empty", "", "")]
+    );
+}

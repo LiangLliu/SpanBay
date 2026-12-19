@@ -94,29 +94,10 @@ pub(crate) struct ProgressProbe {
     pub stuck: bool,
 }
 
-/// Sorts object keys recursively so canonical serialization is independent of
-/// `serde_json`'s `preserve_order` feature unification across the workspace.
-fn sort_json_keys(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(map) => {
-            let mut entries: Vec<(String, serde_json::Value)> = map
-                .into_iter()
-                .map(|(k, v)| (k, sort_json_keys(v)))
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            serde_json::Value::Object(entries.into_iter().collect())
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(sort_json_keys).collect())
-        }
-        other => other,
-    }
-}
-
 fn canonical_args(arguments: &str) -> String {
     serde_json::from_str::<serde_json::Value>(arguments).map_or_else(
         |_| arguments.to_owned(),
-        |value| sort_json_keys(value).to_string(),
+        |value| spanbay_base::canonicalize_json_keys(value).to_string(),
     )
 }
 

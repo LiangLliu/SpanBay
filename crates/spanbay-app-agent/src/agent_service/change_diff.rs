@@ -15,7 +15,7 @@ use spanbay_agent_policy::path_guard::{PathGuard, canonical_workspace};
 use spanbay_app_state::AppState;
 use spanbay_base::crypto::sha256_hex;
 use spanbay_base::error::AppError;
-use spanbay_model::agent::FileChange;
+use spanbay_model::agent::{FileChange, FileChangeStatus};
 use spanbay_store::agent;
 
 use super::attachments::agent_blob_read;
@@ -55,7 +55,10 @@ fn after_bytes(
         .skip_while(|other| other.id != row.id)
         .skip(1)
         .find(|other| {
-            other.path == row.path && other.folder == row.folder && other.before_sha256.is_some()
+            other.path == row.path
+                && other.folder == row.folder
+                && other.status != FileChangeStatus::Undone
+                && other.before_sha256.is_some()
         });
     if let Some(sha256) = later.and_then(|other| other.before_sha256.as_deref()) {
         return agent_blob_read(state, sha256);

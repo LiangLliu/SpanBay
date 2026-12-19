@@ -31,6 +31,7 @@ fn suffix_ids(
 /// no message, and the audit and journal rows that go with messages and runs.
 fn deletion_effects(
     connection: &Connection,
+    session_id: &str,
     ids_json: &str,
 ) -> Result<(Vec<String>, MessageDeletion), StorageError> {
     let runs: Vec<String> = connection
@@ -45,21 +46,26 @@ fn deletion_effects(
         .collect::<Result<_, _>>()?;
     let runs_json = serde_json::to_string(&runs)?;
     let count = |sql: &str| -> Result<usize, StorageError> {
-        let n: i64 = connection.query_row(sql, params![ids_json, runs_json], |row| row.get(0))?;
+        let n: i64 =
+            connection.query_row(sql, params![session_id, ids_json, runs_json], |row| {
+                row.get(0)
+            })?;
         Ok(usize::try_from(n).unwrap_or(0))
     };
     let tool_calls = count(
         "SELECT COUNT(*) FROM agent_tool_calls
-         WHERE message_id IN (SELECT value FROM json_each(?1))
-            OR run_id IN (SELECT value FROM json_each(?2))",
+         WHERE session_id = ?1
+           AND (message_id IN (SELECT value FROM json_each(?2))
+                OR run_id IN (SELECT value FROM json_each(?3)))",
     )?;
     let file_changes = count(
         "SELECT COUNT(*) FROM agent_file_changes
-         WHERE run_id IN (SELECT value FROM json_each(?2))",
+         WHERE session_id = ?1 AND run_id IN (SELECT value FROM json_each(?3))",
     )?;
     let pending_file_changes = count(
         "SELECT COUNT(*) FROM agent_file_changes
-         WHERE run_id IN (SELECT value FROM json_each(?2))
+         WHERE session_id = ?1
+           AND run_id IN (SELECT value FROM json_each(?3))
            AND status IN ('pending', 'conflict')",
     )?;
     let deletion = MessageDeletion {
@@ -74,16 +80,23 @@ fn deletion_effects(
 
 /// Deletes the messages `ids_json` and the runs `runs_json` (JSON arrays of ids) with the
 /// tool-call and file-change rows that go with them.
-fn delete_rows(tx: &Tx<'_>, ids_json: &str, runs_json: &str) -> Result<(), StorageError> {
+fn delete_rows(
+    tx: &Tx<'_>,
+    session_id: &str,
+    ids_json: &str,
+    runs_json: &str,
+) -> Result<(), StorageError> {
     tx.execute(
         "DELETE FROM agent_tool_calls
-         WHERE message_id IN (SELECT value FROM json_each(?1))
-            OR run_id IN (SELECT value FROM json_each(?2))",
-        params![ids_json, runs_json],
+         WHERE session_id = ?1
+           AND (message_id IN (SELECT value FROM json_each(?2))
+                OR run_id IN (SELECT value FROM json_each(?3)))",
+        params![session_id, ids_json, runs_json],
     )?;
     tx.execute(
-        "DELETE FROM agent_file_changes WHERE run_id IN (SELECT value FROM json_each(?1))",
-        params![runs_json],
+        "DELETE FROM agent_file_changes
+         WHERE session_id = ?1 AND run_id IN (SELECT value FROM json_each(?2))",
+        params![session_id, runs_json],
     )?;
     tx.execute(
         "DELETE FROM agent_messages WHERE id IN (SELECT value FROM json_each(?1))",
@@ -108,7 +121,7 @@ pub fn preview_message_deletion(
         return Ok(None);
     }
     Ok(Some(
-        deletion_effects(connection, &serde_json::to_string(&ids)?)?.1,
+        deletion_effects(connection, session_id, &serde_json::to_string(&ids)?)?.1,
     ))
 }
 
@@ -125,8 +138,8 @@ pub fn delete_message(
         return Ok(None);
     }
     let ids_json = serde_json::to_string(&ids)?;
-    let (runs, effects) = deletion_effects(tx, &ids_json)?;
-    delete_rows(tx, &ids_json, &serde_json::to_string(&runs)?)?;
+    let (runs, effects) = deletion_effects(tx, session_id, &ids_json)?;
+    delete_rows(tx, session_id, &ids_json, &serde_json::to_string(&runs)?)?;
     touch_session(tx, session_id, now_ms())?;
     Ok(Some(effects))
 }

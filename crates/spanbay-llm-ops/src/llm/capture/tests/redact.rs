@@ -285,6 +285,15 @@ fn r3_key_names_inside_values_are_not_keys() {
     assert!(out.contains("token_count"));
 }
 
+#[test]
+fn r3_json_keys_match_case_insensitively_and_by_credential_key_name() {
+    let raw = r#"{"ApiKey":"k1","Password":"pw1","clientSecret":"sec1","max_tokens":50"#;
+    let (out, count) = redact_text(raw, &[]);
+    assert_eq!(count, 3);
+    assert!(!out.contains("k1") && !out.contains("pw1") && !out.contains("sec1"));
+    assert!(out.contains(r#""max_tokens":50"#));
+}
+
 /// What one [`redact_text`] case expects of the count.
 #[derive(Debug, Clone, Copy)]
 enum Count {

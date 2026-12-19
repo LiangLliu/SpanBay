@@ -326,27 +326,10 @@ fn sections(input: &DiagnosticsInput) -> Map<String, Value> {
 /// Slack per row for the indentation of pretty-printing when estimating the size.
 const ROW_INDENT_SLACK: usize = 24;
 
-/// Sorts object keys recursively so the diagnostics bundle stays deterministic regardless of
-/// `serde_json/preserve_order` feature unification across the workspace.
-fn sort_json_keys(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map
-                .into_iter()
-                .map(|(k, v)| (k, sort_json_keys(v)))
-                .collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().collect())
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_json_keys).collect()),
-        other => other,
-    }
-}
-
 /// The pretty-printed bundle with `rows` as `recent_rows`.
 fn render(root: &mut Map<String, Value>, rows: &[Value]) -> String {
     root.insert("recent_rows".to_owned(), Value::Array(rows.to_vec()));
-    let sorted = sort_json_keys(Value::Object(root.clone()));
+    let sorted = spanbay_base::canonicalize_json_keys(Value::Object(root.clone()));
     // Serialising a JSON value to a string cannot fail.
     serde_json::to_string_pretty(&sorted).unwrap_or_default()
 }

@@ -12,9 +12,9 @@ use spanbay_desktop::core::model::EnvColor;
 
 use crate::bridge::spawn_blocking_into;
 use crate::ui::{
-    Anchor, InputState, Popover, ScrollableElement as _, TextareaState, Tone, UiIcon, badge,
-    btn_secondary, empty_inline, h_row, icon_xs, menu_option, mono_font_family, palette, popover,
-    popover_header, to_hsla, tr, v_col,
+    Anchor, InputState, Popover, ScrollableElement as _, Tone, UiIcon, badge, btn_secondary,
+    empty_inline, h_row, icon_xs, menu_option, mono_font_family, palette, popover, popover_header,
+    to_hsla, tr, v_col,
 };
 
 /// Theme-aware accent color for an environment or global profile color tag.
@@ -77,53 +77,6 @@ pub fn global_ref_insert_popover(
                         } else {
                             let cur = inp.value().to_string();
                             format!("{cur}{token}")
-                        };
-                        inp.set_value(next, window, cx);
-                    });
-                }
-            })
-        })
-}
-
-/// Reusable `{{global}}` quick-insert popover targeting a multiline [`TextareaState`]
-/// (e.g. MCP `env` or `headers` lines). Appends a line `KEY={{global.KEY}}` or `Header: {{global.KEY}}`.
-pub fn global_ref_insert_textarea_popover(
-    id: impl Into<SharedString>,
-    target: Entity<TextareaState>,
-    header_colon: bool,
-    cx: &App,
-) -> Popover {
-    let id_str: SharedString = id.into();
-    let trigger_id = SharedString::from(format!("{id_str}-trig"));
-    let label = tr(cx).providers().prov_global_ref_insert_btn();
-    let id_open = id_str.clone();
-    popover(id_str.clone())
-        .p(px(6.0))
-        .rounded(px(10.0))
-        .anchor(Anchor::TopRight)
-        .trigger(btn_secondary(trigger_id, label).icon(icon_xs(UiIcon::Globe)))
-        .on_open_change(move |open, _, _| {
-            if *open {
-                bump_global_ref_open_epoch(&id_open);
-            }
-        })
-        .content(move |_, window, pop_cx| {
-            render_global_ref_menu(&id_str, window, pop_cx, {
-                let target = target.clone();
-                move |key: String, window, cx| {
-                    let line = if header_colon {
-                        format!("{key}: {{{{global.{key}}}}}")
-                    } else {
-                        format!("{key}={{{{global.{key}}}}}")
-                    };
-                    target.update(cx, |inp, cx| {
-                        let cur = inp.value().to_string();
-                        let next = if cur.trim().is_empty() {
-                            line
-                        } else if cur.ends_with('\n') {
-                            format!("{cur}{line}")
-                        } else {
-                            format!("{cur}\n{line}")
                         };
                         inp.set_value(next, window, cx);
                     });

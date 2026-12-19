@@ -6,13 +6,10 @@ use gpui_kit::Context;
 use spanbay_desktop::core::app::{
     EditorTab, SessionTab, TAB_SESSION_VERSION, TabSession, tab_session_save,
 };
-use spanbay_desktop::core::model::{
-    ApiKeyLocation, AuthConfig, KeyValue, NetworkField, OAuth2ClientAuth, OAuth2GrantType,
-    RequestBody,
-};
+use spanbay_desktop::core::model::{AuthConfig, NetworkField, OAuth2GrantType, RequestBody};
 
 use super::RequestsView;
-use super::model::{AiEdTab, AuthKind, HttpEdTab, OpenTab, RequestTabState, build_ai_body_json};
+use super::model::{AiEdTab, HttpEdTab, OpenTab, RequestTabState, build_ai_body_json};
 
 impl RequestsView {
     /// Drops an in-flight "open saved request" once the user picked another target. Editing or
@@ -49,17 +46,36 @@ impl RequestsView {
             let c_desc = self.container_desc_input.read(cx).text().clone();
             let c_pre = self.container_pre_editor.read(cx).text().clone();
             let c_post = self.container_post_editor.read(cx).text().clone();
-            if let Some(OpenTab::Container(c)) = self.active_tab_mut()
-                && (c.name.as_str() != c_name.as_ref()
+            let f1 = self.auth_f1.read(cx).value();
+            let f2 = self.auth_f2.read(cx).value();
+            let f3 = self.auth_f3.read(cx).value();
+            let f4 = self.auth_f4.read(cx).value();
+            let f5 = self.auth_f5.read(cx).value();
+            let f6 = self.auth_f6.read(cx).value();
+            if let Some(OpenTab::Container(c)) = self.active_tab_mut() {
+                let mut next_auth = c.auth.clone();
+                snapshot_auth_inputs(
+                    &mut next_auth,
+                    f1.as_ref(),
+                    f2.to_string(),
+                    f3.as_ref(),
+                    f4.to_string(),
+                    f5.as_ref(),
+                    f6.as_ref(),
+                );
+                if c.name.as_str() != c_name.as_ref()
                     || c_desc != c.description.as_str()
                     || c_pre != c.pre_request_script.as_str()
-                    || c_post != c.test_script.as_str())
-            {
-                c.dirty = true;
-                c.name = c_name.to_string();
-                c.description = c_desc.to_string();
-                c.pre_request_script = c_pre.to_string();
-                c.test_script = c_post.to_string();
+                    || c_post != c.test_script.as_str()
+                    || next_auth != c.auth
+                {
+                    c.dirty = true;
+                    c.name = c_name.to_string();
+                    c.description = c_desc.to_string();
+                    c.pre_request_script = c_pre.to_string();
+                    c.test_script = c_post.to_string();
+                    c.auth = next_auth;
+                }
             }
             return;
         }
@@ -203,68 +219,7 @@ impl RequestsView {
                     _ => {}
                 }
             }
-            // Snapshot Auth fields
-            match &mut tab.draft.auth {
-                AuthConfig::Bearer { token_ref } => *token_ref = f1.trim().to_owned(),
-                AuthConfig::Basic {
-                    username,
-                    password_ref,
-                } => {
-                    *username = f1.trim().to_owned();
-                    *password_ref = f2;
-                }
-                AuthConfig::ApiKey { key, value_ref, .. } => {
-                    *key = f1.trim().to_owned();
-                    *value_ref = f2;
-                }
-                AuthConfig::OAuth2 {
-                    access_token_url,
-                    client_id,
-                    client_secret_ref,
-                    username,
-                    password_ref,
-                    scope,
-                    authorization_url,
-                    grant_type,
-                    ..
-                } => {
-                    *access_token_url = f2.trim().to_owned();
-                    *client_id = f3.trim().to_owned();
-                    *client_secret_ref = f4;
-                    *scope = f5.trim().to_owned();
-                    *authorization_url = f6.trim().to_owned();
-                    if *grant_type == OAuth2GrantType::Password {
-                        if let Some((u, p)) = f1.split_once(':') {
-                            *username = u.trim().to_owned();
-                            *password_ref = p.to_owned();
-                        } else {
-                            *username = f1.trim().to_owned();
-                            password_ref.clear();
-                        }
-                    }
-                }
-                AuthConfig::Digest {
-                    username,
-                    password_ref,
-                } => {
-                    *username = f1.trim().to_owned();
-                    *password_ref = (!f2.is_empty()).then_some(f2);
-                }
-                AuthConfig::AwsSignatureV4 {
-                    access_key,
-                    secret_key_ref,
-                    region,
-                    service,
-                    session_token_ref,
-                } => {
-                    *access_key = f1.trim().to_owned();
-                    *secret_key_ref = (!f2.is_empty()).then_some(f2);
-                    *region = f3.trim().to_owned();
-                    *service = f4.trim().to_owned();
-                    *session_token_ref = (!f5.trim().is_empty()).then(|| f5.trim().to_owned());
-                }
-                _ => {}
-            }
+            snapshot_auth_inputs(&mut tab.draft.auth, f1, f2, f3, f4, f5, f6);
 
             // Snapshot Network fields (preserve inherited fields untouched so global values
             // are never copied into per-request overrides on tab switch).
@@ -506,12 +461,92 @@ impl RequestsView {
         let Some(id) = self.active_tab_id.as_deref() else {
             return;
         };
-        if let Some(OpenTab::Request(tab)) = self.tabs.iter_mut().find(|t| t.tab_id() == id) {
-            tab.dirty = true;
-            cx.notify();
+        match self.tabs.iter_mut().find(|t| t.tab_id() == id) {
+            Some(OpenTab::Request(tab)) => {
+                tab.dirty = true;
+                tab.touch_draft();
+                cx.notify();
+            }
+            Some(OpenTab::Container(container)) => {
+                container.dirty = true;
+                cx.notify();
+            }
+            _ => {}
         }
     }
     // ── Keyboard shortcut handlers (called from AppShell when Requests is active) ──
+}
+
+fn snapshot_auth_inputs(
+    auth: &mut AuthConfig,
+    f1: &str,
+    f2: String,
+    f3: &str,
+    f4: String,
+    f5: &str,
+    f6: &str,
+) {
+    match auth {
+        AuthConfig::Bearer { token_ref } => *token_ref = f1.trim().to_owned(),
+        AuthConfig::Basic {
+            username,
+            password_ref,
+        } => {
+            *username = f1.trim().to_owned();
+            *password_ref = f2;
+        }
+        AuthConfig::ApiKey { key, value_ref, .. } => {
+            *key = f1.trim().to_owned();
+            *value_ref = f2;
+        }
+        AuthConfig::OAuth2 {
+            access_token_url,
+            client_id,
+            client_secret_ref,
+            username,
+            password_ref,
+            scope,
+            authorization_url,
+            grant_type,
+            ..
+        } => {
+            *access_token_url = f2.trim().to_owned();
+            *client_id = f3.trim().to_owned();
+            *client_secret_ref = f4;
+            *scope = f5.trim().to_owned();
+            *authorization_url = f6.trim().to_owned();
+            if *grant_type == OAuth2GrantType::Password {
+                if let Some((u, p)) = f1.split_once(':') {
+                    *username = u.trim().to_owned();
+                    *password_ref = p.to_owned();
+                } else {
+                    *username = f1.trim().to_owned();
+                    password_ref.clear();
+                }
+            }
+        }
+        AuthConfig::Digest {
+            username,
+            password_ref,
+        } => {
+            *username = f1.trim().to_owned();
+            *password_ref = (!f2.is_empty()).then_some(f2);
+        }
+        AuthConfig::AwsSignatureV4 {
+            access_key,
+            secret_key_ref,
+            region,
+            service,
+            session_token_ref,
+        } => {
+            *access_key = f1.trim().to_owned();
+            *secret_key_ref = (!f2.is_empty()).then_some(f2);
+            *region = f3.trim().to_owned();
+            *service = f4.trim().to_owned();
+            *session_token_ref = (!f5.trim().is_empty()).then(|| f5.trim().to_owned());
+        }
+        _ => {}
+    }
 }
 
 fn to_session_editor_tab(r: &RequestTabState) -> EditorTab {
@@ -535,49 +570,5 @@ fn to_session_editor_tab(r: &RequestTabState) -> EditorTab {
             HttpEdTab::Network => EditorTab::Network,
             HttpEdTab::Docs => EditorTab::Docs,
         }
-    }
-}
-
-/// Ensures default AuthConfig struct for switching between the 8 auth schemes.
-pub(super) fn default_auth_for_kind(kind: AuthKind) -> AuthConfig {
-    match kind {
-        AuthKind::Inherit => AuthConfig::Inherit,
-        AuthKind::None => AuthConfig::None,
-        AuthKind::Bearer => AuthConfig::Bearer {
-            token_ref: "{{token}}".into(),
-        },
-        AuthKind::Basic => AuthConfig::Basic {
-            username: String::new(),
-            password_ref: String::new(),
-        },
-        AuthKind::ApiKey => AuthConfig::ApiKey {
-            key: "X-API-Key".into(),
-            value_ref: "{{api_key}}".into(),
-            location: ApiKeyLocation::Header,
-        },
-        AuthKind::OAuth2 => AuthConfig::OAuth2 {
-            grant_type: OAuth2GrantType::ClientCredentials,
-            access_token_url: String::new(),
-            client_id: String::new(),
-            client_secret_ref: String::new(),
-            username: String::new(),
-            password_ref: String::new(),
-            scope: String::new(),
-            authorization_url: String::new(),
-            redirect_port: None,
-            client_auth: OAuth2ClientAuth::Body,
-            extra_params: Vec::<KeyValue>::new(),
-        },
-        AuthKind::Digest => AuthConfig::Digest {
-            username: String::new(),
-            password_ref: None,
-        },
-        AuthKind::AwsSigV4 => AuthConfig::AwsSignatureV4 {
-            access_key: String::new(),
-            secret_key_ref: None,
-            region: "us-east-1".into(),
-            service: "execute-api".into(),
-            session_token_ref: None,
-        },
     }
 }

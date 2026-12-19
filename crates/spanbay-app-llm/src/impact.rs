@@ -12,6 +12,7 @@ use spanbay_base::error::AppError;
 use spanbay_llm::llm::events::LlmEvent;
 use spanbay_llm::llm::router::{RequestNeeds, RoutingSnapshot, RuleStatus};
 use spanbay_llm::llm::{records::ModelRef, store};
+use spanbay_model::agent_target::AgentTarget;
 /// A gateway client a change reaches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactClient {
@@ -119,18 +120,20 @@ fn impact_of(state: &AppState, provider_id: &str, model: Option<&str>) -> Result
             impact.role_models.push(role.as_str().to_owned());
         }
     }
-    match serde_json::to_value(&agent.default_target) {
-        Ok(target) => {
-            let pinned = target["kind"] == "pinned"
-                && target["provider_id"] == provider_id
-                && model.is_none_or(|m| target["model"] == m);
-            let named = target["kind"] == "named" && target["name"].as_str().is_some_and(hits);
-            if pinned || named {
-                impact.default_targets.push("agent".to_owned());
-            }
+    match &agent.default_target {
+        Some(AgentTarget::Pinned {
+            provider_id: target_provider,
+            model: target_model,
+            ..
+        }) if target_provider == provider_id && model.is_none_or(|m| m == target_model) => {
+            impact.default_targets.push("agent".to_owned());
         }
-        Err(_) => impact.unknown.push("default_targets".to_owned()),
+        Some(AgentTarget::Named { name }) if hits(name) => {
+            impact.default_targets.push("agent".to_owned());
+        }
+        Some(_) | None => {}
     }
+
     match model {
         Some(model) => {
             impact.models = count(usize::from(snapshot.has_model(&ModelRef {

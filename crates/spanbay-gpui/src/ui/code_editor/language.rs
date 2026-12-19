@@ -9,7 +9,6 @@ use std::sync::OnceLock;
 
 use gpui_kit::SharedString;
 use gpui_kit::component::highlighter::LanguageRegistry;
-use spanbay_desktop::core::model::RawLanguage;
 use spanbay_desktop::core::response_viewer::ResponseBodyFormat;
 
 /// Tree-sitter highlight query for `tree-sitter-graphql` (shipped without a built-in query in
@@ -235,17 +234,6 @@ impl CodeLanguage {
             ResponseBodyFormat::Text | ResponseBodyFormat::Hex | ResponseBodyFormat::Base64 => {
                 Self::Plain
             }
-        }
-    }
-
-    /// Maps a request [`RawLanguage`] to a [`CodeLanguage`].
-    #[must_use]
-    pub const fn from_raw_language(lang: RawLanguage) -> Self {
-        match lang {
-            RawLanguage::Xml => Self::Xml,
-            RawLanguage::Html => Self::Html,
-            RawLanguage::Javascript => Self::JavaScript,
-            RawLanguage::Text => Self::Plain,
         }
     }
 }

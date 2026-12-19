@@ -140,9 +140,11 @@ fn keep_if_blank(imported: String, stored: &str) -> String {
     }
 }
 
-/// Collection variables: update keeps stored values the file leaves blank and stored rows it
-/// lacks; replace takes the file's rows, keeping only a blank secret's stored value.
-fn merge_variables(
+/// Variables of a re-imported collection or environment: update keeps stored values the file
+/// leaves blank and stored rows it lacks; replace takes the file's rows, keeping only a blank
+/// secret's stored value. Both preserve `local_value` and a stored note when the file's is blank.
+#[must_use]
+pub fn merge_variables(
     imported: Vec<EnvironmentVariable>,
     stored: &[EnvironmentVariable],
     mode: MergeMode,
@@ -152,6 +154,12 @@ fn merge_variables(
         .map(|mut variable| {
             if let Some(old) = stored.iter().find(|old| old.key == variable.key) {
                 variable.id.clone_from(&old.id);
+                if !variable.is_secret {
+                    variable.local_value.clone_from(&old.local_value);
+                }
+                if variable.note.trim().is_empty() {
+                    variable.note.clone_from(&old.note);
+                }
                 let blank = variable.value.as_deref().is_none_or(str::is_empty);
                 if blank && (mode == MergeMode::Update || (variable.is_secret && old.is_secret)) {
                     variable.value.clone_from(&old.value);

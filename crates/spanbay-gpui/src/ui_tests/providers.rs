@@ -377,12 +377,12 @@ fn catalog_two_tabs_and_provider_pricing_lifecycle(cx: &mut TestAppContext) {
             v.provider_tab = ProviderTab::Models;
             cx.notify();
         });
-        window.refresh();
+        redraw(window, cx);
         prov_view.update(cx, |v, cx| {
             v.provider_tab = ProviderTab::Config;
             cx.notify();
         });
-        window.refresh();
+        redraw(window, cx);
 
         let cfg = prov_view
             .read(cx)

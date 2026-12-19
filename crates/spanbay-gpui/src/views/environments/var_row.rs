@@ -6,6 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
+use spanbay_desktop::core::app::EnvironmentVariableInput;
 use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
@@ -315,4 +316,24 @@ pub(super) fn render_var_row(
                 })),
             ),
     )
+}
+
+pub fn row_to_input(row: &EditableVarRow) -> EnvironmentVariableInput {
+    EnvironmentVariableInput {
+        id: row.id.clone(),
+        key: row.key.clone(),
+        value: if row.is_secret {
+            row.value.clone().filter(|v| !v.is_empty())
+        } else {
+            Some(row.value.clone().unwrap_or_default())
+        },
+        local_value: if row.is_secret {
+            None
+        } else {
+            row.local_value.clone().filter(|v| !v.is_empty())
+        },
+        is_secret: row.is_secret,
+        enabled: row.enabled,
+        note: row.note.clone(),
+    }
 }

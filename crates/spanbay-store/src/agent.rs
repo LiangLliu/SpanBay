@@ -87,9 +87,8 @@ pub use messages::{
     PENDING_RESULT_TEXT, agent_session_has_user_messages, append_agent_message,
     append_assistant_with_pending_results, append_compaction_summary, get_agent_message,
     list_agent_messages, list_messages_after, list_messages_around, list_messages_page,
-    list_model_history, list_run_messages_with_prompt, list_runs_messages,
-    list_sessions_user_messages, set_message_stop_reason, update_tool_result_part,
-    update_tool_result_parts, upsert_partial_assistant_fast,
+    list_model_history, list_run_messages_with_prompt, list_runs_messages, set_message_stop_reason,
+    update_tool_result_part, update_tool_result_parts, upsert_partial_assistant_fast,
 };
 pub use pins::{clear_mcp_tool_pins, mcp_tool_pins, pin_mcp_tools};
 pub use queue::{
@@ -105,14 +104,15 @@ pub use resume::{
 pub use rules::{
     delete_permission_rule, list_all_permission_rules, list_permission_rules, save_permission_rule,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use runs::list_session_main_runs;
 pub use runs::{
     agent_runs_by_ids, board_task_run_ids, child_run_of_call, clear_run_board_task,
     dismiss_child_runs, dismiss_task_runs, get_agent_run, has_active_agent_run, insert_agent_run,
     interrupt_unfinished_agent_runs, latest_board_task_runs, list_agent_runs,
-    list_child_agent_runs, list_session_chat_runs, list_session_main_runs,
-    resumable_run_of_session, resumable_task_run, resume_chain_run_ids, resume_from, run_counters,
-    set_run_board_task, set_run_counters, switch_resume_state, unjudged_interrupted_runs,
-    update_agent_run,
+    list_child_agent_runs, list_session_chat_runs, resumable_run_of_session, resumable_task_run,
+    resume_chain_run_ids, resume_from, run_counters, set_run_board_task, set_run_counters,
+    switch_resume_state, unjudged_interrupted_runs, update_agent_run,
 };
 
 pub use search::search_agent_messages;

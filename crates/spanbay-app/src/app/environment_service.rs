@@ -645,12 +645,11 @@ pub fn environment_compare(
     let text = |variable: Option<&EnvironmentVariable>| {
         variable
             .filter(|variable| !variable.is_secret)
-            .and_then(|variable| variable.value.clone())
+            .and_then(|variable| variable.effective_value().map(str::to_owned))
     };
     let value = |variable: &EnvironmentVariable| {
         variable
-            .value
-            .as_deref()
+            .effective_value()
             .unwrap_or_default()
             .as_bytes()
             .to_vec()
@@ -671,7 +670,7 @@ pub fn environment_compare(
                     CompareState::Differs
                 }
             }
-            (Some(a), Some(b)) if a.value == b.value => CompareState::Same,
+            (Some(a), Some(b)) if a.effective_value() == b.effective_value() => CompareState::Same,
             _ => CompareState::Differs,
         };
         CompareRowDto {

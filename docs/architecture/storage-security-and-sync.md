@@ -17,7 +17,7 @@ SpanBay 将结构化业务元数据保存在本机 SQLite 主库 `spanbay-store`
 
 ### 2.1 单一基线 Schema 与指纹不符隔离
 
-`spanbay-store` 采用单一基线 schema。新建数据库时，`ensure_schema` 在单个事务内建出完整表结构，并将主库与保险库 DDL 的 32 位指纹（`CURRENT_SCHEMA_VERSION = 491408228`，由 `cargo xtask schema-fingerprint` 计算）写入 `PRAGMA user_version`。
+`spanbay-store` 采用单一基线 schema。新建数据库时，`ensure_schema` 在单个事务内建出完整表结构，并将主库与保险库 DDL 的 32 位指纹（`CURRENT_SCHEMA_VERSION = 1144462927`，由 `cargo xtask schema-fingerprint` 计算）写入 `PRAGMA user_version`。
 
 当打开非空数据库且 `user_version` 与 `CURRENT_SCHEMA_VERSION` 不一致时，启动流程会将现有文件整套移到一旁：
 

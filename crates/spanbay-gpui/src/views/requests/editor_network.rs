@@ -53,37 +53,7 @@ pub fn render_network_tab(
             cx,
         )
         .on_click(cx.listener(move |this, _, window, cx| {
-            let g = this.settings.network.clone();
-            if let Some(t) = this.active_req_mut() {
-                let opts = &mut t.draft.network_options;
-                if let Some(pos) = opts.inherit.iter().position(|f| *f == field) {
-                    // Switching from Follow Global → Override: seed from the current global value
-                    // (except custom proxy URLs which may hold a masked password placeholder).
-                    match field {
-                        NetworkField::TimeoutMs => opts.timeout_ms = g.timeout_ms,
-                        NetworkField::RetryCount => opts.retry_count = g.retry_count,
-                        NetworkField::HttpVersion => opts.http_version = g.http_version,
-                        NetworkField::FollowRedirects => opts.follow_redirects = g.follow_redirects,
-                        NetworkField::MaxRedirects => opts.max_redirects = g.max_redirects,
-                        NetworkField::VerifyTls => opts.verify_tls = g.verify_tls,
-                        NetworkField::ProxyUrl => {
-                            let trimmed = g.proxy_url.trim();
-                            if trimmed.eq_ignore_ascii_case(proxy_url::DIRECT) {
-                                opts.proxy_url = Some(proxy_url::DIRECT.to_owned());
-                            } else if trimmed.is_empty() {
-                                opts.proxy_url = None;
-                            }
-                        }
-                        NetworkField::Unknown => {}
-                    }
-                    opts.inherit.remove(pos);
-                } else {
-                    opts.inherit.push(field);
-                }
-                t.recompute_dirty();
-            }
-            this.hydrate_network_inputs(window, cx);
-            cx.notify();
+            this.toggle_network_inherit(field, window, cx);
         }))
     };
 
@@ -367,4 +337,45 @@ pub fn render_network_tab(
                 ),
         )
         .into_any_element()
+}
+
+impl RequestsView {
+    pub fn toggle_network_inherit(
+        &mut self,
+        field: NetworkField,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let g = self.settings.network.clone();
+        if let Some(t) = self.active_req_mut() {
+            let opts = &mut t.draft.network_options;
+            if let Some(pos) = opts.inherit.iter().position(|f| *f == field) {
+                // Switching from Follow Global → Override: seed from the current global value
+                // (except custom proxy URLs which may hold a masked password placeholder).
+                match field {
+                    NetworkField::TimeoutMs => opts.timeout_ms = g.timeout_ms,
+                    NetworkField::RetryCount => opts.retry_count = g.retry_count,
+                    NetworkField::HttpVersion => opts.http_version = g.http_version,
+                    NetworkField::FollowRedirects => opts.follow_redirects = g.follow_redirects,
+                    NetworkField::MaxRedirects => opts.max_redirects = g.max_redirects,
+                    NetworkField::VerifyTls => opts.verify_tls = g.verify_tls,
+                    NetworkField::ProxyUrl => {
+                        let trimmed = g.proxy_url.trim();
+                        if trimmed.eq_ignore_ascii_case(proxy_url::DIRECT) {
+                            opts.proxy_url = Some(proxy_url::DIRECT.to_owned());
+                        } else if trimmed.is_empty() {
+                            opts.proxy_url = None;
+                        }
+                    }
+                    NetworkField::Unknown => {}
+                }
+                opts.inherit.remove(pos);
+            } else {
+                opts.inherit.push(field);
+            }
+            t.recompute_dirty();
+        }
+        self.hydrate_network_inputs(window, cx);
+        cx.notify();
+    }
 }

@@ -69,6 +69,7 @@ impl EnvironmentsView {
     }
 
     pub fn apply_transition(&mut self, next: PendingNavTransition, cx: &mut Context<Self>) {
+        self.pending_transition = None;
         self.inline_edit_row = None;
         self.dotenv_mode = false;
         match next {
@@ -80,6 +81,20 @@ impl EnvironmentsView {
             PendingNavTransition::SelectProfile(id) => {
                 self.resource_tab = EnvResourceTab::GlobalProfiles;
                 self.select_profile(id, cx);
+            }
+        }
+    }
+
+    pub(super) fn complete_pending_transition(
+        &mut self,
+        still_dirty: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next) = self.pending_transition.take() {
+            if still_dirty {
+                self.request_transition(next, cx);
+            } else {
+                self.apply_transition(next, cx);
             }
         }
     }
@@ -235,15 +250,17 @@ pub fn render_host_change_confirm_modal(
         alert_banner(Tone::Warning, ev.global_host_confirm_desc(), None, cx).into_any_element();
     let footer = h_row()
         .gap(px(8.0))
-        .child(
+        .child(crate::ui::track_test_bounds(
             btn_secondary("glob-host-cancel", Tr(view.lang).common().cancel()).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.active_modal = None;
+                    this.pending_transition = None;
                     cx.notify();
                 }),
             ),
-        )
-        .child(
+            || "glob-host-cancel".to_owned(),
+        ))
+        .child(crate::ui::track_test_bounds(
             btn_danger("glob-host-confirm", ev.global_host_confirm_btn()).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if for_profile {
@@ -253,7 +270,8 @@ pub fn render_host_change_confirm_modal(
                     }
                 },
             )),
-        )
+            || "glob-host-confirm".to_owned(),
+        ))
         .into_any_element();
     toned_modal_dialog(
         "glob-host-confirm-modal",
@@ -292,6 +310,7 @@ pub fn render_unsaved_guard_modal(
             btn_secondary("env-unsaved-cancel", Tr(view.lang).common().cancel()).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.active_modal = None;
+                    this.pending_transition = None;
                     cx.notify();
                 }),
             ),
@@ -300,20 +319,25 @@ pub fn render_unsaved_guard_modal(
             btn_danger("env-unsaved-discard", ev.unsaved_discard_switch()).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.active_modal = None;
+                    this.pending_transition = None;
                     this.discard_current_dirty();
                     this.apply_transition(next_discard.clone(), cx);
                 },
             )),
         )
-        .child(
+        .child(crate::ui::track_test_bounds(
             btn_primary("env-unsaved-save", ev.unsaved_save_switch()).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.active_modal = None;
-                    this.save_active_draft(cx);
-                    this.apply_transition(next_save.clone(), cx);
+                    this.pending_transition = Some(next_save.clone());
+                    if !this.save_active_draft(cx) {
+                        this.pending_transition = None;
+                        this.apply_transition(next_save.clone(), cx);
+                    }
                 },
             )),
-        )
+            || "env-unsaved-save".to_owned(),
+        ))
         .into_any_element();
     toned_modal_dialog(
         "env-unsaved-guard-modal",

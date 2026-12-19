@@ -251,34 +251,6 @@ pub fn list_runs_messages(
     Ok(map)
 }
 
-/// Batch-loads only `role = 'user'` messages for `session_ids` (for run history prompt
-/// previews, skipping all assistant/tool message payloads).
-pub fn list_sessions_user_messages(
-    connection: &Connection,
-    session_ids: &[String],
-) -> Result<HashMap<String, Vec<AgentMessage>>, StorageError> {
-    if session_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = query_messages(
-        connection,
-        concat!(
-            "SELECT ",
-            message_columns!(),
-            " FROM agent_messages m
-             WHERE m.session_id IN (SELECT value FROM json_each(?1))
-               AND m.role = 'user'
-             ORDER BY m.session_id, m.seq"
-        ),
-        params![serde_json::to_string(session_ids)?],
-    )?;
-    let mut map: HashMap<String, Vec<AgentMessage>> = HashMap::new();
-    for msg in rows {
-        map.entry(msg.session_id.clone()).or_default().push(msg);
-    }
-    Ok(map)
-}
-
 /// One page of the session's messages in ascending order: the newest `limit_turns` turns (a turn
 /// opens with a boundary user message and runs to the next one) among the messages whose
 /// `seq` is below `before_seq` (all of them when `None`), and whether older turns remain.

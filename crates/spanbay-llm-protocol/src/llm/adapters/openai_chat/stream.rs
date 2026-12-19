@@ -23,6 +23,8 @@ pub(super) struct ChatStreamDecoder {
     finished: bool,
     /// Tool call indices already started, in arrival order.
     tool_indices: Vec<u32>,
+    /// Tool calls whose `ToolCallStart` is waiting for a non-empty `name` or first `arguments`.
+    pending_tools: Vec<(u32, String)>,
     /// The id of the call started last, which an entry without `index` continues.
     last_id: Option<String>,
 }
@@ -41,29 +43,27 @@ impl ChatStreamDecoder {
         }
     }
 
+    fn flush_pending_tools(&mut self, out: &mut Vec<HubEvent>) {
+        for (index, id) in self.pending_tools.drain(..) {
+            out.push(HubEvent::ToolCallStart {
+                index,
+                id,
+                name: String::new(),
+                signature: None,
+            });
+        }
+    }
+
     fn tool_call_events(&mut self, calls: &mut [Value], out: &mut Vec<HubEvent>) {
         for call in calls.iter_mut() {
             let index = match call["index"].as_u64() {
                 Some(index) => to_u32(index),
                 None => self.implicit_index(call),
             };
-            if !self.tool_indices.contains(&index) {
-                self.tool_indices.push(index);
-                let id = take_str(call, "id")
-                    .filter(|id| !id.is_empty())
-                    .unwrap_or_else(|| format!("call_{index}"));
-                self.last_id = Some(id.clone());
-                let name = call
-                    .get_mut("function")
-                    .and_then(|function| take_str(function, "name"))
-                    .unwrap_or_default();
-                out.push(HubEvent::ToolCallStart {
-                    index,
-                    id,
-                    name,
-                    signature: None,
-                });
-            }
+            let name = call
+                .get_mut("function")
+                .and_then(|function| take_str(function, "name"))
+                .unwrap_or_default();
             let arguments = call
                 .get_mut("function")
                 .and_then(|function| function.get_mut("arguments"));
@@ -71,6 +71,33 @@ impl ChatStreamDecoder {
                 Some(Value::String(text)) => std::mem::take(text),
                 other => arguments_text(other.as_deref()),
             };
+            if !self.tool_indices.contains(&index) {
+                self.tool_indices.push(index);
+                let id = take_str(call, "id")
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| format!("call_{index}"));
+                self.last_id = Some(id.clone());
+                if name.is_empty() && arguments.is_empty() {
+                    self.pending_tools.push((index, id));
+                } else {
+                    out.push(HubEvent::ToolCallStart {
+                        index,
+                        id,
+                        name,
+                        signature: None,
+                    });
+                }
+            } else if (!name.is_empty() || !arguments.is_empty())
+                && let Some(pos) = self.pending_tools.iter().position(|(i, _)| *i == index)
+            {
+                let (_, id) = self.pending_tools.remove(pos);
+                out.push(HubEvent::ToolCallStart {
+                    index,
+                    id,
+                    name,
+                    signature: None,
+                });
+            }
             if !arguments.is_empty() {
                 out.push(HubEvent::ToolCallDelta { index, arguments });
             }
@@ -150,6 +177,7 @@ impl StreamDecoder for ChatStreamDecoder {
         }
         if let Some(reason) = finish {
             self.finished = true;
+            self.flush_pending_tools(&mut out);
             out.push(HubEvent::Finish { reason });
         }
         Ok(out)
@@ -160,12 +188,15 @@ impl StreamDecoder for ChatStreamDecoder {
             return Ok(Vec::new());
         }
         self.finished = true;
+        let mut out = Vec::new();
+        self.flush_pending_tools(&mut out);
         let reason = if self.tool_indices.is_empty() {
             HubFinish::Stop
         } else {
             HubFinish::ToolCalls
         };
-        Ok(vec![HubEvent::Finish { reason }])
+        out.push(HubEvent::Finish { reason });
+        Ok(out)
     }
 }
 

@@ -232,6 +232,14 @@ pub fn validate_flow(flow: &Flow) -> Vec<ValidationIssue> {
                 format!("flow step \"{label}\" condition: {reason}"),
             ));
         }
+        for dep in &step.depends_on {
+            if !seen.contains(dep.as_str()) {
+                issues.push(issue(
+                    format!("steps[{index}].depends_on"),
+                    format!("flow step \"{label}\" depends on unknown step \"{dep}\""),
+                ));
+            }
+        }
         for (bi, branch) in step.branches.iter().enumerate() {
             if let Some(reason) = check_condition(&branch.expression) {
                 issues.push(issue(
@@ -241,6 +249,17 @@ pub fn validate_flow(flow: &Flow) -> Vec<ValidationIssue> {
                         branch.label
                     ),
                 ));
+            }
+            for target in &branch.target_step_ids {
+                if !seen.contains(target.as_str()) {
+                    issues.push(issue(
+                        format!("steps[{index}].branches[{bi}].target_step_ids"),
+                        format!(
+                            "flow step \"{label}\", branch \"{}\" targets unknown step \"{target}\"",
+                            branch.label
+                        ),
+                    ));
+                }
             }
         }
         for (position, extraction) in step.extractions.iter().enumerate() {

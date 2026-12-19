@@ -1029,3 +1029,146 @@ fn settled_resume_unknown_result_maps_to_interrupted_status() {
         GraphNodeStatus::Interrupted
     );
 }
+
+#[test]
+fn non_user_initial_message_and_context_compacted_keep_turn_cache_consistent() {
+    use spanbay_core::model::agent::{AgentEnvelope, AgentEvent};
+
+    let mut thread = ChatThreadState::new("s-non-user", "SummaryFirst");
+    thread.replace_snapshot(
+        "SummaryFirst".into(),
+        vec![mk_msg(
+            "sum-0",
+            1,
+            AgentRole::Summary,
+            vec![HubPart::text("Prior summary")],
+        )],
+    );
+    let mut cache = TurnViewCache::default();
+    let first = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        false,
+        TranscriptDensity::Normal,
+    );
+    assert_eq!(
+        first.as_ref(),
+        &[ThreadTurnEntry::SummaryDivider { msg_index: 0 }]
+    );
+
+    let _ = thread.apply_batch([AgentEnvelope {
+        run_id: "r-1".into(),
+        first_seq: 1,
+        seq: 1,
+        ts_ms: 100,
+        event: AgentEvent::UserMessage {
+            message: Box::new(mk_msg(
+                "u-1",
+                2,
+                AgentRole::User,
+                vec![HubPart::text("First user")],
+            )),
+            skills_undelivered: Vec::new(),
+        },
+    }]);
+    let second = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    assert!(matches!(
+        second.as_ref(),
+        [
+            ThreadTurnEntry::SummaryDivider { msg_index: 0 },
+            ThreadTurnEntry::UserTurn { msg_index: 1 },
+            ThreadTurnEntry::AssistantTurn(_),
+        ]
+    ));
+
+    let ver_before_compact = thread.version;
+    let _ = thread.apply_batch([AgentEnvelope {
+        run_id: "r-1".into(),
+        first_seq: 2,
+        seq: 2,
+        ts_ms: 101,
+        event: AgentEvent::ContextCompacted {
+            before_tokens: 4096,
+            after_tokens: 1024,
+            summary_message_id: "sum-1".into(),
+        },
+    }]);
+    assert_ne!(thread.version, ver_before_compact);
+    assert_eq!(thread.live_compactions, vec![(4096, 1024)]);
+    let third = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    assert!(!Arc::ptr_eq(&second, &third));
+
+    let _ = thread.apply_batch([
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 3,
+            seq: 3,
+            ts_ms: 102,
+            event: AgentEvent::MessageSaved {
+                message: Box::new(mk_msg(
+                    "a-1",
+                    3,
+                    AgentRole::Assistant,
+                    vec![HubPart::text("Reply 1")],
+                )),
+            },
+        },
+        AgentEnvelope {
+            run_id: "r-1".into(),
+            first_seq: 4,
+            seq: 4,
+            ts_ms: 103,
+            event: AgentEvent::UserMessage {
+                message: Box::new(mk_msg(
+                    "u-2",
+                    4,
+                    AgentRole::User,
+                    vec![HubPart::text("Second user")],
+                )),
+                skills_undelivered: Vec::new(),
+            },
+        },
+    ]);
+    let fourth = cache.get_or_build(
+        &thread,
+        0,
+        &[],
+        &[],
+        &HashMap::new(),
+        None,
+        true,
+        TranscriptDensity::Normal,
+    );
+    assert!(matches!(
+        fourth.as_ref(),
+        [
+            ThreadTurnEntry::SummaryDivider { msg_index: 0 },
+            ThreadTurnEntry::UserTurn { msg_index: 1 },
+            ThreadTurnEntry::AssistantTurn(_),
+            ThreadTurnEntry::UserTurn { msg_index: 3 },
+            ThreadTurnEntry::AssistantTurn(_),
+        ]
+    ));
+}

@@ -432,21 +432,21 @@ pub(super) async fn responses_compact(
     run(context, &inbound, needs, prepare, never_converted).await
 }
 
-/// `POST /v1/messages/count_tokens` asked of the Messages targets of the model in plan order, at
-/// most as many as the failover attempt budget: `Some` with the first count an upstream answered,
-/// `None` when none did (no such target, an error status, a body without `input_tokens`), and the
-/// caller answers with its estimate. A count spends nothing and many Anthropic-compatible relays
-/// lack the endpoint, so it writes no log row and its failures weigh on no key's health or rest.
-pub(super) async fn count_tokens(
+/// Plans `endpoint` targets for `inbound` and returns the first 2xx JSON body carrying a numeric
+/// `count_field`; writes no log row or health record.
+async fn forward_count_tokens(
     context: &Context,
     inbound: &Inbound,
+    endpoints: &'static [Protocol],
+    count_field: &str,
+    prepare: impl Fn(&Target) -> Option<(Protocol, String, Target, Bytes)>,
 ) -> Option<Response<GatewayBody>> {
     let snapshot = context.llm.snapshot().await.ok()?;
     let plan = {
         let identity = context.identity();
         let scope = |name: &str| identity.allows(name);
         let needs = RequestNeeds {
-            endpoints: &[Protocol::AnthropicMessages],
+            endpoints,
             ..RequestNeeds::default()
         };
         snapshot
@@ -463,21 +463,12 @@ pub(super) async fn count_tokens(
     let null = Value::Null;
     let targets = plan.groups.iter().flat_map(|group| &group.targets);
     for target in targets.take(context.shared.failover().max_attempts.max(1)) {
-        let Some((protocol, url)) = sibling_url(
-            target,
-            &[Protocol::AnthropicMessages],
-            "/messages/count_tokens",
-        ) else {
+        let Some((protocol, url, prepared_target, body)) = prepare(target) else {
             continue;
         };
-        let target = &with_client_headers(
-            target,
-            inbound.header(BETA_HEADER),
-            inbound.header(VERSION_HEADER),
-        );
         let call = Call {
             runtime: &context.llm,
-            target,
+            target: &prepared_target,
             protocol,
             stream: false,
             url: Some(&url),
@@ -485,7 +476,6 @@ pub(super) async fn count_tokens(
             timeout: COUNT_TIMEOUT,
             cancel,
         };
-        let body = forwarded(inbound, protocol, &target.model);
         let (Ok(response), meta) = send_measured_bytes(&call, body).await else {
             continue;
         };
@@ -498,11 +488,39 @@ pub(super) async fn count_tokens(
         else {
             continue;
         };
-        if parse_json(&raw).is_ok_and(|json| json.get("input_tokens").is_some_and(Value::is_u64)) {
+        if parse_json(&raw).is_ok_and(|json| json.get(count_field).is_some_and(Value::is_u64)) {
             return Some(bytes_response(200, "application/json", raw));
         }
     }
     None
+}
+
+/// `POST /v1/messages/count_tokens` asked of the Messages targets of the model in plan order.
+pub(super) async fn count_tokens(
+    context: &Context,
+    inbound: &Inbound,
+) -> Option<Response<GatewayBody>> {
+    forward_count_tokens(
+        context,
+        inbound,
+        &[Protocol::AnthropicMessages],
+        "input_tokens",
+        |target| {
+            let (protocol, url) = sibling_url(
+                target,
+                &[Protocol::AnthropicMessages],
+                "/messages/count_tokens",
+            )?;
+            let prepared_target = with_client_headers(
+                target,
+                inbound.header(BETA_HEADER),
+                inbound.header(VERSION_HEADER),
+            );
+            let body = forwarded(inbound, protocol, &target.model);
+            Some((protocol, url, prepared_target, body))
+        },
+    )
+    .await
 }
 
 /// Gemini `:embedContent` / `:batchEmbedContents` of a Gemini client, forwarded to a Gemini
@@ -646,61 +664,21 @@ pub(super) async fn gemini_count_tokens(
     context: &Context,
     inbound: &Inbound,
 ) -> Option<Response<GatewayBody>> {
-    let snapshot = context.llm.snapshot().await.ok()?;
-    let plan = {
-        let identity = context.identity();
-        let scope = |name: &str| identity.allows(name);
-        let needs = RequestNeeds {
-            endpoints: &[Protocol::Gemini],
-            ..RequestNeeds::default()
-        };
-        snapshot
-            .plan_explained(
-                &inbound.route_name(),
-                &needs,
-                Some(&scope),
-                &context.llm.health,
-                &context.llm.keys,
-            )
-            .ok()?
-    };
-    let cancel = inbound.cancel.as_ref();
-    let null = Value::Null;
-    let targets = plan.groups.iter().flat_map(|group| &group.targets);
-    for target in targets.take(context.shared.failover().max_attempts.max(1)) {
-        let Ok(url) = target.url(Protocol::Gemini, false) else {
-            continue;
-        };
-        let url = url.replace(":generateContent", ":countTokens");
-        let call = Call {
-            runtime: &context.llm,
-            target,
-            protocol: Protocol::Gemini,
-            stream: false,
-            url: Some(&url),
-            body: &null,
-            timeout: COUNT_TIMEOUT,
-            cancel,
-        };
-        let (Ok(response), meta) =
-            send_measured_bytes(&call, gemini_count_body(inbound, target)).await
-        else {
-            continue;
-        };
-        let Ok(raw) = read_body(
-            response,
-            remaining_timeout(COUNT_TIMEOUT, meta.started()),
-            cancel,
-        )
-        .await
-        else {
-            continue;
-        };
-        if parse_json(&raw).is_ok_and(|json| json.get("totalTokens").is_some_and(Value::is_u64)) {
-            return Some(bytes_response(200, "application/json", raw));
-        }
-    }
-    None
+    forward_count_tokens(
+        context,
+        inbound,
+        &[Protocol::Gemini],
+        "totalTokens",
+        |target| {
+            let url = target
+                .url(Protocol::Gemini, false)
+                .ok()?
+                .replace(":generateContent", ":countTokens");
+            let body = gemini_count_body(inbound, target);
+            Some((Protocol::Gemini, url, target.clone(), body))
+        },
+    )
+    .await
 }
 
 /// A `:countTokens` body for `target`: the client's bytes, except that a

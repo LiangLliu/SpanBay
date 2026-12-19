@@ -151,7 +151,7 @@ impl ExecutionContext {
 
     /// A copy with only the variable scopes (environment, collection, globals): what script
     /// persistence compares, without the cookie jar and certificates.
-    pub(super) fn variable_scopes(&self) -> Self {
+    pub(crate) fn variable_scopes(&self) -> Self {
         Self {
             environment: self.environment.clone(),
             cookie_jar: Vec::new(),

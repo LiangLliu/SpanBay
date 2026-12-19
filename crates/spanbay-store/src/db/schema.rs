@@ -1,11 +1,15 @@
 //! Baseline schema initialization. There are no migrations: the stored `user_version` is a
 //! fingerprint of the DDL, and a database built from any other DDL is refused.
 
+#[path = "fingerprint.rs"]
+mod fingerprint;
+
 use std::time::Duration;
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::StorageError;
+pub(super) use fingerprint::fingerprint;
 
 /// The `user_version` of a database built by this binary: the [`fingerprint`] of the main and
 /// vault DDL.
@@ -13,56 +17,8 @@ use crate::StorageError;
 /// `cargo xtask schema-fingerprint` (run by `scripts/smoke.sh`, guarded by `xtask` tests)
 /// recomputes this value from the top-level `db/*.rs` files. Each of `SCHEMA_DDL` (an
 /// `r#"..."#` raw string) and `SECRETS_COLUMNS` (a plain `"..."` literal without escape sequences)
-/// must be declared exactly once, at the start of a line, in one of those files. Keep the two
-/// fingerprint algorithms in step.
+/// must be declared exactly once, at the start of a line, in one of those files.
 pub(super) const CURRENT_SCHEMA_VERSION: i64 = fingerprint(&[SCHEMA_DDL, SECRETS_COLUMNS]);
-
-/// FNV-1a of `parts`, kept to 31 bits so it is a positive, non-zero `user_version`. Outside
-/// quotes, `--` comments are skipped and whitespace only counts as one space between two
-/// identifier characters, so layout edits keep the fingerprint. Written with `while` loops
-/// because it must be a `const fn`.
-pub(super) const fn fingerprint(parts: &[&str]) -> i64 {
-    const fn mix(hash: u32, byte: u8) -> u32 {
-        (hash ^ byte as u32).wrapping_mul(0x0100_0193)
-    }
-    const fn is_word(byte: u8) -> bool {
-        byte.is_ascii_alphanumeric() || byte == b'_'
-    }
-    let mut hash: u32 = 0x811c_9dc5;
-    let (mut in_quote, mut space, mut prev) = (false, false, 0u8);
-    let mut part = 0;
-    while part < parts.len() {
-        let bytes = parts[part].as_bytes();
-        let mut index = 0;
-        while index < bytes.len() {
-            let byte = bytes[index];
-            index += 1;
-            if !in_quote && byte == b'-' && index < bytes.len() && bytes[index] == b'-' {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-                space = true;
-                continue;
-            }
-            if !in_quote && byte.is_ascii_whitespace() {
-                space = true;
-                continue;
-            }
-            if space && is_word(prev) && is_word(byte) {
-                hash = mix(hash, b' ');
-            }
-            space = false;
-            prev = byte;
-            if byte == b'\'' {
-                in_quote = !in_quote;
-            }
-            hash = mix(hash, byte);
-        }
-        part += 1;
-    }
-    let value = (hash & 0x7fff_ffff) as i64;
-    if value == 0 { 1 } else { value }
-}
 
 /// Columns of the secrets table, in the vault file or (in-memory stores) in main.
 pub(super) const SECRETS_COLUMNS: &str = "secret_ref TEXT PRIMARY KEY,
@@ -383,6 +339,7 @@ CREATE TABLE collection_runs (
 );
 
 CREATE INDEX idx_collection_runs_collection ON collection_runs(collection_id, started_at_ms DESC);
+CREATE INDEX idx_collection_runs_workspace ON collection_runs(workspace_id);
 
 CREATE TABLE flows (
     id            TEXT PRIMARY KEY,
@@ -427,6 +384,8 @@ CREATE TABLE mock_servers (
 );
 
 CREATE INDEX idx_mock_servers_workspace ON mock_servers(workspace_id, name);
+CREATE INDEX idx_mock_servers_environment ON mock_servers(environment_id)
+    WHERE environment_id IS NOT NULL;
 
 CREATE TABLE tab_sessions (
     workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -477,6 +436,8 @@ CREATE TABLE llm_provider_former_names (
     provider_id   TEXT NOT NULL REFERENCES llm_providers(id) ON DELETE CASCADE,
     expires_at_ms INTEGER NOT NULL
 );
+
+CREATE INDEX idx_llm_provider_former_names_provider ON llm_provider_former_names(provider_id);
 
 CREATE TABLE llm_provider_tombstones (
     id TEXT PRIMARY KEY COLLATE NOCASE
@@ -655,6 +616,7 @@ CREATE TABLE llm_debug_captures (
 );
 
 CREATE INDEX idx_llm_debug_captures_bytes ON llm_debug_captures(bytes_total);
+CREATE INDEX idx_llm_debug_captures_ts ON llm_debug_captures(ts_ms);
 
 CREATE TABLE llm_usage_daily (
     day                TEXT NOT NULL,
@@ -724,6 +686,8 @@ CREATE TABLE llm_probe_runs (
     summary_json    TEXT NOT NULL DEFAULT '{}',
     previous_run_id TEXT
 );
+
+CREATE INDEX idx_llm_probe_runs_provider ON llm_probe_runs(provider_id);
 
 CREATE TABLE llm_probe_history (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -833,6 +797,8 @@ CREATE TABLE model_alias (
     updated_at_ms INTEGER NOT NULL,
     PRIMARY KEY (provider_id, model_id)
 );
+
+CREATE INDEX idx_model_alias_key ON model_alias(model_key);
 
 CREATE TABLE model_pricing (
     provider_id          TEXT NOT NULL DEFAULT '',
@@ -1148,6 +1114,7 @@ CREATE TABLE agent_steers (
 );
 
 CREATE INDEX idx_agent_steers_run ON agent_steers(run_id, ord);
+CREATE INDEX idx_agent_steers_session ON agent_steers(session_id);
 
 CREATE TABLE agent_pending_gates (
     run_id       TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
@@ -1166,6 +1133,7 @@ CREATE TABLE agent_pending_gates (
 );
 
 CREATE INDEX idx_agent_pending_gates_open ON agent_pending_gates(status, session_id);
+CREATE INDEX idx_agent_pending_gates_session ON agent_pending_gates(session_id);
 
 
 CREATE TABLE agent_folder_trust (

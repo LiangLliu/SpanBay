@@ -482,6 +482,18 @@ pub fn agent_change_revert_hunk(
         .folder
         .as_deref()
         .ok_or_else(|| unknown_folder(&row.path))?;
+    let journal = agent::list_chat_file_changes(&*state.db().conn()?, &chat)?;
+    let has_later_active = journal
+        .iter()
+        .skip_while(|other| other.id != row.id)
+        .skip(1)
+        .any(|other| file(other) == file(&row) && other.status != FileChangeStatus::Undone);
+    if has_later_active {
+        return Err(AppError::conflict(format!(
+            "{}: undo later edits to this file before reverting a hunk of this edit",
+            row.path
+        )));
+    }
     let folder_lock = state.agent.write_locks.lock_for(Path::new(workspace));
     let _write_guard = folder_lock
         .lock()

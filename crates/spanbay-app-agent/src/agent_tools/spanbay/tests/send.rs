@@ -986,3 +986,60 @@ async fn the_card_counts_a_credential_the_request_inherits_from_its_collection()
     };
     assert!(text.contains("{{secret:token}}"), "{text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_probe_binds_cost_approval_to_exact_arguments() {
+    use super::super::RunProbeTool;
+    use super::support::add_provider;
+    use spanbay_agent::agent::tools::AgentTool;
+    use spanbay_llm::llm::model_catalog::{ModelPricing, PricingMode};
+
+    let world = World::new().await;
+    add_provider(&world.state, "p1", &world.base_url(), &["m1", "m2"]);
+    for model in ["m1", "m2"] {
+        world
+            .state
+            .db()
+            .write(|tx| {
+                spanbay_llm::llm::store::save_pricing(
+                    tx,
+                    ModelPricing {
+                        mode: PricingMode::Fixed,
+                        per_call: Some(1.0),
+                        ..ModelPricing::dynamic("p1", model)
+                    },
+                    1,
+                )
+            })
+            .unwrap();
+    }
+    world.state.llm().touch();
+    let tool = RunProbeTool::new();
+    let inspected_args = json!({
+        "provider": "p1",
+        "models": ["m1"],
+        "checks": ["chat"]
+    });
+    let inspection = tool.inspect(&world.ctx(), &inspected_args).unwrap();
+    assert!(inspection.always_ask.is_some());
+
+    // Editing arguments after `inspect` (adding `m2` or `reasoning`) invalidates the cost approval.
+    let edited_args = json!({
+        "provider": "p1",
+        "models": ["m1", "m2"],
+        "checks": ["chat", "reasoning"]
+    });
+    let out = tool.call(&world.ctx(), edited_args).await;
+    assert!(
+        out.is_error && text(&out).contains("Confirm the cost"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        !world
+            .fake
+            .requests()
+            .iter()
+            .any(|req| req.path.contains("/chat/completions"))
+    );
+}

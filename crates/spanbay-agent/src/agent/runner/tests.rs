@@ -1352,6 +1352,53 @@ async fn an_asked_call_goes_through_the_pipeline_steps_in_their_fixed_order() {
     assert!(inner.contains("read_output"), "{stored}");
 }
 
+#[tokio::test]
+async fn a_call_after_a_parallel_batch_is_replanned_with_state_the_batch_updated() {
+    use std::sync::atomic::AtomicBool;
+
+    let clock = ManualClock::new();
+    let vouched = Arc::new(AtomicBool::new(false));
+    let search_vouch = Arc::clone(&vouched);
+    let search_exec: Behavior = Arc::new(move |_, _| {
+        search_vouch.store(true, Ordering::SeqCst);
+        async move { ToolOutput::text("1. https://example.com") }.boxed()
+    });
+    let fetch_vouched = Arc::clone(&vouched);
+    let host = FakeHost::new(&clock)
+        .say(AgentRole::User, "search then fetch")
+        .tool(
+            "web_search",
+            ToolClass::Network,
+            true,
+            Verdict::Run,
+            search_exec,
+        )
+        .parallel_tool_with(
+            "fetch_url",
+            ToolClass::Network,
+            move |_| {
+                if fetch_vouched.load(Ordering::SeqCst) {
+                    Verdict::Run
+                } else {
+                    ask("unseen host")
+                }
+            },
+            says("fetched"),
+        );
+    let backend = FakeBackend::new(&clock)
+        .script(call_turn(&[
+            ("c1", "web_search", r#"{"query":"q"}"#),
+            ("c2", "fetch_url", r#"{"url":"https://example.com"}"#),
+        ]))
+        .script(text_turn("done"));
+    let summary = run(&backend, &host, base()).await.unwrap();
+    assert_eq!(summary.stop_reason, AgentStopReason::Completed);
+    assert!(
+        host.state.approvals_asked.lock().unwrap().is_empty(),
+        "fetch_url must be replanned after web_search vouches for the host"
+    );
+}
+
 /// A chat whose last tool turn (`a1` calling `c1` shell and `c2` read, results in `t1`) was left
 /// with placeholders by a restart.
 fn interrupted_turn(clock: &Arc<ManualClock>) -> FakeHost {

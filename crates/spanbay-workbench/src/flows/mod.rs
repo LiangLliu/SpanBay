@@ -519,13 +519,36 @@ pub fn validate_runnable(
     requests: &HashMap<String, Request>,
     input: &FlowRunInput,
 ) -> Result<(), AppError> {
-    if has_dag_topology(flow)
-        && let Err(cyclic) = check_flow_dag_cycles(flow)
-    {
-        return Err(AppError::validation(format!(
-            "flow contains a dependency cycle involving: {}",
-            cyclic.join(", ")
-        )));
+    if has_dag_topology(flow) {
+        let step_ids: HashSet<&str> = flow.steps.iter().map(|s| s.id.as_str()).collect();
+        for step in &flow.steps {
+            let label = step_name(step);
+            for dep in &step.depends_on {
+                if !step_ids.contains(dep.as_str()) {
+                    return Err(AppError::validation(format!(
+                        "flow step \"{label}\" depends on unknown step \"{dep}\""
+                    ))
+                    .with_keys(vec![step.id.clone()]));
+                }
+            }
+            for branch in &step.branches {
+                for target in &branch.target_step_ids {
+                    if !step_ids.contains(target.as_str()) {
+                        return Err(AppError::validation(format!(
+                            "flow step \"{label}\", branch \"{}\" targets unknown step \"{target}\"",
+                            branch.label
+                        ))
+                        .with_keys(vec![step.id.clone()]));
+                    }
+                }
+            }
+        }
+        if let Err(cyclic) = check_flow_dag_cycles(flow) {
+            return Err(AppError::validation(format!(
+                "flow contains a dependency cycle involving: {}",
+                cyclic.join(", ")
+            )));
+        }
     }
     let mut steps: Vec<&FlowStep> = flow.steps.iter().collect();
     steps.sort_by_key(|step| step.position);

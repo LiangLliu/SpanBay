@@ -34,6 +34,7 @@ use super::compare_frames::LiveFrames;
 use super::prepare::{Call, Loaded, load, make_spec, resolve_call};
 use super::run::record;
 use super::{AiCompareRunInput, AiRequestRunInput};
+use crate::app::execution_service::blocking;
 use crate::app::new_run_id;
 
 /// Longest first line of a reply in the table.
@@ -460,7 +461,7 @@ impl Shared<'_> {
             ..HistoryOrigin::request()
         };
         let request = row_request(self.request, entry, self.base.protocol);
-        record(self.state, &request, self.context, &dto, &origin);
+        record(self.state, &request, self.context, &dto, &origin).await;
         row_of(index, entry, name, dto)
     }
 }
@@ -482,16 +483,25 @@ pub async fn ai_compare_run(
     checked(&input)?;
     let guard = state.cancellations.register(cancel_token.as_deref())?;
     let single: AiRequestRunInput = input.single();
+    let (workspace_id, request_id, draft, environment_id) = (
+        single.workspace_id,
+        single.request_id,
+        single.request,
+        single.environment_id,
+    );
     let Loaded {
         mut request,
         context,
-    } = load(
-        state,
-        &single.workspace_id,
-        single.request_id.as_deref(),
-        single.request,
-        single.environment_id.as_deref(),
-    )?;
+    } = blocking(state, move |state| {
+        load(
+            state,
+            &workspace_id,
+            request_id.as_deref(),
+            draft,
+            environment_id.as_deref(),
+        )
+    })
+    .await?;
     ensure_sendable(&request)?;
     guard_request(
         context.environment.as_ref(),

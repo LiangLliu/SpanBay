@@ -45,7 +45,10 @@ fn input(scripts: Vec<(&str, &str)>) -> ScriptInput {
         cancel: None,
         collection_variables: Vec::new(),
         globals: Vec::new(),
+        global_profile_vars: Vec::new(),
+        app_globals: Vec::new(),
         local: BTreeMap::new(),
+        local_secrets: BTreeSet::new(),
         iteration_data: BTreeMap::new(),
         cookie_jar: Vec::new(),
         info: ScriptInfo {
@@ -1300,4 +1303,76 @@ const img = { src: pm.response.json().url };
             .collect::<Vec<_>>(),
         ["pm.sendRequest file body"]
     );
+}
+
+#[test]
+fn sandbox_resolves_app_globals_profile_vars_and_redacts_all_secret_scopes_in_send_request_logs() {
+    let server =
+        crate::test_server::TestServer::spawn("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let cookie = spanbay_model::CookieJarEntry::from_resolved_cookie(
+        "ws_1",
+        None,
+        "sid",
+        "c1",
+        "profile.test",
+        "/",
+        true,
+        None,
+        None,
+        false,
+        false,
+        None,
+        "1",
+    )
+    .unwrap();
+    let script = format!(
+        r#"
+pm.variables.set("get_vault", pm.variables.get("vaultKey"));
+pm.variables.set("get_ns", pm.variables.get("global.sharedKey"));
+pm.variables.set("obj_vault", pm.variables.toObject().vaultKey);
+pm.variables.set("replaced", pm.variables.replaceIn("{{{{global.sharedKey}}}}:{{{{vaultKey}}}}"));
+pm.variables.set("cookie_seen", pm.cookies.get("sid"));
+pm.sendRequest("{}/hook?v={{{{vaultSecret}}}}&p={{{{profileSecret}}}}&l={{{{flowSecret}}}}".replace(
+  "{{{{vaultSecret}}}}", pm.variables.get("vaultSecret")
+).replace(
+  "{{{{profileSecret}}}}", pm.variables.get("profileSecret")
+).replace(
+  "{{{{flowSecret}}}}", pm.variables.get("flowSecret")
+));
+"#,
+        server.base_url
+    );
+    let mut script_input = input(vec![("Request", &script)]);
+    script_input.environment = None;
+    script_input.request.url = "{{global.baseHost}}/users".to_owned();
+    script_input.cookie_jar = vec![cookie];
+    script_input.app_globals = vec![
+        EnvironmentVariable::plain("vaultKey", "from_vault").unwrap(),
+        EnvironmentVariable::plain("sharedKey", "vault_shared").unwrap(),
+        EnvironmentVariable::masked("vaultSecret", "sec_vault_999").unwrap(),
+    ];
+    script_input.global_profile_vars = vec![
+        EnvironmentVariable::plain("sharedKey", "profile_override").unwrap(),
+        EnvironmentVariable::plain("baseHost", "https://profile.test").unwrap(),
+        EnvironmentVariable::masked("profileSecret", "sec_prof_888").unwrap(),
+    ];
+    script_input
+        .local
+        .insert("flowSecret".to_owned(), "sec_flow_777".to_owned());
+    script_input.local_secrets.insert("flowSecret".to_owned());
+
+    let output = run_scripts(script_input);
+    let _ = server.received_request();
+    assert!(output.error.is_none(), "{:?}", output.error);
+    let got = |key: &str| output.local.get(key).map(String::as_str);
+    assert_eq!(got("get_vault"), Some("from_vault"));
+    assert_eq!(got("get_ns"), Some("profile_override"));
+    assert_eq!(got("obj_vault"), Some("from_vault"));
+    assert_eq!(got("replaced"), Some("profile_override:from_vault"));
+    assert_eq!(got("cookie_seen"), Some("c1"));
+    assert_eq!(output.console.len(), 1);
+    let log_line = &output.console[0].message;
+    for secret in ["sec_vault_999", "sec_prof_888", "sec_flow_777"] {
+        assert!(!log_line.contains(secret), "{secret} leaked in {log_line}");
+    }
 }

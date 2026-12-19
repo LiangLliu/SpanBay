@@ -22,7 +22,7 @@ use spanbay_model::ai_request::{ScriptRequestPolicy, ensure_sendable};
 use spanbay_model::events::{EventSink, NoEvents};
 use spanbay_model::prod_guard::guard_request;
 use spanbay_model::script_result::{ConsoleEntry, ConsoleLevel, ScriptError};
-use spanbay_model::{ExecutionHistoryEntry, HistoryOrigin, HttpMethod, Request, effective_auth};
+use spanbay_model::{HistoryOrigin, HttpMethod, Request, effective_auth};
 
 use super::AiRequestRunInput;
 use super::history::{
@@ -32,8 +32,8 @@ use super::history::{
 use super::prepare::{Loaded, load, make_spec, resolve_call};
 use crate::app::execution_service::{
     ExecutionContext, ExecutionMeta, Persistence, ScriptDiagnostics, apply_script_variables,
-    persist_failure, persist_script_state, run_script_phase,
-    save_execution_history_if_workspace_exists, script_input, script_sources,
+    blocking, persist_failure, persist_script_cookies, persist_variables_blocking,
+    run_script_phase, save_execution_history_if_workspace_exists, script_input, script_sources,
 };
 use crate::app::new_run_id;
 
@@ -55,16 +55,25 @@ pub async fn ai_request_run(
     sink: &dyn EventSink<AiRunEvent>,
 ) -> Result<AiResultDto, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
+    let (workspace_id, request_id, draft, environment_id) = (
+        input.workspace_id,
+        input.request_id,
+        input.request,
+        input.environment_id,
+    );
     let Loaded {
         request,
         mut context,
-    } = load(
-        state,
-        &input.workspace_id,
-        input.request_id.as_deref(),
-        input.request,
-        input.environment_id.as_deref(),
-    )?;
+    } = blocking(state, move |state| {
+        load(
+            state,
+            &workspace_id,
+            request_id.as_deref(),
+            draft,
+            environment_id.as_deref(),
+        )
+    })
+    .await?;
     ensure_sendable(&request)?;
     guard_request(
         context.environment.as_ref(),
@@ -75,13 +84,14 @@ pub async fn ai_request_run(
         origin: &HistoryOrigin::request(),
         keep_exchange: input.keep_exchange,
         history: true,
+        cookies: true,
         failure_slot: None,
     };
     let finished = execute(
         state,
         request,
         &mut context,
-        &ExecutionMeta::default(),
+        &ExecutionMeta::confirmed(input.confirmed),
         recording,
         guard.token(),
         sink,
@@ -109,10 +119,9 @@ pub(crate) async fn run_in_pipeline(
     persistence: &Persistence,
     failure_slot: &Mutex<Option<String>>,
 ) -> Result<(ExecutionResult, Option<String>), AppError> {
-    // Fields the request inherits take today's Settings value, as in `ai_request_run`.
+    // Fields the request inherits take today's effective network config, as in `ai_request_run`.
     state
-        .settings()
-        .network
+        .effective_api_network()
         .apply_inherited(&mut request.network_options);
     ensure_sendable(&request)?;
     let own = CancelToken::new();
@@ -121,6 +130,7 @@ pub(crate) async fn run_in_pipeline(
         origin: persistence.origin(),
         keep_exchange: true,
         history: persistence.records_history(),
+        cookies: persistence.stores_cookies(),
         failure_slot: Some(failure_slot),
     };
     let Finished { dto, mut response } =
@@ -163,6 +173,8 @@ struct Recording<'a> {
     keep_exchange: bool,
     /// Whether a history row is written (`Persistence::Unrecorded` writes none).
     history: bool,
+    /// Whether `pm.cookies.jar()` writes are persisted to the workspace cookie jar.
+    cookies: bool,
     /// Receives the id of the row a run that fails before the core call writes.
     failure_slot: Option<&'a Mutex<Option<String>>>,
 }
@@ -185,17 +197,27 @@ async fn execute(
 ) -> Result<Finished, AppError> {
     let started = Instant::now();
     let settings = state.settings();
-    let mut limits = ScriptLimits::from(&*settings);
-    limits.network.tls = spanbay_executor::executor::TlsMaterial {
+    let effective_network = state.effective_api_network();
+    let env_proxy_url = context
+        .environment
+        .as_ref()
+        .map(|env| env.proxy_url.clone())
+        .unwrap_or_default();
+    let tls = spanbay_executor::executor::TlsMaterial {
         certificates: context.certificates.clone(),
         passphrases: spanbay_executor::executor::CertificatePassphrases::new(
             std::sync::Arc::clone(state.secrets()),
         ),
     };
+    let mut limits = ScriptLimits::from(&*settings);
+    limits.network = spanbay_executor::executor::AuxiliaryNetwork::from(&effective_network)
+        .with_env_proxy(env_proxy_url)
+        .with_tls(tls);
     let Recording {
         origin,
         keep_exchange,
         history,
+        cookies,
         failure_slot,
     } = recording;
     let pre = script_sources(context, &request, ScriptPhase::PreRequest);
@@ -203,7 +225,7 @@ async fn execute(
     let mut diagnostics = ScriptDiagnostics::default();
     let original = request.clone();
     let refuse =
-        |request: &Request, context: &ExecutionContext, kind: &str, message: &str| -> bool {
+        async |request: &Request, context: &ExecutionContext, kind: &str, message: &str| -> bool {
             if !history {
                 return false;
             }
@@ -218,7 +240,11 @@ async fn execute(
                 return true;
             };
             let id = entry.id.as_str().to_owned();
-            match save_execution_history_if_workspace_exists(state, &mut entry) {
+            let saved = blocking(state, move |state| {
+                save_execution_history_if_workspace_exists(state, &mut entry)
+            })
+            .await;
+            match saved {
                 Ok(saved) => {
                     if let Some(slot) = failure_slot {
                         *slot.lock().unwrap_or_else(PoisonError::into_inner) = saved.then_some(id);
@@ -237,7 +263,7 @@ async fn execute(
         };
 
     if !pre.is_empty() {
-        let before = context.clone();
+        let before = context.variable_scopes();
         let input = script_input(
             ScriptPhase::PreRequest,
             pre,
@@ -249,22 +275,39 @@ async fn execute(
             limits.clone(),
         );
         let mut output = run_script_phase(input, Some(cancel)).await?;
+        let refused = output.confirmation_required.take();
         apply_script_variables(context, &output);
-        let saved =
-            persist_script_state(state, &output.request, &before, context, &output.mutations);
+        persist_script_cookies(
+            state,
+            &request.workspace_id,
+            &output,
+            cookies && request.network_options.send_cookies,
+        )
+        .await;
+        let saved = persist_variables_blocking(
+            state,
+            &request.workspace_id,
+            before,
+            context,
+            &output.mutations,
+        )
+        .await;
         diagnostics.merge(&mut output);
         request = output.request;
+        if let Some(message) = refused {
+            return Err(AppError::confirmation_required(message));
+        }
         if let Some(error) = diagnostics.error.take() {
             let message = format!(
                 "pre-request script failed in {}: {}",
                 error.source, error.message
             );
-            let unsaved = refuse(&request, context, "ScriptError", &message);
+            let unsaved = refuse(&request, context, "ScriptError", &message).await;
             return Err(AppError::validation(message).with_history_unsaved(unsaved));
         }
         if let Err(error) = saved {
             let message = format!("failed to persist pre-request variables: {error}");
-            let unsaved = refuse(&request, context, "ScriptError", &message);
+            let unsaved = refuse(&request, context, "ScriptError", &message).await;
             return Err(persist_failure(&error, message).with_history_unsaved(unsaved));
         }
     }
@@ -275,7 +318,7 @@ async fn execute(
     let call = match resolve_call(&request, context, dropped) {
         Ok(call) => call,
         Err(error) => {
-            let unsaved = refuse(&request, context, "Validation", error.message());
+            let unsaved = refuse(&request, context, "Validation", error.message()).await;
             return Err(error.with_history_unsaved(unsaved));
         }
     };
@@ -283,7 +326,7 @@ async fn execute(
     let spec = match make_spec(state, &call, &run_id, keep_exchange).await {
         Ok(spec) => spec,
         Err(error) => {
-            let unsaved = refuse(&request, context, "Validation", error.message());
+            let unsaved = refuse(&request, context, "Validation", error.message()).await;
             return Err(error.with_history_unsaved(unsaved));
         }
     };
@@ -293,7 +336,7 @@ async fn execute(
     diagnostics.console.push(console_entry(&dto));
     let mut response = execution_result(&dto, &outcome.raw_body);
     if !post.is_empty() {
-        let before = context.clone();
+        let before = context.variable_scopes();
         let mut input = script_input(
             ScriptPhase::PostResponse,
             post,
@@ -311,7 +354,21 @@ async fn execute(
             .take()
             .ok_or_else(|| AppError::internal("post-response script runtime lost the response"))?;
         apply_script_variables(context, &output);
-        let saved = persist_script_state(state, &request, &before, context, &output.mutations);
+        persist_script_cookies(
+            state,
+            &request.workspace_id,
+            &output,
+            cookies && request.network_options.send_cookies,
+        )
+        .await;
+        let saved = persist_variables_blocking(
+            state,
+            &request.workspace_id,
+            before,
+            context,
+            &output.mutations,
+        )
+        .await;
         diagnostics.merge(&mut output);
         if let Err(error) = saved {
             let message = format!("failed to persist post-response variables: {error}");
@@ -340,7 +397,7 @@ async fn execute(
     }
 
     dto.history_id = if history {
-        record(state, &request, context, &dto, origin)
+        record(state, &request, context, &dto, origin).await
     } else {
         None
     };
@@ -353,26 +410,38 @@ async fn execute(
 
 /// Saves the history entry of a finished run and returns its id; `None` when the workspace is
 /// gone or the write failed (logged, never fatal).
-pub(super) fn record(
+pub(super) async fn record(
     state: &AppState,
     request: &Request,
     context: &ExecutionContext,
     dto: &AiResultDto,
     origin: &HistoryOrigin,
 ) -> Option<String> {
-    let saved = success_entry(request, context.environment.as_ref(), dto, origin).and_then(
-        |mut entry: ExecutionHistoryEntry| {
-            let id = entry.id.as_str().to_owned();
-            save_execution_history_if_workspace_exists(state, &mut entry)
-                .map(|saved| saved.then_some(id))
-        },
-    );
-    saved.unwrap_or_else(|error| {
-        spanbay_base::logging::log_line(
-            spanbay_base::logging::LogLevel::Error,
-            "ai-run.history",
-            &format!("failed to save AI run history: {error}"),
-        );
-        None
+    let mut entry = match success_entry(request, context.environment.as_ref(), dto, origin) {
+        Ok(entry) => entry,
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Error,
+                "ai-run.history",
+                &format!("failed to save AI run history: {error}"),
+            );
+            return None;
+        }
+    };
+    let id = entry.id.as_str().to_owned();
+    let saved = blocking(state, move |state| {
+        save_execution_history_if_workspace_exists(state, &mut entry)
     })
+    .await;
+    match saved {
+        Ok(saved) => saved.then_some(id),
+        Err(error) => {
+            spanbay_base::logging::log_line(
+                spanbay_base::logging::LogLevel::Error,
+                "ai-run.history",
+                &format!("failed to save AI run history: {error}"),
+            );
+            None
+        }
+    }
 }

@@ -44,9 +44,8 @@ pub mod user_files;
 
 // Shell-facing API: the settings use-cases the desktop host and UI shell call.
 pub use settings_service::{
-    settings_get, settings_reset_all, settings_reset_section, settings_restore,
-    settings_secret_set, settings_subscribe, settings_undo_last_reset, settings_unsubscribe,
-    settings_update,
+    settings_get, settings_reset_all, settings_reset_section, settings_secret_set,
+    settings_subscribe, settings_undo_last_reset, settings_unsubscribe, settings_update,
 };
 pub use undo_store::UndoToken;
 

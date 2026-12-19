@@ -261,6 +261,7 @@ impl RequestsView {
             script_sub: ScriptSubTab::Pre,
             dirty: false,
             saving: false,
+            close_after_save: false,
         };
         self.tabs.push(OpenTab::Container(Box::new(st)));
         self.active_tab_id = Some(tid);
@@ -309,6 +310,7 @@ impl RequestsView {
             script_sub: ScriptSubTab::Pre,
             dirty: false,
             saving: false,
+            close_after_save: false,
         };
         self.tabs.push(OpenTab::Container(Box::new(st)));
         self.active_tab_id = Some(tid);
@@ -317,17 +319,36 @@ impl RequestsView {
     }
 
     pub fn save_container_settings_tab(&mut self, cx: &mut Context<Self>) {
-        self.snapshot_active_tab(cx);
+        if let Some(OpenTab::Container(c)) = self.active_tab() {
+            let tid = c.tab_id.clone();
+            self.save_container_tab(&tid, false, cx);
+        }
+    }
+
+    pub(super) fn save_container_tab(
+        &mut self,
+        tid: &str,
+        close_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tab_id.as_deref() == Some(tid) {
+            self.snapshot_active_tab(cx);
+        }
         let Some(ws_id) = self.workspace_id.clone() else {
             return;
         };
-        let Some(OpenTab::Container(c)) = self.active_tab_mut() else {
+        let Some(OpenTab::Container(c)) = self.tabs.iter_mut().find(|t| t.tab_id() == tid) else {
             return;
         };
-        let tid = c.tab_id.clone();
+        c.close_after_save |= close_after;
+        if c.saving {
+            return;
+        }
         c.saving = true;
+        let tid = c.tab_id.clone();
         let is_col = c.is_collection;
-        let snapshot = c.clone();
+        let sent = (**c).clone();
+        let snapshot = (**c).clone();
         let ws_reload = ws_id.clone();
         self.run_blocking(
             cx,
@@ -381,23 +402,42 @@ impl RequestsView {
                 }
             },
             move |this, res, cx| {
-                if let Some(OpenTab::Container(c)) =
-                    this.tabs.iter_mut().find(|t| t.tab_id() == tid)
-                {
-                    c.saving = false;
-                    if let Ok(rev) = &res {
-                        c.revision = rev.clone();
-                        c.dirty = false;
-                    }
-                }
+                let close_after = this
+                    .tabs
+                    .iter_mut()
+                    .find_map(|t| match t {
+                        OpenTab::Container(c) if c.tab_id == tid => {
+                            c.saving = false;
+                            Some(std::mem::take(&mut c.close_after_save))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
                 match res {
-                    Ok(_) => {
+                    Ok(rev) => {
+                        if this.active_tab_id.as_deref() == Some(tid.as_str()) {
+                            this.snapshot_active_tab(cx);
+                        }
+                        let (mut close, mut save_again) = (false, false);
+                        if let Some(OpenTab::Container(c)) =
+                            this.tabs.iter_mut().find(|t| t.tab_id() == tid)
+                        {
+                            c.revision = rev;
+                            c.dirty = !c.matches_editable_fields(&sent);
+                            close = close_after && !c.dirty;
+                            save_again = close_after && c.dirty;
+                        }
                         crate::ui::push_toast(
                             spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx).requests().act_saved_settings(),
                             cx,
                         );
                         this.reload_workspace_no_window(ws_reload, cx);
+                        if close {
+                            this.close_tab_inner(&tid, None, cx);
+                        } else if save_again {
+                            this.save_container_tab(&tid, true, cx);
+                        }
                     }
                     Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
                 }

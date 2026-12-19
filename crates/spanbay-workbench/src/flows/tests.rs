@@ -1134,6 +1134,117 @@ async fn dag_parallel_branches_join_and_merge_variables_deterministically() {
 }
 
 #[tokio::test]
+async fn dag_parallel_wave_with_local_scopes_preserves_sibling_writes_extractions_and_unsets() {
+    use spanbay_model::items::FlowStepKind;
+
+    let s_stock = FlowStep {
+        url_override: Some("http://stub/stock".into()),
+        extractions: vec![FlowExtraction {
+            variable_name: "stock_secret".into(),
+            source: FlowExtractionSource::BodyJsonPath,
+            expression: "$.secret".into(),
+            secret: Some(true),
+        }],
+        ..step("stock", "", 0)
+    };
+    let s_coupon = FlowStep {
+        url_override: Some("http://stub/coupon".into()),
+        extractions: vec![FlowExtraction {
+            variable_name: "discount".into(),
+            source: FlowExtractionSource::BodyJsonPath,
+            expression: "$.discount".into(),
+            secret: Some(false),
+        }],
+        ..step("coupon", "", 1)
+    };
+    let s_join = FlowStep {
+        step_kind: FlowStepKind::Join,
+        depends_on: vec!["stock".into(), "coupon".into()],
+        ..step("join", "", 2)
+    };
+    let s_pay = FlowStep {
+        url_override: Some(
+            "http://stub/pay?s={{stock_secret}}&d={{discount}}&a={{script_a}}&b={{script_b}}&k={{keep}}"
+                .into(),
+        ),
+        depends_on: vec!["join".into()],
+        ..step("pay", "", 3)
+    };
+
+    let dag_flow = flow("f_dag_local", vec![s_stock, s_coupon, s_join, s_pay]);
+    let input = FlowRunInput {
+        initial_variables: BTreeMap::from([
+            ("drop_me".to_owned(), "gone".to_owned()),
+            ("keep".to_owned(), "stay".to_owned()),
+        ]),
+        ..FlowRunInput::default()
+    };
+    let seen_pay_vars = std::sync::Mutex::new(BTreeMap::new());
+    let res = run_flow(
+        &dag_flow,
+        &HashMap::new(),
+        &input,
+        &FlowRun::new("run_dag_local", 0),
+        direct_scopes,
+        |req: Request, vars: Vec<EnvironmentVariable>, _prepared: Option<()>| {
+            let mut local: BTreeMap<String, String> = vars
+                .iter()
+                .filter_map(|v| Some((v.key.clone(), v.value.clone()?)))
+                .collect();
+            let scopes = VariableScopes::new().with_local_vars(vars);
+            let resolved = spanbay_model::resolve_template_lenient(&req.url, &scopes);
+            if resolved.contains("/pay") {
+                *seen_pay_vars.lock().unwrap() = local.clone();
+            }
+            async move {
+                if resolved.contains("/stock") {
+                    local.remove("drop_me");
+                    local.insert("script_a".to_owned(), "from_stock".to_owned());
+                    Ok(StepOutput {
+                        execution: exec(200, r#"{"secret":"sec_123"}"#),
+                        local: Some(local),
+                    })
+                } else if resolved.contains("/coupon") {
+                    local.insert("script_b".to_owned(), "from_coupon".to_owned());
+                    Ok(StepOutput {
+                        execution: exec(200, r#"{"discount":"20"}"#),
+                        local: Some(local),
+                    })
+                } else {
+                    Ok(StepOutput {
+                        execution: exec(200, r#"{"paid":true}"#),
+                        local: Some(local),
+                    })
+                }
+            }
+        },
+    )
+    .await;
+
+    assert!(res.passed, "{:?}", res.steps);
+    let pay_vars = seen_pay_vars.into_inner().unwrap();
+    assert!(
+        !pay_vars.contains_key("drop_me"),
+        "unset variable must be removed: {pay_vars:?}"
+    );
+    assert_eq!(pay_vars.get("keep").map(String::as_str), Some("stay"));
+    assert_eq!(
+        pay_vars.get("script_a").map(String::as_str),
+        Some("from_stock")
+    );
+    assert_eq!(
+        pay_vars.get("script_b").map(String::as_str),
+        Some("from_coupon")
+    );
+    assert_eq!(
+        pay_vars.get("stock_secret").map(String::as_str),
+        Some("sec_123")
+    );
+    assert_eq!(pay_vars.get("discount").map(String::as_str), Some("20"));
+    assert_eq!(res.secret_variables, vec!["stock_secret".to_owned()]);
+}
+
+#[tokio::test]
 async fn dag_condition_router_matches_branch_and_skips_unmatched_subtree() {
     use spanbay_model::items::{FlowBranch, FlowStepKind};
     let s_order = FlowStep {
@@ -1254,6 +1365,23 @@ fn dag_cycle_detection_rejects_cyclic_flows_before_running() {
     let cyc = flow("f_cyc", vec![a, b]);
     let err = validate_runnable(&cyc, &HashMap::new(), &FlowRunInput::default()).unwrap_err();
     assert!(err.message().contains("cycle"), "{}", err.message());
+
+    let dangling = FlowStep {
+        url_override: Some("http://stub/a".into()),
+        depends_on: vec!["ghost".into()],
+        ..step("a", "", 0)
+    };
+    let err = validate_runnable(
+        &flow("f_dangling", vec![dangling]),
+        &HashMap::new(),
+        &FlowRunInput::default(),
+    )
+    .unwrap_err();
+    assert!(
+        err.message().contains("unknown step \"ghost\""),
+        "{}",
+        err.message()
+    );
 }
 
 #[tokio::test]

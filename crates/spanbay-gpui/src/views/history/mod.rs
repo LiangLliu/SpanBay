@@ -76,6 +76,7 @@ impl HistoryView {
             body_viewer_sig: None,
             pending_search_clear: false,
             last_undo: None,
+            undo_timer: None,
             active_modal: None,
             status_msg: None,
             pending_handoff: Cell::new(None),
@@ -140,6 +141,7 @@ impl HistoryView {
         self.body_viewer_sig = None;
         self.pending_search_clear = true;
         self.last_undo = None;
+        self.undo_timer = None;
         self.active_modal = None;
         if workspace_id.is_some() {
             self.reload_page_with_envs(true, true, cx);

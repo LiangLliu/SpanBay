@@ -87,6 +87,12 @@ fn serves_param_routes_hot_reloads_and_matches_wildcards() {
         ),
     ];
     assert!(manager.update(reloaded));
+    {
+        let running = manager.running.lock().unwrap();
+        let state = &running.get("mock_flow").unwrap().state;
+        assert!(!state.counters.lock().unwrap().contains_key("route_users"));
+        assert!(!state.route_hits.lock().unwrap().contains_key("route_users"));
+    }
     assert_eq!(get(bound, "/api/users/42").0, 404);
     assert_eq!(get(bound, "/api/disabled").0, 404);
     assert_eq!(get(bound, "/api/docs").2, "lang=");

@@ -17,8 +17,8 @@ use spanbay_desktop::core::model::models::{TlsCertificateId, TlsCertificateKind}
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::services::{FileFilter, FilePickerSpec, SaveFileSpec};
 
-use super::actions::row_to_input;
 use super::state::{EditableVarRow, EnvironmentsView, VarEditTarget};
+use super::var_row::row_to_input;
 use crate::bridge::spawn_blocking_into;
 use crate::ui::Tone;
 
@@ -67,6 +67,7 @@ impl EnvironmentsView {
 
     pub fn save_globals(&mut self, cx: &mut Context<Self>) {
         let Some(ws_id) = self.workspace_id.clone() else {
+            self.pending_transition = None;
             return;
         };
         let sent_draft = self.globals_draft.clone();
@@ -104,8 +105,12 @@ impl EnvironmentsView {
                                 .to_owned(),
                         ));
                         this.refresh_env_analysis(cx);
+                        this.complete_pending_transition(this.globals_dirty, cx);
                     }
-                    Err(e) => this.status_msg = Some((Tone::Danger, e.message().to_owned())),
+                    Err(e) => {
+                        this.pending_transition = None;
+                        this.status_msg = Some((Tone::Danger, e.message().to_owned()));
+                    }
                 }
                 cx.notify();
             },

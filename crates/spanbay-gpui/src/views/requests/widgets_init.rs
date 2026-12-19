@@ -201,6 +201,71 @@ impl RequestsView {
                 }
             }),
         );
+        for inp in [
+            &auth_f1,
+            &auth_f2,
+            &auth_f3,
+            &auth_f4,
+            &auth_f5,
+            &auth_f6,
+            &binary_path_input,
+            &ai_temp_input,
+            &ai_top_p_input,
+            &ai_max_tok_input,
+            &ai_custom_url_input,
+            &ai_custom_model_input,
+        ] {
+            subs.push(cx.subscribe(inp, |this, _, ev: &InputEvent, cx| {
+                if !this.hydrating && matches!(ev, InputEvent::Change) {
+                    this.mark_active_dirty(cx);
+                }
+            }));
+        }
+        for ed in [&gql_vars_editor, &ai_tools_editor] {
+            subs.push(cx.subscribe(ed, |this, _, ev: &InputEvent, cx| {
+                if !this.hydrating && matches!(ev, InputEvent::Change) {
+                    this.mark_active_dirty(cx);
+                }
+            }));
+        }
+        subs.push(cx.subscribe(&docs_input, |this, _, ev: &InputEvent, cx| {
+            if !this.hydrating && matches!(ev, InputEvent::Change) {
+                this.mark_active_dirty(cx);
+            }
+        }));
+        subs.push(
+            cx.subscribe(&container_name_input, |this, _, ev: &InputEvent, cx| {
+                if !this.hydrating
+                    && matches!(ev, InputEvent::Change)
+                    && let Some(super::model::OpenTab::Container(c)) = this.active_tab_mut()
+                {
+                    c.dirty = true;
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&container_desc_input, |this, _, ev: &InputEvent, cx| {
+                if !this.hydrating
+                    && matches!(ev, InputEvent::Change)
+                    && let Some(super::model::OpenTab::Container(c)) = this.active_tab_mut()
+                {
+                    c.dirty = true;
+                    cx.notify();
+                }
+            }),
+        );
+        for ed in [&container_pre_editor, &container_post_editor] {
+            subs.push(cx.subscribe(ed, |this, _, ev: &InputEvent, cx| {
+                if !this.hydrating
+                    && matches!(ev, InputEvent::Change)
+                    && let Some(super::model::OpenTab::Container(c)) = this.active_tab_mut()
+                {
+                    c.dirty = true;
+                    cx.notify();
+                }
+            }));
+        }
         subs.push(cx.subscribe_in(
             &modal_name_input,
             window,

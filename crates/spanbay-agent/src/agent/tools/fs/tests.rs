@@ -789,8 +789,18 @@ async fn walks_never_follow_symlinks() {
     assert_eq!(glob, "in.txt\n");
     let grep = fx.ok("grep", json!({"pattern": "needle"})).await;
     assert_eq!(grep, "in.txt:1:needle\n");
+    symlink(
+        fx.dir.path().join("in.txt"),
+        fx.dir.path().join("in_link.txt"),
+    )
+    .unwrap();
     let list = fx.ok("list_dir", json!({})).await;
-    assert!(list.contains("linkdir -> "), "{list}");
+    assert!(list.contains("linkdir -> [outside workspace]"), "{list}");
+    assert!(
+        !list.contains(&outside.path().display().to_string()),
+        "outside target path must not leak in list_dir: {list}"
+    );
+    assert!(list.contains("in_link.txt -> "), "{list}");
 }
 
 // ---- grep_files -------------------------------------------------------------------------------

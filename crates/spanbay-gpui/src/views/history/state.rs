@@ -131,6 +131,7 @@ pub struct HistoryView {
 
     // Undo & overlays
     pub last_undo: Option<(UndoToken, usize)>,
+    pub(super) undo_timer: Option<Task<()>>,
     pub active_modal: Option<HistoryModal>,
     pub status_msg: Option<(Tone, String)>,
     pub pending_handoff: Cell<Option<HistoryHandoff>>,

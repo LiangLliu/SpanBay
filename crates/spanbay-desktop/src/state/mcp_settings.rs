@@ -52,15 +52,6 @@ impl McpTransportKind {
             McpTransportConfig::Sse { .. } => Self::Sse,
         }
     }
-
-    #[must_use]
-    pub const fn as_wire(self) -> &'static str {
-        match self {
-            Self::Stdio => "stdio",
-            Self::Http => "http",
-            Self::Sse => "sse",
-        }
-    }
 }
 
 /// Exact launch audit details shown in the centered stdio confirmation modal.

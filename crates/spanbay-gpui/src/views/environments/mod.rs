@@ -208,6 +208,8 @@ impl EnvironmentsView {
             env_draft_revision: None,
             env_dirty: false,
             env_undo: None,
+            env_undo_timer: None,
+            pending_transition: None,
             resolved_vars: Vec::new(),
             unresolved_vars: Vec::new(),
             declared_hosts: Vec::new(),
@@ -306,7 +308,13 @@ impl EnvironmentsView {
     }
 
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.active_modal.take().is_some() {
+        if let Some(modal) = self.active_modal.take() {
+            if matches!(
+                modal,
+                EnvModal::ConfirmGlobalHostChange { .. } | EnvModal::UnsavedGuard { .. }
+            ) {
+                self.pending_transition = None;
+            }
             cx.notify();
             true
         } else {

@@ -2711,9 +2711,15 @@ fn secret_slots_mask_every_credential_location_and_refill_only_their_own_slot() 
                     "id": "r1",
                     "auth": {"Bearer": {"token_ref": "{{token}}"}},
                     "headers": [{"key": "Authorization", "value": "Bearer req-hdr-555", "enabled": true}],
+                    "network_options": {"proxy_url": "http://u:req-proxy-666@proxy.test:8080?tok=req-pq-777"},
                 }],
             }),
-            vec!["col-token-444", "req-hdr-555"],
+            vec![
+                "col-token-444",
+                "req-hdr-555",
+                "req-proxy-666",
+                "req-pq-777",
+            ],
         ),
     ];
     for (kind, original, secrets) in cases {
@@ -2774,4 +2780,92 @@ fn secret_slots_mask_every_credential_location_and_refill_only_their_own_slot() 
         panic!("expected stdio transport");
     };
     assert_eq!(args, vec!["--token={{secret:mcp.srv1.arg.0".to_owned()]);
+}
+
+#[test]
+fn request_proxy_url_round_trips_masked_with_placeholder_and_unmasked_with_include_secrets() {
+    let a = without_home_skills(AppState::open_in_memory().unwrap());
+    workspace_create(&a, "ws1".into(), "Main Workspace".into()).unwrap();
+    {
+        let store = a.db().conn().unwrap();
+        write(&store, |tx| {
+            workspace::save_collection(tx, &Collection::new("col1", "ws1", "Users").unwrap())
+        })
+        .unwrap();
+        let mut col_req = Request::new("req_col", "ws1", "Col req", "https://example.com")
+            .unwrap()
+            .with_collection("col1")
+            .unwrap();
+        col_req.network_options.proxy_url =
+            Some("http://alice:col-proxy-secret@127.0.0.1:8080".to_owned());
+        write(&store, |tx| workspace::save_request(tx, &col_req)).unwrap();
+
+        let mut loose_req =
+            Request::new("req_loose", "ws1", "Loose req", "https://example.com").unwrap();
+        loose_req.network_options.proxy_url =
+            Some("http://bob:loose-proxy-secret@127.0.0.1:8081".to_owned());
+        write(&store, |tx| workspace::save_request(tx, &loose_req)).unwrap();
+    }
+
+    // 1. Default export (include_secrets = false): writes placeholders, never real passwords or `****`.
+    let masked_dir = temp_dir("req-proxy-masked");
+    sync_export(&a, Some(masked_dir.path().display().to_string())).unwrap();
+    let masked_text = text_of(&files(masked_dir.path()));
+    assert!(!masked_text.contains("col-proxy-secret"));
+    assert!(!masked_text.contains("loose-proxy-secret"));
+    assert!(
+        !masked_text.contains("****"),
+        "must not export literal **** mask"
+    );
+    assert!(
+        masked_text.contains("http://{{secret:request.req_col.proxy_url.userinfo}}@127.0.0.1:8080")
+    );
+    assert!(
+        masked_text
+            .contains("http://{{secret:request.req_loose.proxy_url.userinfo}}@127.0.0.1:8081")
+    );
+    let same_preview = sync_preview(&a, Some(masked_dir.path().display().to_string())).unwrap();
+    assert!(same_preview.entries.is_empty() && same_preview.warnings.is_empty());
+
+    // 2. Export with include_secrets = true: writes real passwords, and fresh import restores them to vault.
+    let plain_dir = temp_dir("req-proxy-plain");
+    settings_update(
+        &a,
+        SettingsSection::Sync,
+        &json!({
+            "include_secrets": true,
+            "directory": plain_dir.path().display().to_string(),
+        }),
+    )
+    .unwrap();
+    sync_export(&a, Some(plain_dir.path().display().to_string())).unwrap();
+    let plain_text = text_of(&files(plain_dir.path()));
+    assert!(plain_text.contains("http://alice:col-proxy-secret@127.0.0.1:8080"));
+    assert!(plain_text.contains("http://bob:loose-proxy-secret@127.0.0.1:8081"));
+    assert!(!plain_text.contains("****"));
+
+    let b = without_home_skills(AppState::open_in_memory().unwrap());
+    sync_import(
+        &b,
+        Some(plain_dir.path().display().to_string()),
+        &SyncImportOptions::default(),
+    )
+    .unwrap();
+    let b_requests = workspace::list_requests(&b.db().conn().unwrap(), "ws1").unwrap();
+    let b_col = b_requests
+        .iter()
+        .find(|r| r.id.as_str() == "req_col")
+        .unwrap();
+    let b_loose = b_requests
+        .iter()
+        .find(|r| r.id.as_str() == "req_loose")
+        .unwrap();
+    assert_eq!(
+        b_col.network_options.proxy_url.as_deref(),
+        Some("http://alice:col-proxy-secret@127.0.0.1:8080")
+    );
+    assert_eq!(
+        b_loose.network_options.proxy_url.as_deref(),
+        Some("http://bob:loose-proxy-secret@127.0.0.1:8081")
+    );
 }

@@ -12,7 +12,7 @@ use crate::ui::{
 };
 
 use super::RequestsView;
-use super::model::{ActiveModal, NewMenuEntry, NewRequestKind};
+use super::model::{ActiveModal, NewMenuEntry, NewRequestKind, OpenTab};
 use super::overlays_create::{
     render_code_snippets, render_create_collection, render_create_folder, render_move_request,
     render_save_as,
@@ -398,7 +398,14 @@ pub fn render_active_modal(
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_modal = None;
-                            this.save_tab(&tid_save, false, true, cx);
+                            if matches!(
+                                this.tabs.iter().find(|t| t.tab_id() == tid_save),
+                                Some(OpenTab::Container(_))
+                            ) {
+                                this.save_container_tab(&tid_save, true, cx);
+                            } else {
+                                this.save_tab(&tid_save, false, true, cx);
+                            }
                             cx.notify();
                         })),
                     ),

@@ -136,6 +136,10 @@ pub(crate) const SLOT_TABLE: &[SlotMapping] = &[
         kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
     },
     SlotMapping {
+        slot: "request.<request id>.proxy_url.<userinfo|query>",
+        kinds: &[SyncKind::Collection, SyncKind::LooseRequests],
+    },
+    SlotMapping {
         slot: "flow.<flow id>.step.<step id>.header.<name>",
         kinds: &[SyncKind::Flow],
     },
@@ -439,6 +443,13 @@ fn request_slots<'a>(request: &'a mut Value, out: &mut Slots<'a>) {
             }
             ("url", Some(rows)) if rows.url && value.is_string() => {
                 out.push((format!("request.{id}.url"), Part::RequestUrl, value));
+            }
+            ("network_options", _) => {
+                if let Some(proxy_url) = value.get_mut("proxy_url")
+                    && proxy_url.is_string()
+                {
+                    out.push((format!("request.{id}.proxy_url"), Part::Url, proxy_url));
+                }
             }
             ("body", Some(rows)) if !rows.form.is_empty() => {
                 if let Value::Object(variant) = value {

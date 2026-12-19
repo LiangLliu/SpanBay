@@ -1079,6 +1079,39 @@ fn compare_with_globals_falls_back_per_side_and_names_the_source() {
         environment_compare(&state, "ws1".into(), "env_l".into(), "env_r".into(), None).unwrap();
     assert_eq!(plain.len(), 2);
     assert!(!serde_json::to_string(&plain).unwrap().contains("_global"));
+
+    // Per-machine `local_value` overrides determine `CompareState` and displayed plain values,
+    // and `collection_save` rejects duplicate variable keys.
+    let mut overridden = row("tenant", Some("shared"), false);
+    overridden.local_value = Some("acme".into());
+    save_env(&state, "env_l", "Left", vec![overridden]).unwrap();
+    save_env(
+        &state,
+        "env_r",
+        "Right",
+        vec![row("tenant", Some("acme"), false)],
+    )
+    .unwrap();
+    let local_rows =
+        environment_compare(&state, "ws1".into(), "env_l".into(), "env_r".into(), None).unwrap();
+    assert_eq!(local_rows[0].state, CompareState::Same);
+    assert_eq!(
+        (
+            local_rows[0].left.as_deref(),
+            local_rows[0].right.as_deref()
+        ),
+        (Some("acme"), Some("acme"))
+    );
+
+    let dup_err = collection_save(
+        &state,
+        collection_input(
+            "col_dup",
+            vec![row("k", Some("1"), false), row("k", Some("2"), false)],
+        ),
+    )
+    .unwrap_err();
+    assert!(dup_err.message().contains("variable k is defined twice"));
 }
 
 #[test]

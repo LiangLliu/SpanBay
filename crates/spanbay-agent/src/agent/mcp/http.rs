@@ -78,7 +78,7 @@ pub(super) fn safe_url_summary(url: &url::Url) -> String {
 }
 
 #[derive(Debug, Default)]
-struct GuardedResolver;
+pub(crate) struct GuardedResolver;
 
 impl reqwest::dns::Resolve for GuardedResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {

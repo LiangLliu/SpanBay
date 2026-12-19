@@ -11,7 +11,6 @@ mod tests;
 pub use query::{
     get_agent_message, list_agent_messages, list_messages_after, list_messages_around,
     list_messages_page, list_model_history, list_run_messages_with_prompt, list_runs_messages,
-    list_sessions_user_messages,
 };
 
 use rusqlite::{Connection, OptionalExtension, params};

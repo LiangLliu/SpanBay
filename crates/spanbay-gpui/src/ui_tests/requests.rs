@@ -1361,3 +1361,257 @@ fn requests_sidebar_rename_preserves_clean_and_dirty_tabs_and_oauth2_password_cl
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn proxy_mask_isolation_and_container_auth_dirty_save_races(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::{collection_list, request_get_with_revision, settings_update};
+    use spanbay_desktop::core::model::settings::SettingsSection as CoreSection;
+    use spanbay_desktop::core::model::{AuthConfig, NetworkField, RequestBody};
+
+    use crate::views::requests::RequestsView;
+    use crate::views::requests::model::{ContainerSection, HttpEdTab, NewRequestKind, OpenTab};
+
+    let rt = open_runtime(cx);
+    workspace_create(rt.state(), "ws-proxy-auth".into(), "Proxy & Auth WS".into())
+        .expect("create workspace");
+    settings_update(
+        rt.state(),
+        CoreSection::Network,
+        &serde_json::json!({ "proxy_url": "http://alice:secret@proxy:8080" }),
+    )
+    .expect("set global proxy with credentials");
+
+    let (view, visual) = cx
+        .add_window_view(|window, cx| RequestsView::new(Some("ws-proxy-auth".into()), window, cx));
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| !view.read(cx).tabs.is_empty())
+    });
+
+    // 1. Inherited ProxyUrl keeps net_proxy_input empty; toggling or typing never saves `••••`.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_new_request_tab(NewRequestKind::Http, None, None, window, cx);
+            if let Some(tab) = v.active_req_mut() {
+                tab.http_ed_tab = HttpEdTab::Network;
+            }
+            cx.notify();
+        });
+        redraw(window, cx);
+        let v = view.read(cx);
+        let tab = v.active_req().expect("active request");
+        assert!(
+            tab.draft
+                .network_options
+                .inherit
+                .contains(&NetworkField::ProxyUrl)
+        );
+        assert_eq!(
+            v.net_proxy_input.read(cx).value().as_str(),
+            "",
+            "inherited ProxyUrl must not copy masked global proxy into editable net_proxy_input"
+        );
+    });
+    let click_inh_prx = |visual: &mut gpui_kit::VisualTestContext| {
+        visual.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.toggle_network_inherit(NetworkField::ProxyUrl, window, cx);
+            });
+            redraw(window, cx);
+        });
+    };
+    click_inh_prx(visual);
+    visual.update(|_, cx| {
+        let tab = view.read(cx).active_req().expect("active request");
+        assert!(
+            !tab.draft
+                .network_options
+                .inherit
+                .contains(&NetworkField::ProxyUrl)
+        );
+        assert!(tab.draft.network_options.proxy_url.is_none());
+    });
+    click_inh_prx(visual);
+    visual.update(|window, cx| {
+        let v = view.read(cx);
+        assert!(
+            v.active_req()
+                .expect("active request")
+                .draft
+                .network_options
+                .inherit
+                .contains(&NetworkField::ProxyUrl)
+        );
+        assert_eq!(v.net_proxy_input.read(cx).value().as_str(), "");
+        let proxy_inp = v.net_proxy_input.clone();
+        proxy_inp.update(cx, |i, cx| {
+            i.replace_all("http://bob:pw@proxy:9090", window, cx)
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let tab = view.read(cx).active_req().expect("active request");
+        assert!(
+            !tab.draft
+                .network_options
+                .inherit
+                .contains(&NetworkField::ProxyUrl)
+        );
+        assert_eq!(
+            tab.draft.network_options.proxy_url.as_deref(),
+            Some("http://bob:pw@proxy:9090")
+        );
+    });
+
+    // 2. Request input subscriptions mark dirty and concurrent body edits survive in-flight save.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            if let Some(tab) = v.active_req_mut() {
+                tab.dirty = false;
+                tab.draft.body = RequestBody::Json {
+                    content: "{\"a\":1}".into(),
+                };
+            }
+            v.hydrate_active_tab(window, cx);
+        });
+        assert!(!view.read(cx).active_req().expect("tab").dirty);
+        let docs = view.read(cx).docs_input.clone();
+        docs.update(cx, |e, cx| e.insert("API docs", window, cx));
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(
+            view.read(cx).active_req().expect("tab").dirty,
+            "editing docs_input must mark active request dirty"
+        );
+        view.update(cx, |v, cx| {
+            v.save_active_tab(false, window, cx);
+        });
+        let body_ed = view.read(cx).body_editor.clone();
+        body_ed.update(cx, |e, cx| e.set_value("{\"a\":2}", window, cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| view.read(cx).active_req().is_some_and(|t| !t.saving))
+    });
+    visual.update(|_, cx| {
+        let tab = view.read(cx).active_req().expect("tab");
+        assert!(
+            tab.dirty,
+            "in-flight body_editor edit must keep tab dirty after save completes"
+        );
+        assert_eq!(
+            tab.draft.body,
+            RequestBody::Json {
+                content: "{\"a\":2}".into()
+            }
+        );
+        let req_id = tab.saved_request_id.as_deref().expect("saved id");
+        let saved = request_get_with_revision(rt.state(), "ws-proxy-auth", req_id)
+            .expect("get saved")
+            .expect("exists");
+        assert_eq!(
+            saved.body,
+            RequestBody::Json {
+                content: "{\"a\":1}".into()
+            }
+        );
+    });
+
+    // 3. Container Auth inputs hydrate, persist across tab switches, and keep concurrent edits.
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| v.create_collection("AuthCol".into(), cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| {
+            view.read(cx)
+                .collections
+                .iter()
+                .any(|c| c.name == "AuthCol")
+        })
+    });
+    let col_id = visual.update(|_, cx| view.read(cx).collections[0].id.clone());
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.create_folder(col_id.clone(), None, "AuthFld".into(), cx);
+        });
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| view.read(cx).folders.iter().any(|f| f.name == "AuthFld"))
+    });
+    let fld_id = visual.update(|_, cx| view.read(cx).folders[0].id.as_str().to_owned());
+
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_folder_settings_tab(fld_id, window, cx);
+            if let Some(OpenTab::Container(c)) = v.active_tab_mut() {
+                c.section = ContainerSection::Scripts;
+            }
+        });
+        redraw(window, cx);
+        view.update(cx, |v, cx| {
+            v.open_collection_settings_tab(col_id.clone(), window, cx);
+            if let Some(OpenTab::Container(c)) = v.active_tab_mut() {
+                c.section = ContainerSection::Auth;
+                c.auth = AuthConfig::Bearer {
+                    token_ref: "{{col_tok}}".into(),
+                };
+            }
+            v.hydrate_auth_inputs(
+                &AuthConfig::Bearer {
+                    token_ref: "{{col_tok}}".into(),
+                },
+                window,
+                cx,
+            );
+        });
+        let auth_f1 = view.read(cx).auth_f1.clone();
+        auth_f1.update(cx, |i, cx| i.replace_all("{{edited_tok}}", window, cx));
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(
+            matches!(view.read(cx).active_tab(), Some(OpenTab::Container(c)) if c.dirty),
+            "editing auth_f1 in Container Auth must mark container dirty"
+        );
+        let req_tab_id = view
+            .read(cx)
+            .tabs
+            .iter()
+            .find_map(|t| matches!(t, OpenTab::Request(_)).then(|| t.tab_id().to_owned()))
+            .expect("request tab");
+        view.update(cx, |v, cx| {
+            v.switch_to_tab(&req_tab_id, window, cx);
+            v.switch_to_tab(&format!("col-settings-{col_id}"), window, cx);
+            assert_eq!(v.auth_f1.read(cx).value().as_str(), "{{edited_tok}}");
+            v.save_container_settings_tab(cx);
+        });
+        let desc = view.read(cx).container_desc_input.clone();
+        desc.update(cx, |t, cx| t.set_value("in-flight note", window, cx));
+    });
+    expect_soon(visual, |visual| {
+        visual.update(|_, cx| {
+            matches!(
+                view.read(cx).active_tab(),
+                Some(OpenTab::Container(c)) if !c.saving
+            )
+        })
+    });
+    visual.update(|_, cx| {
+        let Some(OpenTab::Container(c)) = view.read(cx).active_tab() else {
+            panic!("expected container tab");
+        };
+        assert!(
+            c.dirty,
+            "in-flight container_desc_input edit must keep container dirty after save"
+        );
+        assert_eq!(c.description, "in-flight note");
+        let saved_cols = collection_list(rt.state(), "ws-proxy-auth".into()).expect("cols");
+        assert_eq!(
+            saved_cols[0].auth,
+            AuthConfig::Bearer {
+                token_ref: "{{edited_tok}}".into()
+            }
+        );
+    });
+
+    rt.shutdown_blocking();
+}
