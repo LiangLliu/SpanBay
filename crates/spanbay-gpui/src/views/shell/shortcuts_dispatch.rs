@@ -1,11 +1,67 @@
 //! Cross-module keyboard shortcut dispatchers on [`ModuleHost`].
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{App, Context, Window};
 use spanbay_desktop::state::NavModule;
 
 use super::module_host::{ModuleHost, dispatch_module};
+use crate::ui::WindowExt as _;
 
 impl ModuleHost {
+    /// Returns `true` when `window` has an active slide-over sheet or `module` currently displays
+    /// a modal dialog.
+    #[must_use]
+    pub fn has_open_modal(&self, module: NavModule, window: &mut Window, cx: &mut App) -> bool {
+        if window.has_active_sheet(cx) {
+            return true;
+        }
+        match module {
+            NavModule::Requests => self
+                .requests
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Mock => self
+                .mock
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Flows => self
+                .flows
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::History => self
+                .history
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Environments => self
+                .environments
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Chat => self
+                .chat
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Providers => self
+                .providers
+                .as_ref()
+                .is_some_and(|v| v.read(cx).sniff_modal.is_some()),
+            NavModule::Usage => self
+                .usage
+                .as_ref()
+                .is_some_and(|v| v.read(cx).active_modal.is_some()),
+            NavModule::Settings => self.settings.as_ref().is_some_and(|v| {
+                let s = v.read(cx);
+                s.modal.is_some()
+                    || s.shortcut_recorder.is_some()
+                    || s.agent_view
+                        .as_ref()
+                        .is_some_and(|a| a.read(cx).mcp_view.read(cx).modal.is_some())
+                    || s.catalog_view
+                        .as_ref()
+                        .is_some_and(|c| c.read(cx).confirm_delete_user_model)
+            }),
+            NavModule::Runs | NavModule::Gateway => false,
+        }
+    }
+
     pub fn dispatch_new_item<V: 'static>(
         &mut self,
         module: NavModule,

@@ -77,7 +77,7 @@ const WRAPPERS: [Wrapper; 17] = [
             "arg-file",
             "process-slot-var",
         ],
-        ..wrapper("xargs", "nIdPLsaE", 0)
+        ..wrapper("xargs", "nIdPLsaEJRS", 0)
     },
     wrapper("caffeinate", "tw", 0),
     wrapper("setsid", "", 0),
@@ -348,7 +348,10 @@ fn unwrap(argv: &[String]) -> (Vec<String>, bool) {
 fn shell_payload(argv: &[String]) -> Option<String> {
     let first = argv.first()?.as_str();
     if first == "eval" {
-        return (argv.len() > 1).then(|| argv[1..].join(" "));
+        let rest = argv[1..]
+            .strip_prefix(&[String::from("--")][..])
+            .unwrap_or(&argv[1..]);
+        return (!rest.is_empty()).then(|| rest.join(" "));
     }
     if !SHELLS.contains(&first) {
         return None;

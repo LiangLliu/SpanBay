@@ -28,12 +28,12 @@ use super::process_graph::{
     ProcessTimingPhase, layout_process_graph,
 };
 
-pub const FLOW_CARD_W: f32 = 256.0;
-pub const FLOW_CARD_H: f32 = 82.0;
-pub const FLOW_CARD_ALERT_H: f32 = 104.0;
-pub const FLOW_JOIN_W: f32 = 196.0;
-pub const FLOW_JOIN_H: f32 = 64.0;
-pub const FLOW_COND_W: f32 = 252.0;
+const FLOW_CARD_W: f32 = 256.0;
+const FLOW_CARD_H: f32 = 82.0;
+const FLOW_CARD_ALERT_H: f32 = 104.0;
+const FLOW_JOIN_W: f32 = 196.0;
+const FLOW_JOIN_H: f32 = 64.0;
+const FLOW_COND_W: f32 = 252.0;
 
 /// Orthogonal presentation modes for `FlowsView`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

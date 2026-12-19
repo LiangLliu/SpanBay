@@ -605,3 +605,36 @@ fn auth_templates_includes_enabled_oauth2_extra_params() {
     assert!(!templates.contains(&"{{DISABLED_KEY}}"));
     assert!(!templates.contains(&"{{DISABLED_SECRET}}"));
 }
+
+#[test]
+fn oauth_target_cache_key_distinguishes_password_and_client_auth() {
+    use crate::executor::oauth_flow::OAuthTarget;
+    use spanbay_model::{OAuth2ClientAuth, VariableScopes};
+
+    let make = |password: &str, client_auth: OAuth2ClientAuth| {
+        let mut req = Request::new("r1", "ws1", "OAuth", "https://api.example.com/v1").unwrap();
+        req.auth = AuthConfig::OAuth2 {
+            grant_type: OAuth2GrantType::Password,
+            access_token_url: "https://idp.example.com/token".into(),
+            client_id: "cid".into(),
+            client_secret_ref: "csec".into(),
+            username: "alice".into(),
+            password_ref: password.into(),
+            scope: "read".into(),
+            authorization_url: String::new(),
+            redirect_port: None,
+            client_auth,
+            extra_params: Vec::new(),
+        };
+        OAuthTarget::of(&req, &VariableScopes::new())
+            .unwrap()
+            .unwrap()
+            .cache_key()
+    };
+
+    let k_pw1_basic = make("pw-one", OAuth2ClientAuth::Basic);
+    let k_pw2_basic = make("pw-two", OAuth2ClientAuth::Basic);
+    let k_pw1_body = make("pw-one", OAuth2ClientAuth::Body);
+    assert_ne!(k_pw1_basic, k_pw2_basic);
+    assert_ne!(k_pw1_basic, k_pw1_body);
+}

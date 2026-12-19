@@ -1,7 +1,7 @@
 //! Shell-level GPUI action wiring, root key context, navigation history, zoom scaling,
 //! and overlay toggles for [`AppShell`].
 
-use gpui_kit::{Context, Div, InteractiveElement as _, KeyContext, Stateful, Window};
+use gpui_kit::{App, Context, Div, InteractiveElement as _, KeyContext, Stateful, Window};
 use spanbay_desktop::core::app::settings_update;
 use spanbay_desktop::core::model::settings::{
     AppearanceSettings, SettingsSection as CoreSettingsSection,
@@ -18,13 +18,30 @@ use crate::app::actions::{
     StopActive, ToggleConsole, TogglePalette, ToggleReviewPanel, ToggleShortcutsOverlay,
     ToggleSidebar, ToggleWorkflowModal, ZoomIn, ZoomOut, ZoomReset, current_shortcut_os,
 };
-use crate::ui::{WindowExt as _, sync_window_scale};
+use crate::ui::sync_window_scale;
 const UI_FONT_MIN: u8 = 10;
 const UI_FONT_MAX: u8 = 26;
 const MONO_FONT_MIN: u8 = 10;
 const MONO_FONT_MAX: u8 = 24;
 
 impl AppShell {
+    fn has_non_workflow_overlay(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.quit_confirm.is_some()
+            || self.state.active_utility.is_some()
+            || self.new_workspace_input.is_some()
+            || self.workspace_delete.is_some()
+            || self.state.palette_open
+            || self.state.shortcuts_overlay_open
+            || self
+                .modules
+                .has_open_modal(self.state.active_module, window, cx)
+    }
+
+    /// Returns `true` when any shell overlay, modal dialog, or sheet blocks background module shortcuts.
+    pub(super) fn has_blocking_overlay(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.has_non_workflow_overlay(window, cx) || self.workflow_modal.read(cx).is_open()
+    }
+
     /// Attaches the root `SpanBay` key context (including `os=macos|linux|windows` and the active
     /// module context so module shortcuts work even while shell chrome holds focus) and all
     /// shell-level action listeners onto `root`.
@@ -91,15 +108,7 @@ impl AppShell {
             .on_action(cx.listener(|this, _: &NavUsage, _, cx| this.navigate(NavModule::Usage, cx)))
             // Common edit & run verbs (propagate when the active module does not handle them)
             .on_action(cx.listener(|this, _: &NewItem, w, cx| {
-                if this.state.palette_open
-                    || this.state.shortcuts_overlay_open
-                    || this.quit_confirm.is_some()
-                    || this.workflow_modal.read(cx).is_open()
-                    || this.state.active_utility.is_some()
-                    || this.new_workspace_input.is_some()
-                    || this.workspace_delete.is_some()
-                    || w.has_active_sheet(cx)
-                {
+                if this.has_blocking_overlay(w, cx) {
                     return;
                 }
                 if !this
@@ -110,16 +119,25 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveActive, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this.modules.dispatch_save(this.state.active_module, w, cx) {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &FindInView, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this.modules.dispatch_find(this.state.active_module, w, cx) {
                     cx.propagate();
                 }
             }))
             .on_action(cx.listener(|this, _: &DuplicateItem, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_duplicate(this.state.active_module, w, cx)
@@ -128,6 +146,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &RenameItem, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_rename(this.state.active_module, w, cx)
@@ -136,6 +157,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &RunPrimary, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_run_primary(this.state.active_module, w, cx)
@@ -143,13 +167,19 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &StopActive, _, cx| {
+            .on_action(cx.listener(|this, _: &StopActive, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this.modules.dispatch_stop(this.state.active_module, cx) {
                     cx.propagate();
                 }
             }))
             // Requests & Chat tab/session cycling
             .on_action(cx.listener(|this, _: &NextTab, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_cycle_tab(this.state.active_module, 1, w, cx)
@@ -158,6 +188,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &PrevTab, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if !this
                     .modules
                     .dispatch_cycle_tab(this.state.active_module, -1, w, cx)
@@ -167,6 +200,9 @@ impl AppShell {
             }))
             // Requests workbench scoped actions
             .on_action(cx.listener(|this, _: &FocusUrl, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module != NavModule::Requests
                     || !this
                         .modules
@@ -177,7 +213,10 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleConsole, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module != NavModule::Requests
                     || !this
                         .modules
@@ -189,6 +228,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &NewTab, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module != NavModule::Requests
                     || !this
                         .modules
@@ -200,6 +242,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &CloseTab, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module != NavModule::Requests
                     || !this
                         .modules
@@ -210,7 +255,10 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &CopyAsCurl, _, cx| {
+            .on_action(cx.listener(|this, _: &CopyAsCurl, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module == NavModule::Requests
                     && let Some(msg) = this
                         .modules
@@ -224,6 +272,9 @@ impl AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveAs, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module != NavModule::Requests
                     || !this
                         .modules
@@ -236,6 +287,9 @@ impl AppShell {
             }))
             // Chat module actions (fallback when shell chrome holds focus outside ChatView)
             .on_action(cx.listener(|this, _: &FocusComposer, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module == NavModule::Chat
                     && let Some(v) = &this.modules.chat
                 {
@@ -244,7 +298,10 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &CycleChatMode, _, cx| {
+            .on_action(cx.listener(|this, _: &CycleChatMode, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module == NavModule::Chat
                     && let Some(v) = &this.modules.chat
                 {
@@ -253,7 +310,10 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleReviewPanel, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleReviewPanel, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module == NavModule::Chat
                     && let Some(v) = &this.modules.chat
                 {
@@ -262,7 +322,10 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &CycleTranscriptDensity, _, cx| {
+            .on_action(cx.listener(|this, _: &CycleTranscriptDensity, w, cx| {
+                if this.has_blocking_overlay(w, cx) {
+                    return;
+                }
                 if this.state.active_module == NavModule::Chat
                     && let Some(v) = &this.modules.chat
                 {
@@ -271,7 +334,11 @@ impl AppShell {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleWorkflowModal, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleWorkflowModal, w, cx| {
+                // Allow closing an already-open workflow modal unless another overlay sits above it.
+                if this.has_non_workflow_overlay(w, cx) {
+                    return;
+                }
                 this.handle_toggle_workflow_modal(cx);
             }))
     }

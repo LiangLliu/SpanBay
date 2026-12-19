@@ -7,7 +7,11 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::{AssistantTurnView, extract_inline_thinking_text};
 
-use crate::ui::{h_row, mono_font_family, palette, popover, popover_trigger_btn, to_hsla, v_col};
+pub use crate::ui::{format_cost_micro, format_duration_ms, format_tokens_int};
+use crate::ui::{
+    format_micro_money, h_row, mono_font_family, palette, popover, popover_trigger_btn, to_hsla,
+    v_col,
+};
 
 use super::ChatView;
 
@@ -74,19 +78,6 @@ pub fn extract_inline_thinking(raw: &str, streaming: bool) -> (Vec<String>, Stri
     extract_inline_thinking_text(raw, streaming)
 }
 
-/// Formats millisecond durations cleanly: `<1000ms` as `420ms`, `>=1000ms` as `2.3s`.
-#[must_use]
-pub fn format_duration_ms(ms: u64) -> String {
-    if ms < 1_000 {
-        format!("{ms}ms")
-    } else if ms < 60_000 {
-        format!("{:.1}s", ms as f64 / 1_000.0)
-    } else {
-        let secs = ms / 1_000;
-        format!("{}m {}s", secs / 60, secs % 60)
-    }
-}
-
 /// Formats token counts compactly (`<1000` as exact integer, `>=1000` as `12.4K` / `1.2M`).
 #[must_use]
 pub fn format_tokens_compact(n: u64) -> String {
@@ -101,51 +92,10 @@ pub fn format_tokens_compact(n: u64) -> String {
     }
 }
 
-/// Formats token counts with thousands separators (e.g. `7,199`).
-#[must_use]
-pub fn format_tokens_int(n: u64) -> String {
-    let s = n.to_string();
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, &b) in bytes.iter().enumerate() {
-        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(b as char);
-    }
-    out
-}
-
 /// Formats micro-currency amounts (`US$0.52`, `¥0.04`) shared by footers, cost gates and popovers.
 #[must_use]
 pub fn format_money(micro: i64, currency: &str) -> String {
-    let val = micro.max(0) as f64 / 1_000_000.0;
-    let sym = match currency {
-        "USD" | "" => "US$",
-        "CNY" | "RMB" => "¥",
-        "EUR" => "€",
-        "GBP" => "£",
-        "JPY" => "¥",
-        other => return format!("{other} {val:.2}"),
-    };
-    if val == 0.0 {
-        format!("{sym}0.00")
-    } else if val < 0.0001 {
-        format!("{sym}{val:.6}")
-    } else if val < 0.01 {
-        format!("{sym}{val:.4}")
-    } else if val < 0.1 && (val * 1_000.0).round() as i64 % 10 != 0 {
-        format!("{sym}{val:.3}")
-    } else {
-        format!("{sym}{val:.2}")
-    }
-}
-
-/// Formats micro-USD (or micro-currency) cost cleanly when positive.
-#[must_use]
-pub fn format_cost_micro(micro: i64, currency: Option<&str>) -> Option<String> {
-    let cur = currency.map(str::trim).filter(|c| !c.is_empty())?;
-    (micro > 0).then(|| format_money(micro, cur))
+    format_micro_money(micro.max(0), currency, true)
 }
 
 #[must_use]

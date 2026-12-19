@@ -109,7 +109,7 @@ impl NavModule {
 
     /// Canonical shortcut spec ID for navigating to this module.
     #[must_use]
-    pub const fn shortcut_id(self) -> &'static str {
+    const fn shortcut_id(self) -> &'static str {
         match self {
             Self::Requests => "nav.1",
             Self::Mock => "nav.2",

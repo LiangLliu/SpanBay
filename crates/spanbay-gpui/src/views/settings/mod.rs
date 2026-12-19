@@ -362,7 +362,6 @@ impl SettingsView {
             self.active == SettingsSection::Catalog && section == SettingsSection::Catalog;
         self.active = section;
         self.shortcut_recorder = None;
-        self.routing_ui.field_errors.clear();
         self.revert_invalid_fields(cx);
         if section == SettingsSection::About
             && let Some(about) = &self.about_view
@@ -406,7 +405,6 @@ impl SettingsView {
     ) {
         self.active = SettingsSection::Catalog;
         self.shortcut_recorder = None;
-        self.routing_ui.field_errors.clear();
         self.revert_invalid_fields(cx);
         if let Some(cat) = &self.catalog_view {
             self.pending_catalog_target = None;

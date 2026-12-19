@@ -7,13 +7,13 @@ use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     StatusShape, Tone, UiIcon, btn_ghost, btn_icon, btn_secondary, h_row, icon_xs, inline_tag,
-    is_compact, meta_pill, mono_font_family, palette, segmented_toggle, status_indicator,
-    text_input_mono, to_hsla, v_col,
+    is_compact, meta_pill, mono_font_family, number_field, palette, segmented_toggle, setting_row,
+    settings_section, settings_section_flush, status_indicator, text_input_mono, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
 use super::page_permissions_rules::render_remembered_rules;
-use super::widgets::{num_box, section_card, section_card_flush, set_row, set_row_err};
+use super::widgets::set_row_err;
 
 pub(super) fn render_permissions(
     view: &AgentSettingsView,
@@ -167,7 +167,7 @@ pub(super) fn render_permissions(
     let sec_order = v_col()
         .w_full()
         .gap(px(8.0))
-        .child(section_card_flush(
+        .child(settings_section_flush(
             crate::ui::tr(cx)
                 .settings()
                 .page_permissions_fixed_permission_evaluation_order_top(),
@@ -227,14 +227,14 @@ pub(super) fn render_permissions(
     }))
     .into_any_element();
 
-    let sec_defaults = section_card(
+    let sec_defaults = settings_section(
         crate::ui::tr(cx)
             .settings()
             .page_permissions_default_permissions(),
         Some(reset_perm_btn),
         v_col()
             .w_full()
-            .child(set_row(
+            .child(setting_row(
                 crate::ui::tr(cx)
                     .settings()
                     .page_permissions_default_permission_mode(),
@@ -261,7 +261,7 @@ pub(super) fn render_permissions(
                         .f_ai_agent_approval_timeout_s_d()
                         .to_owned(),
                 )),
-                num_box(
+                number_field(
                     &view.approval_timeout_input,
                     Some(crate::ui::tr(cx).settings().unit_s()),
                     84.0,
@@ -283,7 +283,7 @@ pub(super) fn render_permissions(
                         .f_ai_agent_shell_timeout_s_d()
                         .to_owned(),
                 )),
-                num_box(
+                number_field(
                     &view.shell_timeout_input,
                     Some(crate::ui::tr(cx).settings().unit_s()),
                     84.0,

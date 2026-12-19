@@ -14,10 +14,8 @@ pub mod model;
 mod tests;
 
 pub use layout::{
-    AlignmentGuide, GuideOrientation, PROCESS_LANE_GAP, PROCESS_LANE_HEADER_H,
-    PROCESS_LANE_HEADER_W, PROCESS_LANE_PAD, PROCESS_NODE_GAP_X, PROCESS_NODE_GAP_Y,
-    PROCESS_PAD_BOTTOM, PROCESS_PAD_X, PROCESS_PAD_Y, PROCESS_STAGE_GAP_X, PROCESS_STAGE_GAP_Y,
-    hit_test_lane, layout_process_graph, longest_path_layers, snap_drag_position,
+    AlignmentGuide, GuideOrientation, hit_test_lane, layout_process_graph, longest_path_layers,
+    snap_drag_position,
 };
 pub use model::{
     CrossAlignment, DataFlowVisibility, LayoutDirection, LayoutPolicy, PositionedLaneBand,

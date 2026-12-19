@@ -5,14 +5,12 @@ use spanbay_desktop::core::model::settings::Language;
 use spanbay_desktop::i18n::Tr;
 
 use super::AgentSettingsView;
-use super::widgets::{
-    confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
-};
+use super::widgets::{confirm_strip, render_load_state_card};
 use crate::ui::{
     Disableable as _, PaginationBar, Tone, UiIcon, btn_danger, btn_ghost, btn_primary,
     btn_secondary, empty_state, h_row, icon_xs, inline_tag, inline_tag_mono, meta_pill,
-    mono_font_family, page_slice, pagination_bar, palette, settings_sub_well, to_hsla,
-    toggle_switch, v_col,
+    mono_font_family, page_slice, pagination_bar, palette, settings_section_flush,
+    settings_section_padded, settings_sub_well, to_hsla, toggle_switch, v_col,
 };
 
 pub(super) fn render_skills(
@@ -168,7 +166,7 @@ pub(super) fn render_skills(
                     cx,
                 )
             } else if folders.is_empty() {
-                section_card_padded(
+                settings_section_padded(
                     crate::ui::tr(cx).settings().page_skills_skill_folders(),
                     Some(toolbar.into_any_element()),
                     div()
@@ -178,7 +176,7 @@ pub(super) fn render_skills(
                     cx,
                 )
             } else {
-                section_card_flush(
+                settings_section_flush(
                     crate::ui::tr(cx).settings().page_skills_skill_folders(),
                     Some(toolbar.into_any_element()),
                     folder_rows,
@@ -206,7 +204,7 @@ pub(super) fn render_skills(
             cx,
         )
     } else if view.skill_entries.is_empty() {
-        section_card_padded(
+        settings_section_padded(
             crate::ui::tr(cx).settings().page_skills_discovered_skills(),
             None,
             settings_sub_well(cx).h(px(168.0)).child(empty_state(
@@ -423,7 +421,7 @@ pub(super) fn render_skills(
         v_col()
             .w_full()
             .gap(px(8.0))
-            .child(section_card_flush(
+            .child(settings_section_flush(
                 crate::ui::tr(cx)
                     .settings()
                     .page_skills_discovered_skills_2(total),

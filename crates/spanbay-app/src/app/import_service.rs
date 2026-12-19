@@ -509,6 +509,19 @@ pub(super) fn import_environment_text(
     }
 
     let mode = if on_conflict == ImportConflict::Update {
+        let root: Option<serde_json::Value> = serde_json::from_str(payload).ok();
+        let explicit_guard = |key: &str| {
+            root.as_ref()
+                .and_then(|root| root.get(SPANBAY_EXTENSION))
+                .and_then(|extension| extension.get(key))
+                .and_then(serde_json::Value::as_bool)
+        };
+        if explicit_guard("confirm_before_send").is_none() {
+            environment.confirm_before_send = existing.confirm_before_send;
+        }
+        if explicit_guard("confirm_safe_methods").is_none() {
+            environment.confirm_safe_methods = existing.confirm_safe_methods;
+        }
         MergeMode::Update
     } else {
         MergeMode::Replace

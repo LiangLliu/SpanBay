@@ -548,7 +548,17 @@ fn card_text(template: &str, scopes: &VariableScopes) -> String {
 
 /// `METHOD url?query` of the request with secrets as `{{secret:name}}`.
 fn card_target(request: &Request, scopes: &VariableScopes) -> String {
-    let mut url = card_text(&request.url, scopes);
+    let url = card_text(&request.url, scopes);
+    let path_vars: Vec<(String, String)> = request
+        .path_variables
+        .iter()
+        .filter(|row| row.enabled && !row.key.trim().is_empty())
+        .filter_map(|row| {
+            let value = card_text(&row.value, scopes);
+            (!value.is_empty()).then(|| (row.key.trim().to_owned(), value))
+        })
+        .collect();
+    let mut url = spanbay_executor::executor::substitute_path_variables(&url, &path_vars);
     let mut separator = if url.contains('?') { '&' } else { '?' };
     for row in request.query_params.iter().filter(|row| row.enabled) {
         url.push(separator);

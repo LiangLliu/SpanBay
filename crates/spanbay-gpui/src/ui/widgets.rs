@@ -20,8 +20,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext as _, BoxShadow, Div, ElementId, Entity,
     Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, px, relative,
-    transparent_black,
+    Styled as _, StyledImage as _, Window, div, px, relative, transparent_black,
 };
 
 use super::icons::{UiIcon, icon_px, icon_sized, icon_xs};
@@ -343,20 +342,6 @@ pub fn segmented_toggle<S: AsRef<str>>(
     on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Div {
-    segmented_toggle_with_disabled(id_prefix, labels, active, &[], on_select, cx)
-}
-
-/// Segmented toggle matching `.seg` with optional per-index disabled tooltips (e.g. a Graph tab
-/// unavailable for simple single-turn runs).
-#[must_use]
-pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
-    id_prefix: impl Into<SharedString>,
-    labels: &[S],
-    active: usize,
-    disabled_tips: &[(usize, SharedString)],
-    on_select: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
-    cx: &App,
-) -> Div {
     let id_prefix: SharedString = id_prefix.into();
     let p = palette(cx);
     let track_bg = to_hsla(p.hover.composite_over(p.pane));
@@ -364,7 +349,6 @@ pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
     let active_border = to_hsla(p.line_control.composite_over(p.surface));
     let active_fg = to_hsla(p.ink);
     let idle_fg = to_hsla(p.ink_2);
-    let disabled_fg = to_hsla(p.faint);
 
     let mut row = h_row()
         .p(px(2.0))
@@ -373,23 +357,6 @@ pub fn segmented_toggle_with_disabled<S: AsRef<str>>(
         .bg(track_bg);
     for (idx, label_ref) in labels.iter().enumerate() {
         let label = label_ref.as_ref().to_owned();
-        if let Some((_, tip)) = disabled_tips.iter().find(|(i, _)| *i == idx) {
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("{id_prefix}-dis-{idx}")))
-                    .h(px(24.0))
-                    .px(px(10.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .text_size(ui_px(12.0))
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(disabled_fg)
-                    .tooltip(text_tooltip(tip.clone()))
-                    .child(label),
-            );
-            continue;
-        }
         let is_active = idx == active;
         let cb = on_select.clone();
         let btn = if is_active {

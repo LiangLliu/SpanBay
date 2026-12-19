@@ -22,7 +22,7 @@ use crate::executor::types::{AuxiliaryNetwork, ExecutionError, ExecutorOptions};
 
 /// One OAuth 2.0 configuration with every `{{variable}}` resolved.
 #[derive(Clone)]
-struct OAuthTarget {
+pub(super) struct OAuthTarget {
     grant: OAuth2GrantType,
     token_url: String,
     client_id: String,
@@ -38,7 +38,10 @@ struct OAuthTarget {
 
 impl OAuthTarget {
     /// The resolved configuration of `request`'s auth; `None` when it is not OAuth 2.0.
-    fn of(request: &Request, scopes: &VariableScopes) -> Result<Option<Self>, ExecutionError> {
+    pub(super) fn of(
+        request: &Request,
+        scopes: &VariableScopes,
+    ) -> Result<Option<Self>, ExecutionError> {
         let AuthConfig::OAuth2 {
             grant_type,
             access_token_url,
@@ -85,15 +88,21 @@ impl OAuthTarget {
 
     /// Key of the in-memory token cache and of the single flight; it covers the secret, so a
     /// changed secret never reuses a token, and it is hashed so the secret is not kept as text.
-    fn cache_key(&self) -> String {
+    pub(super) fn cache_key(&self) -> String {
+        let client_auth = match self.client_auth {
+            OAuth2ClientAuth::Basic => "basic",
+            OAuth2ClientAuth::Body => "body",
+        };
         let mut material = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             self.token_url,
             self.client_id,
             self.scope,
             grant_name(self.grant),
             self.username,
+            self.password,
             self.client_secret,
+            client_auth,
         );
         for (key, value) in &self.extra {
             material.push_str(&format!("\n{key}={value}"));

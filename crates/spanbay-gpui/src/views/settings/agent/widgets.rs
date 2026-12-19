@@ -5,10 +5,9 @@ use spanbay_desktop::core::app::ProviderView;
 use spanbay_desktop::core::llm::records::ProviderModel;
 
 use crate::ui::{
-    Anchor, InputState, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial,
+    Anchor, ModelPickerChoice, ModelPickerConfig, ModelPickerItem, ModelPickerSpecial,
     ModelPickerState, Popover, Tone, UiIcon, alert_banner, btn_danger, btn_ghost, btn_icon,
-    btn_primary, btn_secondary, dismissible_banner, h_row, number_field, palette, select_pill,
-    setting_row, setting_row_with_error, settings_section, settings_section_flush,
+    btn_primary, btn_secondary, h_row, palette, select_pill, setting_row_with_error,
     settings_section_padded, settings_sub_well, spinner_xs, to_hsla, v_col,
 };
 use gpui_kit::{
@@ -104,47 +103,6 @@ pub fn display_model_ref(raw: &str, providers: &[ProviderView]) -> String {
     raw.to_owned()
 }
 
-/// Grouped inset Settings card with outside eyebrow header: delegates to `crate::ui::settings_section`.
-pub fn section_card(
-    title: impl Into<SharedString>,
-    right: Option<gpui_kit::AnyElement>,
-    body: impl IntoElement,
-    cx: &App,
-) -> gpui_kit::Div {
-    settings_section(title, right, body, cx)
-}
-
-/// Padded grouped Settings card for rich non-row bodies: delegates to `crate::ui::settings_section_padded`.
-pub fn section_card_padded(
-    title: impl Into<SharedString>,
-    right: Option<gpui_kit::AnyElement>,
-    body: impl IntoElement,
-    cx: &App,
-) -> gpui_kit::Div {
-    settings_section_padded(title, right, body, cx)
-}
-
-/// Edge-to-edge grouped Settings card for tables & list panels: delegates to `crate::ui::settings_section_flush`.
-pub fn section_card_flush(
-    title: impl Into<SharedString>,
-    right: Option<gpui_kit::AnyElement>,
-    body: impl IntoElement,
-    cx: &App,
-) -> gpui_kit::Div {
-    settings_section_flush(title, right, body, cx)
-}
-
-/// Prototype `.set-row`: delegates to unified `crate::ui::setting_row`.
-pub fn set_row(
-    label: impl Into<SharedString>,
-    meta: Option<SharedString>,
-    desc: Option<SharedString>,
-    control: impl IntoElement,
-    cx: &App,
-) -> gpui_kit::Div {
-    setting_row(label, meta, desc, control, cx)
-}
-
 /// Prototype `.set-row` with optional inline field error underneath.
 pub fn set_row_err(
     label: impl Into<SharedString>,
@@ -162,26 +120,6 @@ pub fn set_row_err(
         error.map(|e| SharedString::from(e.to_owned())),
         cx,
     )
-}
-
-/// Compact numeric input paired with a muted trailing unit label: delegates to `crate::ui::number_field`.
-pub fn num_box(
-    input: &Entity<InputState>,
-    unit: Option<&'static str>,
-    width_px: f32,
-    cx: &App,
-) -> gpui_kit::Div {
-    number_field(input, unit, width_px, cx)
-}
-
-/// Inline dismissible flash banner: delegates to unified `crate::ui::dismissible_banner`.
-pub fn flash_banner(
-    tone: Tone,
-    msg: &str,
-    on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> gpui_kit::Div {
-    dismissible_banner("agent-flash-dismiss", tone, msg.to_owned(), on_dismiss, cx)
 }
 
 /// Renders a card-wrapped loading or initial-load error placeholder with Retry when initial
@@ -219,7 +157,7 @@ pub fn render_load_state_card(
                 ),
         )
     };
-    section_card_padded(title, right, body, cx)
+    settings_section_padded(title, right, body, cx)
 }
 
 /// Searchable, keyboard-navigable, provider-grouped model picker popover with optional clear row.

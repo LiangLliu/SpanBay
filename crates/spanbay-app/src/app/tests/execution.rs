@@ -1574,6 +1574,49 @@ async fn an_agent_written_request_with_a_secret_to_an_undeclared_host_asks_once(
         oauth_err.message().contains("undeclared-idp.example"),
         "{oauth_err}"
     );
+
+    // Sending a draft edited from `{{undeclared_url}}/a` to `{{declared_url}}/a` must not clear
+    // `agent_touched_ms` on the stored request whose template URL still targets another host.
+    let server_for_tpl = TestServer::spawn(OK_RESPONSE);
+    let declared_host = server_for_tpl
+        .base_url
+        .trim_start_matches("http://")
+        .to_owned();
+    let mut tpl_env = Environment::new("env_ag", "ws_ag", "Dev").unwrap();
+    tpl_env.variables = vec![
+        EnvironmentVariable::plain("declared_url", &server_for_tpl.base_url).unwrap(),
+        EnvironmentVariable::masked("undeclared_url", &closed).unwrap(),
+        EnvironmentVariable::masked("token", "tok_ag_1").unwrap(),
+    ];
+    tpl_env.declared_hosts = vec![declared_host];
+    let mut stored_tpl_req =
+        Request::new("r_ag", "ws_ag", "Templated", "{{undeclared_url}}/a").unwrap();
+    stored_tpl_req.headers = vec![KeyValue {
+        key: "Authorization".into(),
+        value: "Bearer {{token}}".into(),
+        enabled: true,
+        description: None,
+    }];
+    state
+        .db()
+        .write(|tx| {
+            workspace::save_environment(tx, &tpl_env)?;
+            workspace::save_request(tx, &stored_tpl_req)?;
+            workspace::mark_request_agent_touched(tx, "ws_ag", "r_ag", 1)
+        })
+        .unwrap();
+    let mut edited_draft = draft(&stored_tpl_req, None);
+    edited_draft.request.url = "{{declared_url}}/a".into();
+    let draft_res = request_execute_draft(&state, edited_draft, None)
+        .await
+        .unwrap();
+    assert_eq!(draft_res.status_code, 200);
+    assert!(
+        workspace::agent_touched_request_ids(&state.db().conn().unwrap(), "ws_ag")
+            .unwrap()
+            .contains("r_ag"),
+        "stored request still targeting {{undeclared_url}} must remain agent-touched"
+    );
 }
 
 #[tokio::test]

@@ -390,6 +390,7 @@ impl AgentTool for FetchUrlTool {
             let output = self.fetch(ctx, &arguments).await;
             // A fetch that ran was of a host seen already or approved by the user.
             if let Some(control) = ctx.control
+                && !output.is_error
                 && let Some(url) = arguments.get("url").and_then(Value::as_str)
             {
                 control.vouch(Vouched::Url(url));

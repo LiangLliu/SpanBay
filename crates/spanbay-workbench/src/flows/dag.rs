@@ -141,6 +141,21 @@ where
     let cancel = run.cancel;
     let mut steps: Vec<&FlowStep> = flow.steps.iter().collect();
     steps.sort_by_key(|step| step.position);
+    let (truncated_ids, truncated_cond_targets): (HashSet<&str>, HashSet<&str>) =
+        match input.max_steps {
+            Some(max) if max < steps.len() => {
+                let ids = steps[max..].iter().map(|s| s.id.as_str()).collect();
+                let targets = steps[max..]
+                    .iter()
+                    .filter(|s| s.step_kind == FlowStepKind::Condition)
+                    .flat_map(|s| &s.branches)
+                    .flat_map(|b| &b.target_step_ids)
+                    .map(String::as_str)
+                    .collect();
+                (ids, targets)
+            }
+            _ => (HashSet::new(), HashSet::new()),
+        };
     if let Some(max) = input.max_steps {
         steps.truncate(max);
     }
@@ -180,6 +195,20 @@ where
             }
         }
     }
+    let unresolvable_pred: Vec<bool> = steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| {
+            let has_truncated_dep = step
+                .depends_on
+                .iter()
+                .any(|dep| dep != &step.id && truncated_ids.contains(dep.as_str()));
+            let has_kept_cond = preds[idx].iter().any(|&u| cond_edges.contains(&(u, idx)));
+            let only_truncated_cond =
+                !has_kept_cond && truncated_cond_targets.contains(step.id.as_str());
+            has_truncated_dep || only_truncated_cond
+        })
+        .collect();
 
     let mut states = vec![NodeExecState::Pending; n];
     let mut branch_active: HashMap<(usize, usize), bool> = HashMap::new();
@@ -214,7 +243,7 @@ where
 
             // A node with predecessors is skipped if any predecessor group (conditional or
             // explicit `depends_on`) fails to deliver at least one active control edge.
-            if !preds[idx].is_empty() {
+            if unresolvable_pred[idx] || !preds[idx].is_empty() {
                 let mut has_cond = false;
                 let mut active_cond = false;
                 let mut has_dep = false;
@@ -234,7 +263,8 @@ where
                         }
                     }
                 }
-                if (has_cond && !active_cond) || (has_dep && !active_dep) {
+                if unresolvable_pred[idx] || (has_cond && !active_cond) || (has_dep && !active_dep)
+                {
                     states[idx] = NodeExecState::Skipped;
                     let mut sk = blank_result(steps[idx], 0, Some(elapsed_ms(started)));
                     sk.skipped = true;

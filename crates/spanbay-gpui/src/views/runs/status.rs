@@ -150,33 +150,9 @@ pub fn file_change_status_label(status: FileChangeStatus, cx: &App) -> &'static 
     }
 }
 
-/// Formats an elapsed duration in milliseconds into compact human-readable form.
-#[must_use]
-pub fn format_elapsed_short(ms: u64) -> String {
-    if ms < 1_000 {
-        format!("{ms}ms")
-    } else if ms < 60_000 {
-        format!("{:.1}s", ms as f64 / 1_000.0)
-    } else if ms < 3_600_000 {
-        let secs = ms / 1_000;
-        format!("{}m {:02}s", secs / 60, secs % 60)
-    } else {
-        let mins = ms / 60_000;
-        format!("{}h {:02}m", mins / 60, mins % 60)
-    }
-}
-
-/// Formats a compact token count (e.g. `142.8k`, `1.2M`, `850`).
-#[must_use]
-pub fn format_tokens_compact(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}k", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
-    }
-}
+pub use crate::ui::{
+    format_duration_ms as format_elapsed_short, format_tokens as format_tokens_compact,
+};
 
 /// Formats a compact relative age label (`now`, `5m`, `3h`, `2d`).
 #[must_use]

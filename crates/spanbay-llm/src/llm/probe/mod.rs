@@ -41,7 +41,6 @@ use serde_json::Value;
 
 use spanbay_base::cancel::{CancelToken, until_cancelled};
 use spanbay_base::error::AppError;
-use spanbay_base::secrets::redact_secrets;
 use spanbay_base::time::now_ms;
 
 use crate::llm::adapters::codec;
@@ -332,7 +331,7 @@ pub async fn run_timed(
             }
         }
     }
-    result.message = redact_secrets(&result.message, std::slice::from_ref(&target.secret));
+    result.message = redact_echo(&result.message, target);
     result.latency_ms.get_or_insert_with(|| elapsed_ms(started));
     let requests = ctx.log.take();
     // The last request decided the result (its status, its error): the cell links to its row.

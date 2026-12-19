@@ -319,7 +319,11 @@ fn denied_flag(argv: &[String], ctx: &SafetyContext<'_>) -> Option<String> {
         let (name, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
-        if DENIED_FLAGS.contains(&name) {
+        if DENIED_FLAGS.contains(&name)
+            || (name.starts_with('-')
+                && !name.starts_with("--")
+                && name[1..].chars().any(|c| matches!(c, 'c' | 'x' | 'e')))
+        {
             return Some(name.to_owned());
         }
         if name == "--manifest-path" {

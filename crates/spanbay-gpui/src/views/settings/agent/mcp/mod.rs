@@ -38,11 +38,10 @@ use spanbay_desktop::streams::channel_sink;
 use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::{
     CodeLanguage, EditorState, InputEvent, InputState, Tone, alert_banner, btn_secondary,
-    new_code_editor_state, v_col,
+    dismissible_banner, new_code_editor_state, v_col,
 };
 
 use super::AgentSettingsView;
-use super::widgets::flash_banner;
 
 /// One dynamic key-value row in the Form editor (env var or HTTP/SSE header).
 pub(super) struct KvInputRow {
@@ -431,9 +430,10 @@ impl Render for McpSettingsView {
             .line_height(relative(1.45));
 
         if let Some((tone, msg)) = self.flash.clone() {
-            root = root.child(flash_banner(
+            root = root.child(dismissible_banner(
+                "mcp-flash-dismiss",
                 tone,
-                &msg,
+                msg,
                 cx.listener(|this, _, _, cx| {
                     this.flash = None;
                     cx.notify();

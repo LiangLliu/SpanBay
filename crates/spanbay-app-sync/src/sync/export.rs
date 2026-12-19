@@ -136,6 +136,11 @@ fn render(docs: &[Doc], include_secrets: bool) -> Result<BTreeMap<String, Render
             path = path_of(&format!("{base}-{counter}"));
         }
         let mut body = doc.body.clone();
+        if doc.kind == SyncKind::GlobalProfile
+            && let Some(Value::Object(profile)) = body.get_mut("profile")
+        {
+            profile.remove("is_active");
+        }
         if !include_secrets {
             secrets::mask(doc.kind, &mut body);
             secrets::check_slots(doc.kind, &body).map_err(AppError::internal)?;

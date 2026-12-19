@@ -188,6 +188,69 @@ pub fn format_tokens(n: u64) -> String {
     spanbay_desktop::state::format_tokens_compact(Some(n))
 }
 
+/// Formats token counts with thousands separators (e.g. `7,199`).
+#[must_use]
+pub fn format_tokens_int(n: u64) -> String {
+    let s = n.to_string();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out
+}
+
+/// Formats millisecond durations compactly (`420ms`, `2.3s`, `1m 05s`, `1h 02m`).
+#[must_use]
+pub fn format_duration_ms(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms}ms")
+    } else if ms < 60_000 {
+        format!("{:.1}s", ms as f64 / 1_000.0)
+    } else if ms < 3_600_000 {
+        let secs = ms / 1_000;
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        let mins = ms / 60_000;
+        format!("{}h {:02}m", mins / 60, mins % 60)
+    }
+}
+
+/// Formats micro-currency amounts (`1_000_000` units per major unit) using [`currency_symbol`],
+/// or `"US$"` for USD when `explicit_usd` is `true`.
+#[must_use]
+pub fn format_micro_money(micro: i64, currency: &str, explicit_usd: bool) -> String {
+    let trimmed = currency.trim();
+    let sym = if explicit_usd && (trimmed.is_empty() || trimmed.eq_ignore_ascii_case("USD")) {
+        "US$"
+    } else {
+        currency_symbol(trimmed)
+    };
+    let val = micro as f64 / 1_000_000.0;
+    let abs = val.abs();
+    if micro == 0 {
+        format!("{sym}0.00")
+    } else if abs < 0.0001 {
+        format!("{sym}{val:.6}")
+    } else if abs < 0.01 {
+        format!("{sym}{val:.4}")
+    } else if abs < 0.1 && (abs * 1_000.0).round() as i64 % 10 != 0 {
+        format!("{sym}{val:.3}")
+    } else {
+        format!("{sym}{val:.2}")
+    }
+}
+
+/// Formats positive micro-currency cost cleanly when `currency` is non-empty.
+#[must_use]
+pub fn format_cost_micro(micro: i64, currency: Option<&str>) -> Option<String> {
+    let cur = currency.map(str::trim).filter(|c| !c.is_empty())?;
+    (micro > 0).then(|| format_micro_money(micro, cur, true))
+}
+
 /// Short display label for an [`AuthConfig`](spanbay_desktop::core::model::AuthConfig) scheme.
 #[must_use]
 pub const fn auth_summary_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
@@ -228,7 +291,10 @@ impl ProxyModeChoice {
 
 #[cfg(test)]
 mod tests {
-    use super::{currency_symbol, format_bytes, format_tokens};
+    use super::{
+        currency_symbol, format_bytes, format_cost_micro, format_duration_ms, format_micro_money,
+        format_tokens, format_tokens_int,
+    };
 
     #[test]
     fn currency_symbol_is_case_insensitive_and_consistent() {
@@ -254,5 +320,17 @@ mod tests {
         assert_eq!(format_tokens(16_400), "16.4K");
         assert_eq!(format_tokens(1_000_000), "1M");
         assert_eq!(format_tokens(1_250_000), "1.2M");
+        assert_eq!(format_tokens_int(7_199), "7,199");
+        assert_eq!(format_duration_ms(420), "420ms");
+        assert_eq!(format_duration_ms(2_340), "2.3s");
+        assert_eq!(format_duration_ms(65_000), "1m 05s");
+        assert_eq!(format_duration_ms(3_720_000), "1h 02m");
+        assert_eq!(format_micro_money(15_000, "USD", true), "US$0.015");
+        assert_eq!(format_micro_money(500_000, "USD", false), "$0.50");
+        assert_eq!(
+            format_cost_micro(15_000, Some("USD")).as_deref(),
+            Some("US$0.015")
+        );
+        assert_eq!(format_cost_micro(0, Some("USD")), None);
     }
 }

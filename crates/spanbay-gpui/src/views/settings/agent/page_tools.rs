@@ -11,13 +11,12 @@ use spanbay_desktop::i18n::lookup;
 use crate::ui::{
     Anchor, Disableable as _, Popover, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row,
     icon_xs, inline_tag, menu_option, mono_font_family, palette, popover, secret_input,
-    select_pill, text_input, to_hsla, toggle_switch, v_col,
+    select_pill, setting_row, settings_section, settings_section_flush, text_input, to_hsla,
+    toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
-use super::widgets::{
-    render_load_state_card, section_card, section_card_flush, set_row, set_row_err,
-};
+use super::widgets::{render_load_state_card, set_row_err};
 
 pub(super) fn render_tools(
     view: &AgentSettingsView,
@@ -151,7 +150,7 @@ pub(super) fn render_tools(
             cx,
         )
     } else {
-        section_card_flush(
+        settings_section_flush(
             crate::ui::tr(cx)
                 .settings()
                 .page_tools_built_in_tool_approval_policies(),
@@ -380,7 +379,7 @@ fn render_search_section(
     .into_any_element();
 
     let p = palette(cx);
-    let mut rows = v_col().w_full().child(set_row(
+    let mut rows = v_col().w_full().child(setting_row(
         Tr(lang).settings().f_ai_search_backend().to_owned(),
         None,
         Some(SharedString::from(
@@ -456,7 +455,7 @@ fn render_search_section(
                 .map(String::as_str),
             cx,
         ))
-        .child(set_row(
+        .child(setting_row(
             Tr(lang).settings().f_ai_search_use_duckduckgo().to_owned(),
             Some(SharedString::from(
                 crate::ui::tr(cx).settings().page_defaults_local_only(),
@@ -480,7 +479,7 @@ fn render_search_section(
             cx,
         ));
 
-    section_card(
+    settings_section(
         crate::ui::tr(cx).settings().page_tools_web_search(),
         Some(reset_search_btn),
         rows,

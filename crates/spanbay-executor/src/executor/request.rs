@@ -200,7 +200,7 @@ pub fn request_method(method: HttpMethod) -> Method {
     }
 }
 
-fn apply_path_variables(
+pub fn apply_path_variables(
     url: &str,
     variables: &[KeyValue],
     scopes: &VariableScopes,
@@ -228,40 +228,66 @@ fn apply_path_variables(
     Ok(substitute_path_variables(url, &enabled))
 }
 
-/// Replaces `:name` / `{name}` path tokens of `url` with the matching resolved `(name, value)` pair.
+/// Replaces `:name` / `{name}` path tokens inside the URL path slice of `url` with the matching
+/// resolved `(name, value)` pair, leaving scheme/authority and query/fragment untouched.
 pub fn substitute_path_variables(url: &str, enabled: &[(String, String)]) -> String {
     if enabled.is_empty() {
         return url.to_owned();
     }
 
+    let path_end = url.find(['?', '#']).unwrap_or(url.len());
+    let before_tail = &url[..path_end];
+    let path_start = if let Some(scheme_end) = before_tail.find("://") {
+        let authority_start = scheme_end + 3;
+        match before_tail[authority_start..].find('/') {
+            Some(slash) => authority_start + slash,
+            None => return url.to_owned(),
+        }
+    } else if let Some(after_slashes) = before_tail.strip_prefix("//") {
+        match after_slashes.find('/') {
+            Some(slash) => 2 + slash,
+            None => return url.to_owned(),
+        }
+    } else if before_tail.starts_with('/') {
+        0
+    } else {
+        match before_tail.find('/') {
+            Some(slash) => slash,
+            None => return url.to_owned(),
+        }
+    };
+
+    let path = &url[path_start..path_end];
     let mut output = String::with_capacity(url.len());
+    output.push_str(&url[..path_start]);
     let mut cursor = 0;
 
-    for (index, character) in url.char_indices() {
-        if character == '{' && !url[index + 1..].starts_with('{') {
-            if let Some(end) = url[index + 1..].find('}') {
-                let key = &url[index + 1..index + 1 + end];
+    for (index, character) in path.char_indices() {
+        if character == '{' && !path[index + 1..].starts_with('{') {
+            if let Some(end) = path[index + 1..].find('}') {
+                let key = &path[index + 1..index + 1 + end];
                 if let Some((_, value)) = enabled.iter().find(|(name, _)| name == key) {
-                    output.push_str(&url[cursor..index]);
+                    output.push_str(&path[cursor..index]);
                     output.push_str(value);
                     cursor = index + 1 + end + 1;
                 }
             }
-        } else if character == ':' && (index == 0 || url[..index].ends_with('/')) {
-            let rest = &url[index + 1..];
+        } else if character == ':' && (index == 0 || path[..index].ends_with('/')) {
+            let rest = &path[index + 1..];
             let end = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .unwrap_or(rest.len());
             let key = &rest[..end];
             if let Some((_, value)) = enabled.iter().find(|(name, _)| name == key) {
-                output.push_str(&url[cursor..index]);
+                output.push_str(&path[cursor..index]);
                 output.push_str(value);
                 cursor = index + 1 + end;
             }
         }
     }
 
-    output.push_str(&url[cursor..]);
+    output.push_str(&path[cursor..]);
+    output.push_str(&url[path_end..]);
     output
 }
 

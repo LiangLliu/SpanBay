@@ -102,6 +102,23 @@ fn request_url_schemes_query_encoding_path_placeholders_and_auto_encoding_hold()
         request_url(&enc_req, &enc_scopes).unwrap().as_str(),
         "http://example.com/files/a/b?q=x&y=z"
     );
+
+    let pairs = vec![("a".to_owned(), "alice".to_owned())];
+    assert_eq!(
+        crate::executor::substitute_path_variables("https://:a@example.com/users/:a", &pairs),
+        "https://:a@example.com/users/alice"
+    );
+    assert_eq!(
+        crate::executor::substitute_path_variables(
+            "https://{a}.example.com/users/{a}?filter={a}#{a}",
+            &pairs
+        ),
+        "https://{a}.example.com/users/alice?filter={a}#{a}"
+    );
+    assert_eq!(
+        crate::executor::substitute_path_variables("example.com:8080/users/:a", &pairs),
+        "example.com:8080/users/alice"
+    );
 }
 
 #[tokio::test]

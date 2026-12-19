@@ -87,7 +87,7 @@ impl ModelsScope {
     /// Returns `true` when the scope queries the `model_catalog` table rather than the
     /// in-memory unlisted list.
     #[must_use]
-    pub const fn uses_catalog_query(self) -> bool {
+    const fn uses_catalog_query(self) -> bool {
         !matches!(self, Self::NeedsPricing)
     }
 }

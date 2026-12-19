@@ -430,8 +430,17 @@ pub fn sent_credential_values(request: &Request, scopes: &VariableScopes) -> Vec
                 | "sig"
         )
     };
-    for row in request.query_params.iter().filter(|row| row.enabled) {
-        if credential_param(&row.key) {
+    for row in request
+        .query_params
+        .iter()
+        .chain(&request.path_variables)
+        .filter(|row| row.enabled)
+    {
+        if credential_param(&row.key)
+            || spanbay_executor::executor::template_tokens(&row.value)
+                .into_iter()
+                .any(|name| scopes.resolve_trace(&name).2)
+        {
             push(resolve(&row.value));
         }
     }

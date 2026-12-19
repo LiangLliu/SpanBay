@@ -39,11 +39,11 @@ use spanbay_desktop::state::SettingsSection;
 use crate::bridge::runtime;
 use crate::ui::{
     InputEvent, InputState, ModelPickerState, TextareaState, Tone, alert_banner, btn_secondary,
-    v_col,
+    dismissible_banner, v_col,
 };
 
 pub use mcp::McpSettingsView;
-use widgets::{ModelChoice, flash_banner};
+use widgets::ModelChoice;
 /// Enriched trusted-folder row combining DB trust record with live disk inspection.
 #[derive(Debug, Clone)]
 pub struct TrustedFolderRow {
@@ -463,9 +463,10 @@ impl Render for AgentSettingsView {
         let mut root = v_col().w_full().gap(px(18.0)).pb(px(28.0));
 
         if let Some((tone, msg)) = self.flash.clone() {
-            root = root.child(flash_banner(
+            root = root.child(dismissible_banner(
+                "agent-flash-dismiss",
                 tone,
-                &msg,
+                msg,
                 cx.listener(|this, _, _, cx| {
                     this.flash = None;
                     cx.notify();

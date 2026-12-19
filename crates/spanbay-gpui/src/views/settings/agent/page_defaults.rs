@@ -6,14 +6,12 @@ use spanbay_desktop::core::model::settings::{Language, PromptCacheMode, Reasonin
 
 use crate::ui::{
     Tone, UiIcon, btn_ghost, btn_secondary, disclosure_row_btn, h_row, icon_xs, inline_tag,
-    palette, segmented_toggle, to_hsla, toggle_switch, v_col,
+    number_field, palette, segmented_toggle, setting_row, settings_section, settings_section_flush,
+    to_hsla, toggle_switch, v_col,
 };
 
 use super::AgentSettingsView;
-use super::widgets::{
-    display_model_ref, model_picker_popover, num_box, render_fallback_chain, section_card,
-    section_card_flush, set_row, set_row_err,
-};
+use super::widgets::{display_model_ref, model_picker_popover, render_fallback_chain, set_row_err};
 
 pub(super) fn render_defaults(
     view: &AgentSettingsView,
@@ -191,7 +189,7 @@ pub(super) fn render_defaults(
         }))
         .into_any_element();
 
-    let sec_defaults = section_card(
+    let sec_defaults = settings_section(
         s.page_defaults_new_chat_defaults(),
         Some(reset_defaults_btn),
         v_col()
@@ -206,7 +204,7 @@ pub(super) fn render_defaults(
                 target_err,
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s.page_defaults_fallback_chain(),
                 None,
                 Some(SharedString::from(
@@ -215,7 +213,7 @@ pub(super) fn render_defaults(
                 fallback_ctl,
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s.page_defaults_default_reasoning_effort(),
                 None,
                 Some(SharedString::from(
@@ -224,7 +222,7 @@ pub(super) fn render_defaults(
                 effort_seg,
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s.page_defaults_default_project_folder(),
                 Some(SharedString::from(s.page_defaults_local_only())),
                 Some(SharedString::from(
@@ -233,7 +231,7 @@ pub(super) fn render_defaults(
                 ws_ctl,
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s.f_ai_agent_auto_title(),
                 None,
                 Some(SharedString::from(s.page_defaults_gives_a_new_chat_a())),
@@ -248,7 +246,7 @@ pub(super) fn render_defaults(
                 )),
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s.f_ai_agent_prompt_cache(),
                 None,
                 Some(SharedString::from(
@@ -276,12 +274,12 @@ pub(super) fn render_defaults(
         }))
         .into_any_element();
 
-    let sec_context = section_card(
+    let sec_context = settings_section(
         s.page_defaults_context_window(),
         Some(reset_ctx_btn),
         v_col()
             .w_full()
-            .child(set_row(
+            .child(setting_row(
                 s.page_defaults_automatic_compaction(),
                 None,
                 Some(SharedString::from(
@@ -304,7 +302,7 @@ pub(super) fn render_defaults(
                 Some(SharedString::from(
                     s.page_defaults_share_of_context_window_50(),
                 )),
-                num_box(&view.compact_pct_input, Some("%"), 84.0, cx),
+                number_field(&view.compact_pct_input, Some("%"), 84.0, cx),
                 view.field_errors
                     .get("compact_threshold_pct")
                     .map(String::as_str),
@@ -316,7 +314,7 @@ pub(super) fn render_defaults(
                 Some(SharedString::from(
                     s.page_defaults_recent_turns_kept_verbatim_during(),
                 )),
-                num_box(&view.keep_turns_input, Some(s.agent_unit_turns()), 84.0, cx),
+                number_field(&view.keep_turns_input, Some(s.agent_unit_turns()), 84.0, cx),
                 view.field_errors
                     .get("keep_recent_turns")
                     .map(String::as_str),
@@ -425,7 +423,7 @@ pub(super) fn render_defaults(
                     s.page_defaults_max_tool_steps_per_run(),
                     Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(s.page_defaults_model_calls_per_run_1())),
-                    num_box(&view.max_steps_input, Some(s.agent_unit_calls()), 84.0, cx),
+                    number_field(&view.max_steps_input, Some(s.agent_unit_calls()), 84.0, cx),
                     view.field_errors
                         .get("max_tool_iterations")
                         .map(String::as_str),
@@ -435,7 +433,7 @@ pub(super) fn render_defaults(
                     s.page_defaults_max_concurrent_runs(),
                     Some(SharedString::from(s.page_defaults_local_only())),
                     Some(SharedString::from(s.page_defaults_runs_active_at_once_1())),
-                    num_box(&view.max_runs_input, Some(s.agent_unit_runs()), 84.0, cx),
+                    number_field(&view.max_runs_input, Some(s.agent_unit_runs()), 84.0, cx),
                     view.field_errors
                         .get("max_concurrent_runs")
                         .map(String::as_str),
@@ -449,8 +447,8 @@ pub(super) fn render_defaults(
                     )),
                     h_row()
                         .gap(px(10.0))
-                        .child(num_box(&view.cost_usd_input, Some("USD"), 76.0, cx))
-                        .child(num_box(&view.cost_cny_input, Some("CNY"), 76.0, cx)),
+                        .child(number_field(&view.cost_usd_input, Some("USD"), 76.0, cx))
+                        .child(number_field(&view.cost_cny_input, Some("CNY"), 76.0, cx)),
                     view.field_errors
                         .get("cost_cap_usd")
                         .or_else(|| view.field_errors.get("cost_cap_cny"))
@@ -463,7 +461,7 @@ pub(super) fn render_defaults(
                     Some(SharedString::from(
                         s.page_defaults_pauses_at_this_many_input(),
                     )),
-                    num_box(
+                    number_field(
                         &view.max_tokens_input,
                         Some(s.agent_unit_tokens()),
                         108.0,
@@ -472,7 +470,7 @@ pub(super) fn render_defaults(
                     view.field_errors.get("max_run_tokens").map(String::as_str),
                     cx,
                 ))
-                .child(set_row(
+                .child(setting_row(
                     s.f_ai_agent_wrap_up_last_step(),
                     None,
                     Some(SharedString::from(
@@ -495,13 +493,13 @@ pub(super) fn render_defaults(
                     Some(SharedString::from(s.page_defaults_limits_for_images_1_20())),
                     h_row()
                         .gap(px(8.0))
-                        .child(num_box(
+                        .child(number_field(
                             &view.max_image_input,
                             Some(s.page_defaults_mb_img()),
                             60.0,
                             cx,
                         ))
-                        .child(num_box(
+                        .child(number_field(
                             &view.max_file_input,
                             Some(s.page_defaults_mb_file()),
                             60.0,
@@ -516,7 +514,7 @@ pub(super) fn render_defaults(
         );
     }
 
-    let sec_limits = section_card_flush(
+    let sec_limits = settings_section_flush(
         s.page_defaults_run_limits_cost_caps(),
         Some(reset_limits_btn.into_any_element()),
         limits_inner,

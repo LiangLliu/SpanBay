@@ -274,6 +274,7 @@ impl ServiceHost {
             live.ai.agent.blocked_commands.clone(),
         );
         let is_fetch = call.name == crate::agent_tools::web::FETCH_URL;
+        let is_web_egress = is_fetch || call.name == crate::agent_tools::web::WEB_SEARCH;
         let touches_files = (spec.class == spanbay_model::agent::tools::ToolClass::Edit
             && !inspection.read_only)
             || call.name == "read_file";
@@ -309,7 +310,7 @@ impl ServiceHost {
         let loaded = blocking(&self.state, move |state| -> Result<_, AppError> {
             // Read outbound guard needles BEFORE borrowing `state.db()` so in-memory stores
             // (`Backend::Shared`) never contend with themselves.
-            let fetch_needles = is_fetch.then(|| {
+            let fetch_needles = is_web_egress.then(|| {
                 state.secrets().try_redaction_needles_at_least(
                     spanbay_agent_policy::secret_guard::MIN_SECRET_CHARS,
                 )
@@ -397,7 +398,7 @@ impl ServiceHost {
         let data_dir = self.canonical_data_dir.clone();
         let home = self.canonical_home.clone();
         let mode = loaded_mode.unwrap_or(self.session.permission_mode);
-        if is_fetch {
+        if is_web_egress {
             let needles = match fetch_needles {
                 Some(Ok(needles)) => Some(needles),
                 Some(Err(error)) => {
@@ -413,7 +414,25 @@ impl ServiceHost {
                 }
                 None => None,
             };
-            self.guard_fetch_with_needles(&mut inspection, needles.as_deref());
+            if is_fetch {
+                self.guard_fetch_with_needles(&mut inspection, needles.as_deref());
+            } else if let Some(subject) = inspection.arg_subject.as_deref() {
+                match needles.as_deref() {
+                    Some(needles) => {
+                        if let Some(refusal) =
+                            spanbay_agent_policy::secret_guard::refusal_if_secret(subject, needles)
+                        {
+                            inspection.hard_block = Some(refusal.to_owned());
+                        }
+                    }
+                    None => {
+                        inspection.hard_block = Some(
+                            "Blocked: outbound request cannot be checked for secrets because the secret store could not be read."
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
         } else if call.name == SHELL {
             self.guard_shell_remote(&mut inspection);
         }

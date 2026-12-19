@@ -6,14 +6,15 @@ use spanbay_desktop::core::time;
 
 use crate::ui::{
     Tone, UiIcon, btn_danger, btn_ghost, btn_primary, empty_state, h_row, icon_xs, inline_tag,
-    mono_font_family, palette, settings_sub_well, to_hsla, v_col,
+    mono_font_family, palette, settings_section_flush, settings_section_padded, settings_sub_well,
+    to_hsla, v_col,
 };
 
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::models_settings::format_ago;
 
 use super::AgentSettingsView;
-use super::widgets::{render_load_state_card, section_card_flush, section_card_padded};
+use super::widgets::render_load_state_card;
 
 pub(super) fn render_memory(
     view: &AgentSettingsView,
@@ -54,7 +55,7 @@ pub(super) fn render_memory(
     }
 
     if view.trusted_folders.is_empty() {
-        return section_card_padded(
+        return settings_section_padded(
             title,
             Some(add_btn),
             v_col().w_full().gap(px(12.0)).child(intro).child(
@@ -254,6 +255,6 @@ pub(super) fn render_memory(
     v_col()
         .w_full()
         .gap(px(8.0))
-        .child(section_card_flush(title, Some(add_btn), rows, cx))
+        .child(settings_section_flush(title, Some(add_btn), rows, cx))
         .child(div().px(px(4.0)).child(intro))
 }

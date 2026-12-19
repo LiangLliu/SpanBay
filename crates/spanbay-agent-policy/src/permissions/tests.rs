@@ -1797,6 +1797,33 @@ fn curl_and_wget_flags_distinguish_remote_name_include_and_short_value_clusters(
 }
 
 #[test]
+fn eval_double_dash_bsd_xargs_flags_and_glued_denied_flags_are_caught() {
+    for cmd in [
+        r#"eval -- "rm -rf /""#,
+        "xargs -J % rm -rf /",
+        "xargs -R 2 rm -rf /",
+        "xargs -S 1024 rm -rf /",
+    ] {
+        let decision = Call::shell(cmd).mode(ToolApproval::AutoAll).decide();
+        assert_eq!(
+            (decision.outcome, decision.layer),
+            (Outcome::Block, DecisionLayer::HardBlock),
+            "{cmd}: {decision:?}"
+        );
+    }
+    for (pattern, cmd) in [
+        ("git *", "git -ccore.sshCommand=evil status"),
+        ("git status *", "git status -ccore.sshCommand=evil"),
+        ("cargo test *", "cargo test -ca=b"),
+    ] {
+        let decision = Call::shell(cmd)
+            .rule(rule(SHELL, Some(pattern), true))
+            .decide();
+        assert_eq!(decision.outcome, Outcome::Ask, "{cmd}: {decision:?}");
+    }
+}
+
+#[test]
 fn move_file_destination_path_matches_block_and_ask_rules() {
     for (action, expected_outcome, expected_layer) in [
         (

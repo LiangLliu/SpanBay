@@ -359,3 +359,17 @@ fn pending_tool_without_later_name_or_arguments_flushes_before_finish() {
         vec![("call_empty", "", "")]
     );
 }
+
+#[test]
+fn delayed_tool_id_and_name_buffer_early_arguments_until_name_arrives() {
+    let out = decode_chunks(&[
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"name":"","arguments":"{\"path\":"}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_real","function":{"name":"read_file","arguments":"\"b.txt\"}"}}]}}]}"#,
+        r#"{"id":"c","model":"m","choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ]);
+    assert_eq!(
+        collect_events(&out).unwrap().tool_calls(),
+        vec![("call_real", "read_file", "{\"path\":\"b.txt\"}")]
+    );
+}

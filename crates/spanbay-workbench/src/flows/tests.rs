@@ -1763,4 +1763,61 @@ async fn dag_honours_max_steps_branch_predecessors_and_request_halt_before_condi
     assert!(seen_order[..2].contains(&"req_a".to_owned()));
     assert!(seen_order[..2].contains(&"req_b".to_owned()));
     assert_eq!(seen_order[2], "cond_1");
+
+    // 5. `max_steps` truncation skips kept steps whose forward `depends_on` or incoming conditional branches were truncated out.
+    let forward_dep = FlowStep {
+        depends_on: vec!["later_root".into()],
+        ..step("early_child", "req_a", 0)
+    };
+    let later_root = step("later_root", "req_a", 1);
+    let truncated_dep_flow = flow("dag_trunc_dep", vec![forward_dep, later_root]);
+    let trunc_dep_res = run_flow(
+        &truncated_dep_flow,
+        &requests,
+        &FlowRunInput {
+            max_steps: Some(1),
+            ..FlowRunInput::default()
+        },
+        &run,
+        direct_scopes,
+        |_, _, _: Option<()>| async { Ok(exec(200, "ok")) },
+    )
+    .await;
+    assert_eq!(trunc_dep_res.steps.len(), 1);
+    assert!(
+        trunc_dep_res.steps[0].skipped,
+        "step depending on truncated predecessor must be skipped: {:?}",
+        trunc_dep_res.steps[0]
+    );
+
+    let forward_target = step("early_target", "req_a", 0);
+    let later_cond = FlowStep {
+        step_kind: FlowStepKind::Condition,
+        branches: vec![FlowBranch {
+            id: "b_true".into(),
+            label: "always".into(),
+            expression: "1 == 1".into(),
+            target_step_ids: vec!["early_target".into()],
+        }],
+        ..step("later_cond", "", 1)
+    };
+    let truncated_cond_flow = flow("dag_trunc_cond", vec![forward_target, later_cond]);
+    let trunc_cond_res = run_flow(
+        &truncated_cond_flow,
+        &requests,
+        &FlowRunInput {
+            max_steps: Some(1),
+            ..FlowRunInput::default()
+        },
+        &run,
+        direct_scopes,
+        |_, _, _: Option<()>| async { Ok(exec(200, "ok")) },
+    )
+    .await;
+    assert_eq!(trunc_cond_res.steps.len(), 1);
+    assert!(
+        trunc_cond_res.steps[0].skipped,
+        "step targeted only by truncated condition must be skipped: {:?}",
+        trunc_cond_res.steps[0]
+    );
 }

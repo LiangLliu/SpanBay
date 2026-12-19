@@ -722,7 +722,7 @@ pub fn agent_session_bind_spanbay(
     // The idle check and the write are one transaction: a run cannot start in between.
     write(&store, |tx| -> Result<_, AppError> {
         ensure_idle(state, tx, session_id)?;
-        if has_active_chat_or_board_work(state, session_id) {
+        if has_active_chat_or_board_work_with(state, tx, session_id) {
             return Err(AppError::conflict("this chat is already answering"));
         }
         Ok(agent::set_session_spanbay_binding(
@@ -746,7 +746,20 @@ pub(super) fn has_active_chat_or_board_work(state: &AppState, chat_session_id: &
         .db()
         .conn()
         .ok()
-        .and_then(|conn| agent::load_board(&conn, chat_session_id).ok().flatten())
+        .is_some_and(|conn| has_active_chat_or_board_work_with(state, &conn, chat_session_id))
+}
+
+pub(super) fn has_active_chat_or_board_work_with(
+    state: &AppState,
+    connection: &spanbay_store::DbConnection,
+    chat_session_id: &str,
+) -> bool {
+    if state.agent.has_active_chat_or_board_work(chat_session_id) {
+        return true;
+    }
+    agent::load_board(connection, chat_session_id)
+        .ok()
+        .flatten()
         .is_some_and(|board| {
             matches!(
                 board.status,

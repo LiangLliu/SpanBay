@@ -23,6 +23,8 @@
 //!      `spanbay-llm-ops/src/llm/balance`) carry no redaction pattern of their own (they use
 //!      `spanbay_base::secrets`), and `spanbay-model/src/variables.rs` keeps
 //!      `dynamic_variable_names()` aligned with the arms of `dynamic_variable`.
+//!  10. `AppShell::attach_shell_shortcuts` defines `has_blocking_overlay` and guards every
+//!      background module action listener against open overlays/modals.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -781,6 +783,119 @@ fn check_dynamic_variable_names(root: &Path, crates_dir: &Path, problems: &mut V
     }
 }
 
+const SHELL_SHORTCUTS_REL: &str = "crates/spanbay-gpui/src/views/shell/shortcuts.rs";
+
+const GUARDED_SHELL_MODULE_ACTIONS: [&str; 19] = [
+    "NewItem",
+    "SaveActive",
+    "FindInView",
+    "DuplicateItem",
+    "RenameItem",
+    "RunPrimary",
+    "StopActive",
+    "NextTab",
+    "PrevTab",
+    "FocusUrl",
+    "ToggleConsole",
+    "NewTab",
+    "CloseTab",
+    "CopyAsCurl",
+    "SaveAs",
+    "FocusComposer",
+    "CycleChatMode",
+    "ToggleReviewPanel",
+    "CycleTranscriptDensity",
+];
+
+fn fn_body_from<'a>(source: &'a str, signature_prefix: &str) -> Option<&'a str> {
+    let start = source.find(signature_prefix)?;
+    let tail = &source[start..];
+    let mut mode = ScanMode::Code;
+    let mut brace_depth = 0usize;
+    let mut saw_open_brace = false;
+    let mut saw_semi_before_brace = false;
+    let mut offset = 0usize;
+    for line in tail.split_inclusive('\n') {
+        scan_line_braces(
+            line,
+            &mut mode,
+            &mut brace_depth,
+            &mut saw_open_brace,
+            &mut saw_semi_before_brace,
+        );
+        offset += line.len();
+        if saw_semi_before_brace {
+            return None;
+        }
+        if saw_open_brace && brace_depth == 0 {
+            return Some(&tail[..offset]);
+        }
+    }
+    None
+}
+
+fn check_shell_shortcut_overlay_guards_source(
+    shown: &str,
+    source: &str,
+    problems: &mut Vec<String>,
+) {
+    if !source.contains("fn has_blocking_overlay(") {
+        problems.push(format!("{shown}: missing `fn has_blocking_overlay`"));
+        return;
+    }
+    let Some(attach_body) = fn_body_from(source, "fn attach_shell_shortcuts(") else {
+        problems.push(format!("{shown}: missing `fn attach_shell_shortcuts` body"));
+        return;
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for chunk in attach_body.split(".on_action(").skip(1) {
+        let Some(amp) = chunk.find('&') else {
+            continue;
+        };
+        let action = chunk[amp + 1..]
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        if GUARDED_SHELL_MODULE_ACTIONS.contains(&action) {
+            seen.push(action);
+            if !chunk.contains("has_blocking_overlay(") {
+                problems.push(format!(
+                    "{shown}: `{action}` listener must guard against overlays via `has_blocking_overlay`"
+                ));
+            }
+        } else if action == "ToggleWorkflowModal" {
+            seen.push(action);
+            if !chunk.contains("has_non_workflow_overlay(")
+                && !chunk.contains("has_blocking_overlay(")
+            {
+                problems.push(format!(
+                    "{shown}: `{action}` listener must guard against non-workflow overlays"
+                ));
+            }
+        }
+    }
+    for required in GUARDED_SHELL_MODULE_ACTIONS
+        .iter()
+        .copied()
+        .chain(std::iter::once("ToggleWorkflowModal"))
+    {
+        if !seen.contains(&required) {
+            problems.push(format!(
+                "{shown}: expected module action listener `{required}` in `attach_shell_shortcuts`"
+            ));
+        }
+    }
+}
+
+fn check_shell_shortcut_overlay_guards(root: &Path, problems: &mut Vec<String>) {
+    let file = root.join(SHELL_SHORTCUTS_REL);
+    let Ok(source) = fs::read_to_string(&file) else {
+        problems.push(format!("{SHELL_SHORTCUTS_REL}: unreadable or missing"));
+        return;
+    };
+    check_shell_shortcut_overlay_guards_source(SHELL_SHORTCUTS_REL, &source, problems);
+}
+
 pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
     let mut problems = Vec::new();
     let crates_dir = root.join("crates");
@@ -875,6 +990,7 @@ pub fn check_all(root: &Path) -> Result<usize, Vec<String>> {
 
     check_balance_no_redaction_patterns(root, &crates_dir, &mut problems);
     check_dynamic_variable_names(root, &crates_dir, &mut problems);
+    check_shell_shortcut_overlay_guards(root, &mut problems);
 
     if problems.is_empty() {
         Ok(checked_crates)
@@ -1122,5 +1238,37 @@ fn leak(rt: &Runtime) {
         for expected in ["ui", "gpui", "kit", "objc2-app-kit", "plain"] {
             assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
         }
+    }
+
+    #[test]
+    fn shell_shortcuts_guard_requires_has_blocking_overlay_on_module_listeners() {
+        let mut good = String::from(
+            "impl AppShell {\n    fn has_non_workflow_overlay(&self, _: &Window, _: &App) -> bool { false }\n    pub(super) fn has_blocking_overlay(&self, w: &Window, cx: &App) -> bool { self.has_non_workflow_overlay(w, cx) }\n    fn attach_shell_shortcuts(&self, root: Div) -> Div {\n        root\n",
+        );
+        for action in GUARDED_SHELL_MODULE_ACTIONS {
+            good.push_str(&format!(
+                "            .on_action(cx.listener(|this, _: &{action}, w, cx| {{ if this.has_blocking_overlay(w, cx) {{ return; }} }}))\n"
+            ));
+        }
+        good.push_str(
+            "            .on_action(cx.listener(|this, _: &ToggleWorkflowModal, w, cx| { if this.has_non_workflow_overlay(w, cx) { return; } }))\n    }\n}\n",
+        );
+
+        let mut ok_problems = Vec::new();
+        check_shell_shortcut_overlay_guards_source("shortcuts.rs", &good, &mut ok_problems);
+        assert!(ok_problems.is_empty(), "got: {ok_problems:?}");
+
+        let unguarded = good.replacen(
+            ".on_action(cx.listener(|this, _: &SaveActive, w, cx| { if this.has_blocking_overlay(w, cx) { return; } }))",
+            ".on_action(cx.listener(|this, _: &SaveActive, w, cx| { let _ = (this, w, cx); }))",
+            1,
+        );
+        let mut bad_problems = Vec::new();
+        check_shell_shortcut_overlay_guards_source("shortcuts.rs", &unguarded, &mut bad_problems);
+        assert_eq!(bad_problems.len(), 1, "got: {bad_problems:?}");
+        assert!(
+            bad_problems[0].contains("SaveActive"),
+            "got: {bad_problems:?}"
+        );
     }
 }

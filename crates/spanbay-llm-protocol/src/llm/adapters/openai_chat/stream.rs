@@ -23,8 +23,8 @@ pub(super) struct ChatStreamDecoder {
     finished: bool,
     /// Tool call indices already started, in arrival order.
     tool_indices: Vec<u32>,
-    /// Tool calls whose `ToolCallStart` is waiting for a non-empty `name` or first `arguments`.
-    pending_tools: Vec<(u32, String)>,
+    /// Tool calls whose `ToolCallStart` is waiting for a non-empty `name`: `(index, id, buffered_args)`.
+    pending_tools: Vec<(u32, String, String)>,
     /// The id of the call started last, which an entry without `index` continues.
     last_id: Option<String>,
 }
@@ -44,13 +44,19 @@ impl ChatStreamDecoder {
     }
 
     fn flush_pending_tools(&mut self, out: &mut Vec<HubEvent>) {
-        for (index, id) in self.pending_tools.drain(..) {
+        for (index, id, buffered_args) in self.pending_tools.drain(..) {
             out.push(HubEvent::ToolCallStart {
                 index,
                 id,
                 name: String::new(),
                 signature: None,
             });
+            if !buffered_args.is_empty() {
+                out.push(HubEvent::ToolCallDelta {
+                    index,
+                    arguments: buffered_args,
+                });
+            }
         }
     }
 
@@ -60,6 +66,7 @@ impl ChatStreamDecoder {
                 Some(index) => to_u32(index),
                 None => self.implicit_index(call),
             };
+            let chunk_id = take_str(call, "id").filter(|id| !id.is_empty());
             let name = call
                 .get_mut("function")
                 .and_then(|function| take_str(function, "name"))
@@ -73,12 +80,10 @@ impl ChatStreamDecoder {
             };
             if !self.tool_indices.contains(&index) {
                 self.tool_indices.push(index);
-                let id = take_str(call, "id")
-                    .filter(|id| !id.is_empty())
-                    .unwrap_or_else(|| format!("call_{index}"));
+                let id = chunk_id.unwrap_or_else(|| format!("call_{index}"));
                 self.last_id = Some(id.clone());
-                if name.is_empty() && arguments.is_empty() {
-                    self.pending_tools.push((index, id));
+                if name.is_empty() {
+                    self.pending_tools.push((index, id, arguments));
                 } else {
                     out.push(HubEvent::ToolCallStart {
                         index,
@@ -86,19 +91,34 @@ impl ChatStreamDecoder {
                         name,
                         signature: None,
                     });
+                    if !arguments.is_empty() {
+                        out.push(HubEvent::ToolCallDelta { index, arguments });
+                    }
                 }
-            } else if (!name.is_empty() || !arguments.is_empty())
-                && let Some(pos) = self.pending_tools.iter().position(|(i, _)| *i == index)
-            {
-                let (_, id) = self.pending_tools.remove(pos);
-                out.push(HubEvent::ToolCallStart {
-                    index,
-                    id,
-                    name,
-                    signature: None,
-                });
-            }
-            if !arguments.is_empty() {
+            } else if let Some(pos) = self.pending_tools.iter().position(|(i, _, _)| *i == index) {
+                if let Some(new_id) = &chunk_id {
+                    self.pending_tools[pos].1.clone_from(new_id);
+                    self.last_id = Some(new_id.clone());
+                }
+                if name.is_empty() {
+                    self.pending_tools[pos].2.push_str(&arguments);
+                } else {
+                    let (_, id, mut buffered_args) = self.pending_tools.remove(pos);
+                    buffered_args.push_str(&arguments);
+                    out.push(HubEvent::ToolCallStart {
+                        index,
+                        id,
+                        name,
+                        signature: None,
+                    });
+                    if !buffered_args.is_empty() {
+                        out.push(HubEvent::ToolCallDelta {
+                            index,
+                            arguments: buffered_args,
+                        });
+                    }
+                }
+            } else if !arguments.is_empty() {
                 out.push(HubEvent::ToolCallDelta { index, arguments });
             }
         }

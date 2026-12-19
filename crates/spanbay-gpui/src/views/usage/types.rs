@@ -10,7 +10,8 @@ use spanbay_desktop::time::{
     local_day_start_ms, local_month_bounds_ms, local_prev_month_bounds_ms,
 };
 
-use crate::ui::currency_symbol;
+pub use crate::ui::format_duration_ms as fmt_latency;
+use crate::ui::{format_micro_money, format_tokens_int};
 
 const MS_HOUR: i64 = 3_600_000;
 const MS_DAY: i64 = 86_400_000;
@@ -250,24 +251,14 @@ pub fn fmt_compact(n: u64) -> String {
         format!("{:.2}M", n as f64 / 1_000_000.0)
     } else if n >= 10_000 {
         format!("{:.1}K", n as f64 / 1_000.0)
-    } else if n >= 1_000 {
-        let thousands = n / 1_000;
-        let rem = n % 1_000;
-        format!("{thousands},{rem:03}")
     } else {
-        n.to_string()
+        format_tokens_int(n)
     }
 }
 
 #[must_use]
 pub fn fmt_cost_micro(micro: i64, currency: &str) -> String {
-    let val = micro as f64 / 1_000_000.0;
-    let sym = currency_symbol(currency);
-    if val.abs() < 0.01 && micro != 0 {
-        format!("{sym}{val:.4}")
-    } else {
-        format!("{sym}{val:.2}")
-    }
+    format_micro_money(micro, currency, false)
 }
 
 #[must_use]
@@ -280,15 +271,6 @@ pub fn fmt_cost_map(costs: &BTreeMap<String, i64>) -> String {
         .map(|(cur, &m)| format!("~{}", fmt_cost_micro(m, cur)))
         .collect::<Vec<_>>()
         .join(" + ")
-}
-
-#[must_use]
-pub fn fmt_latency(ms: u64) -> String {
-    if ms >= 1000 {
-        format!("{:.2} s", ms as f64 / 1000.0)
-    } else {
-        format!("{ms} ms")
-    }
 }
 
 #[must_use]

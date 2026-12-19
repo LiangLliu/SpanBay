@@ -739,3 +739,54 @@ fn session_get_returns_interrupted_chat_runs_after_restart_and_excludes_backgrou
     assert_eq!(child_detail.runs[0].run_id, "r_child");
     assert_eq!(child_detail.runs[0].kind, AgentRunKind::Subagent);
 }
+
+#[test]
+fn bind_spanbay_rejects_chat_with_running_or_attention_board_on_shared_store() {
+    use spanbay_model::agent::board::{BoardDraft, BoardStatus};
+
+    let state = AppState::open_in_memory().unwrap();
+    spanbay_app::app::workspace_create(&state, "ws_bind".into(), "Bind WS".into()).unwrap();
+    let chat = session(&state, "Board chat");
+    let draft: BoardDraft = serde_json::from_value(serde_json::json!({
+        "title": "Board",
+        "origin": "auto",
+        "stages": [{"title": "S1", "tasks": [
+            {"key": "t1", "title": "Task 1", "function": "researcher"}
+        ]}]
+    }))
+    .unwrap();
+    state
+        .db()
+        .write(|tx| {
+            agent::replace_board(
+                tx,
+                &chat.id,
+                &draft,
+                spanbay_agent::agent::tools::board::CAPS,
+                1,
+            )
+        })
+        .unwrap();
+
+    for active_status in [BoardStatus::Running, BoardStatus::Attention] {
+        state
+            .db()
+            .write(|tx| agent::set_board_status(tx, &chat.id, active_status, 2))
+            .unwrap();
+        let err =
+            crate::agent_service::agent_session_bind_spanbay(&state, &chat.id, "ws_bind", None)
+                .unwrap_err();
+        assert!(
+            matches!(err, spanbay_base::error::AppError::Conflict { .. }),
+            "expected Conflict for {active_status:?}, got {err:?}"
+        );
+    }
+
+    state
+        .db()
+        .write(|tx| agent::set_board_status(tx, &chat.id, BoardStatus::Paused, 3))
+        .unwrap();
+    let bound = crate::agent_service::agent_session_bind_spanbay(&state, &chat.id, "ws_bind", None)
+        .unwrap();
+    assert_eq!(bound.spanbay_workspace_id.as_deref(), Some("ws_bind"));
+}

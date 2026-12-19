@@ -313,6 +313,23 @@ pub(crate) async fn confirm_agent_request(
                 if stored.is_provider_target() && request.is_provider_target() {
                     return true;
                 }
+                let scopes = context.scopes();
+                let resolved_host = |req: &Request| {
+                    let resolved = resolve_template_lenient(&req.url, &scopes);
+                    let with_path = spanbay_executor::executor::apply_path_variables(
+                        &resolved,
+                        &req.path_variables,
+                        &scopes,
+                        req.network_options.encode_url_automatically,
+                    )
+                    .unwrap_or(resolved);
+                    host_of_url(&with_path)
+                };
+                let stored_host = resolved_host(&stored);
+                let current_host = resolved_host(&request);
+                if stored_host.is_none() || stored_host != current_host {
+                    return false;
+                }
                 let stored_auth =
                     effective_auth(&stored, context.collection.as_ref(), &context.folders);
                 let current_auth =
@@ -320,11 +337,18 @@ pub(crate) async fn confirm_agent_request(
                 let token_host_of = |auth: &spanbay_model::AuthConfig| match auth {
                     spanbay_model::AuthConfig::OAuth2 {
                         access_token_url, ..
-                    } if !access_token_url.trim().is_empty() => host_of_url(access_token_url),
+                    } if !access_token_url.trim().is_empty() => Some(host_of_url(
+                        &resolve_template_lenient(access_token_url, &scopes),
+                    )),
                     _ => None,
                 };
-                host_of_url(&stored.url) == host_of_url(&request.url)
-                    && token_host_of(&stored_auth) == token_host_of(&current_auth)
+                match (token_host_of(&stored_auth), token_host_of(&current_auth)) {
+                    (None, None) => true,
+                    (Some(Some(stored_token_host)), Some(Some(current_token_host))) => {
+                        stored_token_host == current_token_host
+                    }
+                    _ => false,
+                }
             }))
         };
         match review_agent_request(state, &request, &context, &untrusted)? {

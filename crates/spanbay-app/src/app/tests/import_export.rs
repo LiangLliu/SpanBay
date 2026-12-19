@@ -743,6 +743,8 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
             .remove(0);
         env.color = spanbay_model::models::EnvColor::Green;
         env.proxy_url = "http://user:pw@127.0.0.1:8080".to_owned();
+        env.confirm_before_send = true;
+        env.confirm_safe_methods = true;
         env.variables[0].local_value = Some("https://local-override.test".to_owned());
         env.variables[0].note = "kept note".to_owned();
         spanbay_store::write(&store, |tx| workspace::save_environment(tx, &env)).unwrap();
@@ -769,6 +771,8 @@ fn an_environment_name_clash_follows_the_conflict_choice() {
     assert_eq!(updated.id, first.id);
     assert_eq!(updated.color, spanbay_model::models::EnvColor::Green);
     assert_eq!(updated.proxy_url, "http://user:****@127.0.0.1:8080");
+    assert!(updated.confirm_before_send);
+    assert!(updated.confirm_safe_methods);
     let updated_keys: Vec<_> = updated
         .variables
         .iter()

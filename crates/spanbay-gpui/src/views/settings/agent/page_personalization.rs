@@ -6,11 +6,10 @@ use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Disableable as _, StatusShape, btn_ghost, btn_primary, h_row, multiline_input, palette,
-    status_indicator, to_hsla, v_col,
+    settings_section_padded, status_indicator, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
-use super::widgets::section_card_padded;
 
 const MAX_CHARS: usize = 4_000;
 
@@ -43,7 +42,7 @@ pub(super) fn render_personalization(
     v_col()
         .w_full()
         .gap(px(12.0))
-        .child(section_card_padded(
+        .child(settings_section_padded(
             crate::ui::tr(cx)
                 .settings()
                 .page_personalization_my_instructions_global(),

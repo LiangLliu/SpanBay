@@ -12,13 +12,12 @@ use spanbay_desktop::i18n::Tr;
 
 use crate::ui::{
     Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, h_row, icon_xs, inline_tag, is_compact,
-    palette, settings_sub_well, to_hsla, v_col,
+    number_field, palette, setting_row, settings_section, settings_sub_well, to_hsla, v_col,
 };
 
 use super::AgentSettingsView;
 use super::widgets::{
-    model_picker_popover, num_box, render_fallback_chain, render_load_state_card, section_card,
-    set_row, set_row_err,
+    model_picker_popover, render_fallback_chain, render_load_state_card, set_row_err,
 };
 
 /// A role's title and one-line purpose.
@@ -233,7 +232,7 @@ pub(super) fn render_subagents(
         .and_then(|r| r.model_label.clone());
     let local_only = || Some(SharedString::from(s_tr.page_defaults_local_only()));
 
-    let sec_kinds = section_card(
+    let sec_kinds = settings_section(
         s_tr.page_subagents_concurrency_built_in_kinds(),
         Some(reset_btn),
         v_col()
@@ -244,7 +243,7 @@ pub(super) fn render_subagents(
                 Some(SharedString::from(
                     s_tr.page_subagents_concurrent_sub_agents_one_run(),
                 )),
-                num_box(
+                number_field(
                     &view.max_subagents_input,
                     Some(s_tr.agent_unit_agents()),
                     84.0,
@@ -259,7 +258,7 @@ pub(super) fn render_subagents(
                 Some(SharedString::from(
                     s_tr.page_subagents_board_concurrency_d(),
                 )),
-                num_box(
+                number_field(
                     &view.board_concurrency_input,
                     Some(s_tr.agent_unit_agents()),
                     84.0,
@@ -270,7 +269,7 @@ pub(super) fn render_subagents(
                     .map(String::as_str),
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s_tr.page_subagents_explore_read_only(),
                 Some(SharedString::from(s_tr.perm_order_builtin())),
                 Some(SharedString::from(s_tr.sub_kind_explore_d())),
@@ -282,7 +281,7 @@ pub(super) fn render_subagents(
                 ),
                 cx,
             ))
-            .child(set_row(
+            .child(setting_row(
                 s_tr.page_subagents_general(),
                 Some(SharedString::from(s_tr.perm_order_builtin())),
                 Some(SharedString::from(s_tr.sub_kind_general_d())),
@@ -344,7 +343,7 @@ pub(super) fn render_subagents(
             cx,
         )
     } else {
-        section_card(
+        settings_section(
             s_tr.sec_subagents_roles().to_owned(),
             Some(roles_actions),
             roles_rows,
@@ -363,7 +362,7 @@ pub(super) fn render_subagents(
             ToolSubset::FileReadWrite => s_tr.sub_tools_file_read_write(),
         };
         let role = role_text(template.default_role, lang).0;
-        fn_rows = fn_rows.child(set_row(
+        fn_rows = fn_rows.child(setting_row(
             title,
             Some(SharedString::from(s_tr.perm_order_builtin())),
             Some(SharedString::from(desc)),
@@ -378,7 +377,7 @@ pub(super) fn render_subagents(
             .text_color(to_hsla(p.muted))
             .child(s_tr.sub_fn_note()),
     );
-    let sec_functions = section_card(s_tr.sec_subagents_functions(), None, fn_rows, cx);
+    let sec_functions = settings_section(s_tr.sec_subagents_functions(), None, fn_rows, cx);
 
     v_col()
         .w_full()

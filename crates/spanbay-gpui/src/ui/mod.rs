@@ -60,7 +60,8 @@ pub use composer_triggers::{
 pub use dag_canvas::{DagEdgeDraw, ProcessGuideDraw, ProcessLaneDraw, process_stage_canvas};
 pub use data::{
     ProxyModeChoice, auth_summary_label, choice_chip, currency_symbol, data_row, format_bytes,
-    format_tokens, kpi_card, kv_line, table_header,
+    format_cost_micro, format_duration_ms, format_micro_money, format_tokens, format_tokens_int,
+    kpi_card, kv_line, table_header,
 };
 pub use dialog::{
     DialogFocus, danger_confirm_modal, mcp_modal_dialog, modal_dialog, modal_dialog_tracked,
@@ -128,10 +129,10 @@ pub use widgets::{
     disclosure_row_btn, exit_code_badge, filter_chip, image_actual, image_fit, image_thumb,
     kv_chip, labeled_divider, pill_btn, pill_search_input, popover, popover_full_trigger,
     popover_trigger_btn, progress_bar, round_icon_btn, search_input, search_input_with_kbd,
-    segmented_toggle, segmented_toggle_with_disabled, select_dropdown, select_dropdown_lazy,
-    select_dropdown_with_dot, select_pill, select_pill_with_dot, slider, spinner_xs,
-    status_indicator, tab_bar_segmented, tab_bar_underline, tab_item, text_tooltip,
-    titlebar_icon_btn, titlebar_pill_btn, top_accent_card, wrap_root,
+    segmented_toggle, select_dropdown, select_dropdown_lazy, select_dropdown_with_dot, select_pill,
+    select_pill_with_dot, slider, spinner_xs, status_indicator, tab_bar_segmented,
+    tab_bar_underline, tab_item, text_tooltip, titlebar_icon_btn, titlebar_pill_btn,
+    top_accent_card, wrap_root,
 };
 
 /// Per-`App` prepainted bounds table populated by [`track_test_bounds`] under `test-support`.

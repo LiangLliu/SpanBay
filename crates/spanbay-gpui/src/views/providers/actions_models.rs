@@ -111,23 +111,31 @@ impl ProvidersView {
         cx: &mut Context<Self>,
     ) {
         let changes = vec![(mid.clone(), enabled)];
+        let expected_pid = pid.clone();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_set_enabled(state, &pid, &changes),
             move |this, res, cx| {
+                let same_provider = this.selection == super::LeftSelection::Provider(expected_pid);
                 match res {
                     Ok(rep) => {
-                        this.last_bulk_undo = Some((
-                            rep.id,
-                            if enabled {
-                                crate::ui::tr(cx).providers().prov_act_enabled_model(&mid)
-                            } else {
-                                crate::ui::tr(cx).providers().prov_act_disabled_model(&mid)
-                            },
-                        ));
+                        if same_provider {
+                            this.last_bulk_undo = Some((
+                                rep.id,
+                                if enabled {
+                                    crate::ui::tr(cx).providers().prov_act_enabled_model(&mid)
+                                } else {
+                                    crate::ui::tr(cx).providers().prov_act_disabled_model(&mid)
+                                },
+                            ));
+                        }
                         this.reload_all(cx);
                     }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
+                    Err(err) => {
+                        if same_provider {
+                            this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                        }
+                    }
                 }
                 cx.notify();
             },
@@ -147,24 +155,32 @@ impl ProvidersView {
             .map(|m| (m, enabled))
             .collect();
         let n = changes.len();
+        let expected_pid = pid.clone();
         self.selected_models.clear();
         self.pending_tasks.spawn_blocking(
             cx,
             move |state| llm_models_set_enabled(state, &pid, &changes),
             move |this, res, cx| {
+                let same_provider = this.selection == super::LeftSelection::Provider(expected_pid);
                 match res {
                     Ok(rep) => {
-                        this.last_bulk_undo = Some((
-                            rep.id,
-                            if enabled {
-                                crate::ui::tr(cx).providers().prov_act_enabled_n_models(n)
-                            } else {
-                                crate::ui::tr(cx).providers().prov_act_disabled_n_models(n)
-                            },
-                        ));
+                        if same_provider {
+                            this.last_bulk_undo = Some((
+                                rep.id,
+                                if enabled {
+                                    crate::ui::tr(cx).providers().prov_act_enabled_n_models(n)
+                                } else {
+                                    crate::ui::tr(cx).providers().prov_act_disabled_n_models(n)
+                                },
+                            ));
+                        }
                         this.reload_all(cx);
                     }
-                    Err(err) => this.status_msg = Some((Tone::Danger, err.message().to_owned())),
+                    Err(err) => {
+                        if same_provider {
+                            this.status_msg = Some((Tone::Danger, err.message().to_owned()));
+                        }
+                    }
                 }
                 cx.notify();
             },

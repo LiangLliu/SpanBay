@@ -34,12 +34,7 @@ impl ChatView {
         }
         let (raw_text, skills, mut contexts, draft_backup) = self.extract_composer_payload(cx);
         contexts.extend(self.handoff_context.as_ref().map(|h| h.reference.clone()));
-        if raw_text.is_empty()
-            && self.diff_comments.is_empty()
-            && self.pending_attachments.is_empty()
-            && contexts.is_empty()
-            && skills.is_empty()
-        {
+        if self.is_submit_empty(&raw_text, &skills, &contexts) {
             return;
         }
         // Route to steer BEFORE consuming diff_comments so open plan/question gates receive them.
@@ -51,16 +46,19 @@ impl ChatView {
         if !(self.is_submitting() || self.is_run_active()) && self.refuse_without_model(cx) {
             return;
         }
-        let (text, diff_comments_backup) = self.prepend_diff_comments_with_backup(raw_text);
-        let atts_backup = std::mem::take(&mut self.pending_attachments);
+        let (text, diff_comments) = self.prepend_diff_comments_with_backup(raw_text);
         let backup = ComposerSubmitBackup {
             draft: draft_backup,
-            attachments: atts_backup,
-            diff_comments: diff_comments_backup,
+            attachments: std::mem::take(&mut self.pending_attachments),
+            diff_comments,
             handoff: self.handoff_context.take(),
         };
         self.close_trigger_popup(false, cx);
-        if self.is_submitting() || self.is_run_active() {
+        if self.is_submitting()
+            || self.is_run_active()
+            || (self.thread.session_id.is_empty()
+                && self.tasks.stop_requested.as_deref() == Some(""))
+        {
             if !self.thread.session_id.is_empty() {
                 self.composer
                     .update(cx, |c, cx| c.set_value("", window, cx));

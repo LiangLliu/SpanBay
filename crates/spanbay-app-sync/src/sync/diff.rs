@@ -151,6 +151,14 @@ fn comparable(kind: SyncKind, local: &Doc, incoming: &Doc) -> (Value, Value) {
                 strip_provider_ids(body);
             }
         }
+        // `is_active` is machine-local: kept on local `Doc`s only for active-profile host checks.
+        SyncKind::GlobalProfile => {
+            for body in [&mut local, &mut incoming] {
+                if let Some(Value::Object(profile)) = body.get_mut("profile") {
+                    profile.remove("is_active");
+                }
+            }
+        }
         // Ids are machine-local and the name is the identity; `enabled` and `trusted` stay local.
         SyncKind::McpServer => {
             for body in [&mut local, &mut incoming] {
@@ -348,6 +356,11 @@ fn doc_variables(doc: Option<&Doc>, pointer: &str) -> Vec<EnvironmentVariable> {
         .unwrap_or_default()
 }
 
+fn doc_bool(doc: Option<&Doc>, pointer: &str) -> Option<bool> {
+    doc.and_then(|doc| doc.body.pointer(pointer))
+        .and_then(Value::as_bool)
+}
+
 /// The origins of a provider document's outbound URLs: the base URL and the custom balance URL,
 /// resolved against `scopes`.
 fn outbound_origins(doc: &Doc, scopes: &VariableScopes) -> BTreeSet<String> {
@@ -406,32 +419,43 @@ fn host_change(
     local_docs: &[Doc],
     local: Option<&Doc>,
     incoming: &Doc,
+    local_profile_vars: &[EnvironmentVariable],
+    effective_profile_vars: &[EnvironmentVariable],
     local_app_globals: &[EnvironmentVariable],
-    incoming_app_globals: &[EnvironmentVariable],
+    effective_app_globals: &[EnvironmentVariable],
 ) -> Option<HostChange> {
     match incoming.kind {
         SyncKind::LlmProvider => {
             let local = local?;
-            let before = global_scopes(Vec::new(), local_app_globals.to_vec());
-            let after = global_scopes(Vec::new(), incoming_app_globals.to_vec());
+            let before = global_scopes(local_profile_vars.to_vec(), local_app_globals.to_vec());
+            let after = global_scopes(
+                effective_profile_vars.to_vec(),
+                effective_app_globals.to_vec(),
+            );
             provider_doc_host_change(local, incoming, &before, &after)
         }
         SyncKind::AppGlobals => {
-            let before = global_scopes(Vec::new(), local_app_globals.to_vec());
-            let after = global_scopes(Vec::new(), doc_variables(Some(incoming), "/variables"));
+            let before = global_scopes(local_profile_vars.to_vec(), local_app_globals.to_vec());
+            let after = global_scopes(
+                effective_profile_vars.to_vec(),
+                doc_variables(Some(incoming), "/variables"),
+            );
             local_docs
                 .iter()
                 .filter(|doc| doc.kind == SyncKind::LlmProvider)
                 .find_map(|prov| provider_doc_host_change(prov, prov, &before, &after))
         }
         SyncKind::GlobalProfile => {
+            if doc_bool(local, "/profile/is_active") != Some(true) {
+                return None;
+            }
             let before = global_scopes(
                 doc_variables(local, "/profile/variables"),
                 local_app_globals.to_vec(),
             );
             let after = global_scopes(
                 doc_variables(Some(incoming), "/profile/variables"),
-                incoming_app_globals.to_vec(),
+                effective_app_globals.to_vec(),
             );
             local_docs
                 .iter()
@@ -541,15 +565,49 @@ pub(crate) fn compare(
         .iter()
         .map(|doc| ((doc.kind, doc.key.as_str()), doc))
         .collect();
-    let local_app_globals = doc_variables(
-        by_key.get(&(SyncKind::AppGlobals, "app_globals")).copied(),
-        "/variables",
-    );
-    let incoming_app_globals = incoming
-        .iter()
-        .find(|doc| doc.kind == SyncKind::AppGlobals)
-        .map(|doc| doc_variables(Some(doc), "/variables"))
-        .unwrap_or_else(|| local_app_globals.clone());
+    let local_app_globals_doc = by_key.get(&(SyncKind::AppGlobals, "app_globals")).copied();
+    let local_app_globals = doc_variables(local_app_globals_doc, "/variables");
+    let effective_app_globals = match incoming.iter().find(|doc| doc.kind == SyncKind::AppGlobals) {
+        Some(inc) => {
+            let local_newer = local_app_globals_doc
+                .zip(inc.updated_at_ms)
+                .is_some_and(|(mine, inc_ms)| mine.merge_time_ms() > inc_ms);
+            if local_newer {
+                local_app_globals.clone()
+            } else {
+                doc_variables(Some(inc), "/variables")
+            }
+        }
+        None if in_folder.contains(&(SyncKind::AppGlobals, "app_globals".to_owned())) => Vec::new(),
+        None => local_app_globals.clone(),
+    };
+    let active_local_profile = local.iter().find(|doc| {
+        doc.kind == SyncKind::GlobalProfile
+            && doc_bool(Some(doc), "/profile/is_active") == Some(true)
+    });
+    let local_profile_vars = doc_variables(active_local_profile, "/profile/variables");
+    let effective_profile_vars = match active_local_profile {
+        Some(active_prof) => match incoming
+            .iter()
+            .find(|doc| doc.kind == SyncKind::GlobalProfile && doc.key == active_prof.key)
+        {
+            Some(inc) => {
+                let local_newer = inc
+                    .updated_at_ms
+                    .is_some_and(|inc_ms| active_prof.merge_time_ms() > inc_ms);
+                if local_newer {
+                    local_profile_vars.clone()
+                } else {
+                    doc_variables(Some(inc), "/profile/variables")
+                }
+            }
+            None if in_folder.contains(&(SyncKind::GlobalProfile, active_prof.key.clone())) => {
+                Vec::new()
+            }
+            None => local_profile_vars.clone(),
+        },
+        None => Vec::new(),
+    };
     let mut seen: HashSet<(SyncKind, String)> = HashSet::new();
     let mut items = Vec::new();
     let mut warnings = Vec::new();
@@ -558,7 +616,15 @@ pub(crate) fn compare(
         seen.insert((doc.kind, doc.key.clone()));
         let mine = by_key.get(&(doc.kind, doc.key.as_str())).copied();
         let label = format!("{} {}", kind_label(doc.kind), doc.name);
-        let moved = host_change(local, mine, &doc, &local_app_globals, &incoming_app_globals);
+        let moved = host_change(
+            local,
+            mine,
+            &doc,
+            &local_profile_vars,
+            &effective_profile_vars,
+            &local_app_globals,
+            &effective_app_globals,
+        );
         let keep_keys = keep_key_providers.contains(&doc.key);
         // Local secrets never follow a provider to a host the user did not approve.
         let fill_from = match (doc.kind, &moved, keep_keys) {

@@ -18,17 +18,17 @@ use super::model::{
     ProcessPortDirection, ProcessPortSpec, RoutedProcessEdge,
 };
 
-pub const PROCESS_PAD_X: f32 = 28.0;
-pub const PROCESS_PAD_Y: f32 = 44.0;
-pub const PROCESS_PAD_BOTTOM: f32 = 36.0;
-pub const PROCESS_STAGE_GAP_X: f32 = 72.0;
-pub const PROCESS_STAGE_GAP_Y: f32 = 56.0;
-pub const PROCESS_NODE_GAP_X: f32 = 24.0;
-pub const PROCESS_NODE_GAP_Y: f32 = 16.0;
-pub const PROCESS_LANE_HEADER_W: f32 = 136.0;
-pub const PROCESS_LANE_HEADER_H: f32 = 36.0;
-pub const PROCESS_LANE_PAD: f32 = 16.0;
-pub const PROCESS_LANE_GAP: f32 = 10.0;
+const PROCESS_PAD_X: f32 = 28.0;
+const PROCESS_PAD_Y: f32 = 44.0;
+const PROCESS_PAD_BOTTOM: f32 = 36.0;
+const PROCESS_STAGE_GAP_X: f32 = 72.0;
+const PROCESS_STAGE_GAP_Y: f32 = 56.0;
+const PROCESS_NODE_GAP_X: f32 = 24.0;
+const PROCESS_NODE_GAP_Y: f32 = 16.0;
+const PROCESS_LANE_HEADER_W: f32 = 136.0;
+const PROCESS_LANE_HEADER_H: f32 = 36.0;
+const PROCESS_LANE_PAD: f32 = 16.0;
+const PROCESS_LANE_GAP: f32 = 10.0;
 const EMPTY_LANE_THICKNESS: f32 = 58.0;
 const STAGE_LEFT_GUTTER: f32 = 78.0;
 const SERPENTINE_ROW_GAP: f32 = 64.0;

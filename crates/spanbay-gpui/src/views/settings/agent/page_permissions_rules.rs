@@ -7,16 +7,14 @@ use spanbay_desktop::core::{app::RuleInactive, time};
 
 use crate::ui::{
     PaginationBar, Tone, btn_danger, h_row, inline_tag, mono_font_family, page_slice,
-    pagination_bar, palette, to_hsla, v_col,
+    pagination_bar, palette, settings_section_flush, settings_section_padded, to_hsla, v_col,
 };
 
 use spanbay_desktop::i18n::Tr;
 use spanbay_desktop::state::models_settings::format_ago;
 
 use super::AgentSettingsView;
-use super::widgets::{
-    confirm_strip, render_load_state_card, section_card_flush, section_card_padded,
-};
+use super::widgets::{confirm_strip, render_load_state_card};
 
 pub(super) fn render_remembered_rules(
     view: &AgentSettingsView,
@@ -50,7 +48,7 @@ pub(super) fn render_remembered_rules(
         return v_col()
             .w_full()
             .gap(px(7.0))
-            .child(section_card_padded(
+            .child(settings_section_padded(
                 title,
                 None,
                 div()
@@ -221,6 +219,6 @@ pub(super) fn render_remembered_rules(
     v_col()
         .w_full()
         .gap(px(7.0))
-        .child(section_card_flush(title, None, list, cx))
+        .child(settings_section_flush(title, None, list, cx))
         .child(desc)
 }

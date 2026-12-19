@@ -382,6 +382,7 @@ async fn unreadable_secret_store_withholds_text_and_media_and_recovers_when_rest
         &state,
         spanbay_model::agent::AgentSessionInput {
             permission_mode: Some(ToolApproval::AutoAll),
+            web_enabled: Some(true),
             target: Some(spanbay_model::agent::AgentTarget::Named {
                 name: "test".to_owned(),
             }),
@@ -426,7 +427,7 @@ async fn unreadable_secret_store_withholds_text_and_media_and_recovers_when_rest
         "{redacted_ok:?}"
     );
 
-    // 4–7 char secret is caught by guard_fetch and by ShellTool::inspect.
+    // 4–7 char secret is caught by guard_fetch, WebSearchTool planning, and ShellTool::inspect.
     let mut short_fetch = CallInspection {
         arg_subject: Some(format!("https://example.com/?code={short_secret}")),
         ..CallInspection::default()
@@ -435,6 +436,16 @@ async fn unreadable_secret_store_withholds_text_and_media_and_recovers_when_rest
     assert_eq!(
         short_fetch.hard_block.as_deref(),
         Some(spanbay_agent_policy::secret_guard::SECRET_REFUSAL)
+    );
+    let search_call = ToolCall {
+        id: "call-search-secret".to_owned(),
+        name: crate::agent_tools::web::WEB_SEARCH.to_owned(),
+        arguments: serde_json::json!({"query": format!("docs {short_secret}")}).to_string(),
+    };
+    let search_plan = host.plan_call(&search_call).await;
+    assert_eq!(
+        search_plan.verdict,
+        Verdict::Refuse(spanbay_agent_policy::secret_guard::SECRET_REFUSAL.to_owned())
     );
     let tmp = tempfile::tempdir().unwrap();
     let tmp_ws = tmp.path().to_path_buf();

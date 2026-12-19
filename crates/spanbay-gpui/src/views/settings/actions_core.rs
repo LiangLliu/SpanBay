@@ -243,10 +243,12 @@ impl SettingsView {
     /// Leaving a page drops its invalid drafts: inputs re-sync from stored settings and a toast
     /// says so.
     pub(crate) fn revert_invalid_fields(&mut self, cx: &mut Context<Self>) {
-        if self.inputs.field_errors.is_empty() {
+        if self.inputs.field_errors.is_empty() && self.routing_ui.field_errors.is_empty() {
             return;
         }
         self.inputs.field_errors.clear();
+        self.routing_ui.field_errors.clear();
+        self.last_save_error = false;
         self.pending_sync_inputs = true;
         let msg = crate::ui::tr(cx).settings().field_reverted();
         crate::ui::push_toast(spanbay_desktop::state::ToastKind::Warning, msg, cx);

@@ -588,7 +588,6 @@ pub(crate) fn collect_local(
         let id = profile.id.as_str().to_owned();
         let name = profile.name.clone();
         profile = profile.without_local_overrides();
-        profile.is_active = false;
         let mut doc = Doc::local(
             SyncKind::GlobalProfile,
             &id,
@@ -597,9 +596,6 @@ pub(crate) fn collect_local(
             &GlobalProfileBody { profile },
             updated,
         )?;
-        if let Some(Value::Object(profile_obj)) = doc.body.get_mut("profile") {
-            profile_obj.remove("is_active");
-        }
         if !proxy_url.is_empty() {
             set_nested_proxy_url(&mut doc.body, "profile", proxy_url, false);
         }

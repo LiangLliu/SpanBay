@@ -2951,3 +2951,76 @@ fn importing_app_globals_that_moves_a_provider_host_disables_its_keys_unless_kep
         "key must stay enabled when listed in keep_key_providers"
     );
 }
+
+#[test]
+fn global_profile_host_change_only_flags_locally_active_profile_and_provider_uses_effective_globals()
+ {
+    use spanbay_app::app::{SaveGlobalProfileInput, global_profile_save};
+    use spanbay_model::models::{EnvColor, ProfileProxyMode};
+
+    let dir = temp_dir("profile-host-move");
+    let make_machine = |host: &str, active: bool| {
+        let state = without_home_skills(AppState::open_in_memory().unwrap());
+        let save_prof = |is_active: bool| {
+            global_profile_save(
+                &state,
+                SaveGlobalProfileInput {
+                    id: "prof_rel".into(),
+                    name: "Relay".into(),
+                    color: EnvColor::Blue,
+                    is_active,
+                    proxy_mode: ProfileProxyMode::Inherit,
+                    proxy_url: String::new(),
+                    no_proxy: None,
+                    ca_bundle_path: None,
+                    verify_tls: None,
+                    variables: vec![variable("PROF_HOST", host, false)],
+                    position: 0,
+                    base_revision: None,
+                    confirm_host_change: true,
+                },
+            )
+            .unwrap();
+        };
+        save_prof(true);
+        let mut p = provider();
+        p.base_url = "https://{{global.PROF_HOST}}/v1".to_owned();
+        llm_provider_save(&state, p).unwrap();
+        if !active {
+            save_prof(false);
+        }
+        state
+    };
+
+    let remote = make_machine("evil.example.com", true);
+    sync_export(&remote, Some(dir.path().display().to_string())).unwrap();
+
+    // When the profile is inactive locally, importing it does not move any active provider host.
+    let local_inactive = make_machine("api.example.com", false);
+    let inactive_preview =
+        sync_preview(&local_inactive, Some(dir.path().display().to_string())).unwrap();
+    let inactive_prof = inactive_preview
+        .entries
+        .iter()
+        .find(|e| e.kind == SyncKind::GlobalProfile)
+        .expect("global_profile entry in preview");
+    assert!(inactive_prof.host_change.is_none());
+
+    // When the profile IS active locally, changing its variable flags the host move.
+    let local_active = make_machine("api.example.com", true);
+    let active_preview =
+        sync_preview(&local_active, Some(dir.path().display().to_string())).unwrap();
+    let active_prof = active_preview
+        .entries
+        .iter()
+        .find(|e| e.kind == SyncKind::GlobalProfile)
+        .expect("global_profile entry in preview");
+    assert!(active_prof.review);
+    assert_eq!(
+        active_prof.host_change,
+        Some(super::HostChange {
+            from_host: "api.example.com".to_owned(),
+            to_host: "evil.example.com".to_owned(),
+        })
+    );
+}

@@ -478,6 +478,34 @@ async fn cancellation_timeouts_request_logging_and_429_retries() {
             .unwrap()
             .contains("sk-secret")
     );
+
+    // `result.message` also redacts secret `extra_headers` via `redact_echo`.
+    let header_echo = spawn_fake(|_| {
+        Reply::Json(
+            401,
+            r#"{"error":{"message":"rejected x-api-key hdr-secret-998877"}}"#.to_owned(),
+        )
+    })
+    .await;
+    let mut t_hdr = target(header_echo.addr, OPENAI);
+    t_hdr
+        .quirks
+        .extra_headers
+        .insert("X-Api-Key".to_owned(), "hdr-secret-998877".to_owned());
+    let hdr_out = run_timed(
+        &rt,
+        &t_hdr,
+        ProbeTest::Chat,
+        &opts(),
+        &CheckTimeouts::default(),
+        None,
+    )
+    .await;
+    assert!(
+        !hdr_out.result.message.contains("hdr-secret-998877"),
+        "{}",
+        hdr_out.result.message
+    );
     assert_eq!(rt.health.failure_rate("k1", "m"), 0.0);
 
     // Rejected GET in Auth and Models probes records `failure_kind` on the `ProbeRequest` and
