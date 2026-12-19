@@ -85,7 +85,7 @@ impl RawMessage {
     }
 }
 
-/// Runs a message query (`sql` selects [`MESSAGE_COLUMNS`]).
+/// Runs a message query (`sql` selects [`message_columns!`]).
 fn query_messages(
     connection: &Connection,
     sql: &str,

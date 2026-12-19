@@ -11,7 +11,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::StorageError;
 pub(super) use fingerprint::fingerprint;
 
-/// The `user_version` of a database built by this binary: the [`fingerprint`] of the main and
+/// The `user_version` of a database built by this binary: the [`fingerprint()`] of the main and
 /// vault DDL.
 ///
 /// `cargo xtask schema-fingerprint` (run by `scripts/smoke.sh`, guarded by `xtask` tests)

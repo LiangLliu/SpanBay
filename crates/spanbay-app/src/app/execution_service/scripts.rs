@@ -449,7 +449,7 @@ pub(crate) async fn persist_variables_blocking(
     .await
 }
 
-/// [`persist_script_state`] for the variables of `workspace_id`.
+/// Persists collection, environment, and global variable changes for `workspace_id`.
 fn persist_variables(
     state: &AppState,
     workspace_id: &str,

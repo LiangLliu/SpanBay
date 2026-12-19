@@ -188,7 +188,7 @@ pub fn format_tokens(n: u64) -> String {
     spanbay_desktop::state::format_tokens_compact(Some(n))
 }
 
-/// Short display label for an [`AuthConfig`] scheme.
+/// Short display label for an [`AuthConfig`](spanbay_desktop::core::model::AuthConfig) scheme.
 #[must_use]
 pub const fn auth_summary_label(auth: &spanbay_desktop::core::model::AuthConfig) -> &'static str {
     use spanbay_desktop::core::model::AuthConfig;

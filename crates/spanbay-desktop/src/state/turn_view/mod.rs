@@ -295,7 +295,7 @@ struct SideIndexCacheKey {
     changes_len: usize,
 }
 
-/// Incremental version-keyed cache over [`build_thread_turn_entries`].
+/// Incremental version-keyed cache of [`ThreadTurnEntry`] turns.
 ///
 /// Caches completed turns before the latest turn boundary (`prefix_entries`) as `Arc` entries and
 /// caches audit/change lookup tables so 30 Hz streaming ticks and multi-step tool loops rebuild

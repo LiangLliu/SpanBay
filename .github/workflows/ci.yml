@@ -4,9 +4,9 @@ name: CI
 # - PR: path-filtered static checks, cargo-deny, parallel Ubuntu clippy/nextest/GPUI UI tests,
 #   and a single consolidated macOS job (clippy, targeted nextest, GPUI UI tests).
 # - Push to main/master: parallel Ubuntu full checks + release smoke, and a single consolidated
-#   macOS job (clippy, full nextest, GPUI UI tests, release smoke) to avoid macOS queue starvation.
-# - Manual `workflow_dispatch` with `run_nightly`: additionally runs ignored tests, release 10 MiB
-#   budgets/benchmarks, cargo-audit, and cargo-machete.
+#   macOS job (clippy, targeted nextest, GPUI UI tests, release smoke) to avoid macOS queue starvation.
+# - Manual `workflow_dispatch` with `run_nightly`: additionally runs full macOS workspace nextest,
+#   ignored tests, release 10 MiB budgets/benchmarks, cargo-audit, and cargo-machete.
 # - Release packaging & GitHub Releases live separately in `.github/workflows/release.yml`.
 on:
   push:
@@ -300,13 +300,13 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
-          IS_PR: ${{ github.event_name == 'pull_request' }}
+          IS_NIGHTLY: ${{ needs.changes.outputs.nightly }}
         run: |
           set -euo pipefail
-          if [ "$IS_PR" = "true" ]; then
-            cargo nextest run --locked --profile ci -p spanbay-agent -p spanbay-base -p spanbay-executor -p spanbay-desktop
-          else
+          if [ "$IS_NIGHTLY" = "true" ]; then
             cargo nextest run --locked --profile ci --workspace
+          else
+            cargo nextest run --locked --profile ci -p spanbay-agent -p spanbay-base -p spanbay-executor -p spanbay-desktop
           fi
       - name: Upload JUnit
         if: ${{ !cancelled() && (steps.nextest.outcome == 'success' || steps.nextest.outcome == 'failure') }}
