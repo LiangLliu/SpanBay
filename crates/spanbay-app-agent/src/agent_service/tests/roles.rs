@@ -242,6 +242,47 @@ async fn role_models_and_fallbacks_are_validated_and_reported() {
     assert_eq!(statuses[4].follows, None);
     assert!(set_roles(state, json!({"image": "fake/fake-blind"})).is_err());
 
+    // A model whose capabilities come from the models.dev catalog does not emit false
+    // `VisionUntested` or `ToolsUntested` warnings in `agent_roles_get`.
+    add_model(state, "fake-catalog-vl");
+    let parsed = spanbay_llm::llm::models_dev::parse(
+        r#"{"fake":{"name":"Fake","models":{"fake-catalog-vl":{"name":"Fake Catalog VL","attachment":true,"tool_call":true,"modalities":{"input":["text","image"],"output":["text"]},"cost":{"input":1.0,"output":2.0}}}}}"#,
+        100,
+    )
+    .unwrap();
+    state
+        .db()
+        .write(|tx| spanbay_llm::llm::catalog::apply_sync(tx, &parsed.records, 100, 7))
+        .unwrap();
+    state.llm.touch();
+    set_roles(
+        state,
+        json!({"fast": "fake/fake-catalog-vl", "vision": "fake/fake-catalog-vl"}),
+    )
+    .unwrap();
+    let cat_statuses = agent_roles_get(state).unwrap();
+    let fast_status = cat_statuses
+        .iter()
+        .find(|s| s.role == AgentModelRole::Fast)
+        .unwrap();
+    let vision_status = cat_statuses
+        .iter()
+        .find(|s| s.role == AgentModelRole::Vision)
+        .unwrap();
+    assert!(
+        !fast_status.warnings.contains(&RoleWarning::ToolsUntested),
+        "{:?}",
+        fast_status.warnings
+    );
+    assert!(
+        !vision_status
+            .warnings
+            .contains(&RoleWarning::VisionUntested)
+            && !vision_status.warnings.contains(&RoleWarning::ToolsUntested),
+        "{:?}",
+        vision_status.warnings
+    );
+
     assert!(set_fallbacks(state, json!({"main": ["ghost/x"]})).is_err());
     assert!(set_fallbacks(state, json!({"fast": ["fake/text-embedding-3-small"]})).is_err());
     set_fallbacks(state, json!({"deep": ["fake/fake-mini"]})).unwrap();

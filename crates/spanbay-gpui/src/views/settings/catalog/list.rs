@@ -12,13 +12,14 @@ use spanbay_desktop::state::models_settings::{
 };
 
 use crate::ui::{
-    DEFAULT_PAGE_SIZES, PaginationBar, StatusShape, Tone, btn_ghost, btn_secondary, card, h_row,
-    inline_tag, mono_font_family, pagination_bar, palette, status_indicator, to_hsla, v_col,
+    DEFAULT_PAGE_SIZES, Disableable as _, PaginationBar, StatusShape, Tone, btn_ghost,
+    btn_secondary, card, h_row, inline_tag, mono_font_family, pagination_bar, palette,
+    status_indicator, to_hsla, v_col,
 };
 
 use super::CatalogSettingsView;
 use super::filters::render_scope_and_filter_bar;
-use super::sync_section::render_sync_bar;
+use super::sync_section::{format_sync_error, render_sync_bar, render_transient_error};
 
 fn map_tone(tone: PriceBadgeTone) -> Tone {
     match tone {
@@ -134,7 +135,7 @@ fn render_catalog_table(view: &CatalogSettingsView, cx: &mut Context<CatalogSett
         let (title, sub, action) = if has_filters {
             (
                 s.models_table_no_models_match_these_filters(),
-                s.models_table_try_clearing_filters_or_broadening(),
+                SharedString::from(s.models_table_try_clearing_filters_or_broadening()),
                 Some(
                     btn_secondary("cat-empty-clear", s.catalog_clear_filters())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -144,11 +145,36 @@ fn render_catalog_table(view: &CatalogSettingsView, cx: &mut Context<CatalogSett
                 ),
             )
         } else if catalog_empty {
+            let lang = crate::ui::active_language(cx);
+            let err_msg = view
+                .sync_error
+                .as_ref()
+                .map(|e| render_transient_error(e, lang))
+                .or_else(|| {
+                    view.status
+                        .as_ref()
+                        .filter(|st| st.last_error_kind.is_some() || st.last_error.is_some())
+                        .map(|st| {
+                            format_sync_error(
+                                st.last_error_kind,
+                                st.last_error_http_status,
+                                st.last_error.as_deref(),
+                                lang,
+                            )
+                        })
+                });
+            let sub: SharedString = match err_msg {
+                Some(err) => {
+                    format!("{err} — {}", s.models_table_click_sync_now_to_download()).into()
+                }
+                None => s.models_table_click_sync_now_to_download().into(),
+            };
             (
                 s.catalog_empty_title(),
-                s.models_table_click_sync_now_to_download(),
+                sub,
                 Some(
                     btn_secondary("cat-empty-sync", s.catalog_sync_now())
+                        .disabled(view.syncing)
                         .on_click(cx.listener(|this, _, _, cx| this.start_sync(cx)))
                         .into_any_element(),
                 ),
@@ -156,7 +182,7 @@ fn render_catalog_table(view: &CatalogSettingsView, cx: &mut Context<CatalogSett
         } else if view.state.scope == ModelsScope::InUse {
             (
                 s.catalog_in_use_empty_title(),
-                s.catalog_in_use_empty_desc(),
+                SharedString::from(s.catalog_in_use_empty_desc()),
                 Some(
                     btn_secondary("cat-empty-browse-all", s.catalog_open_full_catalog())
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -168,7 +194,7 @@ fn render_catalog_table(view: &CatalogSettingsView, cx: &mut Context<CatalogSett
         } else {
             (
                 s.models_table_no_models_match_these_filters(),
-                s.models_table_try_clearing_filters_or_broadening(),
+                SharedString::from(s.models_table_try_clearing_filters_or_broadening()),
                 None,
             )
         };
@@ -255,6 +281,16 @@ fn render_catalog_row(
     };
     let row_clone = row.clone();
     let mono = mono_font_family(cx);
+    let num_cell = |w: f32, val: String, color| {
+        div()
+            .w(px(w))
+            .flex()
+            .justify_end()
+            .font_family(mono.clone())
+            .text_xs()
+            .text_color(to_hsla(color))
+            .child(SharedString::from(val))
+    };
 
     let mut tags = h_row().gap(px(4.0)).flex_wrap();
     if row.source == CatalogSource::User {
@@ -342,46 +378,10 @@ fn render_catalog_row(
                         .child(tags),
                 ),
         )
-        .child(
-            div()
-                .w(px(112.0))
-                .flex()
-                .justify_end()
-                .font_family(mono.clone())
-                .text_xs()
-                .text_color(to_hsla(p.ink_2))
-                .child(SharedString::from(ctx)),
-        )
-        .child(
-            div()
-                .w(px(88.0))
-                .flex()
-                .justify_end()
-                .font_family(mono.clone())
-                .text_xs()
-                .text_color(to_hsla(p.ink))
-                .child(SharedString::from(summary.input)),
-        )
-        .child(
-            div()
-                .w(px(88.0))
-                .flex()
-                .justify_end()
-                .font_family(mono.clone())
-                .text_xs()
-                .text_color(to_hsla(p.ink))
-                .child(SharedString::from(summary.output)),
-        )
-        .child(
-            div()
-                .w(px(110.0))
-                .flex()
-                .justify_end()
-                .font_family(mono)
-                .text_xs()
-                .text_color(to_hsla(p.muted))
-                .child(SharedString::from(summary.cache)),
-        )
+        .child(num_cell(112.0, ctx, p.ink_2))
+        .child(num_cell(88.0, summary.input, p.ink))
+        .child(num_cell(88.0, summary.output, p.ink))
+        .child(num_cell(110.0, summary.cache, p.muted))
         .child(div().w(px(96.0)).flex().justify_end().child(inline_tag(
             summary.source_label,
             map_tone(summary.tone),

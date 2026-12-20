@@ -51,7 +51,8 @@ use crate::llm::router::Target;
 use crate::llm::runtime::LlmRuntime;
 use crate::llm::store::new_request_id;
 use crate::llm::upstream::{
-    AttemptError, Call, read_json, redact_echo, remaining_timeout, send_measured,
+    AttemptError, Call, read_json, redact_echo, redact_target_secrets, remaining_timeout,
+    send_measured,
 };
 use crate::llm::wire::Protocol;
 
@@ -331,7 +332,11 @@ pub async fn run_timed(
             }
         }
     }
-    result.message = redact_echo(&result.message, target);
+    result.message = if result.ok {
+        redact_target_secrets(&result.message, target)
+    } else {
+        redact_echo(&result.message, target)
+    };
     result.latency_ms.get_or_insert_with(|| elapsed_ms(started));
     let requests = ctx.log.take();
     // The last request decided the result (its status, its error): the cell links to its row.

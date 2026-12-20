@@ -445,7 +445,7 @@ async fn run_models_and_routes(
 async fn run_verify(scan: &Scan<'_>, ctx: &SniffContext<'_>) {
     scan.ex.announce(SniffPhase::Verify);
     let raw = scan.state().models.raw.clone();
-    let listed = finalize(raw, ctx.catalog, None);
+    let listed = finalize(raw, ctx.catalog);
     let targets = VerifyTargets {
         chat: listed
             .iter()

@@ -2,6 +2,8 @@
 
 use serde_json::json;
 
+use spanbay_model::capabilities::{Capability, CapabilitySource};
+
 use super::*;
 
 fn ids(page: &ParsedPage) -> Vec<&str> {
@@ -213,7 +215,7 @@ fn finalize_orders_declared_over_catalog_and_catalog_mode_over_declared_kind() {
         "vendor/emb-model" => Some(catalog_entry("chat")),
         _ => None,
     };
-    let models = finalize(raw.models, &lookup, None);
+    let models = finalize(raw.models, &lookup);
     assert_eq!(models.len(), 3, "duplicates keep the first");
     let known = &models[0];
     assert_eq!(
@@ -238,7 +240,7 @@ fn chat_and_embedding_start_enabled_for_lists_of_any_size() {
         &json!({"data": [{"id":"a"},{"id":"dall-e-3"},{"id":"text-embedding-3"},
         {"id":"whisper-1"},{"id":"omni-moderation-latest"},{"id":"jina-rerank-v2"},{"id":"sora-2"}]}),
     );
-    let models = finalize(raw.models, &|_| None, None);
+    let models = finalize(raw.models, &|_| None);
     assert_eq!(
         models.iter().map(|m| m.default_enabled).collect::<Vec<_>>(),
         [true, false, true, false, false, false, false]
@@ -251,7 +253,7 @@ fn chat_and_embedding_start_enabled_for_lists_of_any_size() {
             _ => json!({"id": format!("m{i}")}),
         })
         .collect();
-    let models = finalize(parse_page(&json!({"data": data})).models, &|_| None, None);
+    let models = finalize(parse_page(&json!({"data": data})).models, &|_| None);
     let enabled = models.iter().filter(|m| m.default_enabled).count();
     assert_eq!(models.len(), 312);
     assert_eq!(
@@ -282,18 +284,6 @@ fn lm_studio_v1_keys_and_capabilities_prefill() {
     let plain = &page.models[1].model;
     assert!(plain.reasoning_options.is_empty());
     assert_eq!(plain.capabilities.known(Capability::Vision), None);
-}
-
-#[test]
-fn preset_model_entries_fill_the_gaps_last() {
-    let preset = spanbay_llm_domain::llm::presets::presets()
-        .unwrap()
-        .provider("deepseek")
-        .unwrap();
-    let hint = &preset.models[0];
-    let raw = parse_page(&json!({"data":[{"id": hint.id.clone()}]}));
-    let models = finalize(raw.models, &|_| None, Some(preset));
-    assert_eq!(models[0].context_window, hint.context);
 }
 
 #[test]

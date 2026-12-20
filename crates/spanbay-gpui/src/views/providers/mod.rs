@@ -286,13 +286,32 @@ impl ProvidersView {
         self.pending_handoff.take()
     }
 
+    pub(super) fn finalize_sniff_close(
+        &mut self,
+        saved_no_models: Option<spanbay_desktop::core::llm::providers::Provider>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sniff_modal = None;
+        if let Some(saved) = saved_no_models {
+            crate::ui::push_toast(
+                spanbay_desktop::state::ToastKind::Warning,
+                crate::ui::tr(cx)
+                    .providers()
+                    .prov_sniff_sheet_actions_added_from_preset_no_models(&saved.name),
+                cx,
+            );
+            self.selection = LeftSelection::Provider(saved.id);
+            self.status_msg = None;
+            self.reload_all(cx);
+        }
+        cx.notify();
+    }
+
     pub fn dismiss_modal_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(sniff) = self.sniff_modal.take() {
-            sniff.update(cx, |s, cx| {
-                s.closed = true;
-                s.cancel_sniff(cx);
-            });
-            cx.notify();
+        if let Some(sniff) = self.sniff_modal.clone() {
+            if let Some(saved) = sniff.update(cx, |s, cx| s.close_for_dismiss(cx)) {
+                self.finalize_sniff_close(saved, cx);
+            }
             return true;
         }
         let had = self.confirm_delete_key.is_some()

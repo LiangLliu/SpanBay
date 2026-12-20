@@ -222,7 +222,7 @@ fn check_markdown_files(
         return;
     };
     let Ok(repo_path_re) =
-        Regex::new(r"^(crates|docs|prototype|scripts|fixtures|xtask|tokens|\.github)/")
+        Regex::new(r"^(crates|docs|prototype|scripts|fixtures|assets|xtask|tokens|\.github)/")
     else {
         return;
     };

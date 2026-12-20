@@ -508,6 +508,32 @@ async fn cancellation_timeouts_request_logging_and_429_retries() {
     );
     assert_eq!(rt.health.failure_rate("k1", "m"), 0.0);
 
+    // Passing probe (200 OK) also redacts secret `extra_headers` in `result.message`.
+    let pass_header_echo = spawn_fake(|_| oa_text("pong extra-secret-header-val-999 done")).await;
+    let mut t_pass_hdr = target(pass_header_echo.addr, OPENAI);
+    t_pass_hdr.quirks.extra_headers.insert(
+        "x-api-key".to_owned(),
+        " extra-secret-header-val-999 ".to_owned(),
+    );
+    let pass_hdr_out = run_timed(
+        &rt,
+        &t_pass_hdr,
+        ProbeTest::Chat,
+        &opts(),
+        &CheckTimeouts::default(),
+        None,
+    )
+    .await;
+    assert!(pass_hdr_out.result.ok);
+    assert!(
+        !pass_hdr_out
+            .result
+            .message
+            .contains("extra-secret-header-val-999"),
+        "{}",
+        pass_hdr_out.result.message
+    );
+
     // Rejected GET in Auth and Models probes records `failure_kind` on the `ProbeRequest` and
     // redacts echoed secrets.
     for test_kind in [ProbeTest::Auth, ProbeTest::Models] {

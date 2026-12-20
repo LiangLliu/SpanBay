@@ -62,6 +62,10 @@ window.PD = window.PD || {};
       kindImage: "图像",
       footnote: "价格按每百万 token 计（不跨币种换算）；点击任意行查看规格、默认价格策略与各服务商生效价。",
       emptyList: "当前筛选条件下没有匹配的模型。",
+      emptyCatalogTitle: "模型目录是空的",
+      emptyCatalogSub: "点击「立即同步」下载 models.dev 目录，或添加自建模型。",
+      syncErrFailed: "无法连接 models.dev，请检查网络",
+      syncNotSynced: "尚未同步",
       btnClearFilters: "清空筛选",
       btnBack: "返回",
       btnDeleteModel: "删除模型",
@@ -202,6 +206,10 @@ window.PD = window.PD || {};
       kindImage: "Image",
       footnote: "Prices are per 1M tokens (no cross-currency conversion). Click any row for specs, default pricing, and per-provider overrides.",
       emptyList: "No models match the current filters.",
+      emptyCatalogTitle: "The model catalog is empty",
+      emptyCatalogSub: "Click Sync now to download models.dev, or add a custom model.",
+      syncErrFailed: "Could not reach models.dev — check your connection",
+      syncNotSynced: "not synced yet",
       btnClearFilters: "Clear filters",
       btnBack: "Back",
       btnDeleteModel: "Delete model",
@@ -754,9 +762,11 @@ window.PD = window.PD || {};
       syncing: false,
       lastSyncZh: "2 小时前",
       lastSyncEn: "2h ago",
-      auto: false,
+      auto: true,
       intervalDays: 7,
       catalogTotal: 2148,
+      error: null,
+      empty: false,
     },
     models: seedCatalogModels(),
     unlisted: seedUnlistedModels(),
@@ -793,6 +803,7 @@ window.PD = window.PD || {};
   // ── Prototype Review Bar (matches #mcp-bar) ───────────────────────────────
   const REVIEW_STATES = [
     { id: "list", zh: "列表 · 在用（默认）", en: "List · In use (default)", noteZh: "顶部一行同步状态 + 分段范围切换 + 单一搜索与简洁表格", noteEn: "One-line sync bar + scope segmented filter + single unified table" },
+    { id: "empty-failed", zh: "列表 · 目录空态与同步失败", en: "List · Empty & sync failed", noteZh: "自动同步失败或目录为空时，显示报错横幅与「立即同步」引导", noteEn: "Shows sync failure banner, Sync now button, and empty-catalog guidance" },
     { id: "unpriced", zh: "列表 · 待定价", en: "List · Unpriced", noteZh: "未收录与待设价格模型统一收拢在同一表格内", noteEn: "Unlisted & unpriced models in the same single table" },
     { id: "custom", zh: "列表 · 自建", en: "List · Custom", noteZh: "用户自建目录模型列表", noteEn: "User-created custom catalog models" },
     { id: "all", zh: "列表 · 全部目录", en: "List · All catalog", noteZh: "models.dev 全量目录（2,148 条）分页浏览", noteEn: "Full models.dev catalog (2,148 models) with pagination" },
@@ -810,6 +821,7 @@ window.PD = window.PD || {};
       const m = findCatalog(st.selectedKey);
       return m?.source === "custom" ? "detail-custom" : "detail-catalog";
     }
+    if (st.sync.empty) return "empty-failed";
     if (st.scope === "unpriced") return "unpriced";
     if (st.scope === "custom") return "custom";
     if (st.scope === "all") return "all";
@@ -909,6 +921,8 @@ window.PD = window.PD || {};
     const q = st.search.trim().toLowerCase();
     const rows = [];
 
+    if (st.sync.empty) return rows;
+
     if (st.scope === "unpriced") {
       st.unlisted.forEach((u) => {
         if (st.providerFilter && u.providerName !== st.providerFilter) return;
@@ -952,15 +966,15 @@ window.PD = window.PD || {};
 
   function renderListView() {
     const tr = t();
-    const inUseCount = st.models.filter((m) => m.inUse).length + st.unlisted.length;
-    const unpricedCount = st.unlisted.filter((u) => !u.manualPrice).length;
-    const unlistedTotal = st.unlisted.length;
-    const customCount = st.models.filter((m) => m.source === "custom").length;
+    const inUseCount = st.sync.empty ? 0 : st.models.filter((m) => m.inUse).length + st.unlisted.length;
+    const unpricedCount = st.sync.empty ? 0 : st.unlisted.filter((u) => !u.manualPrice).length;
+    const unlistedTotal = st.sync.empty ? 0 : st.unlisted.length;
+    const customCount = st.sync.empty ? 0 : st.models.filter((m) => m.source === "custom").length;
     const rows = getFilteredRows();
 
     const syncLabel = st.sync.auto ? tr.syncAutoOn(st.sync.intervalDays) : tr.syncAutoOff;
-    const lastSyncText = st.lang === "en" ? st.sync.lastSyncEn : st.sync.lastSyncZh;
-    const dotCls = st.sync.syncing ? "dot dot-run" : "dot dot-ok";
+    const lastSyncText = st.sync.empty ? tr.syncNotSynced : (st.lang === "en" ? st.sync.lastSyncEn : st.sync.lastSyncZh);
+    const dotCls = st.sync.syncing ? "dot dot-run" : st.sync.error ? "dot dot-warn" : st.sync.empty ? "dot dot-idle" : "dot dot-ok";
 
     const filterPills = st.scope === "unpriced"
       ? `<button type="button" id="mp-filter-prov-btn" class="select-pill" data-mp-filter-pop="provider">${esc(st.providerFilter || tr.allProviders)} ▾</button>`
@@ -974,8 +988,13 @@ window.PD = window.PD || {};
                    : tr.allPrices
            )} ▾</button>`;
 
+    const hasFilter = Boolean(st.search.trim() || st.publisherFilter || st.priceFilter || st.providerFilter);
+    const syncErrorText = st.sync.error ? (st.sync.error === "syncErrFailed" ? tr.syncErrFailed : st.sync.error) : null;
+    const emptySub = syncErrorText ? `${syncErrorText} — ${tr.emptyCatalogSub}` : tr.emptyCatalogSub;
     const bodyRows = rows.length === 0
-      ? `<tr><td colspan="5"><div class="mp-empty"><span>${esc(tr.emptyList)}</span><button type="button" class="btn btn-sm" data-mp-clear-filters="1">${esc(tr.btnClearFilters)}</button></div></td></tr>`
+      ? (st.sync.empty && !hasFilter
+          ? `<tr><td colspan="5"><div class="mp-empty"><strong>${esc(tr.emptyCatalogTitle)}</strong><span>${esc(emptySub)}</span><button type="button" class="btn btn-sm" data-mp-sync-now="1">${esc(tr.btnSyncNow)}</button></div></td></tr>`
+          : `<tr><td colspan="5"><div class="mp-empty"><span>${esc(tr.emptyList)}</span><button type="button" class="btn btn-sm" data-mp-clear-filters="1">${esc(tr.btnClearFilters)}</button></div></td></tr>`)
       : rows.map((entry) => {
           if (entry.kind === "unlisted") {
             const u = entry.item;
@@ -1077,15 +1096,15 @@ window.PD = window.PD || {};
             <span class="${dotCls}"></span>
             <span class="mp-sync-src">${esc(tr.syncSource)}</span>
             <span class="mp-sync-sep">·</span>
-            <span>${st.lang === "en" ? `Last synced ${esc(lastSyncText)}` : `上次同步 ${esc(lastSyncText)}`}</span>
-            <span class="mp-sync-sep">·</span>
-            <span class="mp-sync-counts">${esc(tr.syncSummary(st.sync.catalogTotal, customCount, unpricedCount))}</span>
+            <span>${st.sync.empty ? esc(lastSyncText) : (st.lang === "en" ? `Last synced ${esc(lastSyncText)}` : `上次同步 ${esc(lastSyncText)}`)}</span>
+            ${st.sync.empty ? "" : `<span class="mp-sync-sep">·</span><span class="mp-sync-counts">${esc(tr.syncSummary(st.sync.catalogTotal, customCount, unpricedCount))}</span>`}
           </div>
           <div class="mp-sync-right">
             <button type="button" id="mp-sync-pop-btn" class="select-pill" data-mp-sync-pop="1">${esc(syncLabel)}</button>
             <button type="button" class="btn btn-sm" data-mp-sync-now="1" ${st.sync.syncing ? "disabled" : ""}>${esc(st.sync.syncing ? tr.btnSyncing : tr.btnSyncNow)}</button>
           </div>
         </div>
+        ${syncErrorText ? `<div class="alert-bar warn"><span class="dot dot-warn"></span><span class="flex-1">${esc(syncErrorText)}</span><button type="button" class="btn btn-sm btn-ghost" data-mp-sync-now="1">${esc(tr.btnSyncNow)}</button></div>` : ""}
 
         <div class="mp-toolbar">
           <div class="mp-scope-seg" role="tablist" aria-label="Scope">
@@ -1764,7 +1783,16 @@ window.PD = window.PD || {};
     st.editingProviderId = null;
     st.offersOpen = false;
     st.deleteModalKey = null;
-    if (stateName === "unpriced") {
+    st.sync.empty = false;
+    st.sync.error = null;
+    st.sync.catalogTotal = 2148;
+    if (stateName === "empty-failed") {
+      st.view = "list";
+      st.scope = "in_use";
+      st.sync.empty = true;
+      st.sync.catalogTotal = 0;
+      st.sync.error = "syncErrFailed";
+    } else if (stateName === "unpriced") {
       st.view = "list";
       st.scope = "unpriced";
     } else if (stateName === "custom") {
@@ -1917,6 +1945,8 @@ window.PD = window.PD || {};
       return;
     }
     if (e.target.closest("[data-mp-sync-now]")) {
+      st.sync.empty = false;
+      st.sync.error = null;
       st.sync.lastSyncZh = "刚刚";
       st.sync.lastSyncEn = "just now";
       st.sync.catalogTotal = 2152;

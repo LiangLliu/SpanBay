@@ -174,10 +174,14 @@ fn candidates(snapshot: &RoutingSnapshot, book: &PriceBook) -> Vec<Candidate> {
         let output_price = book
             .effective_price(&model.provider_id, &model.model)
             .map(|price| price.output_per_mtok);
+        let mut capabilities = stored.capabilities;
+        if let Some(entry) = book.catalog_index().lookup(&stored.model_id) {
+            entry.apply_to(&mut capabilities);
+        }
         out.push(Candidate {
             model,
             hint: stored.role,
-            capabilities: stored.capabilities,
+            capabilities,
             output_price,
         });
     }
@@ -264,12 +268,15 @@ pub fn agent_roles_get(state: &AppState) -> Result<Vec<AgentRoleStatus>, AppErro
             };
             status.model_label = Some(snapshot.display_ref(&model.provider_id, &model.model));
             status.unavailable = unavailable(state, &snapshot, &model.id_form(), chain);
-            let capabilities = snapshot
+            let mut capabilities = snapshot
                 .models
                 .iter()
                 .find(|m| m.provider_id == model.provider_id && m.model_id == model.model)
                 .map(|m| m.capabilities)
                 .unwrap_or_default();
+            if let Some(entry) = book.catalog_index().lookup(&model.model) {
+                entry.apply_to(&mut capabilities);
+            }
             if role.needs_vision() && capabilities.known(Capability::Vision).is_none() {
                 status.warnings.push(RoleWarning::VisionUntested);
             }

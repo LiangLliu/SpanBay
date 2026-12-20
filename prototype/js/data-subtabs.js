@@ -545,6 +545,12 @@ window.PD = window.PD || {};
       );
       return;
     }
+    const provModeBtn = e.target.closest("[data-prov-models-mode]");
+    if (provModeBtn) {
+      window.PD.provModelsMode = provModeBtn.dataset.provModelsMode;
+      window.PD.setSubTab?.("prov-detail", "models");
+      return;
+    }
     const flagBtn = e.target.closest("[data-gw-flag]");
     if (flagBtn) {
       const flag = flagBtn.dataset.gwFlag;
@@ -1199,12 +1205,30 @@ window.PD = window.PD || {};
     },
     "prov-detail": {
       overview: () => DEFAULT_TAB_HTML["prov-detail"],
-      models: () => `
+      models: () => {
+        const mode = window.PD.provModelsMode || "normal";
+        const isEmpty = mode !== "normal";
+        const emptyMsg = mode === "no-endpoint"
+          ? "该服务商不支持拉取模型列表，请点击「+ 添加模型」手动添加。"
+          : "暂无模型。点击「刷新模型」拉取服务商列表，或点击「+ 添加模型」手动录入。";
+        const tbodyHtml = isEmpty
+          ? `<tr><td colspan="5" style="text-align:center;padding:28px 16px" class="text-muted fs-xs">${esc(emptyMsg)}</td></tr>`
+          : `
+                <tr><td class="mono">deepseek-v4-pro <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">工具</span></td><td class="mono">128K / 16K</td><td class="mono text-right">¥1.00 / ¥4.00</td><td class="text-right"><span class="tag tag-ok">412 ms</span></td><td class="text-right">${sw(true)}</td></tr>
+                <tr><td class="mono">claude-sonnet-5-5 <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">视觉</span></td><td class="mono">200K / 64K</td><td class="mono text-right">¥1.50 / ¥7.50</td><td class="text-right"><span class="tag tag-ok">690 ms</span></td><td class="text-right">${sw(true)}</td></tr>
+                <tr><td class="mono">gemini-3.2-pro</td><td class="mono">1M / 64K</td><td class="mono text-right">¥0.62 / ¥5.00</td><td class="text-right"><span class="tag tag-bad">403 无权限</span></td><td class="text-right">${sw(true)}</td></tr>
+                <tr><td class="mono">gemini-4-neon <span class="tag tag-accent" style="height:17px">新增</span></td><td class="mono">—</td><td class="text-right"><button type="button" class="tag tag-warn" data-nav-to="settings" data-set-page="ai/catalog" data-models-state="unpriced">未定价 ↗</button></td><td class="text-right"><span class="tag tag-warn">超时</span></td><td class="text-right">${sw(true)}</td></tr>`;
+        return `
         <div class="col-stack">
           <div class="row-between" style="gap:8px;flex-wrap:wrap">
             <div class="input-box sunken" style="width:280px"><input data-filter-rows="#prov-models-rows tr" placeholder="筛选模型 ID…" /></div>
             <div class="row-center" style="gap:6px">
-              <button class="btn btn-sm" data-toast="已刷新 relay.acme.dev 模型目录">刷新模型</button>
+              <div class="seg" style="margin-right:4px">
+                <button type="button" class="${mode === "normal" ? "active" : ""}" data-prov-models-mode="normal">已拉取</button>
+                <button type="button" class="${mode === "empty-refresh" ? "active" : ""}" data-prov-models-mode="empty-refresh">待拉取</button>
+                <button type="button" class="${mode === "no-endpoint" ? "active" : ""}" data-prov-models-mode="no-endpoint">无列表端点</button>
+              </div>
+              <button class="btn btn-sm" ${mode === "no-endpoint" ? "disabled" : ""} data-toast="已刷新 /models 模型列表">刷新模型</button>
               <button class="btn btn-sm btn-primary" data-modal="benchmark-cost">探测全部…</button>
               <button class="btn btn-sm" data-toast="已展开手动添加模型输入框">+ 添加模型</button>
             </div>
@@ -1220,28 +1244,24 @@ window.PD = window.PD || {};
             </div>
             <div class="row-center" style="gap:8px">
               <button id="prov-models-pricing-pill" class="btn btn-sm btn-ghost" data-tab-jump="prov-detail:config" title="点击前往配置页修改计价基准与倍率">计价：OpenRouter · ×0.5 CNY</button>
-              <span class="fs-xs text-faint">34/38 已启用 · 显示 38</span>
+              <span class="fs-xs text-faint">${isEmpty ? "已启用 0 / 共 0个（当前显示 0）" : "34/38 已启用 · 显示 38"}</span>
             </div>
           </div>
           <div class="card-panel" style="padding:0;overflow:hidden">
             <table class="kv-table" style="border:0;border-radius:0">
               <thead><tr><th>模型 ID</th><th>上下文 / 输出</th><th class="text-right">价格 / 1M</th><th class="text-right">最近探测</th><th class="text-right" style="width:72px">启用</th></tr></thead>
-              <tbody id="prov-models-rows">
-                <tr><td class="mono">deepseek-v4-pro <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">工具</span></td><td class="mono">128K / 16K</td><td class="mono text-right">¥1.00 / ¥4.00</td><td class="text-right"><span class="tag tag-ok">412 ms</span></td><td class="text-right">${sw(true)}</td></tr>
-                <tr><td class="mono">claude-sonnet-5-5 <span class="tag" style="height:17px">推理</span> <span class="tag" style="height:17px">视觉</span></td><td class="mono">200K / 64K</td><td class="mono text-right">¥1.50 / ¥7.50</td><td class="text-right"><span class="tag tag-ok">690 ms</span></td><td class="text-right">${sw(true)}</td></tr>
-                <tr><td class="mono">gemini-3.2-pro</td><td class="mono">1M / 64K</td><td class="mono text-right">¥0.62 / ¥5.00</td><td class="text-right"><span class="tag tag-bad">403 无权限</span></td><td class="text-right">${sw(true)}</td></tr>
-                <tr><td class="mono">gemini-4-neon <span class="tag tag-accent" style="height:17px">新增</span></td><td class="mono">—</td><td class="text-right"><button type="button" class="tag tag-warn" data-nav-to="settings" data-set-page="ai/catalog" data-models-state="unpriced">未定价 ↗</button></td><td class="text-right"><span class="tag tag-warn">超时</span></td><td class="text-right">${sw(true)}</td></tr>
-              </tbody>
+              <tbody id="prov-models-rows">${tbodyHtml}</tbody>
             </table>
-            <div class="pg-bar" data-pg-bar="prov-models" data-pg-total="38" data-pg-size="50" data-pg-page="1">
+            ${isEmpty ? "" : `<div class="pg-bar" data-pg-bar="prov-models" data-pg-total="38" data-pg-size="50" data-pg-page="1">
               <span class="pg-summary">显示第 1–38 条，共 38 条</span>
               <div class="pg-controls">
                 <div class="pg-sizes"><button class="active" data-pg-size="50">50/页</button><button data-pg-size="100">100/页</button><button data-pg-size="200">200/页</button></div>
                 <div class="pg-nav"><button disabled data-pg-btn="first">«</button><button disabled data-pg-btn="prev">‹</button><span class="pg-page-num">1 / 1</span><button disabled data-pg-btn="next">›</button><button disabled data-pg-btn="last">»</button></div>
               </div>
-            </div>
+            </div>`}
           </div>
-        </div>`,
+        </div>`;
+      },
       config: () => `
         <div class="col-stack">
           <div class="card-panel">

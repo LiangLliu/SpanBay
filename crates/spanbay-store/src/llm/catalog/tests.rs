@@ -20,7 +20,6 @@ mod sync;
 
 const SAMPLE: &str = include_str!("../../../../../fixtures/models-dev-sample.json");
 const DAY: i64 = 86_400_000;
-const HOURS_6: i64 = 6 * 3_600_000;
 
 static NONE_IN_USE: LazyLock<HashMap<String, u32>> = LazyLock::new(HashMap::new);
 

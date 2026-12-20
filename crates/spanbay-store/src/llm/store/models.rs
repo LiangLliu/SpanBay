@@ -250,6 +250,10 @@ pub fn delete_model(tx: &Tx<'_>, provider_id: &str, model_id: &str) -> Result<()
             "model {model_id} not found"
         )));
     }
+    tx.execute(
+        "UPDATE llm_key_models SET acked_at_ms = NULL WHERE model_id = ?2 AND key_id IN (SELECT id FROM llm_keys WHERE provider_id = ?1)",
+        params![provider_id, model_id],
+    )?;
     Ok(())
 }
 

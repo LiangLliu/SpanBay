@@ -23,15 +23,14 @@ use spanbay_llm::llm::wire::{GatewayFamily, Protocol};
 use spanbay_llm::llm::{
     providers::Provider,
     records::{
-        FactSource, KeyRunState, KeyRuntime, ModelSource, ModelsListing, ModelsListingState,
-        ProviderKey, ProviderModel,
+        FactSource, KeyRunState, KeyRuntime, ModelsListing, ModelsListingState, ProviderKey,
+        ProviderModel,
     },
     store,
 };
 use spanbay_model::agent_target::AgentTarget;
 
 use super::balance::llm_balance_refresh_if_due;
-use super::models::llm_models_refresh;
 use super::provider_draft::{self, DraftInput, Mounts, ProviderDraft};
 use super::{check_id, next_provider_position, unique_provider_id};
 
@@ -130,8 +129,8 @@ fn preset_draft(
     Ok(draft)
 }
 
-/// Creates a provider from a preset: base URL from the region, the preset's models, and an
-/// optional first key.
+/// Creates a provider from a preset: base URL from the region and an optional first key.
+/// Models are discovered dynamically from the provider's `/models` endpoint or added manually.
 ///
 /// # Errors
 /// [`AppError::NotFound`] for an unknown preset, [`AppError::Validation`] for an unknown region
@@ -151,24 +150,6 @@ pub fn llm_provider_create_from_preset(
     let provider = state.db().write(|tx| -> Result<_, AppError> {
         provider_draft::place(tx, &mut draft)?;
         let saved = provider_draft::save(tx, &draft)?;
-        for model in &preset.models {
-            store::save_model(
-                tx,
-                &ProviderModel {
-                    provider_id: saved.id.clone(),
-                    model_id: model.id.clone(),
-                    source: ModelSource::Preset,
-                    role: Some(model.role),
-                    context: model.context,
-                    max_output: model.max_output,
-                    vision: model.vision,
-                    tools: model.tools,
-                    notes: model.notes.clone(),
-                    enabled: true,
-                    ..ProviderModel::default()
-                },
-            )?;
-        }
         if preset.category == PresetCategory::Official {
             store::set_gateway_family(tx, &saved.id, GatewayFamily::Official)?;
         }
@@ -179,9 +160,6 @@ pub fn llm_provider_create_from_preset(
     state.sync.notify_changed();
     state.llm.emit(LlmEvent::ProvidersChanged);
     state.llm.emit(LlmEvent::KeysChanged {
-        provider_id: provider.id.clone(),
-    });
-    state.llm.emit(LlmEvent::ModelsChanged {
         provider_id: provider.id.clone(),
     });
     Ok(provider)
@@ -677,9 +655,19 @@ fn queue_key_list_refresh(state: &AppState, provider_id: &str, key_id: &str) {
         return;
     };
     super::models::mark_listing(state, key_id, true);
+    let cancel = super::balance::background_token(state);
     let (state, provider_id, key_id) = (state.clone(), provider_id.to_owned(), key_id.to_owned());
     runtime.spawn(async move {
-        let _ = llm_models_refresh(&state, &provider_id, Some(&key_id), None).await;
+        let _ = spanbay_base::cancel::until_cancelled(
+            Some(&cancel),
+            super::models::llm_provider_discover_models_if_empty(
+                &state,
+                &provider_id,
+                Some(&key_id),
+                Some(&cancel),
+            ),
+        )
+        .await;
         super::models::mark_listing(&state, &key_id, false);
         emit_key_change(&state, &provider_id);
     });

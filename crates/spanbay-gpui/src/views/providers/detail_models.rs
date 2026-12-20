@@ -8,8 +8,8 @@ use spanbay_desktop::core::llm::wire::AuthStyle;
 use spanbay_desktop::state::contains_case_insensitive;
 
 use crate::ui::{
-    UiIcon, btn_ghost, btn_icon, btn_primary, btn_secondary, card, filter_chip, h_row, icon_xs,
-    page_slice, palette, search_input, text_input, to_hsla, v_col,
+    Disableable as _, UiIcon, btn_ghost, btn_icon, btn_primary, btn_secondary, card, filter_chip,
+    h_row, icon_xs, page_slice, palette, search_input, text_input, to_hsla, v_col,
 };
 
 use super::detail_models_table::render_models_table;
@@ -103,8 +103,8 @@ pub fn render_models_tab(
             h_row()
                 .flex_shrink_0()
                 .gap(px(6.0))
-                .child(
-                    btn_secondary(
+                .child({
+                    let mut btn = btn_secondary(
                         "pm-refresh",
                         if view.refreshing_models {
                             crate::ui::tr(cx)
@@ -116,12 +116,20 @@ pub fn render_models_tab(
                     )
                     .h(px(30.0))
                     .icon(icon_xs(UiIcon::Refresh))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .disabled(view.refreshing_models || prov.models_endpoint.is_none());
+                    if prov.models_endpoint.is_none() {
+                        btn = btn.tooltip(
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_models_table_no_models_no_endpoint(),
+                        );
+                    }
+                    btn.on_click(cx.listener(move |this, _, _, cx| {
                         if !this.refreshing_models {
                             this.refresh_provider_models(pid_ref.clone(), None, cx);
                         }
-                    })),
-                )
+                    }))
+                })
                 .child(
                     btn_secondary(
                         "pm-bench-all",
@@ -261,6 +269,9 @@ pub fn render_models_tab(
         .pb(px(10.0))
         .gap(px(10.0))
         .child(toolbar)
+        .children(super::detail::render_drift_banner(
+            prov, "pm-drift", false, cx,
+        ))
         .child(filters_row);
 
     // Inline manual model creation form (only opened when explicitly clicking "+ Add model" above).
@@ -314,6 +325,7 @@ pub fn render_models_tab(
         .child(render_models_table(
             view,
             &prov_id,
+            prov.models_endpoint.is_some(),
             &filtered,
             &latest_probe,
             total_cnt,

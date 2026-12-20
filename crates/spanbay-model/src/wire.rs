@@ -2,7 +2,7 @@
 //!
 //! Everything needed to address one provider endpoint, and nothing about
 //! message conversion (that lives in `adapters`). The identifiers serialize exactly as the
-//! provider presets (`fixtures/llm-presets.json`) spell them.
+//! provider presets (`assets/data/llm-presets.json`) spell them.
 //!
 //! A request URL is `base_url + path_prefix + suffix`. The suffix belongs to the protocol:
 //! `/chat/completions`, `/responses`, `/messages`, `/embeddings`, `/systemone`, `/decisions`, and

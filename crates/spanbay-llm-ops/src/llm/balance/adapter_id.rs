@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_llm_domain::llm::balance_state::Evidence;
 
 /// One balance adapter. Eight are code, four are declarative entries of
-/// `fixtures/llm-balance-probes.json`; [`AdapterId::Custom`] is the user's own query and is never
+/// `assets/data/llm-balance-probes.json`; [`AdapterId::Custom`] is the user's own query and is never
 /// named by the known-host table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AdapterId {

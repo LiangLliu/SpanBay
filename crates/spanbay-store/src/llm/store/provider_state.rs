@@ -56,11 +56,7 @@ pub fn set_gateway_family(
 ///
 /// # Errors
 /// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
-pub(crate) fn set_model_drift(
-    tx: &Tx<'_>,
-    id: &str,
-    drift: &ModelDrift,
-) -> Result<(), StorageError> {
+pub fn set_model_drift(tx: &Tx<'_>, id: &str, drift: &ModelDrift) -> Result<(), StorageError> {
     let updated = tx
         .prepare_cached("UPDATE llm_providers SET model_drift_json = ?2 WHERE id = ?1")?
         .execute(params![id, json_text(drift)?])?;
@@ -71,7 +67,7 @@ pub(crate) fn set_model_drift(
 ///
 /// # Errors
 /// [`StorageError::NotFound`] when the provider does not exist, [`StorageError::Sqlite`] otherwise.
-pub(crate) fn clear_model_drift(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
+pub fn clear_model_drift(tx: &Tx<'_>, id: &str) -> Result<(), StorageError> {
     let updated = tx
         .prepare_cached("UPDATE llm_providers SET model_drift_json = NULL WHERE id = ?1")?
         .execute(params![id])?;

@@ -395,6 +395,7 @@
   "set.format.catalog": "{fam} 目录",
   "set.format.catalog_download_exceeded_16_mib": "下载内容超过 16 MiB，已放弃",
   "set.format.catalog_had_too_few_models": "models.dev 返回的目录模型过少，可能不完整，已放弃",
+  "set.format.catalog_sync_already_running": "模型目录同步正在进行中，请稍候重试。",
   "set.format.could_not_reach_models_dev": "无法连接 models.dev，请检查网络",
   "set.format.model_default_override": "模型默认覆盖价",
   "set.format.models_dev_did_not_respond": "models.dev 在 30秒内没有响应",

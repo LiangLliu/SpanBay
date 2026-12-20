@@ -4,6 +4,7 @@ use spanbay_desktop::core::llm::balance_state::{BalanceReport, BalanceScope, Bal
 use spanbay_desktop::core::llm::probe::{ProbeStatus, ProbeTest};
 use spanbay_desktop::core::llm::records::ProviderKey;
 use spanbay_desktop::core::llm::router::RuleStatus;
+use spanbay_desktop::core::llm::sniff::SniffWarning;
 use spanbay_desktop::core::llm::status::{ProviderStatus, ReasonCode, StatusReason};
 use spanbay_desktop::core::llm::wire::{AuthStyle, GatewayFamily, Protocol, ReasoningStyle};
 use spanbay_desktop::core::model::settings::Language;
@@ -297,5 +298,58 @@ pub const fn format_probe_test(test: ProbeTest, lang: Language) -> &'static str 
         ProbeTest::Pdf => "PDF",
         ProbeTest::Decision => p.prov_fmt_probe_decision(),
         ProbeTest::Context => p.prov_fmt_probe_context(),
+    }
+}
+
+#[must_use]
+pub(super) fn format_sniff_warning(w: &SniffWarning, lang: Language) -> String {
+    let p = Tr(lang).providers();
+    match w {
+        SniffWarning::UserinfoIgnored => {
+            p.prov_sniff_sheet_actions_ignored_userinfo_in_url().into()
+        }
+        SniffWarning::KeyInUrlIgnored => p.prov_sniff_sheet_actions_ignored_api_key_in_url().into(),
+        SniffWarning::DashboardPathIgnored => {
+            p.prov_sniff_sheet_actions_trimmed_dashboard_path().into()
+        }
+        SniffWarning::PlainHttpPublic => p
+            .prov_sniff_sheet_actions_plain_http_on_public_host()
+            .into(),
+        SniffWarning::RedirectIgnored { location_host } => match location_host {
+            Some(h) => p.prov_sniff_redirect_host(h),
+            None => p.prov_sniff_redirect_3xx().into(),
+        },
+        SniffWarning::BodyTruncated => p.prov_sniff_sheet_actions_response_body_truncated().into(),
+        SniffWarning::ListTruncated => p
+            .prov_sniff_sheet_actions_model_list_truncated_first_5()
+            .into(),
+        SniffWarning::RateLimited => p.prov_sniff_sheet_actions_rate_limited_during_scan().into(),
+        SniffWarning::LookalikeHost => p
+            .prov_sniff_sheet_actions_lookalike_host_key_not_sent()
+            .into(),
+        SniffWarning::VendorKeyOnOtherHost => p
+            .prov_sniff_sheet_actions_vendor_key_prefix_mismatch_key()
+            .into(),
+        SniffWarning::PresetRouteMismatch { protocol } => {
+            p.prov_sniff_sheet_actions_preset_route_differs_from_host(format!("{protocol:?}"))
+        }
+        SniffWarning::RegionMismatch {
+            suggested_region_id,
+        } => p.prov_sniff_sheet_actions_key_may_belong_to_region(suggested_region_id),
+        SniffWarning::HtmlPage => p
+            .prov_sniff_sheet_actions_host_returned_html_page_instead()
+            .into(),
+        SniffWarning::ChallengePage => p
+            .prov_sniff_sheet_actions_host_returned_bot_challenge_page()
+            .into(),
+        SniffWarning::ScanTimeout => p
+            .prov_sniff_sheet_actions_scan_timed_out_partial_results()
+            .into(),
+        SniffWarning::ScanCancelled => p
+            .prov_sniff_sheet_actions_scan_cancelled_partial_results_kept()
+            .into(),
+        SniffWarning::BrandThirdParty => p
+            .prov_sniff_sheet_actions_brand_inferred_from_third_party()
+            .into(),
     }
 }

@@ -112,7 +112,11 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
     let first = status(&fx);
     assert_eq!(first.last_success_ms, None);
     assert_eq!((first.entry_count, first.models_dev_count), (0, 0));
+    assert!(first.auto_sync, "catalog_auto_refresh defaults to true");
+    assert_eq!((first.auto_interval_days, first.next_due_ms), (7, Some(0)));
 
+    set_auto_sync(&fx, false);
+    assert_eq!(status(&fx).next_due_ms, None);
     set_auto_sync(&fx, true);
     let saved = llm_model_catalog_config_save(&fx.state, 30).unwrap();
     assert_eq!((saved.auto_interval_days, saved.next_due_ms), (30, Some(0)));
@@ -162,11 +166,61 @@ async fn catalog_starts_empty_syncs_and_preserves_user_models_and_pricing_on_fai
 #[tokio::test]
 async fn automatic_tick_and_start_routine_respect_schedule_and_backoff() {
     let fx = Fx::new();
-    let url = server(Some(http("200 OK", &body(55)))).await;
-    status(&fx);
-    set_auto_sync(&fx, true);
+    let bad_url = server(Some(http("503 Service Unavailable", "down"))).await;
     let cancel = CancelToken::new();
-    assert!(auto_sync_tick(&fx.state, &url, &cancel).await);
+    // Fresh DB with default catalog_auto_refresh=true tries once, records failure, and backs off 24h.
+    assert!(auto_sync_tick(&fx.state, &bad_url, &cancel).await);
+    assert!(!auto_sync_tick(&fx.state, &bad_url, &cancel).await);
+    let failed_st = status(&fx);
+    assert!(failed_st.last_error.is_some());
+    assert!(failed_st.next_due_ms.unwrap() >= failed_st.last_attempt_ms.unwrap() + DAY);
+
+    // HTTP 200 success path of auto_sync_tick populates the catalog and schedules the next due date.
+    let fx_ok = Fx::new();
+    let url = server(Some(http("200 OK", &body(55)))).await;
+    assert!(auto_sync_tick(&fx_ok.state, &url, &cancel).await);
+    assert!(!auto_sync_tick(&fx_ok.state, &url, &cancel).await);
+    let ok_st = status(&fx_ok);
+    assert_eq!(ok_st.models_dev_count, 55);
+    assert!(ok_st.last_success_ms.is_some());
+    assert!(ok_st.last_error.is_none());
+
+    // Cancelled manual sync does not wake catalog_wake, whereas completed manual sync does.
+    // Drain the initial notification permit stored by Fx::new()'s settings_update.
+    let _ = tokio::time::timeout(
+        Duration::from_millis(5),
+        fx.state.llm.services.catalog_wake.notified(),
+    )
+    .await;
+    let slow_url = server(None).await;
+    let state_for_cancel = fx.state.clone();
+    tokio::spawn(async move {
+        while !state_for_cancel.cancellations.cancel("cancel-manual-sync") {
+            tokio::task::yield_now().await;
+        }
+    });
+    let cancelled = sync_manual_from(&fx.state, &slow_url, Some("cancel-manual-sync".into())).await;
+    assert!(cancelled.as_ref().is_err_and(AppError::is_cancelled));
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(20),
+            fx.state.llm.services.catalog_wake.notified(),
+        )
+        .await
+        .is_err(),
+        "cancelled manual sync must not notify catalog_wake"
+    );
+
+    sync_manual_from(&fx.state, &url, None).await.unwrap();
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(20),
+            fx.state.llm.services.catalog_wake.notified(),
+        )
+        .await
+        .is_ok(),
+        "completed manual sync must notify catalog_wake"
+    );
     assert!(!auto_sync_tick(&fx.state, &url, &cancel).await);
 
     let report = crate::llm_start_routine(
@@ -179,6 +233,29 @@ async fn automatic_tick_and_start_routine_respect_schedule_and_backoff() {
     .await;
     assert!(report.catalog_ready && report.catalog_refresh_started);
     crate::stop_balance_scheduler(&fx.state);
+}
+
+#[tokio::test]
+async fn client_build_failure_records_last_error_and_backs_off_24h() {
+    let cancel = CancelToken::new();
+    let blocked_url = "http://169.254.169.254/api.json";
+
+    let fx_auto = Fx::new();
+    assert!(auto_sync_tick(&fx_auto.state, blocked_url, &cancel).await);
+    let auto_st = status(&fx_auto);
+    assert!(auto_st.last_error.is_some());
+    assert!(auto_st.next_due_ms.unwrap() >= auto_st.last_attempt_ms.unwrap() + DAY);
+    assert!(!auto_sync_tick(&fx_auto.state, blocked_url, &cancel).await);
+
+    let fx_manual = Fx::new();
+    assert!(
+        sync_manual_from(&fx_manual.state, blocked_url, None)
+            .await
+            .is_err()
+    );
+    let manual_st = status(&fx_manual);
+    assert!(manual_st.last_error.is_some());
+    assert!(manual_st.next_due_ms.unwrap() >= manual_st.last_attempt_ms.unwrap() + DAY);
 }
 
 #[tokio::test]

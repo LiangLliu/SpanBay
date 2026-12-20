@@ -176,22 +176,29 @@ pub fn render_provider_detail(
                         ),
                 ),
         )
-        .child(h_row().justify_between().px(px(16.0)).child(tabs).children(
-            view.status_msg.clone().map(|(tone, msg)| {
-                h_row()
-                    .flex_shrink_0()
-                    .gap(px(3.0))
-                    .child(badge(msg, tone, cx))
-                    .child(
-                        btn_icon("prov-clear-flash", UiIcon::Close).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.status_msg = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
-            }),
-        ));
+        .child(
+            h_row()
+                .justify_between()
+                .gap(px(8.0))
+                .px(px(16.0))
+                .child(tabs)
+                .children(view.status_msg.clone().map(|(tone, msg)| {
+                    h_row()
+                        .min_w_0()
+                        .max_w(px(420.0))
+                        .overflow_hidden()
+                        .gap(px(3.0))
+                        .child(badge(msg, tone, cx).min_w_0().truncate())
+                        .child(
+                            btn_icon("prov-clear-flash", UiIcon::Close)
+                                .flex_shrink_0()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.status_msg = None;
+                                    cx.notify();
+                                })),
+                        )
+                })),
+        );
 
     let content: gpui_kit::AnyElement = match view.provider_tab {
         ProviderTab::Models => div()
@@ -238,7 +245,6 @@ fn render_overview_tab(
 ) -> gpui_kit::Div {
     let p = palette(cx);
     let prov = &pv.provider;
-    let prov_id = prov.id.clone();
     let prov_keys: Vec<_> = view
         .keys
         .iter()
@@ -250,7 +256,7 @@ fn render_overview_tab(
     let mut top_banners = v_col().gap(px(8.0));
 
     if prov.review_pending_since_ms.is_some() {
-        let mark_id = prov_id.clone();
+        let mark_id = prov.id.clone();
         top_banners = top_banners.child(
             card(cx)
                 .p(px(11.0))
@@ -282,75 +288,7 @@ fn render_overview_tab(
         );
     }
 
-    if let Some(drift) = &prov.model_drift
-        && (!drift.added.is_empty() || !drift.removed.is_empty())
-    {
-        let apply_id = prov_id.clone();
-        let ack_id = prov_id;
-        top_banners = top_banners.child(
-            card(cx)
-                .p(px(11.0))
-                .bg(to_hsla(p.accent_soft))
-                .border_color(to_hsla(p.accent_line.composite_over(p.accent_soft)))
-                .child(
-                    h_row()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(to_hsla(p.ink))
-                                .child(SharedString::from(
-                                    crate::ui::tr(cx)
-                                        .providers()
-                                        .prov_detail_model_list_drift_added_removed(
-                                            drift.added.len(),
-                                            drift.removed.len(),
-                                        ),
-                                )),
-                        )
-                        .child(
-                            h_row()
-                                .gap(px(5.0))
-                                .children((!drift.added.is_empty()).then(|| {
-                                    btn_primary(
-                                        "ov-drift-apply",
-                                        crate::ui::tr(cx).providers().models_drift_apply(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.apply_model_drift(apply_id.clone(), cx);
-                                        },
-                                    ))
-                                }))
-                                .child(
-                                    btn_secondary(
-                                        "ov-drift-view",
-                                        crate::ui::tr(cx).providers().prov_detail_view_models(),
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.provider_tab = ProviderTab::Models;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    btn_ghost(
-                                        "ov-drift-ack",
-                                        crate::ui::tr(cx).providers().prov_detail_dismiss(),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.ack_model_drift(ack_id.clone(), cx);
-                                        },
-                                    )),
-                                ),
-                        ),
-                ),
-        );
-    }
+    top_banners = top_banners.children(render_drift_banner(prov, "ov-drift", true, cx));
 
     if !has_enabled_key && prov.auth != AuthStyle::None {
         top_banners = top_banners.child(
@@ -399,5 +337,83 @@ fn render_overview_tab(
             .gap(px(16.0))
             .child(main_col)
             .child(side_col),
+    )
+}
+
+pub(super) fn render_drift_banner(
+    prov: &spanbay_desktop::core::llm::providers::Provider,
+    id_prefix: &'static str,
+    show_view_models: bool,
+    cx: &mut Context<ProvidersView>,
+) -> Option<gpui_kit::Div> {
+    let drift = prov.model_drift.as_ref()?;
+    if drift.added.is_empty() && drift.removed.is_empty() {
+        return None;
+    }
+    let p = palette(cx);
+    let apply_id = prov.id.clone();
+    let ack_id = prov.id.clone();
+    Some(
+        card(cx)
+            .p(px(11.0))
+            .bg(to_hsla(p.accent_soft))
+            .border_color(to_hsla(p.accent_line.composite_over(p.accent_soft)))
+            .child(
+                h_row()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(to_hsla(p.ink))
+                            .child(SharedString::from(
+                                crate::ui::tr(cx)
+                                    .providers()
+                                    .prov_detail_model_list_drift_added_removed(
+                                        drift.added.len(),
+                                        drift.removed.len(),
+                                    ),
+                            )),
+                    )
+                    .child(
+                        h_row()
+                            .gap(px(5.0))
+                            .children((!drift.added.is_empty()).then(|| {
+                                btn_primary(
+                                    SharedString::from(format!("{id_prefix}-apply")),
+                                    crate::ui::tr(cx).providers().models_drift_apply(),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.apply_model_drift(apply_id.clone(), cx);
+                                    },
+                                ))
+                            }))
+                            .children(show_view_models.then(|| {
+                                btn_secondary(
+                                    "ov-drift-view",
+                                    crate::ui::tr(cx).providers().prov_detail_view_models(),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.provider_tab = ProviderTab::Models;
+                                        cx.notify();
+                                    },
+                                ))
+                            }))
+                            .child(
+                                btn_ghost(
+                                    SharedString::from(format!("{id_prefix}-ack")),
+                                    crate::ui::tr(cx).providers().prov_detail_dismiss(),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.ack_model_drift(ack_id.clone(), cx);
+                                    },
+                                )),
+                            ),
+                    ),
+            ),
     )
 }

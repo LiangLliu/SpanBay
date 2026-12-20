@@ -27,7 +27,7 @@ fn supported(entry: &Value, key: &str) -> bool {
 }
 
 /// Marks `capability` supported from `source` when `on`.
-pub(super) fn declare(
+fn declare(
     caps: &mut ModelCapabilities,
     capability: Capability,
     on: bool,

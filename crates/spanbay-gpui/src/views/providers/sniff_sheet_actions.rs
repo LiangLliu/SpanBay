@@ -9,12 +9,13 @@ use gpui_kit::{Context, Focusable as _, Window};
 use spanbay_desktop::core::app::{
     ExtraInput, ProviderFromPresetInput, SniffSelection, UnverifiedExtras,
     llm_provider_add_key_from_sniff, llm_provider_apply_resniff, llm_provider_create_from_preset,
-    llm_provider_create_from_sniff, llm_provider_create_unverified, llm_provider_duplicate_check,
-    llm_provider_sniff, llm_url_normalize,
+    llm_provider_create_from_sniff, llm_provider_create_unverified, llm_provider_discover_models,
+    llm_provider_duplicate_check, llm_provider_sniff, llm_url_normalize,
 };
-use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput, SniffWarning};
-use spanbay_desktop::core::llm::wire::Protocol;
-use spanbay_desktop::i18n::Tr;
+use spanbay_desktop::core::llm::providers::Provider;
+use spanbay_desktop::core::llm::sniff::{SniffEvent, SniffInput};
+use spanbay_desktop::core::llm::wire::{AuthStyle, Protocol};
+use spanbay_desktop::state::ToastKind;
 use spanbay_desktop::streams::ChannelSink;
 
 use super::sniff_sheet::{LiveRow, SniffProviderSheet};
@@ -22,6 +23,7 @@ use crate::bridge::{runtime, subscribe_stream_into};
 use crate::ui::Tone;
 
 static SNIFF_TOKEN_SEQ: AtomicU64 = AtomicU64::new(0);
+
 impl SniffProviderSheet {
     pub(crate) fn pick_preset(
         &mut self,
@@ -53,7 +55,7 @@ impl SniffProviderSheet {
     }
 
     pub(crate) fn start_sniff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scanning || self.saving {
+        if self.scanning || self.saving || self.discovering_models {
             return;
         }
         let name = self.name_input.read(cx).value().trim().to_owned();
@@ -203,24 +205,35 @@ impl SniffProviderSheet {
     }
 
     pub(super) fn cancel_sniff(&mut self, cx: &mut Context<Self>) {
+        if let Some(flag) = self.discover_cancelled.take() {
+            flag.store(true, Ordering::SeqCst);
+        }
         if let Some(tok) = self.cancel_token.take() {
             runtime(cx).state().cancellations.cancel(&tok);
         }
         self._stream_task = None;
         self.scanning = false;
+        self.discovering_models = false;
+    }
+
+    pub(super) fn close_for_dismiss(&mut self, cx: &mut Context<Self>) -> Option<Option<Provider>> {
+        if self.saving {
+            return None;
+        }
+        self.closed = true;
+        self.cancel_sniff(cx);
+        Some(self.created_preset_provider.take())
     }
 
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
-        self.closed = true;
-        self.cancel_sniff(cx);
-        self.parent.update(cx, |p, cx| {
-            p.sniff_modal = None;
-            cx.notify();
-        });
+        if let Some(saved) = self.close_for_dismiss(cx) {
+            self.parent
+                .update(cx, |p, cx| p.finalize_sniff_close(saved, cx));
+        }
     }
 
-    pub(super) fn create_preset_direct(&mut self, cx: &mut Context<Self>) {
-        if self.saving {
+    pub(crate) fn create_preset_direct(&mut self, cx: &mut Context<Self>) {
+        if self.saving || self.discovering_models {
             return;
         }
         let Some(preset_id) = self.selected_preset_id.clone() else {
@@ -236,14 +249,16 @@ impl SniffProviderSheet {
             return;
         }
         let raw_key = self.key_input.read(cx).value().trim().to_owned();
+        let has_secret = !raw_key.is_empty();
         let input = ProviderFromPresetInput {
             preset_id,
             region_id: self.selected_region_id.clone(),
             placeholders: BTreeMap::new(),
             name: Some(raw_name),
-            secret: (!raw_key.is_empty()).then_some(raw_key),
+            secret: has_secret.then_some(raw_key),
         };
         self.saving = true;
+        self.flash = None;
         cx.notify();
         let parent = self.parent.clone();
         self.pending_tasks.spawn_blocking(
@@ -254,30 +269,108 @@ impl SniffProviderSheet {
                 if this.closed {
                     return;
                 }
-                match res {
-                    Ok(saved) => {
-                        crate::ui::push_toast(
-                            spanbay_desktop::state::ToastKind::Success,
-                            crate::ui::tr(cx)
-                                .providers()
-                                .prov_sniff_sheet_actions_added_from_preset(&saved.name),
-                            cx,
-                        );
-                        parent.update(cx, |p, cx| {
+                let saved = match res {
+                    Ok(saved) => saved,
+                    Err(err) => {
+                        this.flash = Some((Tone::Danger, err.message().to_owned()));
+                        cx.notify();
+                        return;
+                    }
+                };
+                if saved.models_endpoint.is_none() || (!has_secret && saved.auth != AuthStyle::None)
+                {
+                    let tr_p = crate::ui::tr(cx).providers();
+                    let msg = if saved.models_endpoint.is_none() {
+                        tr_p.prov_sniff_sheet_actions_added_from_preset_no_endpoint(&saved.name)
+                    } else {
+                        tr_p.prov_sniff_sheet_actions_added_from_preset_need_key(&saved.name)
+                    };
+                    crate::ui::push_toast(ToastKind::Info, msg, cx);
+                    parent.update(cx, |p, cx| {
+                        p.selection = super::LeftSelection::Provider(saved.id);
+                        p.sniff_modal = None;
+                        p.status_msg = None;
+                        p.reload_all(cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+                let seq = SNIFF_TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
+                let token = format!("preset-discover-{seq}");
+                let expected_token = token.clone();
+                let saved_id = saved.id.clone();
+                let pre_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                this.discover_cancelled = Some(std::sync::Arc::clone(&pre_cancel));
+                this.discovering_models = true;
+                this.cancel_token = Some(token.clone());
+                this.created_preset_provider = Some(saved);
+                cx.notify();
+                let parent_b = parent.clone();
+                this.pending_tasks.spawn_async(
+                    cx,
+                    move |state| async move {
+                        if pre_cancel.load(Ordering::SeqCst) {
+                            return Err(spanbay_desktop::core::error::AppError::cancelled());
+                        }
+                        llm_provider_discover_models(&state, &saved_id, None, Some(token)).await
+                    },
+                    move |this, res, cx| {
+                        this.discover_cancelled = None;
+                        if this.cancel_token.as_deref() == Some(expected_token.as_str()) {
+                            this.cancel_token = None;
+                        }
+                        this.discovering_models = false;
+                        if this.closed {
+                            return;
+                        }
+                        let Some(saved) = this.created_preset_provider.take() else {
+                            return;
+                        };
+                        let tr_p = crate::ui::tr(cx).providers();
+                        let (kind, msg) = match res {
+                            Ok(count) if count > 0 => (
+                                ToastKind::Success,
+                                tr_p.prov_sniff_sheet_actions_added_from_preset_with_models(
+                                    &saved.name,
+                                    count,
+                                ),
+                            ),
+                            Ok(_) => (
+                                ToastKind::Warning,
+                                tr_p.prov_sniff_sheet_actions_added_from_preset_no_models(
+                                    &saved.name,
+                                ),
+                            ),
+                            Err(err) if err.is_cancelled() => (
+                                ToastKind::Warning,
+                                tr_p.prov_sniff_sheet_actions_added_from_preset_no_models(
+                                    &saved.name,
+                                ),
+                            ),
+                            Err(err) => (
+                                ToastKind::Warning,
+                                tr_p.prov_sniff_sheet_actions_added_from_preset_fetch_failed(
+                                    &saved.name,
+                                    err.message(),
+                                ),
+                            ),
+                        };
+                        crate::ui::push_toast(kind, msg, cx);
+                        parent_b.update(cx, |p, cx| {
                             p.selection = super::LeftSelection::Provider(saved.id);
                             p.sniff_modal = None;
+                            p.status_msg = None;
                             p.reload_all(cx);
+                            cx.notify();
                         });
-                    }
-                    Err(err) => this.flash = Some((Tone::Danger, err.message().to_owned())),
-                }
-                cx.notify();
+                    },
+                );
             },
         );
     }
 
     pub(crate) fn create_unverified(&mut self, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.discovering_models {
             return;
         }
         let name_raw = self.name_input.read(cx).value().trim().to_owned();
@@ -348,7 +441,7 @@ impl SniffProviderSheet {
     }
 
     pub(crate) fn save_from_sniff(&mut self, allow_duplicate: bool, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.discovering_models {
             return;
         }
         let Some(rep) = &self.report else {
@@ -441,7 +534,7 @@ impl SniffProviderSheet {
     }
 
     pub(super) fn add_key_to_existing(&mut self, existing_id: String, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.discovering_models {
             return;
         }
         let key_raw = self.key_input.read(cx).value().trim().to_owned();
@@ -479,60 +572,5 @@ impl SniffProviderSheet {
                 cx.notify();
             },
         );
-    }
-}
-
-pub(super) fn format_sniff_warning(
-    w: &SniffWarning,
-    lang: spanbay_desktop::core::model::settings::Language,
-) -> String {
-    let p = Tr(lang).providers();
-    match w {
-        SniffWarning::UserinfoIgnored => {
-            p.prov_sniff_sheet_actions_ignored_userinfo_in_url().into()
-        }
-        SniffWarning::KeyInUrlIgnored => p.prov_sniff_sheet_actions_ignored_api_key_in_url().into(),
-        SniffWarning::DashboardPathIgnored => {
-            p.prov_sniff_sheet_actions_trimmed_dashboard_path().into()
-        }
-        SniffWarning::PlainHttpPublic => p
-            .prov_sniff_sheet_actions_plain_http_on_public_host()
-            .into(),
-        SniffWarning::RedirectIgnored { location_host } => match location_host {
-            Some(h) => p.prov_sniff_redirect_host(h),
-            None => p.prov_sniff_redirect_3xx().into(),
-        },
-        SniffWarning::BodyTruncated => p.prov_sniff_sheet_actions_response_body_truncated().into(),
-        SniffWarning::ListTruncated => p
-            .prov_sniff_sheet_actions_model_list_truncated_first_5()
-            .into(),
-        SniffWarning::RateLimited => p.prov_sniff_sheet_actions_rate_limited_during_scan().into(),
-        SniffWarning::LookalikeHost => p
-            .prov_sniff_sheet_actions_lookalike_host_key_not_sent()
-            .into(),
-        SniffWarning::VendorKeyOnOtherHost => p
-            .prov_sniff_sheet_actions_vendor_key_prefix_mismatch_key()
-            .into(),
-        SniffWarning::PresetRouteMismatch { protocol } => {
-            p.prov_sniff_sheet_actions_preset_route_differs_from_host(format!("{protocol:?}"))
-        }
-        SniffWarning::RegionMismatch {
-            suggested_region_id,
-        } => p.prov_sniff_sheet_actions_key_may_belong_to_region(suggested_region_id),
-        SniffWarning::HtmlPage => p
-            .prov_sniff_sheet_actions_host_returned_html_page_instead()
-            .into(),
-        SniffWarning::ChallengePage => p
-            .prov_sniff_sheet_actions_host_returned_bot_challenge_page()
-            .into(),
-        SniffWarning::ScanTimeout => p
-            .prov_sniff_sheet_actions_scan_timed_out_partial_results()
-            .into(),
-        SniffWarning::ScanCancelled => p
-            .prov_sniff_sheet_actions_scan_cancelled_partial_results_kept()
-            .into(),
-        SniffWarning::BrandThirdParty => p
-            .prov_sniff_sheet_actions_brand_inferred_from_third_party()
-            .into(),
     }
 }

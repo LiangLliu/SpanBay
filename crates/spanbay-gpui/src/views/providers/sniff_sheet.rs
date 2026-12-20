@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use spanbay_desktop::core::app::{DuplicateInfo, NormalizedUrlDto, llm_url_normalize};
 use spanbay_desktop::core::llm::presets::ProviderPreset;
+use spanbay_desktop::core::llm::providers::Provider;
 use spanbay_desktop::core::llm::sniff::SniffReport;
 use spanbay_desktop::core::llm::wire::Protocol;
 
@@ -61,6 +62,9 @@ pub struct SniffProviderSheet {
     pub(crate) primary_protocol: Option<Protocol>,
     pub(crate) checked_models: BTreeSet<String>,
     pub(super) saving: bool,
+    pub(super) discovering_models: bool,
+    pub(super) discover_cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) created_preset_provider: Option<Provider>,
     pub(super) closed: bool,
     pub(crate) flash: Option<(Tone, String)>,
     _subscriptions: Vec<Subscription>,
@@ -228,6 +232,9 @@ impl SniffProviderSheet {
             primary_protocol: None,
             checked_models: BTreeSet::new(),
             saving: false,
+            discovering_models: false,
+            discover_cancelled: None,
+            created_preset_provider: None,
             closed: false,
             flash: None,
             _subscriptions: vec![name_sub, url_sub, key_sub, filter_sub],
@@ -327,16 +334,22 @@ impl SniffProviderSheet {
             1 => {
                 let mut left = h_row().gap(px(6.0)).child(
                     btn_ghost("sn-unverified", pr.sniff_act_no_scan())
-                        .disabled(missing_required || self.saving)
+                        .disabled(missing_required || self.saving || self.discovering_models)
                         .on_click(cx.listener(|this, _, _, cx| this.create_unverified(cx))),
                 );
                 if self.selected_preset_id.is_some() {
                     left = left.child(
                         btn_secondary(
                             "sn-direct-preset",
-                            pr.prov_sniff_sheet_quick_add_from_preset(),
+                            if self.discovering_models {
+                                pr.prov_detail_models_refreshing()
+                            } else if self.saving {
+                                pr.prov_detail_config_extra_saving()
+                            } else {
+                                pr.prov_sniff_sheet_quick_add_from_preset()
+                            },
                         )
-                        .disabled(name_empty || self.saving)
+                        .disabled(name_empty || self.saving || self.discovering_models)
                         .on_click(cx.listener(|this, _, _, cx| this.create_preset_direct(cx))),
                     );
                 }
@@ -344,6 +357,7 @@ impl SniffProviderSheet {
                     .gap(px(8.0))
                     .child(
                         btn_secondary("sn-modal-cancel", c.cancel())
+                            .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     )
                     .child(
@@ -351,6 +365,7 @@ impl SniffProviderSheet {
                             .disabled(
                                 self.scanning
                                     || self.saving
+                                    || self.discovering_models
                                     || (self.resniff_provider_id.is_none() && missing_required),
                             )
                             .on_click(
@@ -433,18 +448,19 @@ impl SniffProviderSheet {
                     .justify_between()
                     .gap(px(8.0))
                     .child(
-                        btn_secondary("sn-back-2", pr.prov_sniff_sheet_steps_back_2()).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        btn_secondary("sn-back-2", pr.prov_sniff_sheet_steps_back_2())
+                            .disabled(self.saving)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.step = 2;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     )
                     .child(
                         h_row()
                             .gap(px(8.0))
                             .child(
                                 btn_secondary("sn-modal-cancel-3", c.cancel())
+                                    .disabled(self.saving)
                                     .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                             )
                             .child(

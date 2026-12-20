@@ -395,6 +395,7 @@
   "set.format.catalog": "{fam} catalog",
   "set.format.catalog_download_exceeded_16_mib": "Catalog download exceeded 16 MiB limit",
   "set.format.catalog_had_too_few_models": "Catalog had too few models to trust; kept local cache",
+  "set.format.catalog_sync_already_running": "A model catalog sync is already running. Try again when it finishes.",
   "set.format.could_not_reach_models_dev": "Could not reach models.dev — check your connection",
   "set.format.model_default_override": "Model default override",
   "set.format.models_dev_did_not_respond": "models.dev did not respond within 30s",

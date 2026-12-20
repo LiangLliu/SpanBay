@@ -1,4 +1,4 @@
-//! The bundled provider presets (`fixtures/llm-presets.json`), parsed once.
+//! The bundled provider presets (`assets/data/llm-presets.json`), parsed once.
 //!
 //! Expose the preset catalog as typed data. The JSON is embedded at build
 //! time; unknown fields, protocols, auth styles or roles fail the parse (and the unit test) so the
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use spanbay_base::error::AppError;
 use spanbay_model::wire::{AuthStyle, Protocol, ProviderEndpoint, Quirks};
 
-const PRESETS_JSON: &str = include_str!("../../../../fixtures/llm-presets.json");
+const PRESETS_JSON: &str = include_str!("../../../../assets/data/llm-presets.json");
 
 static CATALOG: LazyLock<Result<PresetCatalog, String>> =
     LazyLock::new(|| serde_json::from_str(PRESETS_JSON).map_err(|error| error.to_string()));
@@ -70,31 +70,6 @@ pub struct PresetRegion {
     pub catalog_family: Option<String>,
 }
 
-/// A model a preset lists as a hint; the live `/models` answer stays the source of truth.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PresetModel {
-    /// Model id as the provider spells it.
-    pub id: String,
-    /// Intended use.
-    pub role: ModelRole,
-    /// Context window in tokens.
-    #[serde(default)]
-    pub context: Option<u64>,
-    /// Maximum output tokens.
-    #[serde(default)]
-    pub max_output: Option<u64>,
-    /// Accepts images.
-    #[serde(default)]
-    pub vision: bool,
-    /// Supports tool calls.
-    #[serde(default)]
-    pub tools: bool,
-    /// Caveats from the docs.
-    #[serde(default)]
-    pub notes: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderPreset {
@@ -124,9 +99,6 @@ pub struct ProviderPreset {
     /// Behaviour differences.
     #[serde(default)]
     pub quirks: Quirks,
-    /// Suggested models; may be empty (Azure deployments, vLLM).
-    #[serde(default)]
-    pub models: Vec<PresetModel>,
 }
 
 /// The whole bundled catalog.

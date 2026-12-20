@@ -5,6 +5,7 @@
 这份数据契约在仓库中的消费位置如下：
 
 - `prototype/index.html` 与 `prototype/js/`：11 个模块的离线交互原型与对话状态评审视图
+- `assets/data/`：运行时内置预设与余额适配器，其中 `llm-presets.json` 仅提供协议端点与认证方式
 - `fixtures/`（含 `fixtures/rule-conformance/`）：响应格式化、JSONPath 与行为一致性测试夹具
 - `crates/spanbay-core/tests/rule_conformance/` 及各 crate 单元测试：复用相同虚构实体 ID 的 Rust 测试
 

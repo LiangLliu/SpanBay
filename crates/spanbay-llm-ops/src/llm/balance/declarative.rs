@@ -1,4 +1,4 @@
-//! Declarative balance adapters from `fixtures/llm-balance-probes.json` (Moonshot, SiliconFlow,
+//! Declarative balance adapters from `assets/data/llm-balance-probes.json` (Moonshot, SiliconFlow,
 //! StepFun, Zhipu/Z.ai): the embedded catalog (unknown fields fail the parse and the drift test),
 //! the match by preset id, host suffix or family, and the run against the provider's own origin.
 
@@ -24,7 +24,7 @@ use super::{AdapterId, BalanceTarget};
 /// The `verified_on` of an entry whose endpoint was never checked.
 const UNVERIFIED: &str = "unverified";
 
-const PROBES_JSON: &str = include_str!("../../../../../fixtures/llm-balance-probes.json");
+const PROBES_JSON: &str = include_str!("../../../../../assets/data/llm-balance-probes.json");
 
 static CATALOG: LazyLock<Result<ProbeCatalog, String>> =
     LazyLock::new(|| serde_json::from_str(PROBES_JSON).map_err(|error| error.to_string()));

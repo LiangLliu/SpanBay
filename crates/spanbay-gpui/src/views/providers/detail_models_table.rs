@@ -28,6 +28,7 @@ use crate::views::settings::catalog::CatalogTab;
 pub(super) fn render_models_table(
     view: &ProvidersView,
     prov_id: &str,
+    has_models_endpoint: bool,
     filtered: &[&ProviderModelView],
     latest_probe: &HashMap<&str, &ProbeResult>,
     total_cnt: usize,
@@ -121,9 +122,15 @@ pub(super) fn render_models_table(
                     .text_xs()
                     .text_color(to_hsla(p.muted))
                     .child(if total_cnt == 0 {
-                        crate::ui::tr(cx)
-                            .providers()
-                            .prov_detail_models_table_no_models_yet_click_refresh()
+                        if has_models_endpoint {
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_models_table_no_models_yet_click_refresh()
+                        } else {
+                            crate::ui::tr(cx)
+                                .providers()
+                                .prov_detail_models_table_no_models_no_endpoint()
+                        }
                     } else {
                         crate::ui::tr(cx)
                             .providers()

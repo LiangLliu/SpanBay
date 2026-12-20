@@ -35,7 +35,7 @@ flowchart LR
 
 | 层级 | 目录与 Crate | 核心职责与依赖边界 |
 | --- | --- | --- |
-| Layer 0 静态资产 | `tokens/`、`locales/`、`assets/` | 5 套 OKLCH 色板与 10 个明暗变体、14 个领域的双语词表、应用图标。 |
+| Layer 0 静态资产 | `tokens/`、`locales/`、`assets/` | 5 套 OKLCH 色板与 10 个明暗变体、14 个领域的双语词表、应用图标及 `assets/data/` 内置定义。 |
 | Layer 1 业务核心 | `spanbay-core` 及 18 个核心 crate | 领域模型、SQLite、HTTP/Flow/Mock、LLM 网关、智能体与同步，无界面依赖。 |
 | Layer 2 桌面宿主 | `spanbay-desktop` | 运行时、单实例锁、合帧流、OKLCH 主题、i18n 与状态机，禁引 `gpui*`。 |
 | Layer 3 GPUI 壳层 | `spanbay-gpui` | `src/ui/` 封装组件原语，`src/views/` 渲染 11 个模块（单文件 ≤ 600 行）。 |
@@ -112,7 +112,7 @@ flowchart TD
 1. 第一阶段先用 `File::try_lock` 对 `spanbay.lock` 加独占建议锁；若锁已被占用，立即弹窗提示并以 `0` 退出。
 2. 拿到锁后依次打开诊断日志与 SQLite，核对基线 schema 指纹，结算中断运行、待处理关卡与文件编辑日志，并在空文件库中建立默认工作区。
 3. 第二阶段在窗口显示后异步执行：按进程账本收割遗留子进程，清理孤立凭据、附件、技能快照与过期工具输出。
-4. 随后预热登录 shell 的 `PATH`，并启动网关自启、模型目录同步计时器与余额刷新；异常记入日志并推入 `startup_notices` 横幅。
+4. 随后预热登录 shell 的 `PATH`，并启动网关自启、模型目录自动同步检查与余额刷新；异常记入日志并推入 `startup_notices` 横幅。
 
 ### 4.3 任务归属与有序退出
 

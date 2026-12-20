@@ -4,7 +4,7 @@
 //! calls after the first paint. It pins the local time zone offset, seeds the model catalog,
 //! applies the log retention once, marks interrupted probe runs, starts the gateway when
 //! `gateway.enabled_on_start` is set, starts the balance scheduler and schedules the model
-//! catalog's automatic sync (a background task, first check 90 s later; never an immediate
+//! catalog's automatic sync (a background task, first check 2 s later; never an immediate
 //! download). No step is fatal: a failure is a warning in the report and the rest still runs, and a
 //! gateway that cannot start keeps its error in its status (`last_error`) for the page that
 //! shows it. A test hook can postpone the gateway start; the call still returns at once.

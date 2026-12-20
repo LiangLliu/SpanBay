@@ -75,6 +75,7 @@ pub use model_catalog::{
 };
 pub use models::{
     llm_models_drift_ack, llm_models_refresh, llm_models_set_enabled, llm_models_undo,
+    llm_provider_discover_models,
 };
 pub use models_drift::{DriftApplyReport, llm_models_drift_apply};
 pub use overview::{BaseUrlRow, ClientRow, EndpointRow, GatewayOverviewDto, HostNames};

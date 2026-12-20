@@ -39,6 +39,7 @@ pub fn llm_models_drift_apply(
     let now = time::now_ms();
     let report = {
         let connection = &*state.db().conn()?;
+        let book = state.llm.price_book_with(connection)?;
         write(connection, |tx| -> Result<_, AppError> {
             let provider = store::get_provider(tx, provider_id)?
                 .ok_or_else(|| AppError::not_found(format!("provider {provider_id} not found")))?;
@@ -59,15 +60,20 @@ pub fn llm_models_drift_apply(
                     (ordered, left)
                 }
             };
+            let index = book.catalog_index();
             let listed: Vec<(ListedModel, bool)> = added
                 .iter()
                 .map(|id| {
+                    let mut capabilities = ModelCapabilities::default();
+                    if let Some(entry) = index.lookup(id) {
+                        entry.apply_to(&mut capabilities);
+                    }
                     (
                         ListedModel {
                             id: id.clone(),
                             context: None,
                             max_output: None,
-                            capabilities: ModelCapabilities::default(),
+                            capabilities,
                         },
                         false,
                     )

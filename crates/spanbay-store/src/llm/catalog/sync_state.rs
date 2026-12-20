@@ -14,8 +14,8 @@ use super::models_dev;
 use crate::sql::{to_i64, to_u32, to_u64};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// After a failed attempt, the automatic sync waits this long before it tries again.
-const FAILED_ATTEMPT_BACKOFF_MS: i64 = 6 * 60 * 60 * 1000;
+/// After a failed attempt, the automatic sync waits at least 24 hours before it tries again.
+const FAILED_ATTEMPT_BACKOFF_MS: i64 = DAY_MS;
 /// A failure reason is stored cut to this many characters.
 const MAX_ERROR_CHARS: usize = 500;
 

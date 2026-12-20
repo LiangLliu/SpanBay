@@ -951,3 +951,110 @@ fn gateway_restart_failure_surfaces_bench_provider_switch_isolates_and_sniff_emi
 
     rt.shutdown_blocking();
 }
+
+#[gpui_kit::test]
+fn dynamic_preset_add_outcomes_and_empty_catalog_error_state(cx: &mut TestAppContext) {
+    use spanbay_desktop::core::app::settings_get;
+
+    use crate::ui::take_toasts;
+    use crate::views::providers::{LeftSelection, ProviderTab, ProvidersView};
+    use crate::views::settings::catalog::CatalogSettingsView;
+
+    let rt = open_runtime(cx);
+    assert!(
+        settings_get(rt.state()).ai.providers.catalog_auto_refresh,
+        "catalog_auto_refresh must default to true"
+    );
+
+    // 1. Empty catalog with a sync failure renders both the top error banner and empty-table hint.
+    let (cat_view, cat_vis) = cx.add_window_view(CatalogSettingsView::new);
+    assert!(
+        wait_for(cat_vis, |cx| cat_view.read(cx).status.is_some()),
+        "initial catalog status must load"
+    );
+    cat_vis.update(|window, cx| {
+        cat_view.update(cx, |v, cx| {
+            v.sync_error = Some(crate::views::settings::catalog::TransientSyncError {
+                kind: Some(
+                    spanbay_desktop::core::model::model_catalog::CatalogSyncErrorKind::Network,
+                ),
+                http_status: None,
+                raw: "Could not reach models.dev".to_owned(),
+                is_conflict: false,
+            });
+            cx.notify();
+        });
+        redraw(window, cx);
+        let v = cat_view.read(cx);
+        assert_eq!(v.status.as_ref().map(|s| s.entry_count), Some(0));
+        assert_eq!(v.status.as_ref().map(|s| s.auto_sync), Some(true));
+    });
+
+    // 2. Quick-adding a preset without models_endpoint ("zhipu") and one needing an API key
+    //    ("deepseek") creates 0 preset models and surfaces the expected toast + status banner.
+    let (prov_view, prov_vis) = cx.add_window_view(ProvidersView::new);
+    assert!(
+        wait_for(prov_vis, |cx| !prov_view.read(cx).presets.is_empty()),
+        "provider presets must load"
+    );
+
+    for (preset_id, name) in [("zhipu", "My Zhipu"), ("deepseek", "My DeepSeek")] {
+        prov_vis.update(|window, cx| {
+            let _ = take_toasts(cx);
+            prov_view.update(cx, |v, cx| {
+                v.open_sniff_sheet(None, None, Some(preset_id.to_owned()), window, cx);
+            });
+            let modal = prov_view
+                .read(cx)
+                .sniff_modal
+                .clone()
+                .expect("preset sniff modal");
+            modal.update(cx, |m, cx| {
+                m.name_input
+                    .update(cx, |i, cx| i.set_value(name, window, cx));
+                m.create_preset_direct(cx);
+            });
+        });
+        assert!(
+            wait_for(prov_vis, |cx| {
+                let v = prov_view.read(cx);
+                v.sniff_modal.is_none() && v.providers.iter().any(|p| p.provider.name == name)
+            }),
+            "preset quick-add must close modal and reload provider for {preset_id}"
+        );
+        prov_vis.update(|window, cx| {
+            let toasts = take_toasts(cx);
+            assert_eq!(
+                toasts.len(),
+                1,
+                "expected 1 toast for {preset_id}: {toasts:?}"
+            );
+            let expected_toast = {
+                let tr_p = crate::ui::tr(cx).providers();
+                if preset_id == "zhipu" {
+                    tr_p.prov_sniff_sheet_actions_added_from_preset_no_endpoint(name)
+                } else {
+                    tr_p.prov_sniff_sheet_actions_added_from_preset_need_key(name)
+                }
+            };
+            assert_eq!(toasts[0].1, expected_toast);
+            let v = prov_view.read(cx);
+            assert!(
+                matches!(&v.selection, LeftSelection::Provider(_)),
+                "newly created preset provider must be selected"
+            );
+            assert!(v.status_msg.is_none());
+            assert!(
+                v.models.is_empty(),
+                "preset quick-add without discovery must create 0 static models"
+            );
+            prov_view.update(cx, |view, cx| {
+                view.provider_tab = ProviderTab::Models;
+                cx.notify();
+            });
+            redraw(window, cx);
+        });
+    }
+
+    rt.shutdown_blocking();
+}

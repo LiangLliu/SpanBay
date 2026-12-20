@@ -2,7 +2,7 @@
 //!
 //! Any list body (OpenAI, new-api, vLLM, LM Studio, OpenRouter, Anthropic with `has_more`,
 //! Gemini with `nextPageToken`, Ollama tags, a bare array) becomes [`SniffedModel`] rows; the
-//! capabilities are prefilled in the order declared, catalogue, preset.
+//! capabilities are prefilled in the order declared, then catalogue.
 
 mod declared;
 
@@ -12,10 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use spanbay_llm_domain::llm::catalog_entry::CatalogEntry;
-use spanbay_llm_domain::llm::presets::ProviderPreset;
-use spanbay_model::capabilities::{Capability, CapabilitySource, ModelCapabilities};
+use spanbay_model::capabilities::ModelCapabilities;
 
-use self::declared::{declare, declared};
+use self::declared::declared;
 use super::types::SniffedModel;
 
 /// Pages followed per list.
@@ -373,12 +372,11 @@ pub(super) fn parse_truncated(bytes: &[u8]) -> Option<Value> {
     serde_json::from_str(&repaired).ok()
 }
 
-/// Applies the catalogue and preset prefill, the kind rules and the default enabled flag to the
-/// parsed rows; duplicates by id keep the first.
+/// Applies the catalogue prefill, the kind rules and the default enabled flag to the parsed rows;
+/// duplicates by id keep the first.
 pub(super) fn finalize(
     raw: Vec<RawModel>,
     catalog: &(dyn Fn(&str) -> Option<CatalogEntry> + Send + Sync),
-    preset: Option<&ProviderPreset>,
 ) -> Vec<SniffedModel> {
     let mut seen = HashSet::new();
     let mut models = Vec::with_capacity(raw.len());
@@ -397,23 +395,6 @@ pub(super) fn finalize(
             model.max_output = model.max_output.or(entry.max_output_tokens);
             model.input_cost_per_mtok = model.input_cost_per_mtok.or(entry.input_cost_per_mtok);
             model.output_cost_per_mtok = model.output_cost_per_mtok.or(entry.output_cost_per_mtok);
-        }
-        if let Some(hint) = preset.and_then(|p| p.models.iter().find(|m| m.id == model.id)) {
-            model.context_window = model.context_window.or(hint.context);
-            model.max_output = model.max_output.or(hint.max_output);
-            let caps = &mut model.capabilities;
-            declare(
-                caps,
-                Capability::Vision,
-                hint.vision,
-                CapabilitySource::Catalog,
-            );
-            declare(
-                caps,
-                Capability::Tools,
-                hint.tools,
-                CapabilitySource::Catalog,
-            );
         }
         model.kind = entry
             .as_ref()
@@ -451,7 +432,7 @@ pub fn parse_list_page(
     list_entries(&value)?;
     let page = parse_page(&value);
     Some(ListPage {
-        models: finalize(page.models, catalog, None),
+        models: finalize(page.models, catalog),
         next: page.next,
     })
 }

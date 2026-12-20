@@ -3,8 +3,8 @@
 
 use gpui_kit::{Context, Window};
 use spanbay_desktop::core::app::{
-    llm_model_delete, llm_model_save, llm_models_drift_ack, llm_models_drift_apply,
-    llm_models_refresh, llm_models_set_enabled, llm_models_undo,
+    llm_model_delete, llm_model_list, llm_model_save, llm_models_drift_ack, llm_models_drift_apply,
+    llm_models_refresh, llm_models_set_enabled, llm_models_undo, llm_provider_discover_models,
 };
 use spanbay_desktop::core::llm::records::{ModelSource, ProviderModel};
 
@@ -22,30 +22,47 @@ impl ProvidersView {
         self.models_gen = self.models_gen.wrapping_add(1);
         let generation = self.models_gen;
         let expected_pid = pid.clone();
-        self.refreshing_models = true;
+        if self.selection == super::LeftSelection::Provider(pid.clone()) {
+            self.refreshing_models = true;
+        }
         cx.notify();
+        let rt = crate::bridge::runtime(cx);
         self.pending_tasks.spawn_async(
             cx,
             move |state| async move {
-                llm_models_refresh(&state, &pid, key_id.as_deref(), None).await
+                let pid_for_check = pid.clone();
+                let is_empty = rt
+                    .run_state(move |s| {
+                        llm_model_list(s, Some(&pid_for_check)).map(|m| m.is_empty())
+                    })
+                    .await
+                    .unwrap_or(Ok(false))?;
+                if is_empty {
+                    let added =
+                        llm_provider_discover_models(&state, &pid, key_id.as_deref(), None).await?;
+                    Ok::<_, spanbay_desktop::core::error::AppError>((added, 0usize))
+                } else {
+                    let drift = llm_models_refresh(&state, &pid, key_id.as_deref(), None).await?;
+                    Ok((drift.added.len(), drift.removed.len()))
+                }
             },
             move |this, res, cx| {
-                if this.models_gen != generation
-                    || this.selection != super::LeftSelection::Provider(expected_pid)
-                {
+                if this.models_gen != generation {
                     return;
                 }
                 this.refreshing_models = false;
+                if this.selection != super::LeftSelection::Provider(expected_pid) {
+                    cx.notify();
+                    return;
+                }
                 match res {
-                    Ok(drift) => {
+                    Ok((added, removed)) => {
+                        this.status_msg = None;
                         crate::ui::push_toast(
                             spanbay_desktop::state::ToastKind::Success,
                             crate::ui::tr(cx)
                                 .providers()
-                                .prov_actions_models_models_refreshed_added_removed(
-                                    drift.added.len(),
-                                    drift.removed.len(),
-                                ),
+                                .prov_actions_models_models_refreshed_added_removed(added, removed),
                             cx,
                         );
                         this.reload_all(cx);

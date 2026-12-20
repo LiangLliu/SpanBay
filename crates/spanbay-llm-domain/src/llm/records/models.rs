@@ -8,14 +8,14 @@ use crate::llm::presets::ModelRole;
 use crate::llm::probe::listing::Presence;
 
 /// Where a provider model entry came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelSource {
-    /// Copied from a bundled preset.
-    Preset,
     /// Returned by the provider's live model list.
     Live,
     /// Typed in by the user.
+    #[default]
+    #[serde(alias = "preset")]
     Manual,
 }
 
@@ -24,19 +24,17 @@ impl ModelSource {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Preset => "preset",
             Self::Live => "live",
             Self::Manual => "manual",
         }
     }
 
-    /// Parses [`ModelSource::as_str`] output, falling back to `Preset` for unknown values.
+    /// Parses [`ModelSource::as_str`] output, falling back to `Manual` for unknown values.
     #[must_use]
     pub fn parse(text: &str) -> Self {
         match text {
             "live" => Self::Live,
-            "manual" => Self::Manual,
-            _ => Self::Preset,
+            _ => Self::Manual,
         }
     }
 }
@@ -195,5 +193,21 @@ impl Default for ProviderModel {
             new_cleared_at_ms: None,
             fallbacks: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_source_deserializes_legacy_preset_alias_as_manual() {
+        let from_preset: ModelSource = serde_json::from_str("\"preset\"").unwrap();
+        let from_manual: ModelSource = serde_json::from_str("\"manual\"").unwrap();
+        let from_live: ModelSource = serde_json::from_str("\"live\"").unwrap();
+        assert_eq!(from_preset, ModelSource::Manual);
+        assert_eq!(from_manual, ModelSource::Manual);
+        assert_eq!(from_live, ModelSource::Live);
+        assert_eq!(serde_json::to_string(&from_preset).unwrap(), "\"manual\"");
     }
 }

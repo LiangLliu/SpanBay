@@ -7,14 +7,6 @@ fn the_embedded_presets_parse_and_every_enum_value_maps_to_a_variant() {
     let catalog = presets().unwrap();
     assert_eq!(catalog.version, 1);
     assert_eq!(catalog.providers.len(), 27);
-    assert_eq!(
-        catalog
-            .providers
-            .iter()
-            .map(|p| p.models.len())
-            .sum::<usize>(),
-        118
-    );
     for provider in &catalog.providers {
         // The preset name is the default provider name: no `/` or quotes.
         assert!(
@@ -95,9 +87,6 @@ fn resolved_urls_match_the_documented_conventions() {
 #[test]
 fn manual_model_providers_have_no_models_and_placeholders_must_be_filled() {
     let catalog = presets().unwrap();
-    for id in ["azure_foundry", "vllm"] {
-        assert!(catalog.provider(id).unwrap().models.is_empty());
-    }
     let azure = catalog.provider("azure_foundry").unwrap();
     let base = &azure.regions[0].base_url;
     assert!(fill_placeholders(base, &[]).is_err());

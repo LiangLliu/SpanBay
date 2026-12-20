@@ -144,16 +144,46 @@ window.SpanBayOverlays = (() => {
     }
   }
 
+  function syncSniffPresetDirectBtn(modal) {
+    const scope = modal || dialogRoot();
+    const presetBtn = scope?.querySelector("#sniff-preset-direct-btn") || byId("sniff-preset-direct-btn");
+    if (!presetBtn) return;
+    const activeChip = scope?.querySelector("[data-sniff-preset].tag-accent, .chip[data-sniff-preset].active");
+    if (!activeChip) return;
+    const isEn = window.PD?.isEnglish?.() === true;
+    const disp = (byId("sniff-name")?.value ?? wizardState.sniffName).trim() || (isEn ? "Untitled Provider" : "未命名服务商");
+    const modelsEp = activeChip.dataset.sniffModelsEp || "";
+    const keyInp = scope?.querySelector("#sniff-api-key, #sniff-key-input") || byId("sniff-api-key");
+    const hasKey = Boolean((keyInp ? keyInp.value : wizardState.sniffKey).trim());
+    const noAuth = activeChip.dataset.sniffAuth === "none" || activeChip.dataset.sniffPreset === "http://127.0.0.1:11434";
+    presetBtn.dataset.dialogDone = !modelsEp
+      ? (isEn
+        ? `Added ${disp}. This provider does not support fetching a model list; add models manually.`
+        : `已添加 ${disp}。该服务商不支持拉取模型列表，请手动添加模型。`)
+      : (hasKey || noAuth)
+        ? (isEn
+          ? `Added ${disp} and imported models from ${modelsEp}`
+          : `已添加 ${disp} 并从 ${modelsEp} 导入模型`)
+        : (isEn
+          ? `Added ${disp}. Add an API key and click Refresh models, or add models manually.`
+          : `已添加 ${disp}。请补充 API 密钥后点击「刷新模型」，或手动添加模型。`);
+  }
+
   function syncSniffDialogUi() {
     const missing = !wizardState.sniffName.trim() || !wizardState.sniffUrl.trim();
     const goBtn = byId("sniff-go-btn");
     const unvBtn = byId("sniff-unverified-btn");
+    const presetBtn = byId("sniff-preset-direct-btn");
     const next3Btn = byId("sniff-next-3-btn");
     if (goBtn) goBtn.disabled = missing;
     if (unvBtn) {
       unvBtn.disabled = missing;
       const disp = wizardState.sniffName.trim() || "未命名服务商";
       unvBtn.dataset.dialogDone = `已添加未验证服务商「${disp}」`;
+    }
+    if (presetBtn) {
+      presetBtn.disabled = !wizardState.sniffName.trim();
+      syncSniffPresetDirectBtn();
     }
     if (next3Btn) next3Btn.disabled = !wizardState.sniffName.trim();
     const pill = byId("sniff-origin-pill");
@@ -401,6 +431,7 @@ window.SpanBayOverlays = (() => {
       }
       t.parentElement?.querySelectorAll("[data-sniff-preset]").forEach((b) => b.classList.toggle("tag-accent", b === t));
       syncSniffDialogUi();
+      syncSniffPresetDirectBtn(t.closest(".dialog-box"));
       return;
     }
     if (t.dataset.sniffToggleKey) {
@@ -677,8 +708,9 @@ window.SpanBayOverlays = (() => {
     } else if (id === "sniff-base-url") {
       wizardState.sniffUrl = e.target.value;
       syncSniffDialogUi();
-    } else if (id === "sniff-api-key") {
+    } else if (id === "sniff-api-key" || id === "sniff-key-input") {
       wizardState.sniffKey = e.target.value;
+      syncSniffPresetDirectBtn(e.target.closest(".dialog-box"));
     } else if (id === "new-mock-name") {
       wizardState.mockName = e.target.value;
       syncNewMockDialogUi();

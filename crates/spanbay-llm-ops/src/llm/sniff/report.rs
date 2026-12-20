@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use spanbay_base::{crypto::hex_lower, secrets::redact_secrets};
 use spanbay_llm_domain::llm::balance_state::BalanceReport;
-use spanbay_llm_domain::llm::presets::{ProviderPreset, presets};
+use spanbay_llm_domain::llm::presets::presets;
 use spanbay_llm_domain::llm::sniff_summary::EvidenceItem;
 use spanbay_model::capabilities::{Capability, CapabilitySource};
 use spanbay_model::wire::{EndpointUrlMode, Protocol};
@@ -150,19 +150,14 @@ fn evidence_refs(evidence: &[EvidenceItem]) -> EvidenceRefs {
     }
 }
 
-/// The listed models with local-runtime data, catalogue and preset prefill, every string from
-/// the list sanitised; a model whose sanitised id an earlier one has is dropped. Takes the model
-/// list out of `state`.
-fn sniffed_models(
-    ex: &Exec<'_>,
-    ctx: &SniffContext<'_>,
-    state: &mut State,
-    preset: Option<&ProviderPreset>,
-) -> Vec<SniffedModel> {
+/// The listed models with local-runtime data and catalogue prefill, every string from the list
+/// sanitised; a model whose sanitised id an earlier one has is dropped. Takes the model list out
+/// of `state`.
+fn sniffed_models(ex: &Exec<'_>, ctx: &SniffContext<'_>, state: &mut State) -> Vec<SniffedModel> {
     let mut raw = std::mem::take(&mut state.models.raw);
     let n_ctx = state.facts.local.as_ref().and_then(|hit| hit.context);
     merge_local(&mut raw, state.local.lm_studio_list(), n_ctx);
-    let mut models = finalize(raw, ctx.catalog, preset);
+    let mut models = finalize(raw, ctx.catalog);
     let sanitize_all = |texts: &mut Vec<String>| {
         for text in texts {
             *text = ex.sanitize(text);
@@ -377,7 +372,7 @@ pub(super) fn assemble(
 
     let mut state = scan.state();
     let local_hit = state.facts.local.is_some();
-    let models = sniffed_models(ex, ctx, &mut state, preset);
+    let models = sniffed_models(ex, ctx, &mut state);
     let routes = ordered_routes(plan, std::mem::take(&mut state.routes));
     let supported: Vec<Protocol> = routes
         .iter()

@@ -40,7 +40,7 @@ cargo xtask bundle
 
 | 路径或 Crate | 所属层级与核心职责 |
 | --- | --- |
-| `tokens/`、`locales/`、`assets/` | Layer 0：5 套 OKLCH 色系、14 域双语 JSON 词表、应用图标。 |
+| `tokens/`、`locales/`、`assets/` | Layer 0：5 套 OKLCH 色系、14 域双语 JSON 词表、应用图标与 `assets/data/` 内置数据。 |
 | `spanbay-base` | Layer 1：错误码、脱敏契约、取消令牌、`DataDirs`、CA 缓存、SSRF 守卫、代理与日志。 |
 | `spanbay-response` | Layer 1：保留词法的 JSON 格式化、容错 XML/HTML 排版与 JSONPath 求值器。 |
 | `spanbay-attachments` | Layer 1：内容寻址附件存储（CAS）、MIME 嗅探与 64 MiB 上限 PDF 文本提取。 |
@@ -133,7 +133,7 @@ cargo test --workspace --locked
 
 ### 3.3 跨模块一致性夹具（`fixtures/`）
 
-仓库根目录的 `fixtures/`（含 `fixtures/rule-conformance/`）由 `crates/spanbay-core/tests/rule_conformance/` 校验。
+`assets/data/llm-presets.json` 与 `assets/data/llm-balance-probes.json` 存放运行时嵌入的预设与余额适配器。仓库根目录的 `fixtures/` 仅存放测试夹具，其中 `fixtures/rule-conformance/` 由 `crates/spanbay-core/tests/rule_conformance/` 校验。
 
 `fixtures/snippet-cases.json` 中每个用例的 `request` 在加载时合并到顶层 `base_request`。`fixtures/factories-cases.json` 中带 `"$base": "<模板名>"` 的对象在加载时合并到 `$templates` 中的同名模板。
 

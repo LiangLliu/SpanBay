@@ -282,16 +282,26 @@ window.PD.renderDialogSpec = (id, state) => {
   const sniffMissing = !sniffName.trim() || !sniffUrl.trim();
   const sniffDisplayName = sniffName.trim() || "未命名服务商";
   const SNIFF_PRESETS = [
-    { name: "DeepSeek", url: "https://api.deepseek.com" },
-    { name: "Moonshot Kimi", url: "https://api.moonshot.cn/v1" },
-    { name: "SiliconFlow", url: "https://api.siliconflow.cn/v1" },
-    { name: "OpenRouter", url: "https://openrouter.ai/api/v1" },
-    { name: "OpenAI", url: "https://api.openai.com/v1" },
-    { name: "Anthropic", url: "https://api.anthropic.com" },
-    { name: "Google Gemini", url: "https://generativelanguage.googleapis.com" },
-    { name: "Ollama", url: "http://127.0.0.1:11434" },
-    { name: "new-api 中转站", url: "https://relay.acme.dev" },
+    { name: "DeepSeek", url: "https://api.deepseek.com", modelsEndpoint: "/models" },
+    { name: "Moonshot Kimi", url: "https://api.moonshot.cn/v1", modelsEndpoint: "/models" },
+    { name: "SiliconFlow", url: "https://api.siliconflow.cn/v1", modelsEndpoint: "/models" },
+    { name: "OpenRouter", url: "https://openrouter.ai/api/v1", modelsEndpoint: "/models" },
+    { name: "OpenAI", url: "https://api.openai.com/v1", modelsEndpoint: "/models" },
+    { name: "Anthropic", url: "https://api.anthropic.com", modelsEndpoint: "/v1/models" },
+    { name: "Google Gemini", url: "https://generativelanguage.googleapis.com", modelsEndpoint: "/v1beta/models" },
+    { name: "Ollama", url: "http://127.0.0.1:11434", modelsEndpoint: "/api/tags" },
+    { name: "智谱 Zhipu", url: "https://open.bigmodel.cn/api/paas/v4", modelsEndpoint: null },
+    { name: "new-api 中转站", url: "https://relay.acme.dev", modelsEndpoint: "/v1/models" },
   ];
+  const matchedPreset = SNIFF_PRESETS.find((p) => p.url === sniffPresetUrl) || null;
+  const presetHasKey = Boolean(sniffKey.trim()) || matchedPreset?.url === "http://127.0.0.1:11434";
+  const presetQuickDone = !matchedPreset
+    ? ""
+    : matchedPreset.modelsEndpoint === null
+      ? `已添加 ${sniffDisplayName}。该服务商不支持拉取模型列表，请手动添加模型。`
+      : presetHasKey
+        ? `已添加 ${sniffDisplayName} 并从 ${matchedPreset.modelsEndpoint} 导入模型`
+        : `已添加 ${sniffDisplayName}。请补充 API 密钥后点击「刷新模型」，或手动添加模型。`;
   const D = {
     "new-collection": {
       size: "sm",
@@ -539,7 +549,7 @@ window.PD.renderDialogSpec = (id, state) => {
             <div class="col-stack-sm" style="gap:5px;padding-top:4px">
               <span class="fs-2xs text-faint fw-600">快速预设</span>
               <div class="row-wrap">
-                ${SNIFF_PRESETS.map((p) => `<button type="button" class="tag ${sniffPresetUrl === p.url ? "tag-accent" : ""}" data-sniff-preset="${escAttr(p.url)}" data-sniff-preset-name="${escAttr(p.name)}">${escAttr(p.name)}</button>`).join("")}
+                ${SNIFF_PRESETS.map((p) => `<button type="button" class="tag ${sniffPresetUrl === p.url ? "tag-accent" : ""}" data-sniff-preset="${escAttr(p.url)}" data-sniff-preset-name="${escAttr(p.name)}" data-sniff-models-ep="${escAttr(p.modelsEndpoint || "")}">${escAttr(p.name)}</button>`).join("")}
               </div>
             </div>
           </div>
@@ -564,7 +574,7 @@ window.PD.renderDialogSpec = (id, state) => {
               </div>
             ` : ""}
           </div>
-          <span class="set-row-desc">扫描会向目标地址发送少量探测请求，可能消耗极少量 token 或产生费用。</span>
+          <span class="set-row-desc">快速预设仅提供协议端点，模型列表均通过上游 /models 动态拉取或手动添加；扫描会发送少量探测请求。</span>
         ` : sniffStep === 2 ? `
           <div class="card-panel">
             <div class="card-panel-head"><span>扫描完成 · 已识别为 new-api 0.9.7</span><span class="tag tag-ok">密钥有效</span></div>
@@ -595,7 +605,7 @@ window.PD.renderDialogSpec = (id, state) => {
             </table>
           </div>`}`,
       foot: sniffStep === 1
-        ? `<button type="button" id="sniff-unverified-btn" class="btn btn-ghost" style="margin-right:auto" ${sniffMissing ? "disabled" : ""} data-dialog-done="已添加未验证服务商「${escAttr(sniffDisplayName)}」">不扫描直接添加</button><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" id="sniff-go-btn" class="btn btn-primary" ${sniffMissing ? "disabled" : ""} data-sniff-step="2">开始扫描探测 →</button>`
+        ? `<div class="row-center" style="margin-right:auto;gap:6px"><button type="button" id="sniff-unverified-btn" class="btn btn-ghost" ${sniffMissing ? "disabled" : ""} data-dialog-done="已添加未验证服务商「${escAttr(sniffDisplayName)}」">不扫描直接添加</button>${matchedPreset ? `<button type="button" id="sniff-preset-direct-btn" class="btn" ${!sniffName.trim() ? "disabled" : ""} data-dialog-done="${escAttr(presetQuickDone)}">按预设直接添加</button>` : ""}</div><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" id="sniff-go-btn" class="btn btn-primary" ${sniffMissing ? "disabled" : ""} data-sniff-step="2">开始扫描探测 →</button>`
         : sniffStep === 2
           ? `<button type="button" class="btn" style="margin-right:auto" data-sniff-step="1">← 返回修改</button><button type="button" id="sniff-next-3-btn" class="btn btn-primary" ${!sniffName.trim() ? "disabled" : ""} data-sniff-step="3">下一步：审核模型 →</button>`
           : `<button type="button" class="btn" style="margin-right:auto" data-sniff-step="2">← 上一步</button><button type="button" class="btn" data-action="close-dialog">取消</button><button type="button" class="btn btn-primary" ${!sniffName.trim() ? "disabled" : ""} data-dialog-done="已添加服务商「${escAttr(sniffDisplayName)}」及 38 个模型">保存服务商</button>`,

@@ -8,9 +8,9 @@ use spanbay_desktop::core::llm::{
 };
 
 use crate::ui::{
-    StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon, btn_primary, btn_secondary,
-    card, h_row, icon_xs, palette, section_heading, status_indicator, tab_bar_segmented, tab_item,
-    text_input, to_hsla, toggle_switch, v_col,
+    Disableable as _, StatusShape, Tone, UiIcon, badge, btn_danger, btn_ghost, btn_icon,
+    btn_primary, btn_secondary, card, h_row, icon_xs, palette, section_heading, status_indicator,
+    tab_bar_segmented, tab_item, text_input, to_hsla, toggle_switch, v_col,
 };
 
 use super::ProvidersView;
@@ -376,21 +376,27 @@ pub fn render_keys_card(
                                     },
                                 ))
                             }))
-                            .child(
-                                btn_ghost(
+                            .child({
+                                let mut btn = btn_ghost(
                                     SharedString::from(format!("key-list-{i}")),
                                     crate::ui::tr(cx).providers().prov_detail_keys_models(),
                                 )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.refresh_provider_models(
-                                            pid_k.clone(),
-                                            Some(kid_list.clone()),
-                                            cx,
-                                        );
-                                    },
-                                )),
-                            )
+                                .disabled(view.refreshing_models || prov.models_endpoint.is_none());
+                                if prov.models_endpoint.is_none() {
+                                    btn = btn.tooltip(
+                                        crate::ui::tr(cx)
+                                            .providers()
+                                            .prov_detail_models_table_no_models_no_endpoint(),
+                                    );
+                                }
+                                btn.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.refresh_provider_models(
+                                        pid_k.clone(),
+                                        Some(kid_list.clone()),
+                                        cx,
+                                    );
+                                }))
+                            })
                             .child(
                                 btn_icon(
                                     ("key-reveal", i),

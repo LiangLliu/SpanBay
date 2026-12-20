@@ -25,6 +25,7 @@ use spanbay_llm::llm::{
     records::{BulkEnableReport, ProviderKey, UndoReport},
     store::{self, ListedModel},
 };
+use spanbay_model::model_catalog::{ModelPricing, PricingMode};
 use spanbay_store::write;
 
 use super::{AppState, SAVED_PROVIDER_ALLOW_PRIVATE, safe_http_for};
@@ -172,6 +173,7 @@ pub async fn llm_models_refresh(
     key_id: Option<&str>,
     cancel_token: Option<String>,
 ) -> Result<ModelDrift, AppError> {
+    let guard = state.cancellations.register(cancel_token.as_deref())?;
     let id = provider_id.to_owned();
     let (base_url, proxy_url) = state
         .db_blocking(move |connection| -> Result<_, AppError> {
@@ -181,14 +183,21 @@ pub async fn llm_models_refresh(
             Ok((provider.base_url, provider.proxy_url))
         })
         .await?;
+    if guard.token().is_cancelled() {
+        return Err(AppError::cancelled());
+    }
     let http = safe_http_for(state, &base_url, &proxy_url)?;
-    llm_models_refresh_in(state, &http, provider_id, key_id, cancel_token).await
+    refresh_models_with_token(state, &http, provider_id, key_id, guard.token()).await
 }
 
 /// One key's model list.
 struct KeyList {
     /// The models with their metadata.
     listed: Vec<ListedModel>,
+    /// Each model with its default enabled flag (Chat and Embedding start enabled).
+    seeded: Vec<(ListedModel, bool)>,
+    /// Prices the provider's own list declared (`PricingMode::Custom`).
+    declared_prices: Vec<ModelPricing>,
     /// Each model with the protocols the relay declared for it.
     declared: Vec<(String, Option<Vec<Protocol>>)>,
     /// The native protocol the list's shape suggests.
@@ -294,6 +303,8 @@ async fn read_key_list(
     let lookup = |id: &str| context.index.lookup(id);
     let mut list = KeyList {
         listed: Vec::new(),
+        seeded: Vec::new(),
+        declared_prices: Vec::new(),
         declared: Vec::new(),
         preferred: None,
         complete: true,
@@ -348,16 +359,29 @@ async fn read_key_list(
         }
         for model in parsed.models {
             if seen.insert(model.id.clone()) {
+                if model.price_declared
+                    && let Ok(pricing) = (ModelPricing {
+                        mode: PricingMode::Custom,
+                        input_per_mtok: model.input_cost_per_mtok,
+                        output_per_mtok: model.output_cost_per_mtok,
+                        ..ModelPricing::dynamic("", &model.id)
+                    })
+                    .validated()
+                {
+                    list.declared_prices.push(pricing);
+                }
                 list.declared.push((
                     model.id.clone(),
                     declared_protocols(&model.declared_endpoint_types),
                 ));
-                list.listed.push(ListedModel {
+                let entry = ListedModel {
                     id: model.id,
                     context: model.context_window,
                     max_output: model.max_output,
                     capabilities: model.capabilities,
-                });
+                };
+                list.seeded.push((entry.clone(), model.default_enabled));
+                list.listed.push(entry);
             }
         }
         cursor = parsed.next;
@@ -451,18 +475,22 @@ pub(crate) fn mark_listing(state: &AppState, key_id: &str, reading: bool) {
     }
 }
 
-/// [`llm_models_refresh`] over an explicit transport (tests script it).
-pub(crate) async fn llm_models_refresh_in(
+type ListInputs = (
+    Provider,
+    String,
+    Vec<(Option<ProviderKey>, String)>,
+    std::collections::BTreeMap<String, String>,
+    Arc<spanbay_llm::llm::price_book::PriceBook>,
+);
+
+async fn load_list_inputs(
     state: &AppState,
-    http: &dyn SafeHttp,
     provider_id: &str,
     key_id: Option<&str>,
-    cancel_token: Option<String>,
-) -> Result<ModelDrift, AppError> {
-    let guard = state.cancellations.register(cancel_token.as_deref())?;
+) -> Result<ListInputs, AppError> {
     let (provider_id_owned, key_id_owned) = (provider_id.to_owned(), key_id.map(str::to_owned));
     let llm = Arc::clone(&state.llm);
-    let (provider, endpoint, keys, extra_headers, book) = state
+    state
         .db_blocking(move |connection| {
             let provider_id = provider_id_owned.as_str();
             let key_id = key_id_owned.as_deref();
@@ -508,7 +536,85 @@ pub(crate) async fn llm_models_refresh_in(
                 llm.price_book_with(connection)?,
             ))
         })
+        .await
+}
+
+/// Fetches the provider's model list and imports the discovered models as new `live` rows
+/// (chat and embedding models enabled by default, others disabled).
+///
+/// # Errors
+/// [`AppError::NotFound`] for an unknown provider or a provider that needs a key it does not
+/// have, [`AppError::Unsupported`] when the provider has no list endpoint, [`AppError::Network`]
+/// for an upstream failure or an unrecognised answer.
+pub async fn llm_provider_discover_models(
+    state: &AppState,
+    provider_id: &str,
+    key_id: Option<&str>,
+    cancel_token: Option<String>,
+) -> Result<usize, AppError> {
+    let guard = state.cancellations.register(cancel_token.as_deref())?;
+    discover_models_entry(state, provider_id, key_id, false, guard.token()).await
+}
+
+/// Discovers and seeds models when the provider still has zero models at write time, or
+/// applies a read-only refresh if models were added while the fetch was in flight.
+pub(crate) async fn llm_provider_discover_models_if_empty(
+    state: &AppState,
+    provider_id: &str,
+    key_id: Option<&str>,
+    cancel: Option<&CancelToken>,
+) -> Result<usize, AppError> {
+    let owned_cancel = CancelToken::new();
+    let token = cancel.unwrap_or(&owned_cancel);
+    discover_models_entry(state, provider_id, key_id, true, token).await
+}
+
+async fn discover_models_entry(
+    state: &AppState,
+    provider_id: &str,
+    key_id: Option<&str>,
+    only_when_empty: bool,
+    cancel: &CancelToken,
+) -> Result<usize, AppError> {
+    let id = provider_id.to_owned();
+    let (base_url, proxy_url) = state
+        .db_blocking(move |connection| -> Result<_, AppError> {
+            let raw =
+                store::get_provider(connection, &id)?.ok_or_else(|| provider_not_found(&id))?;
+            let provider = store::resolve_provider_for_runtime(connection, &raw)?;
+            Ok((provider.base_url, provider.proxy_url))
+        })
         .await?;
+    if cancel.is_cancelled() {
+        return Err(AppError::cancelled());
+    }
+    let http = safe_http_for(state, &base_url, &proxy_url)?;
+    discover_models_with_token(state, &http, provider_id, key_id, only_when_empty, cancel).await
+}
+
+/// [`llm_provider_discover_models`] over an explicit transport (tests script it).
+#[cfg(test)]
+pub(crate) async fn llm_provider_discover_models_in(
+    state: &AppState,
+    http: &dyn SafeHttp,
+    provider_id: &str,
+    key_id: Option<&str>,
+    cancel_token: Option<String>,
+) -> Result<usize, AppError> {
+    let guard = state.cancellations.register(cancel_token.as_deref())?;
+    discover_models_with_token(state, http, provider_id, key_id, false, guard.token()).await
+}
+
+async fn discover_models_with_token(
+    state: &AppState,
+    http: &dyn SafeHttp,
+    provider_id: &str,
+    key_id: Option<&str>,
+    only_when_empty: bool,
+    cancel: &CancelToken,
+) -> Result<usize, AppError> {
+    let (provider, endpoint, keys, extra_headers, book) =
+        load_list_inputs(state, provider_id, key_id).await?;
     let mut quirks = provider.quirks.clone();
     quirks.extra_headers = extra_headers;
     let context = ListContext {
@@ -522,13 +628,20 @@ pub(crate) async fn llm_models_refresh_in(
     let mut failures: Vec<KeyListFailure> = Vec::new();
     let mut first_error: Option<AppError> = None;
     for (key, secret) in &keys {
-        let result = read_key_list(&context, key.as_ref(), secret, guard.token()).await;
+        let result = read_key_list(&context, key.as_ref(), secret, cancel).await;
         if let Some(key) = key {
             note_listing(state, &key.id, result.as_ref().err());
         }
         match result {
             Ok(list) => fresh.push((key.as_ref().map(|key| key.id.clone()), list)),
-            Err(error) if error.is_cancelled() => return Err(error),
+            Err(error) if error.is_cancelled() => {
+                if keys.iter().any(|(k, _)| k.is_some()) {
+                    state.llm.emit(LlmEvent::KeysChanged {
+                        provider_id: provider_id.to_owned(),
+                    });
+                }
+                return Err(error);
+            }
             Err(error) => {
                 if let Some(key) = key {
                     failures.push(KeyListFailure {
@@ -541,6 +654,209 @@ pub(crate) async fn llm_models_refresh_in(
         }
     }
     if fresh.is_empty() {
+        if keys.iter().any(|(k, _)| k.is_some()) {
+            state.llm.emit(LlmEvent::KeysChanged {
+                provider_id: provider_id.to_owned(),
+            });
+        }
+        return Err(first_error.unwrap_or_else(|| AppError::network("no key could read the list")));
+    }
+    // A failed key that was never read leaves the union incomplete: keep every stored row listed.
+    let keep_stored = keys.iter().any(|(key, _)| {
+        key.as_ref().is_some_and(|key| {
+            key.models_listed_at_ms.is_none() && failures.iter().any(|f| f.key_id == key.id)
+        })
+    });
+    let complete = fresh.iter().all(|(_, list)| list.complete);
+    let id = provider_id.to_owned();
+    let (created, price_saved) = state
+        .db_blocking(move |connection| {
+            write(connection, |tx| -> Result<_, AppError> {
+                let now = time::now_ms();
+                let mut seeded: Vec<(ListedModel, bool)> = Vec::new();
+                let mut listed: Vec<ListedModel> = Vec::new();
+                let mut declared_prices: Vec<ModelPricing> = Vec::new();
+                let mut seen: HashSet<String> = HashSet::new();
+                let mut priced: HashSet<String> = HashSet::new();
+                let mut refreshed: HashSet<String> = HashSet::new();
+                let mut confirmed: BTreeSet<String> = BTreeSet::new();
+                for (key_id, list) in fresh {
+                    confirmed.extend(list.listed.iter().map(|model| model.id.clone()));
+                    if let Some(key_id) = key_id {
+                        store::replace_key_models(
+                            tx,
+                            &key_id,
+                            &list.declared,
+                            list.preferred,
+                            now,
+                        )?;
+                        refreshed.insert(key_id);
+                    }
+                    for (model, default_enabled) in list.seeded {
+                        if seen.insert(model.id.clone()) {
+                            seeded.push((model, default_enabled));
+                        }
+                    }
+                    for declared in list.declared_prices {
+                        if priced.insert(declared.model_id.clone()) {
+                            declared_prices.push(declared);
+                        }
+                    }
+                    listed.extend(list.listed);
+                }
+                let should_seed = !only_when_empty || store::list_models(tx, Some(&id))?.is_empty();
+                if !should_seed {
+                    for row in store::list_key_models(tx, Some(&id))? {
+                        if !refreshed.contains(&row.key_id) {
+                            listed.push(ListedModel {
+                                id: row.model_id,
+                                ..ListedModel::default()
+                            });
+                        }
+                    }
+                    if keep_stored {
+                        for model in store::list_models(tx, Some(&id))? {
+                            listed.push(ListedModel {
+                                id: model.model_id,
+                                ..ListedModel::default()
+                            });
+                        }
+                    }
+                    let mut drift = store::apply_model_listing(tx, &id, &listed, complete, now)?;
+                    if !failures.is_empty() {
+                        drift.key_failures = failures;
+                        store::set_model_drift(tx, &id, &drift)?;
+                    }
+                    store::confirm_listed(tx, &id, &confirmed, now)?;
+                    return Ok((0, false));
+                }
+                let created = store::insert_models_from_sniff(tx, &id, &seeded, now)?;
+                let existing_priced: HashSet<String> = store::list_pricing(tx, None)?
+                    .into_iter()
+                    .filter(|row| row.provider_id == id)
+                    .map(|row| row.model_id)
+                    .collect();
+                let mut price_saved = false;
+                for declared in declared_prices
+                    .into_iter()
+                    .filter(|d| !existing_priced.contains(&d.model_id))
+                {
+                    store::save_pricing(
+                        tx,
+                        ModelPricing {
+                            provider_id: id.clone(),
+                            ..declared
+                        },
+                        now,
+                    )?;
+                    price_saved = true;
+                }
+                for row in store::list_key_models(tx, Some(&id))? {
+                    if !refreshed.contains(&row.key_id) {
+                        listed.push(ListedModel {
+                            id: row.model_id,
+                            ..ListedModel::default()
+                        });
+                    }
+                }
+                if keep_stored {
+                    for model in store::list_models(tx, Some(&id))? {
+                        listed.push(ListedModel {
+                            id: model.model_id,
+                            ..ListedModel::default()
+                        });
+                    }
+                }
+                let drift = store::apply_model_listing(tx, &id, &listed, complete, now)?;
+                store::confirm_listed(tx, &id, &confirmed, now)?;
+                if drift.added.is_empty() && drift.removed.is_empty() {
+                    store::clear_model_drift(tx, &id)?;
+                }
+                Ok((created, price_saved))
+            })
+        })
+        .await?;
+    state.llm.touch();
+    if price_saved {
+        state.llm.emit(LlmEvent::CatalogChanged);
+    }
+    state.sync.notify_changed();
+    state.llm.emit(LlmEvent::ModelsChanged {
+        provider_id: provider_id.to_owned(),
+    });
+    state.llm.emit(LlmEvent::KeysChanged {
+        provider_id: provider_id.to_owned(),
+    });
+    state.llm.emit(LlmEvent::ProvidersChanged);
+    Ok(created)
+}
+
+/// [`llm_models_refresh`] over an explicit transport (tests script it).
+#[cfg(test)]
+pub(crate) async fn llm_models_refresh_in(
+    state: &AppState,
+    http: &dyn SafeHttp,
+    provider_id: &str,
+    key_id: Option<&str>,
+    cancel_token: Option<String>,
+) -> Result<ModelDrift, AppError> {
+    let guard = state.cancellations.register(cancel_token.as_deref())?;
+    refresh_models_with_token(state, http, provider_id, key_id, guard.token()).await
+}
+
+async fn refresh_models_with_token(
+    state: &AppState,
+    http: &dyn SafeHttp,
+    provider_id: &str,
+    key_id: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<ModelDrift, AppError> {
+    let (provider, endpoint, keys, extra_headers, book) =
+        load_list_inputs(state, provider_id, key_id).await?;
+    let mut quirks = provider.quirks.clone();
+    quirks.extra_headers = extra_headers;
+    let context = ListContext {
+        http,
+        provider: &provider,
+        base: models_url(&provider.base_url, &endpoint),
+        quirks,
+        index: book.catalog_index(),
+    };
+    let mut fresh: Vec<(Option<String>, KeyList)> = Vec::new();
+    let mut failures: Vec<KeyListFailure> = Vec::new();
+    let mut first_error: Option<AppError> = None;
+    for (key, secret) in &keys {
+        let result = read_key_list(&context, key.as_ref(), secret, cancel).await;
+        if let Some(key) = key {
+            note_listing(state, &key.id, result.as_ref().err());
+        }
+        match result {
+            Ok(list) => fresh.push((key.as_ref().map(|key| key.id.clone()), list)),
+            Err(error) if error.is_cancelled() => {
+                if keys.iter().any(|(k, _)| k.is_some()) {
+                    state.llm.emit(LlmEvent::KeysChanged {
+                        provider_id: provider_id.to_owned(),
+                    });
+                }
+                return Err(error);
+            }
+            Err(error) => {
+                if let Some(key) = key {
+                    failures.push(KeyListFailure {
+                        key_id: key.id.clone(),
+                        message: error.to_string(),
+                    });
+                }
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if fresh.is_empty() {
+        if keys.iter().any(|(k, _)| k.is_some()) {
+            state.llm.emit(LlmEvent::KeysChanged {
+                provider_id: provider_id.to_owned(),
+            });
+        }
         return Err(first_error.unwrap_or_else(|| AppError::network("no key could read the list")));
     }
     // A failed key that was never read leaves the union incomplete: keep every stored row listed.
@@ -739,5 +1055,482 @@ mod tests {
             .expect_err("no provider");
         assert_eq!(error.code(), Some(ErrorCode::ProviderNotFound));
         assert!(matches!(error, AppError::NotFound { .. }));
+    }
+
+    #[tokio::test]
+    async fn preset_creation_starts_empty_and_discovers_models_when_supported() {
+        use crate::{ProviderFromPresetInput, llm_model_list, llm_provider_create_from_preset};
+        use spanbay_llm::llm::records::ModelSource;
+
+        let state = open();
+
+        // 1. Preset with models_endpoint + key: starts with 0 models, then discovers from /models.
+        let openai = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "openai".into(),
+                secret: Some("sk-openai-test-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            llm_model_list(&state, Some(&openai.id)).unwrap().is_empty(),
+            "preset creation never seeds static models"
+        );
+        let http = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/v1/models",
+            vec![Reply::json(
+                200,
+                &serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gpt-4o", "object": "model"},
+                        {"id": "dall-e-3", "object": "model"}
+                    ]
+                }),
+            )],
+        );
+        let created = llm_provider_discover_models_in(&state, &http, &openai.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(created, 2);
+        let models = llm_model_list(&state, Some(&openai.id)).unwrap();
+        assert_eq!(models.len(), 2);
+        assert!(models.iter().all(|m| m.source == ModelSource::Live));
+        assert!(
+            models
+                .iter()
+                .find(|m| m.model_id == "gpt-4o")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !models
+                .iter()
+                .find(|m| m.model_id == "dall-e-3")
+                .unwrap()
+                .enabled
+        );
+
+        // 2. Preset with models_endpoint but no key: starts empty, discovery returns NotFound.
+        let deepseek_no_key = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "deepseek".into(),
+                secret: None,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            llm_model_list(&state, Some(&deepseek_no_key.id))
+                .unwrap()
+                .is_empty()
+        );
+        let no_key_err = llm_provider_discover_models_in(
+            &state,
+            &ScriptedHttp::new(),
+            &deepseek_no_key.id,
+            None,
+            None,
+        )
+        .await
+        .expect_err("requires key");
+        assert!(matches!(no_key_err, AppError::NotFound { .. }));
+
+        // 3. Preset with models_endpoint: None (zhipu): starts empty, discovery returns Unsupported.
+        let zhipu = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "zhipu".into(),
+                secret: Some("sk-zhipu-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(llm_model_list(&state, Some(&zhipu.id)).unwrap().is_empty());
+        let unsup =
+            llm_provider_discover_models_in(&state, &ScriptedHttp::new(), &zhipu.id, None, None)
+                .await
+                .expect_err("no models_endpoint");
+        assert!(matches!(unsup, AppError::Unsupported { .. }));
+    }
+
+    #[tokio::test]
+    async fn discover_models_saves_declared_prices_respects_cancel_and_preserves_multi_key_models()
+    {
+        use crate::{ProviderFromPresetInput, llm_model_list, llm_provider_create_from_preset};
+        use spanbay_llm::llm::probe::listing::Presence;
+
+        let state = open();
+        let provider = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "openrouter".into(),
+                secret: Some("sk-or-key-1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // 1. Discovers models with declared prices, saves custom pricing, and clears drift.
+        let http = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/api/v1/models",
+            vec![Reply::json(
+                200,
+                &serde_json::json!({
+                    "data": [{
+                        "id": "openai/gpt-4o",
+                        "pricing": {"prompt": "0.0000025", "completion": "0.00001"}
+                    }]
+                }),
+            )],
+        );
+        let created = llm_provider_discover_models_in(&state, &http, &provider.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(created, 1);
+        {
+            let conn = state.db().conn().unwrap();
+            let pricing = store::list_pricing(&conn, None).unwrap();
+            assert_eq!(pricing.len(), 1);
+            assert_eq!(pricing[0].provider_id, provider.id);
+            assert_eq!(pricing[0].model_id, "openai/gpt-4o");
+            assert_eq!(pricing[0].mode, PricingMode::Custom);
+            assert_eq!(
+                (pricing[0].input_per_mtok, pricing[0].output_per_mtok),
+                (Some(2.5), Some(10.0))
+            );
+            assert!(
+                store::get_provider(&conn, &provider.id)
+                    .unwrap()
+                    .unwrap()
+                    .model_drift
+                    .is_none()
+            );
+        }
+
+        // 2. Second key added; when one key fails and the other succeeds during discovery,
+        // existing live models from the other key stay Listed rather than NotInProvider.
+        let key2 = state
+            .db()
+            .write(|tx| {
+                store::save_key(
+                    tx,
+                    &ProviderKey {
+                        id: "k2".into(),
+                        provider_id: provider.id.clone(),
+                        name: "Key 2".into(),
+                        enabled: true,
+                        ..ProviderKey::default()
+                    },
+                    Some("sk-or-key-2"),
+                    1,
+                )
+            })
+            .unwrap();
+        let http_partial = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/api/v1/models",
+            vec![
+                Reply::json(500, &serde_json::json!({"error": "upstream down"})),
+                Reply::json(
+                    200,
+                    &serde_json::json!({
+                        "data": [{"id": "anthropic/claude-sonnet-4"}]
+                    }),
+                ),
+            ],
+        );
+        let added =
+            llm_provider_discover_models_in(&state, &http_partial, &provider.id, None, None)
+                .await
+                .unwrap();
+        assert_eq!(added, 1);
+        let models = llm_model_list(&state, Some(&provider.id)).unwrap();
+        assert_eq!(models.len(), 2);
+        assert!(models.iter().all(|m| m.presence == Presence::Listed));
+
+        // 3. Duplicate cancel token is rejected, and cancelled transport returns AppError::Cancelled.
+        let held = state.cancellations.register(Some("disc-tok")).unwrap();
+        let dup = llm_provider_discover_models_in(
+            &state,
+            &ScriptedHttp::new(),
+            &provider.id,
+            None,
+            Some("disc-tok".into()),
+        )
+        .await
+        .expect_err("duplicate cancel token must fail");
+        assert!(matches!(dup, AppError::Conflict { .. }));
+        drop(held);
+
+        let http_cancelled = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/api/v1/models",
+            vec![Reply::Error(SafeTransportError::Cancelled)],
+        );
+        let cancelled = llm_provider_discover_models_in(
+            &state,
+            &http_cancelled,
+            &provider.id,
+            Some(&key2.id),
+            Some("disc-tok".into()),
+        )
+        .await
+        .expect_err("cancelled request must fail");
+        assert!(cancelled.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn discover_preserves_existing_custom_pricing_and_deleted_model_reappears_in_drift_and_drift_apply_sets_catalog_caps_without_listed_limits()
+     {
+        use crate::{
+            ProviderFromPresetInput, llm_model_catalog_user_save, llm_model_delete, llm_model_list,
+            llm_model_pricing_save, llm_models_drift_apply, llm_provider_create_from_preset,
+        };
+        use spanbay_llm::llm::capabilities::{Capability, CapabilitySource};
+        use spanbay_model::model_catalog::{CatalogKind, UserModelInput};
+
+        let state = open();
+        let provider = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "openrouter".into(),
+                secret: Some("sk-or-key-1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Pre-configure custom pricing for `openai/gpt-4o` before discovery.
+        llm_model_pricing_save(
+            &state,
+            ModelPricing {
+                mode: PricingMode::Custom,
+                input_per_mtok: Some(99.0),
+                output_per_mtok: Some(199.0),
+                ..ModelPricing::dynamic(&provider.id, "openai/gpt-4o")
+            },
+        )
+        .unwrap();
+
+        let list_reply = || {
+            Reply::json(
+                200,
+                &serde_json::json!({
+                    "data": [
+                        {
+                            "id": "openai/gpt-4o",
+                            "pricing": {"prompt": "0.0000025", "completion": "0.00001"}
+                        },
+                        {
+                            "id": "openai/gpt-4o-mini",
+                            "context_length": 128000,
+                            "top_provider": {"max_completion_tokens": 16384}
+                        }
+                    ]
+                }),
+            )
+        };
+        let http = ScriptedHttp::new().route(SafeMethod::Get, "/api/v1/models", vec![list_reply()]);
+        let created = llm_provider_discover_models_in(&state, &http, &provider.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(created, 2);
+
+        // Existing user-configured custom price row must not be overwritten by declared prices.
+        {
+            let conn = state.db().conn().unwrap();
+            let pricing = store::list_pricing(&conn, None).unwrap();
+            assert_eq!(pricing.len(), 1);
+            assert_eq!(
+                (pricing[0].input_per_mtok, pricing[0].output_per_mtok),
+                (Some(99.0), Some(199.0))
+            );
+        }
+
+        // Mark drift as seen so `llm_key_models.acked_at_ms` is populated, then delete a
+        // discovered model and refresh: `delete_model` must clear `acked_at_ms` so the model
+        // re-surfaces in `drift.added`.
+        llm_models_drift_ack(&state, &provider.id).unwrap();
+        llm_model_delete(&state, &provider.id, "openai/gpt-4o-mini").unwrap();
+        let http_refresh =
+            ScriptedHttp::new().route(SafeMethod::Get, "/api/v1/models", vec![list_reply()]);
+        let drift = llm_models_refresh_in(&state, &http_refresh, &provider.id, None, None)
+            .await
+            .unwrap();
+        assert_eq!(drift.added, vec!["openai/gpt-4o-mini".to_owned()]);
+
+        // Populate catalog entry with context/max_output and capabilities; `llm_models_drift_apply`
+        // must apply catalog capabilities while leaving `listed_context` and `listed_max_output` None.
+        llm_model_catalog_user_save(
+            &state,
+            UserModelInput {
+                family: "openai".into(),
+                model_id: "gpt-4o-mini".into(),
+                name: "GPT-4o mini".into(),
+                kind: CatalogKind::Chat,
+                context_tokens: Some(128_000),
+                max_output_tokens: Some(16_384),
+                reasoning: false,
+                vision: true,
+                tools: true,
+                input_per_mtok: Some(0.15),
+                output_per_mtok: Some(0.6),
+                cache_read_per_mtok: None,
+                cache_write_per_mtok: None,
+                reasoning_per_mtok: None,
+                currency: "usd".into(),
+            },
+        )
+        .unwrap();
+
+        let applied = llm_models_drift_apply(&state, &provider.id, None).unwrap();
+        assert_eq!(applied.added, vec!["openai/gpt-4o-mini".to_owned()]);
+        let models = llm_model_list(&state, Some(&provider.id)).unwrap();
+        let mini = models
+            .iter()
+            .find(|m| m.model_id == "openai/gpt-4o-mini")
+            .expect("re-added model");
+        assert_eq!(mini.listed_context, None);
+        assert_eq!(mini.listed_max_output, None);
+        assert_eq!(
+            mini.capabilities.get(Capability::Vision).source,
+            CapabilitySource::Catalog
+        );
+        assert!(mini.capabilities.get(Capability::Vision).supported);
+        assert_eq!(
+            mini.capabilities.get(Capability::Tools).source,
+            CapabilitySource::Catalog
+        );
+        assert!(mini.capabilities.get(Capability::Tools).supported);
+    }
+
+    #[tokio::test]
+    async fn discover_models_preserves_removed_drift_and_if_empty_skips_seed_when_non_empty() {
+        use crate::{
+            ProviderFromPresetInput, llm_model_list, llm_model_save,
+            llm_provider_create_from_preset,
+        };
+        use spanbay_llm::llm::records::ProviderModel;
+
+        let state = open();
+        let provider = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "openai".into(),
+                secret: Some("sk-openai-key".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // 1. Seed two live models, then run discover again when upstream drops `gpt-4o-mini`:
+        //    `drift.removed` must be preserved (not wiped by `clear_model_drift`).
+        let http_two = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/v1/models",
+            vec![Reply::json(
+                200,
+                &serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gpt-4o", "object": "model"},
+                        {"id": "gpt-4o-mini", "object": "model"}
+                    ]
+                }),
+            )],
+        );
+        assert_eq!(
+            llm_provider_discover_models_in(&state, &http_two, &provider.id, None, None)
+                .await
+                .unwrap(),
+            2
+        );
+
+        let http_one = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/v1/models",
+            vec![Reply::json(
+                200,
+                &serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gpt-4o", "object": "model"}
+                    ]
+                }),
+            )],
+        );
+        assert_eq!(
+            llm_provider_discover_models_in(&state, &http_one, &provider.id, None, None)
+                .await
+                .unwrap(),
+            0
+        );
+        {
+            let conn = state.db().conn().unwrap();
+            let stored = store::get_provider(&conn, &provider.id).unwrap().unwrap();
+            let drift = stored
+                .model_drift
+                .expect("removed drift must not be cleared");
+            assert_eq!(drift.removed, vec!["gpt-4o-mini".to_owned()]);
+        }
+
+        // 2. When `only_when_empty` is true on a provider that already has a model,
+        //    upstream models are recorded in drift.added instead of bulk-inserted.
+        let manual_prov = llm_provider_create_from_preset(
+            &state,
+            ProviderFromPresetInput {
+                preset_id: "openai".into(),
+                name: Some("OpenAI Manual".into()),
+                secret: Some("sk-oa-key-2".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        llm_model_save(
+            &state,
+            ProviderModel {
+                provider_id: manual_prov.id.clone(),
+                model_id: "deepseek-chat".into(),
+                ..ProviderModel::default()
+            },
+        )
+        .unwrap();
+        let http_ds = ScriptedHttp::new().route(
+            SafeMethod::Get,
+            "/v1/models",
+            vec![Reply::json(
+                200,
+                &serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "deepseek-chat", "object": "model"},
+                        {"id": "deepseek-reasoner", "object": "model"}
+                    ]
+                }),
+            )],
+        );
+        let cancel = CancelToken::new();
+        let seeded =
+            discover_models_with_token(&state, &http_ds, &manual_prov.id, None, true, &cancel)
+                .await
+                .unwrap();
+        assert_eq!(seeded, 0);
+        let models = llm_model_list(&state, Some(&manual_prov.id)).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].model_id, "deepseek-chat");
+        {
+            let conn = state.db().conn().unwrap();
+            let stored = store::get_provider(&conn, &manual_prov.id)
+                .unwrap()
+                .unwrap();
+            let drift = stored.model_drift.expect("drift recorded instead of seed");
+            assert_eq!(drift.added, vec!["deepseek-reasoner".to_owned()]);
+        }
     }
 }

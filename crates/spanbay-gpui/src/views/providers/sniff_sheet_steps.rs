@@ -13,9 +13,8 @@ use crate::ui::{
     search_input, section_heading, status_indicator, text_input, to_hsla, tr, v_col,
 };
 
-use super::format::{format_balance_report, format_family, format_protocol};
+use super::format::{format_balance_report, format_family, format_protocol, format_sniff_warning};
 use super::sniff_sheet::SniffProviderSheet;
-use super::sniff_sheet_actions::format_sniff_warning;
 
 pub(super) fn render_step_two(
     sheet: &SniffProviderSheet,

@@ -319,21 +319,16 @@ fn only_a_complete_list_removes_and_only_live_rows() {
     let c = connection();
     seeded(&c, "p1", "k1");
     write(&c, |tx| save_model(tx, &model("p1", "live"))).unwrap();
-    for (id, source) in [
-        ("hand", ModelSource::Manual),
-        ("preset", ModelSource::Preset),
-    ] {
-        write(&c, |tx| {
-            save_model(
-                tx,
-                &ProviderModel {
-                    source,
-                    ..model("p1", id)
-                },
-            )
-        })
-        .unwrap();
-    }
+    write(&c, |tx| {
+        save_model(
+            tx,
+            &ProviderModel {
+                source: ModelSource::Manual,
+                ..model("p1", "hand")
+            },
+        )
+    })
+    .unwrap();
     // A truncated list, or an empty one, decides no removal.
     for (list, complete) in [(vec![listed("x")], false), (Vec::new(), true)] {
         let drift = write(&c, |tx| apply_model_listing(tx, "p1", &list, complete, 5)).unwrap();
@@ -347,8 +342,8 @@ fn only_a_complete_list_removes_and_only_live_rows() {
     assert!(drift.listing_complete);
     assert_eq!(drift.removed, ["live"]);
     assert_eq!(
-        ["live", "hand", "preset"].map(|id| row(&c, id).presence),
-        [Presence::NotInProvider, Presence::Listed, Presence::Listed]
+        ["live", "hand"].map(|id| row(&c, id).presence),
+        [Presence::NotInProvider, Presence::Listed]
     );
 }
 

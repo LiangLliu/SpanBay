@@ -202,7 +202,9 @@ impl ProvidersView {
         self.provider_tab = ProviderTab::Overview;
         self.config_form = None;
         self.selected_models.clear();
+        self.status_msg = None;
         self.adding_key_open = false;
+
         self.adding_model_open = false;
         self.revealed_provider_key = None;
         self.reveal_gen = self.reveal_gen.wrapping_add(1);

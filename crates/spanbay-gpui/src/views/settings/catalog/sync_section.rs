@@ -1,17 +1,68 @@
 //! Compact one-line `models.dev` sync status bar with a `⚙` auto-sync schedule popover.
 
 use gpui_kit::{Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
-use spanbay_desktop::core::model::model_catalog::SYNC_INTERVAL_DAYS;
+use spanbay_desktop::core::model::{
+    model_catalog::{CatalogSyncErrorKind, SYNC_INTERVAL_DAYS},
+    settings::Language,
+};
 use spanbay_desktop::core::time;
-use spanbay_desktop::state::models_settings::{format_ago, format_next_due, format_sync_error};
+use spanbay_desktop::state::models_settings::{format_ago, format_next_due};
 
 use crate::ui::{
-    Anchor, StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary, dismissible_banner,
-    h_row, icon_xs, palette, popover, select_dropdown, status_indicator, to_hsla, toggle_switch,
-    v_col,
+    Anchor, Disableable as _, StatusShape, Tone, UiIcon, alert_banner, btn_ghost, btn_secondary,
+    dismissible_banner, h_row, icon_xs, palette, popover, select_dropdown, status_indicator,
+    to_hsla, toggle_switch, v_col,
 };
 
 use super::CatalogSettingsView;
+
+pub(super) fn parse_app_sync_error(
+    err: &spanbay_desktop::core::error::AppError,
+) -> super::TransientSyncError {
+    let raw = err.message().to_owned();
+    let is_conflict = matches!(err, spanbay_desktop::core::error::AppError::Conflict { .. });
+    if is_conflict {
+        return super::TransientSyncError {
+            kind: None,
+            http_status: None,
+            raw,
+            is_conflict: true,
+        };
+    }
+    let (parsed_kind, http_status) = spanbay_desktop::core::llm::models_dev::error_kind(&raw);
+    let kind = match parsed_kind {
+        CatalogSyncErrorKind::Other => {
+            matches!(err, spanbay_desktop::core::error::AppError::Network { .. })
+                .then_some(CatalogSyncErrorKind::Network)
+        }
+        other => Some(other),
+    };
+    super::TransientSyncError {
+        kind,
+        http_status,
+        raw,
+        is_conflict: false,
+    }
+}
+
+pub(super) fn render_transient_error(err: &super::TransientSyncError, lang: Language) -> String {
+    format_sync_error(err.kind, err.http_status, Some(&err.raw), lang)
+}
+
+pub(super) fn format_sync_error(
+    kind: Option<CatalogSyncErrorKind>,
+    status: Option<u16>,
+    raw: Option<&str>,
+    lang: Language,
+) -> String {
+    if kind.is_none() && raw.is_some_and(|r| r.contains("already running")) {
+        return spanbay_desktop::i18n::tr(lang)
+            .settings()
+            .format_catalog_sync_already_running()
+            .to_owned();
+    }
+    spanbay_desktop::state::models_settings::format_sync_error(kind, status, raw, lang)
+}
 
 pub fn render_sync_bar(
     view: &CatalogSettingsView,
@@ -56,7 +107,7 @@ pub fn render_sync_bar(
 
     let status_shape = if view.syncing {
         StatusShape::Live
-    } else if err_line.is_some() {
+    } else if view.sync_error.is_some() || err_line.is_some() {
         StatusShape::Warn
     } else if view
         .status
@@ -215,12 +266,18 @@ pub fn render_sync_bar(
             }),
             cx,
         ));
-    } else if let Some(err) = view.sync_error.clone().or(err_line) {
+    } else if let Some(err) = view
+        .sync_error
+        .as_ref()
+        .map(|e| render_transient_error(e, lang))
+        .or(err_line)
+    {
         col = col.child(alert_banner(
             Tone::Warning,
             err,
             Some(
-                btn_ghost("cat-sync-retry", crate::ui::tr(cx).common().retry())
+                btn_ghost("cat-sync-retry", s.catalog_sync_now())
+                    .disabled(view.syncing)
                     .on_click(cx.listener(|this, _, _, cx| this.start_sync(cx)))
                     .into_any_element(),
             ),

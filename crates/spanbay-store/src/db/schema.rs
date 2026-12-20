@@ -470,7 +470,7 @@ CREATE INDEX idx_llm_keys_provider ON llm_keys(provider_id, position);
 CREATE TABLE llm_provider_models (
     provider_id            TEXT NOT NULL REFERENCES llm_providers(id) ON DELETE CASCADE,
     model_id               TEXT NOT NULL,
-    source                 TEXT NOT NULL CHECK (source IN ('preset', 'live', 'manual')),
+    source                 TEXT NOT NULL CHECK (source IN ('live', 'manual')),
     role                   TEXT,
     notes                  TEXT,
     enabled                INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),

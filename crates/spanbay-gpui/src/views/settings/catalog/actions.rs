@@ -172,6 +172,21 @@ impl CatalogSettingsView {
             |state| llm_model_catalog_status(state).ok(),
             move |this, status, cx| {
                 if seq == this.reload_seq {
+                    if let Some(st) = &status {
+                        if this.sync_error.as_ref().is_some_and(|e| e.is_conflict) {
+                            let prev_attempt =
+                                this.status.as_ref().and_then(|prev| prev.last_attempt_ms);
+                            if this.status.is_some() && st.last_attempt_ms != prev_attempt {
+                                this.sync_error = None;
+                            }
+                        } else if !this.syncing
+                            && (st.last_error.is_some()
+                                || st.last_error_kind.is_some()
+                                || st.last_success_ms.is_some())
+                        {
+                            this.sync_error = None;
+                        }
+                    }
                     this.status = status;
                     cx.notify();
                 }

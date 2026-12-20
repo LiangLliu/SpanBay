@@ -153,7 +153,7 @@ fn the_next_sync_is_due_immediately_before_first_sync_then_after_interval_and_ba
     s.auto_interval_days = 1;
     s.last_attempt_ms = Some(21 * DAY + 3_600_000);
     s.last_error = Some("offline".into());
-    assert_eq!(s.next_due_ms(), 21 * DAY + 3_600_000 + HOURS_6);
+    assert_eq!(s.next_due_ms(), 21 * DAY + 3_600_000 + DAY);
 }
 
 #[test]
@@ -172,18 +172,18 @@ fn the_sync_interval_is_1_7_or_30_days() {
 }
 
 #[test]
-fn a_failed_attempt_backs_off_the_automatic_sync_by_6h() {
+fn a_failed_attempt_backs_off_the_automatic_sync_by_24h() {
     let c = conn();
     write(&c, |tx| apply_sync(tx, &sample_records(), 5_000, 1)).unwrap();
     write(&c, |tx| save_config(tx, 1)).unwrap();
     assert!(!auto_sync_due(&c, 5_000 + DAY - 1).unwrap());
     assert!(auto_sync_due(&c, 5_000 + DAY).unwrap());
     write(&c, |tx| record_failure(tx, "offline", 5_000 + DAY)).unwrap();
-    assert!(!auto_sync_due(&c, 5_000 + DAY + HOURS_6 - 1).unwrap());
-    assert!(auto_sync_due(&c, 5_000 + DAY + HOURS_6).unwrap());
+    assert!(!auto_sync_due(&c, 5_000 + 2 * DAY - 1).unwrap());
+    assert!(auto_sync_due(&c, 5_000 + 2 * DAY).unwrap());
     assert_eq!(
         sync_status(&c, true).unwrap().next_due_ms,
-        Some(5_000 + DAY + HOURS_6)
+        Some(5_000 + 2 * DAY)
     );
     assert_eq!(sync_status(&c, false).unwrap().next_due_ms, None);
 }

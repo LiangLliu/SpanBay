@@ -751,8 +751,8 @@ impl AiGatewaySettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiProvidersSettings {
-    /// Sync the model catalog from models.dev in the background (first check 90 s after launch,
-    /// then when the sync interval has passed). Off by default: no outbound call unasked.
+    /// Sync the model catalog from models.dev in the background (checked non-blockingly after
+    /// launch and whenever the sync interval has passed; default on, every 7 days).
     pub catalog_auto_refresh: bool,
     /// Prompt sent by a model test.
     pub default_test_prompt: String,
@@ -769,7 +769,7 @@ pub struct AiProvidersSettings {
 impl Default for AiProvidersSettings {
     fn default() -> Self {
         Self {
-            catalog_auto_refresh: false,
+            catalog_auto_refresh: true,
             default_test_prompt: "Reply with the single word: pong".to_owned(),
             probe_concurrency: 3,
             probe_timeout_s: 30,

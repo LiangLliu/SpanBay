@@ -199,11 +199,8 @@ impl AttemptError {
 static TOKEN_RUN: std::sync::LazyLock<Option<regex::Regex>> =
     std::sync::LazyLock::new(|| regex::Regex::new(r"[A-Za-z0-9_-]{8,}").ok());
 
-/// An upstream error body with the credentials the attempt sent masked: some providers
-/// echo the key back, whole or as a fragment (`sk-abc12345…`), and the body reaches run records,
-/// messages and exports.
-pub(crate) fn redact_echo(body: &str, target: &Target) -> String {
-    use spanbay_base::secrets::{REDACTED, is_secret_header_name, redact_secrets};
+fn target_secret_needles(target: &Target) -> Vec<String> {
+    use spanbay_base::secrets::is_secret_header_name;
     let mut needles = vec![target.secret.trim().to_owned()];
     needles.extend(
         target
@@ -213,6 +210,21 @@ pub(crate) fn redact_echo(body: &str, target: &Target) -> String {
             .filter(|(name, _)| is_secret_header_name(name))
             .map(|(_, value)| value.trim().to_owned()),
     );
+    needles
+}
+
+/// Masks full secret credentials sent on `target` (the key and secret extra headers) without
+/// token-fragment matching, so normal words in a passing answer are untouched.
+pub(crate) fn redact_target_secrets(body: &str, target: &Target) -> String {
+    spanbay_base::secrets::redact_secrets(body, &target_secret_needles(target))
+}
+
+/// An upstream error body with the credentials the attempt sent masked: some providers
+/// echo the key back, whole or as a fragment (`sk-abc12345…`), and the body reaches run records,
+/// messages and exports.
+pub(crate) fn redact_echo(body: &str, target: &Target) -> String {
+    use spanbay_base::secrets::{REDACTED, redact_secrets};
+    let needles = target_secret_needles(target);
     let masked = redact_secrets(body, &needles);
     let Some(runs) = TOKEN_RUN.as_ref() else {
         return masked;

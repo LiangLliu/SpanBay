@@ -71,8 +71,14 @@ impl CatalogSettingsView {
                         this.reload_all(cx);
                     }
                     Err(err) => {
-                        this.sync_error = (!err.is_cancelled()).then(|| err.message().to_owned());
-                        this.load_status(cx);
+                        if !err.is_cancelled() {
+                            let parsed = super::sync_section::parse_app_sync_error(&err);
+                            let is_conflict = parsed.is_conflict;
+                            this.sync_error = Some(parsed);
+                            if !is_conflict {
+                                this.load_status(cx);
+                            }
+                        }
                         cx.notify();
                     }
                 }

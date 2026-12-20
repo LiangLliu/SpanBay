@@ -24,8 +24,8 @@ use gpui_kit::{
 use spanbay_desktop::core::llm::events::LlmEvent;
 use spanbay_desktop::core::model::events::Sequenced;
 use spanbay_desktop::core::model::model_catalog::{
-    CatalogKind, DEFAULT_CURRENCY, ModelCatalogPage, ModelCatalogRow, ModelCatalogStatus,
-    ModelCatalogSyncReport, PricingMode,
+    CatalogKind, CatalogSyncErrorKind, DEFAULT_CURRENCY, ModelCatalogPage, ModelCatalogRow,
+    ModelCatalogStatus, ModelCatalogSyncReport, PricingMode,
 };
 use spanbay_desktop::core::model::settings::Settings;
 use spanbay_desktop::core::{app::llm_subscribe, llm::price_book::ModelPriceDetail};
@@ -63,13 +63,21 @@ pub enum UnlistedDirectTab {
     PromoteCustom,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransientSyncError {
+    pub kind: Option<CatalogSyncErrorKind>,
+    pub http_status: Option<u16>,
+    pub raw: String,
+    pub is_conflict: bool,
+}
+
 pub struct CatalogSettingsView {
     pub state: ModelsSettingsState,
     pub status: Option<ModelCatalogStatus>,
     pub syncing: bool,
     pub sync_cancel_token: Option<String>,
     pub last_sync_report: Option<ModelCatalogSyncReport>,
-    pub sync_error: Option<String>,
+    pub sync_error: Option<TransientSyncError>,
 
     pub page: Option<ModelCatalogPage>,
     pub in_use_total: Option<u32>,
@@ -268,15 +276,19 @@ impl CatalogSettingsView {
             16,
             |state, sink| llm_subscribe(state, sink, None),
             |this, batch: Vec<Sequenced<LlmEvent>>, cx| {
-                let relevant = batch.iter().any(|ev| {
-                    matches!(
-                        ev.event,
-                        LlmEvent::CatalogChanged
-                            | LlmEvent::ProvidersChanged
-                            | LlmEvent::ModelsChanged { .. }
-                            | LlmEvent::Gap { .. }
-                    )
-                });
+                let catalog_changed = batch
+                    .iter()
+                    .any(|ev| matches!(ev.event, LlmEvent::CatalogChanged | LlmEvent::Gap { .. }));
+                if catalog_changed && !this.syncing {
+                    this.sync_error = None;
+                }
+                let relevant = catalog_changed
+                    || batch.iter().any(|ev| {
+                        matches!(
+                            ev.event,
+                            LlmEvent::ProvidersChanged | LlmEvent::ModelsChanged { .. }
+                        )
+                    });
                 if relevant {
                     this.reload_all(cx);
                 }

@@ -5,9 +5,9 @@
 //! `llm::store::pricing`. A sync downloads on the async side, then parses and writes on the
 //! blocking pool in one transaction; a failure keeps every old row and records the reason. The
 //! automatic sync only runs while the setting `ai.providers.catalog_auto_refresh` is on (read
-//! live on every check), starts 90 s after launch and then sleeps until the sync is due (at most
+//! live on every check), starts 2 s after launch and then sleeps until the sync is due (at most
 //! 6 h, at least a minute; ten minutes while the setting is off), woken early when the interval
-//! changes or a manual sync finishes; it waits 6 h after a failed attempt and stops with the
+//! changes or a manual sync finishes; it waits 24 h after a failed attempt and stops with the
 //! background token. An applied sync announces `CatalogChanged`. Defaults precedence, for the record: a value the provider reported or the user
 //! set on a provider model row beats the catalog row, which beats unknown.
 
@@ -34,8 +34,8 @@ use spanbay_store::write;
 
 use super::balance::{background_token, begin_flight};
 
-/// The automatic sync waits this long after launch (the window and the gateway are up by then).
-pub(super) const AUTO_SYNC_FIRST_DELAY: Duration = Duration::from_secs(90);
+/// The automatic sync waits this long after launch before its first non-blocking check.
+pub(super) const AUTO_SYNC_FIRST_DELAY: Duration = Duration::from_secs(2);
 /// The longest the automatic sync sleeps before it re-checks whether it is due.
 pub(super) const AUTO_SYNC_RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often the automatic sync re-reads the setting while it is off.
@@ -252,6 +252,7 @@ async fn sync_from(
                         })
                     })
                     .await;
+                state.llm.emit(LlmEvent::CatalogChanged);
             }
             Err(error)
         }
@@ -270,8 +271,15 @@ pub async fn llm_model_catalog_sync(
     state: &AppState,
     cancel_token: Option<String>,
 ) -> Result<ModelCatalogSyncReport, AppError> {
+    sync_manual_from(state, MODELS_DEV_URL, cancel_token).await
+}
+
+pub(super) async fn sync_manual_from(
+    state: &AppState,
+    url: &str,
+    cancel_token: Option<String>,
+) -> Result<ModelCatalogSyncReport, AppError> {
     let guard = state.cancellations.register(cancel_token.as_deref())?;
-    let client = state.llm.http_for(MODELS_DEV_URL, "")?;
     // Single flight both ways: the automatic sync skips its turn while this one holds the name,
     // and this one refuses while another sync holds it (that one emits `CatalogChanged`).
     let Some(flight) = begin_flight(state, CATALOG_FLIGHT.to_owned()) else {
@@ -279,9 +287,28 @@ pub async fn llm_model_catalog_sync(
             "A model catalog sync is already running. Try again when it finishes.",
         ));
     };
-    let synced = sync_from(state, &client, MODELS_DEV_URL, Some(guard.token())).await;
+    let client = match state.llm.http_for(url, "") {
+        Ok(client) => client,
+        Err(error) => {
+            let message = error.message().to_owned();
+            let _ = state
+                .db_blocking(move |connection| {
+                    write(connection, |tx| {
+                        catalog::record_failure(tx, &message, time::now_ms())
+                    })
+                })
+                .await;
+            drop(flight);
+            state.llm.emit(LlmEvent::CatalogChanged);
+            state.llm.services.catalog_wake.notify_one();
+            return Err(error);
+        }
+    };
+    let synced = sync_from(state, &client, url, Some(guard.token())).await;
     drop(flight);
-    state.llm.services.catalog_wake.notify_one();
+    if !synced.as_ref().is_err_and(AppError::is_cancelled) {
+        state.llm.services.catalog_wake.notify_one();
+    }
     synced
 }
 
@@ -304,12 +331,21 @@ pub(super) async fn auto_sync_tick(state: &AppState, url: &str, cancel: &CancelT
     let client = match state.llm.http_for(url, "") {
         Ok(client) => client,
         Err(error) => {
+            let message = error.message().to_owned();
             log_line(
                 LogLevel::Warn,
                 "llm.catalog",
-                &format!("automatic model catalog sync: {}", error.message()),
+                &format!("automatic model catalog sync: {message}"),
             );
-            return false;
+            let _ = state
+                .db_blocking(move |connection| {
+                    write(connection, |tx| {
+                        catalog::record_failure(tx, &message, time::now_ms())
+                    })
+                })
+                .await;
+            state.llm.emit(LlmEvent::CatalogChanged);
+            return true;
         }
     };
     if let Err(error) = sync_from(state, &client, url, Some(cancel)).await

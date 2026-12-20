@@ -57,7 +57,7 @@ cargo test -p spanbay-core --test rule_conformance --locked            # 跨 cra
 
 四层边界由 Cargo 依赖图与 CI 中的 `cargo xtask check-arch` 共同守护：
 
-1. Layer 0：包含 `tokens/tokens.json`、`locales/<area>/{en,zh-CN}.json`、`assets/icons/`。
+1. Layer 0：包含 `tokens/tokens.json`、`locales/<area>/{en,zh-CN}.json`、`assets/icons/`、`assets/data/`。
 2. Layer 1：`crates/` 下 19 个核心 crate 经 `crates/spanbay-core` 导出，开启 `#![forbid(unsafe_code)]` 且无 UI 依赖。跨 crate 的 `pub use` 只在 `spanbay-core`、`spanbay-llm` 与桌面 `core`，接入指南只生成配置片段。
 3. Layer 2：`crates/spanbay-desktop` 负责 Tokio 运行时、单实例锁、合帧通道、OS 服务、OKLCH 主题、嵌入式 i18n、JSON 持久化与无头 Reducer。它禁止直接依赖 `gpui*`、`tauri*` 或 `objc2*`。
 4. Layer 3：`crates/spanbay-gpui` 产出二进制 `spanbay`。仅 `src/ui/` 与 `src/app/` 启动代码可引入 `gpui_kit::component::*`。`src/views/**` 只经 `crate::ui::*` 与 `crate::bridge::*` 访问状态，单文件非测试代码 ≤ 600 行。
